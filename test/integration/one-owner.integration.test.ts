@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
-import { consistencyReport, refinementReport, verifyModel } from '../../src/api/verification';
+import { consistencyReport, obligationsReport, refinementReport, verifyModel } from '../../src/api/verification';
 import { obligationsOf } from '../../src/semantics/obligations';
 import { pathValuesNested } from '../../src/semantics/path-values';
 import { loadModelText } from '../../src/text/load';
@@ -171,6 +171,23 @@ describe('what is asked of every one of a type is asked of each part that has a 
     expect(await broken(`${BOAT} ${SLOW}`)).toEqual(['slow::b.v = 10 misses a constraint in lit (b.v >= 11.0)']);
     expect(await checked(`${BOAT} ${SLOW}`)).toEqual({ lit: 'satisfied', 'lit in slow': 'violated' });
     expect(await broken(`${BOAT} ${SLOW} part fast : Boat; satisfy lit by fast;`)).toEqual([]);
+  }, 60_000);
+
+  it('and of a definition what its requirements ask, each of its own', async () => {
+    const both = `${BOAT.replace('requirement lit', 'requirement def Lit')} ${SLOW} part fast : Boat { attribute :>> v = 20.0; }`;
+    // Only of fast: slow is asked nothing.
+    for (const named of ['requirement lit : Lit; satisfy lit by fast;', 'requirement whole { subject b : Boat; requirement lit : Lit; } satisfy whole by fast;'])
+      expect(await asked(`${both} ${named}`)).not.toHaveProperty('Lit in slow');
+    for (const every of ['', 'requirement lit : Lit;', 'requirement whole { subject b : Boat; requirement lit : Lit; }'])
+      expect(await asked(`${both} ${every}`)).toMatchObject({ Lit: 'holds-at-default', 'Lit in slow': 'refuted', 'Lit in fast': 'proved' });
+  }, 60_000);
+
+  it('so many parts in one run, and past them one line with the number', async () => {
+    const model = await load(`${BOAT} ${[1, 2, 3, 4, 5].map((i) => `part s${i} : Boat { attribute :>> v = ${i}.0; }`).join(' ')}`);
+    const rows = (max?: number) => obligationsReport(model, max === undefined ? {} : { maxInstanceGoals: max }).obligations.filter((r) => r.element.qualifiedName.includes(' in '));
+    expect(rows()).toHaveLength(5);
+    expect(rows(2).map((r) => r.element.qualifiedName.replace(/.* in /, ''))).toEqual(['P::s1', 'P::s2', '3 more places']);
+    expect(rows(2).at(-1)).toMatchObject({ status: 'not-encodable', encodable: { detail: expect.stringMatching(/^3 places not asked: P::s3, P::s4, P::s5\. /) } });
   }, 60_000);
 });
 

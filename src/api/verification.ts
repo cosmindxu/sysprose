@@ -166,7 +166,7 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
-import { askedReading, askedRows } from '../semantics/asked-of';
+import { askedReading, askedRows, withinBudget } from '../semantics/asked-of';
 import { placeNamed, valueNamed } from '../semantics/asked-thing';
 import {
   METHOD_NOT_PERFORMED_CODE,
@@ -695,8 +695,11 @@ export function underTagSentence(t: ClausesUnderTag): string {
 
 /** The worklist of `model`, each requirement asked of who it is asked of ({@link askedRows}). */
 function worklistOf(model: Model, opts: ObligationOptions): Obligation[] {
+  return [...withinBudget(model, askedIn(model, opts), opts.maxInstanceGoals)];
+}
+function askedIn(model: Model, opts: ObligationOptions): readonly Obligation[] {
   const rows = obligationsOf(model, opts);
-  if (opts.scopeId === undefined && opts.missing !== true) return [...askedRows(model, rows)];
+  if (opts.scopeId === undefined && opts.missing !== true) return askedRows(model, rows);
   // Who is asked is told by the whole of it: what satisfies a requirement may be written elsewhere.
   const all = obligationsOf(model, { ...opts, scopeId: undefined, missing: false });
   const asked = askedRows(model, all);
@@ -1660,7 +1663,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // What is asked over the values released, over the names each instance has then ({@link releasedRows}); a clause keeps the
   // digest it has as the file states it, which is what a record of it is found by.
   const run = releasedRows(model, stated, freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
-  const rows = run.rows === stated ? stated : sayingTheTag(model, [...askedRows(run.model, run.rows)]);
+  const rows = run.rows === stated ? stated : sayingTheTag(model, [...withinBudget(run.model, askedRows(run.model, run.rows))]);
   const asStated = new Map(stated.map((r) => [r.element.id, r] as const));
 
   const judged: ObligationVerdict[] = (
@@ -1682,7 +1685,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   if (equal !== undefined) {
     const over = async (reading: Model): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']> }> => {
       const { model: released, rows: filed, free } = releasedRows(reading, worklistOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
-      const its = released === reading ? filed : askedRows(released, filed);
+      const its = released === reading ? filed : withinBudget(released, askedRows(released, filed));
       const words = await judge({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
       return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])) };
     };

@@ -37,7 +37,7 @@
 
 import type { AtDefault } from '../semantics/at-default';
 import { writtenModel } from '@semantics/path-values';
-import { askedReading, askedRows } from '@semantics/asked-of';
+import { askedReading, askedRows, withinBudget } from '@semantics/asked-of';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { PRODUCT_SLUG, PRODUCT_VERSION } from '../branding';
 import { FULL_LIBRARY_MANIFEST_COUNT } from '../library/full-library';
@@ -2299,7 +2299,7 @@ export interface ModelReadings {
 /** The worklist as `verify` asks it, each requirement of who it is asked of. */
 export function askedWorklist(model: Model): readonly Obligation[] {
   const reading = askedReading(model);
-  return askedRows(reading, obligationsOf(reading, { places: true }));
+  return withinBudget(reading, askedRows(reading, obligationsOf(reading, { places: true })));
 }
 
 /**

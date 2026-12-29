@@ -20,7 +20,7 @@ import { isPackage, isPlainName, isType, Named, namesIn, pathOf, spelled, stepsO
 import { assertedBy, isThing, onTypes, whereNamed } from './asked-thing';
 import { conforms } from './conformance';
 import { contractsOf, type Contract } from './contracts';
-import { sharedDefinitions } from './defining-equation';
+import { MAX_INSTANCE_GOALS, sharedDefinitions } from './defining-equation';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import type { Obligation } from './obligations';
 import { readingBeside, satisfiedReading } from './path-values';
@@ -460,11 +460,40 @@ export function askedOfEach(model: Model): Model {
   // One that another holds or takes in is asked of what that one is asked of.
   const { inOthers } = sayers(model, contracts);
   const isHeld = (id: ElementId): boolean => inOthers.has(id) || model.ancestors(id).some((a) => isRequirement(a.eClass));
+  // A definition asks nothing by itself where the model has requirements of it: these are asked.
+  const isAskedByIts = new Set(contracts.filter((c) => model.get(c.id)?.eClass === 'RequirementUsage').flatMap((c) => generalizationsOf(model, c.id).map((g) => g.id)));
   for (const c of onTypes(model, contracts)) {
-    if (isHeld(c.id)) continue;
+    if (isHeld(c.id) || isAskedByIts.has(c.id)) continue;
     for (const u of parts) if (conforms(model, u.id, c.subject!.typeId!)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
   }
   return readingBeside(model, more);
+}
+
+/** So many places are asked for being of a type, in one run; what is past them is one row for each relation, which says how many. */
+export function withinBudget(model: Model, rows: readonly Obligation[], max = MAX_INSTANCE_GOALS): readonly Obligation[] {
+  const isOfEvery = (r: Obligation): boolean => r.role === 'obligation' && r.instance !== undefined && model.get(r.instance.contextId)?.attrs.ofEvery === true;
+  if (rows.length <= max) return rows;
+  const past = new Map<ElementId, Obligation[]>();
+  let left = max;
+  const kept = rows.filter((r) => {
+    if (!isOfEvery(r) || left-- > 0) return true;
+    past.set(r.instance!.baseId, [...(past.get(r.instance!.baseId) ?? []), r]);
+    return false;
+  });
+  if (past.size === 0) return rows;
+  const placeOf = (r: Obligation): string => effectiveQualifiedName(model, model.require(r.instance!.contextId).source![0]!);
+  return [...kept, ...[...past].map(([base, its]): Obligation => {
+    const [r, n] = [its[0]!, its.length];
+    const where = `${n} more place${n > 1 ? 's' : ''}`;
+    const detail = `${n} place${n > 1 ? 's' : ''} not asked: ${its.slice(0, 5).map(placeOf).join(', ')}${n > 5 ? ', …' : ''}. Something may be given otherwise there, and one run asks in ${max} such places`;
+    const named = (name: string): string => `${name.slice(0, name.lastIndexOf(' in '))} in ${where}`;
+    return {
+      ...r, node: null, vars: [], sortPerVar: {}, scaled: false, nonlinear: false, evidence: [], encodable: { reason: 'unread-definition', detail }, status: 'not-encodable',
+      requirement: r.requirement === null ? null : { ...r.requirement, qualifiedName: named(r.requirement.qualifiedName) },
+      element: { ...r.element, id: `${base}@places past the budget`, qualifiedName: named(r.element.qualifiedName) },
+      instance: { baseId: base, contextId: base },
+    };
+  })];
 }
 
 const asked = new WeakMap<Model, { rev: number; reading: Model }>();
