@@ -198,6 +198,8 @@ export interface SequenceDiagram {
     order: number;
     elementId?: string;
   }[];
+  /** Set where the order drawn is not all of it one the model states: a sentence for the reader. */
+  note?: string;
 }
 
 /**

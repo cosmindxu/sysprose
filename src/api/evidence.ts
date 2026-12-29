@@ -35,6 +35,7 @@
  * known-answer test beside it is the smaller price.
  */
 
+import type { AtDefault } from '../semantics/at-default';
 import { pathValuesNested, writtenModel } from '@semantics/path-values';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { PRODUCT_SLUG, PRODUCT_VERSION } from '../branding';
@@ -56,6 +57,7 @@ import {
   type Obligation,
 } from '../semantics/obligations';
 import { PERFORMED_METHOD, VERIFICATION_METHOD_DEF } from '../semantics/verify';
+import { answerOfRecord, withAnswers, type AnswerCounts, type Answered, type EvidenceClaim } from '../semantics/answer';
 import {
   FAULTED_DECLARATION_REFUSAL,
   RM_METADATA_NAME,
@@ -1257,23 +1259,7 @@ export function evidenceScopeCensus(model: Model): EvidenceScopeCensusRow[] {
 
 /* ───────────────────────────── the record itself ─────────────────────────── */
 
-/**
- * What an engine may claim, exhaustively.
- *
- * `proved` is reserved for UNSAT-of-negation under a satisfiable axiom set. The
- * literal engine cannot reach it and never will: `holds-at-values` is a point
- * evaluation, and the two words are kept apart here so a display that upgrades
- * one to the other has to do so in the open.
- */
-export type EvidenceClaim =
-  | 'proved'
-  | 'holds-at-values'
-  | 'holds-structurally'
-  | 'holds-within-bound'
-  | 'refuted'
-  | 'design-admitted'
-  | 'vacuous'
-  | 'inconclusive';
+export type { EvidenceClaim } from '../semantics/answer';
 
 /**
  * The verdict facet, which is written for exactly two claims.
@@ -1367,6 +1353,8 @@ export interface EvidenceRecord {
   };
   verdict: EvidenceVerdict;
   claim: EvidenceClaim;
+  /** On `holds-at-default`: each default the claim rests on, and who has another value. */
+  atDefault?: AtDefault[];
   engine: 'literal' | 'smt';
   tool: ToolVersion;
   bound: EvidenceBound;
@@ -1594,7 +1582,7 @@ export const EVIDENCE_RECORD_ATTR = 'record';
 export const EVIDENCE_SUMMARY_ATTRS = ['claim', 'verdict', 'engine', 'tool', 'modelGraph'] as const;
 
 /** `sysprose 0.4.0` — or with the commit, when the record names one. */
-function toolLabel(tool: ToolVersion): string {
+export function toolLabel(tool: ToolVersion): string {
   return `${tool.name} ${tool.version}${tool.git !== undefined ? ` (${tool.git})` : ''}`;
 }
 
@@ -1964,6 +1952,11 @@ export interface AttachReport {
   verdicts: Array<{ element: string; verdict: EvidenceVerdict; claim: EvidenceClaim }>;
   /** Every verdict this attach moved — printed, never swallowed. */
   changes: VerdictChange[];
+  /**
+   * Records taken over a model that has changed since in what they stand on, as `evidence-status` will say of them. They are
+   * attached, since the file keeps what was shown and when; what they say is not said of the model as it is now.
+   */
+  stale: EvidenceSkip[];
 }
 
 /**
@@ -2034,6 +2027,7 @@ export function attachEvidence(
     elements: [],
     verdicts: [],
     changes: [],
+    stale: [],
   };
 
   // PASS ONE — resolve every target and raise every refusal, writing nothing.
@@ -2083,6 +2077,15 @@ export function attachEvidence(
   // than no remedy at all, so an `unchanged` record still repairs the facet.
   const facetTargets = new Set<ElementId>();
   const gained = new Set<ElementId>();
+
+  if (targets.length > 0) {
+    const { graph } = modelVersionOf(model);
+    for (const [record] of targets) {
+      if (record.modelVersion?.graph === graph) continue;
+      const s = scopedStaleness(record, model, { rows: readings.rows(), graph });
+      if (s.stale) report.stale.push({ clause: record.obligation.clause, reason: s.sentence || `stale — recorded at ${record.modelVersion?.graph ?? 'no digest'}, the model is now ${graph}` });
+    }
+  }
 
   // PASS TWO — write.
   // Of several records of one obligation in this call, only the last has to end up as the last in the file.
@@ -2550,6 +2553,8 @@ export interface EvidenceStatusRow {
   claim?: EvidenceClaim;
   /** The most recent record's verdict. */
   verdict?: EvidenceVerdict;
+  /** The build that made the most recent record, as {@link toolLabel} writes it. */
+  recordedBy?: string;
   /** The digest the record was taken against. */
   recordedGraph?: string;
   /** Records attached here. */
@@ -2572,7 +2577,8 @@ export interface EvidenceStatusRow {
 export interface EvidenceStatusReport {
   /** The model's digest right now — what every `current` row matched. */
   graph: string;
-  rows: EvidenceStatusRow[];
+  rows: (EvidenceStatusRow & Answered)[];
+  answers: AnswerCounts;
   current: number;
   stale: number;
   unrecorded: number;
@@ -2651,6 +2657,7 @@ export function evidenceStatus(model: Model): EvidenceStatusReport {
         ? {
             claim: summary.claim,
             verdict: summary.verdict,
+            recordedBy: toolLabel(summary.record.tool),
             // The digest a reader has to act on: the stale one when there is
             // one, because that is the record that no longer stands.
             recordedGraph: (staleRecord ?? summary.record).modelVersion.graph,
@@ -2725,7 +2732,7 @@ export function evidenceStatus(model: Model): EvidenceStatusReport {
 
   return {
     graph,
-    rows,
+    ...withAnswers('evidence-status', 'rows', rows, answerOfRecord),
     current: rows.filter((r) => r.status === 'current').length,
     stale: rows.filter((r) => r.status === 'stale').length,
     unrecorded: rows.filter((r) => r.status === 'unrecorded').length,

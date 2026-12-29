@@ -558,7 +558,7 @@ const CODES = [
     code: 'validation/modifier-not-read',
     source: 'validation',
     severity: 'info',
-    when: 'A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Said so that no verdict is read as having taken it into account.',
+    when: 'A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Or a usage has a definition written `abstract`, and a check reads one of its values at the default given there, which a special may replace. Said so that no verdict is read as having taken it into account.',
     hint: 'Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.',
   },
   {
@@ -567,6 +567,20 @@ const CODES = [
     severity: 'info',
     when: 'A setting the tool keeps and saves but no check or analysis reads: the `to` target of a `send` or `perform` action or a `send … to` usage, an import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first` prefix, or a `then` prefix with no action member before it to follow. Said so that no verdict is read as having taken it into account.',
     hint: 'Nothing to fix if the setting is meant; the checks judge the model as if it were absent.',
+  },
+  {
+    code: 'validation/constraint-value-not-read',
+    source: 'validation',
+    severity: 'info',
+    when: 'A constraint has its condition written as a value: `constraint c = m < 4;`. The text is kept and saved. A check, a proof and a report read the expression in the body of a constraint, so this one is judged by none.',
+    hint: 'Write the condition in the body: `constraint c { m < 4 }`.',
+  },
+  {
+    code: 'validation/name-looks-alike',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A name can be taken for another: it holds characters that show nothing or turn the direction of the text (U+202E and its like, zero-width spaces; the joiners of scripts that write them are left alone), or a word of it mixes Latin letters with Cyrillic or Greek ones of the same shape, or two names of the model look the same and are not. Legal: a quoted name may hold any letter. The Greek letters of formulas (Δ, μ, Ω, ρ, ν, …) are not taken for Latin ones.',
+    hint: 'Type the name again with letters of one script, and in every place that uses it. The message gives the code of each character.',
   },
   {
     code: 'validation/library-name-not-imported',
@@ -1443,7 +1457,7 @@ const CODES = [
     code: 'verification/completion-livelock',
     source: 'verification',
     severity: 'warning',
-    when: 'A reachable cycle the interpreter’s completion chase goes round without coming to rest: a set of configurations the walk reached where a trigger-less transition is due at every one, and where the one the interpreter fires — the first enabled at the innermost level, by declaration order, the transition `runStateMachine`’s chase takes — leads to the next of them and round. A run that gets there goes round until its 64-step chase budget is spent, stops with a trigger-less transition still due, and moves on only on an event — on a machine that names no trigger, the run ends there; under run-to-completion the machine never rests there. It is decided over CONFIGURATIONS and over the interpreter’s chase, not over states and not over every branch: a guard that holds somewhere on the way round, or an effect that walks the store out of the loop, is a chase that leaves, and nothing is reported; a cycle that some OTHER enabled trigger-less transition could leave is still reported when declaration order keeps the chase on it, and the row names each state where that is so — the `verification/nondeterministic-choice` row beside it says the simulator never takes the other transition. Each configuration has one chase step, so two cycles never share a configuration; cycles that go round the same transitions and differ only in the store or history they carry are ONE row, which says how many it stands for — so a cycle of states is reported once, by `reach` and, on the machine it checks, by `check-behaviour`, where it moves no claim and no exit code (published rows only: a withheld one is a `withheld` line of `reach` and, on `check-behaviour`, `verification/completion-livelock-withheld`). The row names the machine, the states of the cycle’s configurations in the order the chase goes round them (the union of their active stacks), and the shortest way in from the opening: a run the simulator makes — each step the transition `simulate` takes, and the budget left to go round when it gets there — wherever the walk holds one; otherwise the walk’s own, which may take a branch of a choice the simulator never takes, and the row then says the way in is not one `simulate` makes and names the state where it parts from the simulator. Neither a bound nor a named trigger withholds it: every step it stands on is one the walk took from a configuration it dequeued, and a cycle through a configuration whose step a bound refused, or that is reached only where the budget stops a chase, is not found at all. It is WITHHELD — a `withheld` line in its place, naming the clause — where a guard the walk could not evaluate is a trigger-less transition out of one of the cycle’s configurations (whether the chase fires it and leaves was never decided), or where the step the chase takes is an `after(n)` dwell, which the walk takes without waiting it out.',
+    when: 'A reachable cycle the interpreter’s completion chase goes round without coming to rest: a set of configurations the walk reached where a trigger-less transition is due at every one, and where the one the interpreter fires — the first enabled at the innermost level, by declaration order, the transition `runStateMachine`’s chase takes — leads to the next of them and round. A run that gets there goes round until its 64-step chase budget is spent, stops with a trigger-less transition still due, and moves on only on an event — on a machine that names no trigger, the run ends there; under run-to-completion the machine never rests there. It is decided over CONFIGURATIONS and over the interpreter’s chase, not over states and not over every branch: a guard that holds somewhere on the way round, or an effect that walks the store out of the loop, is a chase that leaves, and nothing is reported; a cycle that some OTHER enabled trigger-less transition could leave is still reported when declaration order keeps the chase on it, and the row names each state where that is so — the `verification/nondeterministic-choice` row beside it says the simulator never takes the other transition. Each configuration has one chase step, so two cycles never share a configuration; cycles that go round the same transitions and differ only in the store or history they carry are ONE row, which says how many it stands for — so a cycle of states is reported once, by `reach` and, on the machine it checks, by `check-behaviour`, where it moves no claim and no exit code (published rows only: a withheld one is a `withheld` line of `reach` and, on `check-behaviour`, `verification/completion-livelock-withheld`). The row names the machine, the states of the cycle’s configurations in the order the chase goes round them (the union of their active stacks), and the shortest way in from the opening: a run the simulator makes — each step the transition `simulate` takes, and the budget left to go round when it gets there — wherever the walk holds one; otherwise the walk’s own, which may take a branch of a choice the simulator never takes, and the row then says the way in is not one `simulate` makes and names the state where it parts from the simulator. Neither a bound nor a named trigger withholds it: every step it stands on is one the walk took from a configuration it dequeued, and a cycle through a configuration whose step a bound refused is not found at all. It is WITHHELD — a `withheld` line in its place, naming the clause — where a guard the walk could not evaluate is a trigger-less transition out of one of the cycle’s configurations (whether the chase fires it and leaves was never decided), or where the step the chase takes is an `after(n)` dwell, which the walk takes without waiting it out.',
     hint: 'Give the machine somewhere to rest: put a trigger on a transition of the cycle, so the run waits there for that event, or a guard that is false where it should wait — a configuration with no trigger-less transition enabled is where a chase stops. Where the row names a state with another trigger-less transition enabled, that choice is what decides whether the chase leaves; give the two transitions guards that cannot both hold. This is a reading of ONE machine under the printed bounds: it says the interpreter’s chase does not settle there and the budget is what stops it, never that the system the machine models loops.',
   },
   {
@@ -1806,6 +1820,11 @@ const HOLDS_BACK: ReadonlySet<string> = new Set(['mapper/negated-assert-unread']
 /** Does this finding of a load leave no verdict over the model: an error, or a statement that would change one and is not read? */
 export function holdsBackVerdicts(d: { severity: string; code?: string }): boolean {
   return d.severity === 'error' || (d.code !== undefined && HOLDS_BACK.has(d.code));
+}
+
+/** Is this finding about a statement that is legal, not read, and that a verdict would have to take into account? */
+export function notReadByAnyVerdict(d: { code?: string }): boolean {
+  return d.code !== undefined && HOLDS_BACK.has(d.code);
 }
 
 /**

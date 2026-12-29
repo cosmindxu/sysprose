@@ -92,6 +92,7 @@
  * which bounds.
  */
 
+import { answerCounts, answered, answerOfMachine, answerOfMachineNotWalked, type AnswerCounts, type Answered } from '../answer';
 import { pathValuesNested } from '../path-values';
 import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -817,6 +818,17 @@ export interface ExploreResult {
    * PASS for a state the interpreter's run never enters.
    */
   budgetStops: readonly number[];
+  /**
+   * Can the budget stop a chase of this machine: one goes round for ever, or is longer than the budget the caller gave? A search
+   * that keeps to the budget has not seen what comes after it, and an absence is asked again of the runs that go on.
+   */
+  chaseCut: boolean;
+  /**
+   * What only a run comes to that takes an event while a chase goes round for ever, or where the budget stops one. SysML does not
+   * say whether such an event is ever taken, so it is told neither reached nor unreachable. In {@link reachable}, {@link enabled}
+   * and {@link fired} too, which the absences are read from.
+   */
+  doubtful?: { states: ReadonlySet<ElementId>; transitions: ReadonlySet<ElementId> };
   /**
    * The cycles the interpreter's completion chase goes round in this walk —
    * the producer of {@link LivelockRow}, as node numbers.
@@ -1730,77 +1742,39 @@ interface Frontier {
 }
 
 /*
- * THE CHASE BUDGET IS PART OF THE SEMANTICS, NOT A BOUND.
+ * THE CHASE: STEPS WITHOUT AN EVENT, ONE AFTER THE OTHER.
  *
- * The interpreter chases trigger-less (completion) transitions after every
- * driving step, and stops after `maxCompletion` of them whether or not one is
- * still due (`chaseCompletion` / `chaseHierCompletion` in `../execute.ts`). It
- * then takes the NEXT EVENT wherever the chase stopped: a transition leaving
- * that configuration on that event fires, and a new chase starts with a fresh
- * budget. So a configuration where a completion transition is due is one of two
- * things to the interpreter, depending on how far into its chase it is: a
- * configuration it chases out of, or — at the budget — one it rests in and
- * offers the next event at.
+ * SysML sets no limit to them, and the walk takes none for granted. It follows each chase to its end first, without counting
+ * ({@link longestChase}). Three things can come of that:
  *
- * The walk used to read the budget as a bound instead. It counted the chase
- * along the path a configuration was FIRST found by, cut a chain longer than
- * the budget off as `boundHit: 'completion'`, and on a completion CYCLE never
- * met the budget at all — a cycle re-enters configurations already hashed — so
- * it never offered an event inside one. Two kinds of run the interpreter takes
- * were missing from it: an event taken where a chase stopped on a cycle
- * (`LiveTwo`: `s0 -go-> a`, `a ⇄ b` on completion, `a accept e then c`; the
- * interpreter on `[go, e]` ends in `c`, and the walk published `c` unreachable
- * and `ac` dead), and one taken where a long chain stopped short of its end —
- * where a shorter path to the same configuration had hidden the long one.
- * Absence lists, `pass` rows and `not-covered` rows were published over the
- * runs it was missing; that is the one direction of error this lane may not
- * have.
+ *   - EVERY CHASE COMES TO REST. The longest is as many steps as it is, and the interpreter and the search of a property are given
+ *     that many (`bounds.maxCompletion`, 64 where none is longer). What the walk saw is what the machine does.
+ *   - THE CHASES GO ON TO EVER NEW CONFIGURATIONS (a counter without an end). `maxConfigs` stops the walk, and it says so: no
+ *     absence is told. That is the budget of the walk in memory and, as each configuration costs about the same, in time.
+ *   - A CHASE GOES ROUND. It never rests, the interpreter stops it after `maxCompletion` steps, and there takes the next EVENT. So
+ *     a configuration where a step without an event is due is one of two things to it, depending on how far into the chase it is,
+ *     and on a machine that names a trigger the walk is made again with that position in the configurations it hashes:
+ *       - `run < maxCompletion`: only steps without an event are offered;
+ *       - `run === maxCompletion`: the chase stops here, and the events are offered. The steps due here are counted ENABLED, and
+ *         not fired;
+ *       - an event restarts the chase at 0, and a configuration where nothing is due is hashed without a position.
+ *     IS AN EVENT EVER TAKEN IN A CHASE THAT GOES ROUND? SysML does not say. By run-to-completion, this profile's reading, it is
+ *     not: a step without an event is always due. But the library asks nowhere that such a step come before an event that arrives
+ *     while the state is performed (`StatePerformances::StateTransitionPerformance`: the source has to be exited after the guard
+ *     and the accept, no more), and the interpreter takes one where its budget is spent, which is a matter of how the length of the
+ *     cycle divides 64. So it is not claimed either way: a third walk offers the events as well wherever a chase goes round, an
+ *     absence is told where it holds of all three walks, and what only the runs with such an event come to is named as undecided
+ *     ({@link ExploreResult.doubtful}, {@link withBeyondBudget}). `./patterns` does the same with the search of a property.
  *
- * WHAT THE WALK DOES NOW. Where the budget can stop a chase, the walk carries
- * the chase position in the configuration it hashes — `run` in
- * `0..maxCompletion`, beside every configuration where a completion transition
- * is due — so two arrivals at one configuration at two points of a chase are
- * two nodes, with the two futures the interpreter gives them:
+ * The same holds where the caller gives a budget and a chase is longer than it.
  *
- *   - `run < maxCompletion`: the chase goes on, and only completion is offered;
- *   - `run === maxCompletion`: the chase stops here, as the interpreter's does,
- *     and the alphabet is offered exactly as `runStateMachine` takes the next
- *     event. The completion transitions due here are counted ENABLED — they
- *     are, at a configuration a run reaches, so they are not dead and this is
- *     not a deadlock — and none of them is fired;
- *   - an event restarts the chase at 0, and a configuration where nothing is
- *     due is hashed without a position, because nothing it does depends on it.
+ * It used to count the budget into the semantics: a state past the 64th step was "unreachable", "exhaustive", and `absence` of it
+ * passed, where `simulate` said that its run was cut off.
  *
- * Nothing is cut, so nothing is a bound: a state no run reaches within the
- * budget is unreachable, and the bounds line printed beside it names the
- * budget it holds under (`maxCompletion 64`).
- *
- * WHERE THE BUDGET CANNOT STOP A CHASE, THE POSITION IS LEFT OUT — the walk is
- * the one it always was, configuration for configuration, and every figure it
- * prints is the figure it always printed. It cannot stop one when no chase is
- * longer than the budget: no cycle of completion steps, and no path of more
- * than `maxCompletion` of them. The walk runs once without positions and asks
- * that of the completion edges it retained ({@link chaseBudgetDecides}); only
- * where it can stop one is the machine walked again with them.
- *
- * A MACHINE THAT NAMES NO TRIGGER KEEPS ITS WALK, AND IS STILL HELD TO THE
- * BUDGET. A chase stopped there is followed by nothing — there is no next event
- * to take — so where the first walk finished, the position would add no state a
- * run reaches and no transition it enables, and the walk keeps the relation the
- * machine states (it is walked with the position only where the first walk had
- * to cut a chain, whose far end no run reaches). But the budget still decides
- * where a run ENDS: every run of such a machine is the one chase from the
- * opening, stopped after `maxCompletion` steps wherever it is, while the
- * relation follows that chase round its cycle for ever, or down its chain to
- * the end. So the walk names where the budget stops it
- * ({@link ExploreResult.budgetStops}), and the two claims read over where a
- * run ends — every run reaches it, it can be got back to from everywhere — are
- * checked against those stops (`./patterns`). Both were published over this
- * relation unchecked once, by an exemption a review of this very change found
- * false on two such machines. `FlightModes` (`examples/uav-isr.sysml`) cycles
- * on completion alone: it keeps its four configurations and every row it
- * printed, and its `recovery` of `standby` is withheld, because the budget
- * stops a run of it in `autonomous`.
+ * A MACHINE THAT NAMES NO TRIGGER KEEPS THE FIRST WALK. A chase stopped there is followed by nothing, so the position would add no
+ * state. But where a chase goes round, the budget decides where a run of the interpreter ENDS, and the relation follows it round
+ * for ever; so the walk names where the budget stops it ({@link ExploreResult.budgetStops}), and the claims read over where a run
+ * ends (every run reaches it, it can be got back to from everywhere) are checked against those stops (`./patterns`).
  */
 
 /** The walks taken over one revision of one model, by machine and bounds. */
@@ -1837,7 +1811,8 @@ export function exploreMachine(
     machineId,
     Math.max(1, opts.maxConfigs ?? DEFAULT_MAX_CONFIGS),
     Math.max(0, opts.maxDepth ?? DEFAULT_MAX_DEPTH),
-    Math.max(0, opts.maxCompletion ?? MAX_COMPLETION),
+    // One the caller gave is kept, the default is widened to the longest chase.
+    opts.maxCompletion === undefined ? 'any' : Math.max(0, opts.maxCompletion),
     currentInstance()?.instance ?? '',
   ].join('|');
   let cache = WALK_CACHE.get(model);
@@ -1937,6 +1912,7 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
       chaseKeyed: false,
       chaseStops: 0,
       budgetStops: [],
+      chaseCut: false,
       chaseCycles: [],
     };
   };
@@ -1952,11 +1928,18 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
   let walked: ReturnType<typeof walkConfigurations>;
   let budgetCanStop: boolean;
   try {
-    plain = withinOrders(() => walkConfigurations(model, machineId, bounds, false));
-    budgetCanStop = chaseBudgetDecides(plain, bounds);
+    plain = withinOrders(() => walkConfigurations(model, machineId, bounds, 'whole'));
+    const longest = longestChase(plain);
+    // Every chase of it comes to rest: the budget is as long as the longest, unless the caller gave one.
+    if (opts.maxCompletion === undefined && longest !== Infinity && longest > bounds.maxCompletion) bounds.maxCompletion = longest;
+    budgetCanStop = longest > bounds.maxCompletion;
     walked =
-      budgetCanStop && (bounds.alphabet.length > 0 || plain.boundHit === 'completion')
-        ? withinOrders(() => walkConfigurations(model, machineId, bounds, true))
+      budgetCanStop && bounds.alphabet.length > 0
+        ? withBeyondBudget(
+            withinOrders(() => walkConfigurations(model, machineId, bounds, 'budget')),
+            plain,
+            withinOrders(() => walkConfigurations(model, machineId, bounds, 'any-event')),
+          )
         : plain;
   } catch (e) {
     // An effect met mid-walk that cannot be applied: the machine is refused, no figure from the walk so far stands.
@@ -1998,6 +1981,8 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
     chaseKeyed: walked.chaseKeyed,
     chaseStops: walked.chaseStops,
     budgetStops,
+    chaseCut: budgetCanStop,
+    ...(walked.doubtful === undefined ? {} : { doubtful: walked.doubtful }),
     chaseCycles: walked.chaseCycles,
   };
 }
@@ -2036,23 +2021,26 @@ interface Walked {
   chaseKeyed: boolean;
   chaseStops: number;
   chaseCycles: ChaseCycle[];
+  doubtful?: ExploreResult['doubtful'];
 }
 
 /**
- * One breadth-first walk of the configuration graph — without the chase
- * position (`keyed` false), which cuts a chase longer than the budget off as
- * `boundHit: 'completion'`, or with it, which follows the interpreter through
- * the budget and cuts nothing.
+ * One breadth-first walk of the configuration graph. `whole` follows each chase to its end, `budget` stops one where the
+ * interpreter does and carries the chase position for it, and `any-event` is the first with the events offered as well wherever a
+ * chase goes round ({@link goesRound}).
  */
 function walkConfigurations(
   model: Model,
   machineId: ElementId,
   bounds: ExploreBounds,
-  keyed: boolean,
+  chases: 'whole' | 'budget' | 'any-event',
 ): Walked {
+  const keyed = chases === 'budget';
   const COMPLETION: StepInput = { kind: 'completion' };
   const triggers: StepInput[] = bounds.alphabet.map((trigger): StepInput => ({ kind: 'trigger', trigger }));
   const inputs: StepInput[] = [COMPLETION, ...triggers];
+  // The walk without the position follows each chase to its end; a machine it goes round in, or on for ever, is bounded by `maxConfigs`.
+  const chaseLimit = keyed ? bounds.maxCompletion : Infinity;
   const reachable = new Set<ElementId>();
   // Enabled somewhere a run reaches (`dead` is the rest), and taken by a step
   // of some run (`reach`'s `fired`) — the second a part of the first.
@@ -2104,6 +2092,7 @@ function walkConfigurations(
   // the chase position too — but only where a completion transition is due,
   // the one place the position decides what happens next. Everywhere else it
   // would split one configuration into nodes with the same future.
+  const round = goesRound(model, resumesHistory(model, machineId), completionAt, bounds.maxConfigs);
   const keyOf = (config: MachineConfig, hash: string, run: number): { key: string; run: number } =>
     keyed && completionAt(config, hash).enabled.length > 0 ? { key: `${hash}#${run}`, run } : { key: hash, run: keyed ? 0 : run };
   // THE INTERPRETER'S CHASE, PER CONFIGURATION — what `chaseCycles` is read
@@ -2253,6 +2242,8 @@ function walkConfigurations(
     }
     const offeredInputs: StepInput[] = stopped
       ? triggers
+      : chases === 'any-event' && due && round(here.config, here.hash)
+      ? inputs
       : (due && !eventBeforeDone(model, completion.enabled)) || undecidedNow(completion.undetermined)
         ? [COMPLETION]
         : inputs;
@@ -2331,14 +2322,8 @@ function walkConfigurations(
       };
       const recordChase = (choice: EnabledTransition, target: number): void => {
         if (input.kind !== 'completion' || choice !== pick) return;
-        // NOT FROM A CONFIGURATION THE BUDGET STOPS A CHASE AT. The keyed walk
-        // offers no completion there (`stopped`); the walk without the
-        // position — which a machine that names no trigger keeps — still
-        // follows the chase one step past it, and that step is one the
-        // interpreter never fires: its chase reached this configuration on its
-        // last step and stopped. Recorded, it closed a cycle no run goes round
-        // (a 64-state chain whose last state steps back to the one before it).
-        if (here.completionRun >= bounds.maxCompletion) return;
+        // NOT FROM A CONFIGURATION THE BUDGET STOPS A CHASE AT, which the keyed walk alone has: it offers no completion there.
+        if (here.completionRun >= chaseLimit) return;
         const from = nodeConfig[here.index];
         if (chase[from] !== undefined) return;
         chase[from] = {
@@ -2353,18 +2338,9 @@ function walkConfigurations(
       for (const choice of enabled) {
         for (const t of transitionsOf(choice)) everEnabled.add(t.transition.id);
         if (choice.level < priority) continue;
-        // TAKEN, so `fired` — unless it is the completion step one past the
-        // budget, from a configuration a chase reaches on its last step. The
-        // walk without the position still takes that step on a machine that
-        // names no trigger (a 64-state chain whose last state steps back, which
-        // `recordChase` leaves out for the same reason), and the interpreter
-        // never does: its chase stops there. Every other step this loop takes
-        // is one some run of the walk takes, the tie-break's and the dwells'
-        // included, and a bound below that refuses its target refuses only
-        // where the run goes next, not the step.
-        if (input.kind !== 'completion' || here.completionRun < bounds.maxCompletion) {
-          for (const t of transitionsOf(choice)) fired.add(t.transition.id);
-        }
+        // TAKEN, so `fired`: every step this loop takes is one some run of the walk takes, the tie-break's and the dwells'
+        // included, and a bound below that refuses its target refuses only where the run goes next, not the step.
+        for (const t of transitionsOf(choice)) fired.add(t.transition.id);
         const next = advanceConfig(model, here.config, choice);
         for (const v of next.effects.visited) reachable.add(v);
         const hash = hashConfig(next.config, history);
@@ -2387,23 +2363,10 @@ function walkConfigurations(
           continue;
         }
 
-        // The walk WITHOUT the chase position cannot follow a chase past the
-        // budget — it does not know where the chase stops — so it stops there
-        // and says so, and `chaseBudgetDecides` sends the machine to the walk
-        // that can. `>`, not `>=`: the interpreter's chase fires `maxCompletion`
-        // transitions and only THEN asks whether anything is still enabled, so
-        // a configuration reached in exactly `maxCompletion` completion steps
-        // is one it reaches cleanly. The keyed walk never gets here: at the
-        // budget it offers events and no completion.
-        if (!keyed && run > bounds.maxCompletion) {
-          boundHit = 'completion';
-          continue;
-        }
-        // THE DEPTH BOUND COUNTS EVENTS, not steps. A completion step is
-        // bounded already — the chase budget stops a chase after
-        // `maxCompletion` of them, and the walk without the position cuts one
-        // longer above — so what can grow without end is the number of events a
-        // run takes, and that is what `maxDepth` bounds. It counted every step
+        // THE DEPTH BOUND COUNTS EVENTS, not steps. A chase that does not end
+        // goes round configurations already numbered, or on to ever new ones
+        // until `maxConfigs` stops it — so `maxDepth` bounds the number of
+        // events a run takes. It counted every step
         // once, and a chase the budget stops costs `maxCompletion` of them: four
         // completion cycles stacked one behind another, each left on an event,
         // put the fourth event's target 260 steps out and past the bound,
@@ -2701,33 +2664,18 @@ function breadthFirstFromOpening(
 }
 
 /**
- * Can the interpreter's chase budget stop a chase on this machine — read off a
- * walk made WITHOUT the chase position?
- *
- * Yes where that walk met a chase longer than the budget and had to cut it
- * (`boundHit: 'completion'`). Otherwise yes exactly where the completion edges
- * it retained hold a cycle, or a path of more than `maxCompletion` of them:
- * every configuration that walk numbered is one some chase passes through, so
- * such a path is the tail of a chase the budget stops — on a cycle, every
- * chase that enters it — and a walk that took no event there was missing the
- * runs the interpreter takes after it.
- *
- * ON A MACHINE THAT NAMES NO TRIGGER TOO, where the answer goes to the two
- * claims about where a run ends rather than to a second walk. A stopped chase
- * there is followed by nothing, and an uncut walk already reached every
- * configuration the run passes through — but it also followed the chase past
- * the budget, so a run it holds ends round a cycle or at a chain's far end
- * instead of where the interpreter's does. `exploreMachine` keeps that walk and
- * names the stops on it ({@link openingChaseStops}).
+ * The most steps without an event one after the other in a walk made WITHOUT the chase position, which follows each chase to its
+ * end: `Infinity` where they go round. Every configuration that walk numbered is one some chase passes through, so no chase of
+ * the machine is longer than this, and one is this long at most from where it starts.
  */
-function chaseBudgetDecides(walk: Walked, bounds: ExploreBounds): boolean {
-  if (walk.boundHit === 'completion') return true;
+function longestChase(walk: Walked): number {
   // The longest completion path out of every node, iteratively, with the
   // usual three colours: a grey node met again closes a cycle. Iterative
   // because a machine is free to be a chain of thousands of states.
   const out = walk.completionSuccessors;
   const longest = new Int32Array(out.length);
   const colour = new Uint8Array(out.length); // 0 white, 1 grey, 2 black
+  let most = 0;
   for (let root = 0; root < out.length; root++) {
     if (colour[root] !== 0 || out[root].length === 0) continue;
     const stack: Array<{ v: number; next: number }> = [{ v: root, next: 0 }];
@@ -2736,7 +2684,7 @@ function chaseBudgetDecides(walk: Walked, bounds: ExploreBounds): boolean {
       const top = stack[stack.length - 1];
       if (top.next < out[top.v].length) {
         const w = out[top.v][top.next++];
-        if (colour[w] === 1) return true; // a cycle of completion steps
+        if (colour[w] === 1) return Infinity; // a cycle of completion steps
         if (colour[w] === 0) {
           colour[w] = 1;
           stack.push({ v: w, next: 0 });
@@ -2745,13 +2693,104 @@ function chaseBudgetDecides(walk: Walked, bounds: ExploreBounds): boolean {
       }
       let best = 0;
       for (const w of out[top.v]) best = Math.max(best, longest[w] + 1);
-      if (best > bounds.maxCompletion) return true;
       longest[top.v] = best;
+      most = Math.max(most, best);
       colour[top.v] = 2;
       stack.pop();
     }
   }
-  return false;
+  return most;
+}
+
+/**
+ * Can the steps without an event from a configuration go on for ever: is it on a cycle of them, or do they lead into one? A chase
+ * that has no end does not come to rest from its first step on, so an event that comes on the way into the cycle is as open as one
+ * that comes on it. Asked once for each, over all that such steps lead to from it (Tarjan's components, each closed after those it
+ * leads to); what lies past `most` of them is taken to be on none, for a walk that long is cut off itself.
+ */
+export function goesRound(
+  model: Model,
+  history: boolean,
+  completionAt: (config: MachineConfig, hash: string) => ParCandidates,
+  most: number,
+): (config: MachineConfig, hash: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (config, hash) => {
+    const told = known.get(hash);
+    if (told !== undefined) return told;
+    interface At { hash: string; next: { config: MachineConfig; hash: string }[]; i: number; low: number; order: number }
+    const at = new Map<string, At>();
+    const open: At[] = []; // Tarjan's stack
+    const path: At[] = [];
+    const enter = (c: MachineConfig, h: string): void => {
+      const { enabled } = completionAt(c, h);
+      const priority = enabled.length > 0 ? priorityLevel(enabled) : 0;
+      const next = at.size >= most ? [] : enabled.filter((e) => e.level >= priority).map((e) => {
+        const to = advanceConfig(model, c, e).config;
+        return { config: to, hash: hashConfig(to, history) };
+      });
+      const row: At = { hash: h, next, i: 0, low: at.size, order: at.size };
+      at.set(h, row);
+      open.push(row);
+      path.push(row);
+    };
+    enter(config, hash);
+    while (path.length > 0) {
+      const top = path[path.length - 1]!;
+      const to = top.next[top.i++];
+      if (to !== undefined) {
+        const seen = at.get(to.hash);
+        if (seen === undefined && !known.has(to.hash)) enter(to.config, to.hash);
+        else if (seen !== undefined && !known.has(to.hash)) top.low = Math.min(top.low, seen.order);
+        continue;
+      }
+      path.pop();
+      const under = path[path.length - 1];
+      if (under !== undefined) under.low = Math.min(under.low, top.low);
+      if (top.low !== top.order) continue;
+      const members = open.splice(open.lastIndexOf(top));
+      const endless = members.length > 1 || top.next.some((n) => n.hash === top.hash || known.get(n.hash) === true);
+      for (const m of members) known.set(m.hash, endless);
+    }
+    return known.get(hash)!;
+  };
+}
+
+/**
+ * The walk that keeps to the budget, with what the other two saw beside it: `whole`, which follows each chase to its end and takes
+ * no event in one that has none, and `anyEvent`, which takes one wherever a chase goes round. An absence is told where it holds of
+ * all three; what `whole` did not come to and another did is {@link ExploreResult.doubtful}.
+ */
+function withBeyondBudget(kept: Walked, whole: Walked, anyEvent: Walked): Walked {
+  const walks = [kept, whole, anyEvent];
+  const all = <T>(of: (w: Walked) => Iterable<T>): Set<T> => new Set(walks.flatMap((w) => [...of(w)]));
+  const boundHit = walks.find((w) => w.boundHit !== 'none')?.boundHit ?? 'none';
+  const ordersUnread = walks.find((w) => w.ordersUnread !== undefined)?.ordersUnread;
+  const passed = walks.find((w) => w.passed !== undefined)?.passed;
+  const reachable = all((w) => w.reachable);
+  const enabled = all((w) => w.enabled);
+  const fired = all((w) => w.fired);
+  const undecided = new Map<ElementId, UndeterminedGuardRow>();
+  for (const w of walks) for (const g of w.undeterminedGuards) if (!undecided.has(g.transition.id)) undecided.set(g.transition.id, g);
+  return {
+    ...kept,
+    exhaustive: boundHit === 'none',
+    boundHit,
+    ...(ordersUnread === undefined ? {} : { ordersUnread }),
+    ...(passed === undefined ? {} : { passed }),
+    reachable,
+    enabled,
+    fired,
+    offered: all((w) => w.offered),
+    choiceWithheld: walks.some((w) => w.choiceWithheld),
+    // That nothing leads on from a state is a finding where a run comes to it.
+    deadlocks: whole.deadlocks,
+    undeterminedGuards: [...undecided.values()],
+    doubtful: {
+      states: new Set([...reachable].filter((id) => !whole.reachable.has(id))),
+      transitions: new Set([...enabled].filter((id) => !whole.enabled.has(id) || (fired.has(id) && !whole.fired.has(id)))),
+    },
+  };
 }
 
 /**
@@ -3376,7 +3415,7 @@ function eventCompletenessOf(
   let read = 0;
   let skipped = 0;
   for (const st of states) {
-    if (!walk.reachable.has(st.id)) continue;
+    if (!walk.reachable.has(st.id) || walk.doubtful?.states.has(st.id) === true) continue;
     const handled = new Set<string>();
     let inRegion = false;
     for (let p: ElementId | null = st.id; p != null; p = model.get(p)?.ownerId ?? null) {
@@ -3445,6 +3484,8 @@ export interface MachineReach {
     reachable: readonly StateRef[];
     /** EMPTY whenever the walk was not exhaustive — suppressed, never partial. */
     unreachable: readonly StateRef[];
+    /** Neither: a run comes to it only by an event taken while steps without one go round ({@link ExploreResult.doubtful}). */
+    undecided: readonly StateRef[];
   };
   transitions: {
     /** The {@link walkableTransitions} census, not every edge in the machine. */
@@ -3469,6 +3510,8 @@ export interface MachineReach {
      * shown `65 of 70 fired, 4 dead` had no way to find the 70th.
      */
     enabledNeverFired: readonly TransitionRef[];
+    /** Taken only by such a run ({@link ExploreResult.doubtful}): neither fired nor dead. */
+    undecided: readonly TransitionRef[];
   };
   /**
    * Event completeness, as a READING and never a finding: per reachable state, the events of the machine's alphabet
@@ -3615,9 +3658,11 @@ export interface ExactnessCensus {
 
 /** What `reach` publishes. */
 export interface ReachReport {
-  machines: readonly MachineReach[];
+  machines: readonly (MachineReach & Answered)[];
+  /** How many machines, walked or not, answer yes, no and undecided. */
+  answers: AnswerCounts;
   /** The machines that have all their steps from others: named, not walked ({@link machinesNotWalked}). */
-  notWalked: readonly { machine: StateRef; why: string }[];
+  notWalked: readonly ({ machine: StateRef; why: string } & Answered)[];
   /** The reading every figure holds under (plan §3.8). */
   profile: readonly ProfileField[];
   totals: {
@@ -3737,7 +3782,11 @@ export function stateMachinesIn(model: Model, scopeId?: ElementId): ElementRecor
   // `exhibit state st : D;` holds nothing of its own and is reported through `D`; asked for by itself, it is the machine it has
   // from there, which is what a run of it runs.
   const asked = held.length === 0 ? model.get(scopeId) : undefined;
-  if (asked !== undefined && isLoneMachineUsage(model, asked) && machineRegion(model, scopeId).bases.length > 0 && machineRegion(model, scopeId).transitions.length > 0) return [asked];
+  if (asked === undefined || !isLoneMachineUsage(model, asked)) return held;
+  const region = machineRegion(model, scopeId);
+  if (region.bases.length > 0 && region.transitions.length > 0) return [asked];
+  // One that is not read together with its general has no steps here, and the report of it says why.
+  if (region.refused !== undefined && machineGenerals(model, scopeId).some((g) => machineRegion(model, g.id).transitions.length > 0)) return [asked];
   return held;
 }
 
@@ -3951,7 +4000,8 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
   const deadlocksWithheld = walk.deadlocks.filter(
     (row) => !nothingUndecidedLeaves(row, undecidedExits),
   );
-  const reachable = states.filter((s) => walk.reachable.has(s.id)).map((s) => stateRef(model, s.id));
+  const doubtful = walk.doubtful ?? { states: new Set<ElementId>(), transitions: new Set<ElementId>() };
+  const reachable = states.filter((s) => walk.reachable.has(s.id) && !doubtful.states.has(s.id)).map((s) => stateRef(model, s.id));
   const unreachable = publishable
     ? states.filter((s) => !walk.reachable.has(s.id)).map((s) => stateRef(model, s.id))
     : [];
@@ -3962,7 +4012,7 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
   // takes is one no run of the interpreter takes only over an exhaustive walk.
   const enabledNeverFired = publishable
     ? transitions
-        .filter((t) => walk.enabled.has(t.id) && !walk.fired.has(t.id))
+        .filter((t) => walk.enabled.has(t.id) && !walk.fired.has(t.id) && !doubtful.transitions.has(t.id))
         .map((t) => transitionRef(model, t))
     : [];
 
@@ -4016,8 +4066,14 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     boundHit: walk.boundHit,
     ...(walk.ordersUnread === undefined ? {} : { ordersUnread: walk.ordersUnread }),
     qualification,
-    states: { total: states.length, reachable, unreachable },
-    transitions: { total: transitions.length, fired: walk.fired.size, dead, enabledNeverFired },
+    states: { total: states.length, reachable, unreachable, undecided: states.filter((s) => doubtful.states.has(s.id)).map((s) => stateRef(model, s.id)) },
+    transitions: {
+      total: transitions.length,
+      fired: [...walk.fired].filter((t) => !doubtful.transitions.has(t)).length,
+      dead,
+      enabledNeverFired,
+      undecided: transitions.filter((t) => doubtful.transitions.has(t.id)).map((t) => transitionRef(model, t)),
+    },
     // PUBLISHED ON A PARTIAL WALK, and the asymmetry is deliberate. A hidden
     // choice is an EXISTENTIAL claim — two transitions were enabled at once in
     // a configuration this walk reached — and a BOUND cannot manufacture one:
@@ -4470,7 +4526,7 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
     for (const d of m.deadlocks) {
       findings.push({
         severity: 'warning',
-        message: `state \`${d.leaf.qualifiedName}\`${inh(d.leaf.id)} has no enabled outgoing transition and is not marked final — reached in ${d.steps} step(s).`,
+        message: `state \`${d.leaf.qualifiedName}\`${inh(d.leaf.id)} has no enabled outgoing transition and is not marked final — reached in ${d.steps} step(s).${d.leaf.name === 'final' ? ' Its name marks nothing: a region ends by `then done`.' : ''}`,
         elementId: d.leaf.id,
         elementName: d.leaf.qualifiedName,
         code: DEADLOCK_CODE,
@@ -4538,9 +4594,15 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
       hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
     });
 
+  const said = answered(machines, answerOfMachine);
+  const named = answered(
+    notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
+    answerOfMachineNotWalked,
+  );
   return {
-    machines,
-    notWalked: notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
+    machines: said,
+    notWalked: named,
+    answers: answerCounts('reach', [...said, ...named]),
     profile: SEMANTIC_PROFILE,
     totals: {
       machines: machines.length,

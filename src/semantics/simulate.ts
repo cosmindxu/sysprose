@@ -42,6 +42,7 @@ import { runScope, scopeOver } from './run-scope';
 import { isNonNormativeStatement } from './statement-kind';
 import { solve } from './solver';
 import { reportedValues } from './run-value';
+import { heldIn } from './run-number';
 import { afterDuration, evalStr, isThing, machineRegion, regionScope } from './mc/config';
 import { ownsMachine } from './mc/explore';
 import { effectiveNameOf } from './inheritance';
@@ -500,7 +501,9 @@ export function discoverTriggers(model: Model, behaviorId: ElementId): string[] 
 /** The name of a state, the one it redefines giving it where it states none. */
 const stateName = (model: Model, id: ElementId): string => {
   const s = model.get(id);
-  return s === undefined ? '' : (effectiveNameOf(model, s) ?? '');
+  if (s === undefined) return '';
+  // The end has the name it is written with (`then done`).
+  return effectiveNameOf(model, s) ?? (s.eClass === 'DoneNode' ? 'done' : '');
 };
 
 /** Sum the discrete time advances of a driving script. */
@@ -554,9 +557,10 @@ function snapshotValues(store: Map<string, unknown>): { values: Record<string, S
 function checkConstraintsWithStore(
   model: Model,
   behaviorId: ElementId,
-  store: ReadonlyMap<string, unknown>,
+  shown: ReadonlyMap<string, unknown>,
   solved: ReadonlyMap<ElementId, number>,
 ): SimConstraintStatus[] {
+  const store = heldIn(shown);
   const inScope = new Set<ElementId>(model.descendants(behaviorId).map((e) => e.id));
   inScope.add(behaviorId);
   const out: SimConstraintStatus[] = [];

@@ -780,6 +780,9 @@ describe('derived values — one verdict, or one refusal, on all four surfaces',
     constraint n { not (limit == 500.0) }
     constraint n2 { not (limit == 0.5) }
     constraint a { limit > 400.0 and limit < 600.0 }
+    constraint nG { not (limit == 500.0 [g]) }
+    constraint n2G { not (limit == 0.5 [g]) }
+    constraint aG { limit > 400.0 [g] and limit < 600.0 [g] }
   }`,
     gram: `package G1 {
     attribute m : ISQ::MassValue = 1.0 [g];
@@ -893,6 +896,11 @@ describe('derived values — one verdict, or one refusal, on all four surfaces',
     sentence: new RegExp(`^"${unit}" is on an offset temperature scale`),
     forgivable: true,
   });
+  /** A bare number beside a quantity that is not in the coherent SI unit of its kind. */
+  const noOneUnit = (name: string): Refused => ({
+    refused: 'unit-unresolved',
+    sentence: new RegExp('^a bare number stands beside `' + name + '`'),
+  });
   const inside: Refused = {
     refused: 'derived-bare-literal',
     sentence: /^"m" cannot be derived: "e" is derived from dimensioned quantities \(T\)/,
@@ -950,9 +958,9 @@ describe('derived values — one verdict, or one refusal, on all four surfaces',
     unitInKindedEquation: overE(typed),
     // `implies`, `xor` and `if` are read by the unit-aware evaluator too.
     connectives: { implT: 'satisfied', implF: 'violated', xorT: 'satisfied', ifT: 'satisfied', ifF: 'violated', xorBare: untyped },
-    // The declared-unit contract inside a `not` is the contract: 500 is read in
-    // grams, where the SMT engine scaled it to 0.5 kg and proved `n`.
-    notContract: { n: 'violated', n2: 'satisfied', a: 'satisfied' },
+    // A bare number beside grams says no one mass, inside a `not` too, where the SMT engine once scaled it to 0.5 kg and
+    // proved `n`; with its unit it is read on every surface.
+    notContract: { n: noOneUnit('limit'), n2: noOneUnit('limit'), a: noOneUnit('limit'), nG: 'violated', n2G: 'satisfied', aG: 'satisfied' },
     // Exact where the author's decimals are: 1 g is 1/1000 kg, 3 ft is 0.9144 m, 36 km/h is 10 m/s.
     gram: { eq: 'satisfied', ne: 'violated', ge: 'satisfied', eqKg: 'satisfied', neMg: 'violated' },
     otherUnits: { eqM: 'satisfied', neM: 'violated', eqMm: 'satisfied', eqMs: 'satisfied', neMs: 'violated' },
@@ -960,7 +968,7 @@ describe('derived values — one verdict, or one refusal, on all four surfaces',
     // 0.1 g + 0.2 g is 0.3 g; 7 min + 0.1 h is 13 min, 780 s.
     derivedGram: { eq: 'satisfied', ne: 'violated', neKg: 'violated', le: 'satisfied' },
     derivedMinutes: { eq: 'satisfied', ne: 'violated', eqS: 'satisfied', neS: 'violated' },
-    celsius: { eq: 'offset', ne: 'offset', ge: 'satisfied' },
+    celsius: { eq: 'offset', ne: 'offset', ge: noOneUnit('t') },
     // `t2 = t1` is the point 20 °C: an equality on it is offset arithmetic,
     // asked before gate (e), in one sentence; an ordering in kelvin is judged.
     celsiusIdentity: {
@@ -3241,11 +3249,11 @@ describe('a redefinition is the feature in its context, and a value written with
     part plain : P; }`;
     for (const engine of ['literal', 'smt'] as const) {
       const r = await verifyByClause(text, { engine });
-      expect(r.by('R19::P::cLoad').claim, engine).toBe(engine === 'smt' ? 'proved' : 'holds-at-values');
+      expect(r.by('R19::P::cLoad').claim, engine).toBe('holds-at-default');
       expect(r.by('R19::P::cLoad in R19::p').claim, engine).toBe('refuted');
       // p's m2 is p's own, −40.
       expect(r.by('R19::P::cM2 in R19::p').claim, engine).toBe('refuted');
-      expect(r.by('R19::P::cM2').claim, engine).toBe(engine === 'smt' ? 'proved' : 'holds-at-values');
+      expect(r.by('R19::P::cM2').claim, engine).toBe('holds-at-default');
       // `plain` changes nothing either relation reads: no reading of its own.
       expect(r.clauses.filter((c) => c.includes('plain')), engine).toEqual([]);
       expect(r.exitCode, engine).toBe(1);
@@ -3359,7 +3367,7 @@ describe('a redefinition is the feature in its context, and a value written with
     expect(c.instances?.map((i) => [i.context, i.result])).toEqual([['q', 'violated']]);
     const inQ = (await verifyModel(mc, { sourceText: h2c, engine: 'smt' })).results;
     expect(inQ.map((r) => [r.expression.trim(), r.claim])).toEqual([
-      ['p.m2 >= 0.0', 'proved'],
+      ['p.m2 >= 0.0', 'holds-at-default'],
       ['p.m2 >= 0.0', 'refuted'],
     ]);
     // P's own constraint read in Q's p is now read per instance (F7): Q's own
@@ -3371,8 +3379,8 @@ describe('a redefinition is the feature in its context, and a value written with
     part q : Q { attribute :>> L = 50.0; } }`;
     const inP = (await verifyModel(await contextModel(h2p, 'H2P'), { sourceText: h2p, engine: 'smt' })).results;
     expect(inP.map((r) => [r.clause.qualifiedName, r.claim])).toEqual([
-      ['H2P::P::c', 'proved'],
-      ['H2P::P::c in H2P::Q::p (H2P::Q\u0027s own)', 'proved'],
+      ['H2P::P::c', 'holds-at-default'],
+      ['H2P::P::c in H2P::Q::p (H2P::Q\u0027s own)', 'holds-at-default'],
       ['H2P::P::c in H2P::q::p', 'refuted'],
     ]);
   });
@@ -6376,7 +6384,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vp { v.p.load == 2.0 }
       }`, {
       'MI7C::vp': ['?/?/?/?', '?'],
-      'MI7C::w::d': ['T/T/t/T', 'T'],
+      'MI7C::w::d': ['T/T/T/T', 'T'],
     }),
     // Where the most specific feature would make TWO of a usage's features one, each keeps the feature its name finds,
     // as at 84fb971. Q2's X redefines M and N together: s's `:>> M` and `:>> N` both took X (two axioms on one symbol,
@@ -8565,10 +8573,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'GI::G::ca in GI::S::q': ['T/-/T/-', 'T'],
       'GI::G::ca in GI::s1::q': ['T/-/T/-', 'T'],
       'GI::G::ca in GI::s2::q': ['F/-/F/-', 'F'],
-      // s1's q's g, whose default the numeric surface does not read at that instance (the binding in s2 makes it give
-      // way by feature), is held by G's asserted `g <= 10.0`: t1 is no design equation for it (text-order S1; it was
-      // imposed, `t`; the merge with contradictory-models re-pins it `?` in cv-gi, cv-gi-pkg and cv-gi-ok).
-      'GI::t1': ['T/T/?/X', null],
+      // The binding is s2's: s1's q's g keeps its default of 1, on the numeric surface too.
+      'GI::t1': ['T/T/T/X', null],
       'GI::t2': ['T/X/T/X', null],
       'GI::tk': ['T/X/T/X', null],
     }),
@@ -8587,7 +8593,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'GIP::G::ca in GIP::S::q': ['T/-/T/-', 'T'],
       'GIP::G::ca in GIP::s1::q': ['T/-/T/-', 'T'],
       'GIP::G::ca in GIP::s2::q': ['F/-/F/-', 'F'],
-      'GIP::t1': ['T/T/?/X', null],
+      'GIP::t1': ['T/T/T/X', null],
       'GIP::t2': ['T/X/T/X', null],
       'GIP::tk': ['T/X/T/X', null],
     }),
@@ -8605,7 +8611,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'GIO::G::ca in GIO::S::q': ['T/-/T/-', 'T'],
       'GIO::G::ca in GIO::s1::q': ['T/-/T/-', 'T'],
       'GIO::G::ca in GIO::s2::q': ['T/-/T/-', 'T'],
-      'GIO::t1': ['T/T/?/?', null],
+      'GIO::t1': ['T/T/T/?', null],
       'GIO::t2': ['T/T/T/T', 'T'],
       'GIO::tk': ['T/T/T/T', 'T'],
     }),
@@ -8981,7 +8987,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'Q5UG::P::L in Q5UG::P#equations': ['?/-/?/-', null],
       'Q5UG::P::c1': ['?/-/?/-', null],
       'Q5UG::P::c2': ['?/-/?/-', null],
-      'Q5UG::t50': ['?/?/?/T', null],
+      // c1's bare 50 beside grams is read by no engine now, and what it would add could contradict c2: t50 is not proved.
+      'Q5UG::t50': ['?/?/?/?', null],
     }),
     // Q4 for two asserted equations (the S2 branch review): the pair's own rows are no longer read violated, so the
     // literal engine seeds from the pair `check` reports, and the names a defining side reads join its component: a
@@ -13162,10 +13169,10 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint kw { w.sub.r.load + w.sub.y.load <= 60.0 }
         constraint kw2 { w2.sub.r.load + w2.sub.y.load <= 60.0 }
       }`, {
-      'J1::W::sub::c': ['T/T/?/T', 'T'],
+      'J1::W::sub::c': ['T/T/T/T', 'T'],
       'J1::W::sub::c in J1::w::sub': ['T/T/T/T', 'T'],
       'J1::W::sub::c in J1::w2::sub': ['?/?/?/?', 'T'],
-      'J1::kw': ['T/T/?/T', 'T'],
+      'J1::kw': ['T/T/T/T', 'T'],
       'J1::kw2': ['?/?/?/?', 'T'],
     }),
     // X17 with a binding into the part the reference stands for (`bind s.k = K`, reads-pass review): q2's p reads
@@ -19955,7 +19962,8 @@ assert constraint t0 { x - x == 0.0 }
   constraint k { t >= 0.0 }
 }`, {
       'N2C::c0': ['?/U/?/U', '?'],
-      'N2C::k': ['T/T/T/T', 'T'],
+      // Zero on a scale with an origin of its own is no one temperature.
+      'N2C::k': ['?/?/?/?', '?'],
     }),
     'a5-n2-nk1': probe(`package NK1 {
   attribute x : ISQ::LengthValue = 2.0 [m];
@@ -21959,8 +21967,7 @@ describe('a witness is the value at the path the row read, not the feature’s o
       expect(row.detail).not.toContain('This is a defect in the relation');
     });
 
-    // A bare literal beside a quantity is read in the feature's declared unit, by the scalar reading: the unit-aware
-    // evaluator declines it, so its coherent-SI pair is not the comparison the verdict made (5000 g against 10 g).
+    // A bare literal beside 5000 g says no one mass: no verdict, and no coherent-SI pair of a comparison nobody made.
     t(`${engine}: a bare literal beside a quantity prints no coherent-SI pair of a comparison nobody made (U3)`, async () => {
       const U3 = `package U3 {
         part def P { attribute load : ISQ::MassValue default = 1.0 [SI::kg]; constraint c { load <= 10.0 } }
@@ -21969,8 +21976,8 @@ describe('a witness is the value at the path the row read, not the feature’s o
       }`;
       for (const clause of ['U3::P::c in U3::p1', 'U3::top1']) {
         const r = await shown(U3, 'U3', engine, clause);
-        expect(r.claim, clause).toBe('refuted');
-        expect([r.values[clause === 'U3::top1' ? 'p1.load' : 'load'], r.units[clause === 'U3::top1' ? 'p1.load' : 'load']], clause).toEqual([5000, 'SI::g']);
+        expect(r.claim, clause).toBe('inconclusive');
+        expect(r.detail, clause).toContain('a bare number stands beside');
         expect(r.detail, clause).not.toContain('coherent SI');
         expect(r.bound, clause).not.toContain('coherent SI');
       }
@@ -22258,7 +22265,7 @@ describe('a fact is carried over its own symbols, and a value read only where it
     // P's own constraint over such a value is read in p too — violated there, beside P's verdict.
     const H4 = `package H4 { ${E} ${P('attribute m2 : ScalarValues::Real = 10.0 - e.load; constraint cM2 { m2 >= 0.0 }')} ${REDEF} }`;
     const r4 = await verifyByClause(H4, { engine: 'smt' });
-    expect(r4.by('H4::P::cM2').claim).toBe('proved');
+    expect(r4.by('H4::P::cM2').claim).toBe('holds-at-default');
     expect(r4.by('H4::P::cM2 in H4::p').claim).toBe('refuted');
   });
 
@@ -22271,12 +22278,14 @@ describe('a fact is carried over its own symbols, and a value read only where it
       ['A4', 'attribute k : ScalarValues::Real default = 1.0; attribute mass : ScalarValues::Real = 10.0 - k;', 'attribute :>> mass = 10.0-k;'],
     ];
     for (const [pkg, def, redef] of restated) {
-      const text = `package ${pkg} { part def P { ${def} } part p : P { ${redef} } constraint mT { p.mass <= 2000.0 } }`;
+      // The redefinition of A1 is in grams, where a bare number says no one mass.
+      const limit = pkg === 'A1' ? '2000.0 [kg]' : '2000.0';
+      const text = `package ${pkg} { part def P { ${def} } part p : P { ${redef} } constraint mT { p.mass <= ${limit} } }`;
       const m = await contextModel(text, pkg);
       expect(checkConstraints(m).filter((c) => c.conflict !== undefined), pkg).toEqual([]);
       for (const engine of ['literal', 'smt'] as const) {
         const r = await verifyOne(text, { engine });
-        expect([r.by('p.mass <= 2000.0').claim, r.exitCode], `${pkg} ${engine}`).toEqual([
+        expect([r.by(`p.mass <= ${limit}`).claim, r.exitCode], `${pkg} ${engine}`).toEqual([
           engine === 'smt' ? 'proved' : 'holds-at-values',
           0,
         ]);

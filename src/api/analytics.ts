@@ -69,9 +69,12 @@ import { resolveFullName } from '@semantics/bind';
 import { valuesOf } from '@semantics/link-instances';
 import { pathValuesNested } from '@semantics/path-values';
 import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
+import { endsThroughReferences, textReferencesTo } from '@semantics/text-references';
 import { withWritten } from '@semantics/written-text';
+import { answerCounts, answered, answerOfConstraint, answerOfCoverage, answerOfPort, withAnswers, type AnswerCounts, type Answered } from '@semantics/answer';
+import { answerOfCheck, asAsked, notAskedRows } from '@semantics/constraint-standing';
 import { afterDuration, dwellTicks, machineRegion, regionTransitions } from '@semantics/mc/config';
-import { stateMachinesIn } from '@semantics/mc/explore';
+import { machinesNotWalked, stateMachinesIn } from '@semantics/mc/explore';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
 
 /** A compact, serialisable reference to an element. */
@@ -277,7 +280,9 @@ export interface RequirementStatus {
 
 /** Per-requirement satisfaction plus an overall coverage ratio. */
 export interface SatisfactionReport {
-  requirements: RequirementStatus[];
+  requirements: (RequirementStatus & Answered)[];
+  /** Of the links, not of whether a requirement holds. */
+  answers: AnswerCounts;
   total: number;
   satisfied: number;
   /** satisfied / total (0 when there are no requirements). */
@@ -346,7 +351,7 @@ export function requirementSatisfaction(model: Model): SatisfactionReport {
   });
   const satisfied = requirements.filter((r) => r.satisfied).length;
   return {
-    requirements,
+    ...withAnswers('requirements', 'requirements', requirements, answerOfCoverage),
     total: requirements.length,
     satisfied,
     coverage: requirements.length === 0 ? 0 : satisfied / requirements.length,
@@ -471,8 +476,12 @@ export function traceabilityMatrix(
 
 /** A single reference to the queried element. */
 export interface UsageRef {
-  /** The relationship/edge metaclass doing the referencing. */
+  /**
+   * The relationship/edge metaclass doing the referencing, or what the text is that names the element where no edge does
+   * (`Expression`, `Trigger`, `Metadata`, … of ../semantics/text-references).
+   */
   via: string;
+  /** The relationship, or the element that holds the text. */
   relationshipId: string;
   /** Whether the queried id sits on the `source` or `target` end of the edge. */
   role: 'source' | 'target';
@@ -501,11 +510,18 @@ export interface WhereUsedReport {
    * three attributes name it (as `ISQ::MassValue`) and none of them is an edge.
    */
   unresolvedTypings: number;
+  /** Texts that hold a name of the element where this tool finds nothing by that name: any of them may mean it. */
+  unresolvedNames: number;
 }
 
+/** How much of the requirements a `satisfy` names, for a reader: 100 is said of all of them only, and 0 of none, so 199 of 200 is 99. */
+export const coveragePercent = (r: Pick<SatisfactionReport, 'satisfied' | 'total'>): number =>
+  r.satisfied === 0 || r.total === 0 ? 0 : Math.max(1, Math.floor((r.satisfied * 100) / r.total));
+
 /**
- * Find everything that references `id` via typing or any relationship/edge — the
- * basis of impact analysis. For each edge touching `id`, reports the edge kind,
+ * Find everything that references `id` via typing, any relationship/edge, or a
+ * name in a text (a formula, a guard, a trigger, an annotation) — the basis of
+ * impact analysis. For each edge touching `id`, reports the edge kind,
  * the role `id` plays, and the elements at the far end, in the order of the text
  * ({@link Model.edgesInTextOrder}).
  */
@@ -517,11 +533,20 @@ export function whereUsed(model: Model, id: string): WhereUsedReport {
   const references: UsageRef[] = [];
   const usedByMap = new Map<string, ElementRef>();
 
-  for (const e of model.edgesInTextOrder(model.edgesOf(id))) {
+  // Its own edges, and those at an end written through a reference to what has it; the tie of such an end to what it copies is
+  // the tool's.
+  const edges = new Map(model.edgesOf(id).map((e) => [e.id, { e, at: id }]));
+  for (const end of endsThroughReferences(model, id)) {
+    for (const e of model.edgesOf(end.id)) if (!edges.has(e.id) && isUserElement(model, e)) edges.set(e.id, { e, at: end.id });
+  }
+  for (const { id: edgeId } of model.edgesInTextOrder([...edges.values()].map(({ e }) => e))) {
+    const { e, at } = edges.get(edgeId)!;
     if (e.id === id) continue;
-    const onSource = (e.source ?? []).includes(id);
+    const onSource = (e.source ?? []).includes(at);
     const role: 'source' | 'target' = onSource ? 'source' : 'target';
-    const otherIds = (onSource ? e.target : e.source) ?? [];
+    const written = (onSource ? e.target : e.source) ?? [];
+    // `satisfy R;` with no `by` is said of the part it stands in.
+    const otherIds = written.length === 0 && e.eClass === 'Satisfy' && e.ownerId != null ? [e.ownerId] : written;
     const relatedElements: ElementRef[] = [];
     for (const oid of otherIds) {
       if (oid === id) continue;
@@ -540,10 +565,19 @@ export function whereUsed(model: Model, id: string): WhereUsedReport {
       isTyping: isTypingSpecialization(e.eClass),
     });
   }
+  const named = textReferencesTo(model, id);
+  for (const { by, holder, via } of named.references) {
+    // A connection's path is said by its edge.
+    if (edges.has(holder)) continue;
+    const r = ref(model, by);
+    usedByMap.set(by.id, r);
+    references.push({ via, relationshipId: holder, role: 'target', relatedElements: [r], isTyping: false });
+  }
   return {
     element,
     references,
     usedBy: [...usedByMap.values()],
+    unresolvedNames: named.unread,
     unresolvedTypings: el
       ? countUnfollowedTypings(model, [el.id, ...incomingUnfollowedTypings(model, el.id)])
       : 0,
@@ -638,6 +672,8 @@ export interface ImpactReport {
    * the attributes that name it sit right there in the file.
    */
   unresolvedTypings: number;
+  /** Texts that hold a name of an element of the walk where this tool finds nothing by it: the walk may go on there. */
+  unresolvedNames: number;
 }
 
 /**
@@ -914,6 +950,7 @@ export function impactClosure(model: Model, id: ElementId, depth = 1): ImpactRep
       ...seen,
       ...incomingUnfollowedTypings(model, id),
     ]),
+    unresolvedNames: [...seen].reduce((n, at) => n + textReferencesTo(model, at).unread, 0),
   };
 }
 
@@ -1225,7 +1262,7 @@ export interface OrphanReport {
  * reader asks for it and never as a diagnostic.
  *
  * The reading is "a DEFINITION with no edge, either way, to anything else in
- * the reader's model", and the narrowing is the whole value of the report. The naive reading — any element
+ * the reader's model, and that no text outside it names", and the narrowing is the whole value of the report. The naive reading — any element
  * with no edges — is true of 67 of the 113 elements of the shipped UAV example,
  * because attributes, documentation and untyped parts legitimately have none;
  * a finding that fires on 59% of a clean model is not a finding. The narrow one
@@ -1246,8 +1283,9 @@ export interface OrphanReport {
  * - a definition that specialises something and that nothing instantiates:
  *   `part def DeadSubclass :> Base` carries a `Subclassification`, so it counts
  *   as used, by whatever reads the specialisation;
- * - a definition used only through a feature chain the resolver did not
- *   materialise;
+ * - a definition used only through a name this tool finds nothing by (a name
+ *   in a formula, a trigger or an annotation is followed, by
+ *   `textReferencesTo`);
  * - dead content that is not a definition — an unreferenced attribute of a live
  *   part is invisible here, which is the price of not reporting 67 things.
  */
@@ -1287,7 +1325,8 @@ export function orphanReport(model: Model): OrphanReport {
         return other != null && isUserElement(model, other);
       }),
     );
-    if (!usedHere) orphans.push(ref(model, el));
+    const isWithin = (id: ElementId): boolean => id === el.id || model.ancestors(id).some((a) => a.id === el.id);
+    if (!usedHere && textReferencesTo(model, el.id).references.every((r) => isWithin(r.holder))) orphans.push(ref(model, el));
   }
 
   return { orphans, definitionsExamined, packagesSkipped, libraryExcluded, implicitExcluded };
@@ -1311,6 +1350,9 @@ export interface ConnectivityReport {
    * reach are not counted as connected. Listed so the headline is not read as covering them.
    */
   naryUnread: ElementRef[];
+  /** Every declared port, and whether some connection joins it in some place: `no` for those of {@link unconnectedPorts}. */
+  ports: (ElementRef & Answered)[];
+  answers: AnswerCounts;
   portCount: number;
   connectionCount: number;
   connectedPortCount: number;
@@ -1837,7 +1879,14 @@ export function connectivityReport(model: Model): ConnectivityReport {
   ).length;
 
   const candidates = [...portCandidates, ...connectionCandidates];
+  const naryUnread = naryConnections(model).map((c) => ref(model, c));
+  const unreconciled = new Set(unreconciledPorts.map((p) => p.id));
+  const portAnswer = (p: ElementRef): Answered =>
+    unreconciled.has(p.id)
+      ? answerOfPort(false, 'a connection joins the port where it is declared, and none is found in any place it is used')
+      : answerOfPort(joinedPortIds.has(p.id), naryUnread.length === 0 ? undefined : 'no connection of two ends joins it, and one of three or more ends is not read');
   return {
+    ...withAnswers('connectivity', 'ports', ports.map((p) => ref(model, p)), portAnswer),
     portCount: ports.length,
     connectionCount: connections.length,
     connectedPortCount: ports.filter((p) => joinedPortIds.has(p.id)).length,
@@ -1846,7 +1895,7 @@ export function connectivityReport(model: Model): ConnectivityReport {
     unreconciledPorts,
     sharedOccurrences,
     connections: endpoints,
-    naryUnread: naryConnections(model).map((c) => ref(model, c)),
+    naryUnread,
     libraryExcluded: candidates.filter(isLibrary).length,
     implicitExcluded: candidates.filter((e) => !isLibrary(e) && !isUserElement(model, e)).length,
     implicitResolved,
@@ -2358,7 +2407,7 @@ export function signatureCensus(
 /* ───────────────────────── Constraint report ────────────────────────────── */
 
 /** One evaluated constraint/requirement, plus a navigable element reference. */
-export interface ConstraintReportEntry extends ConstraintCheck {
+export interface ConstraintReportEntry extends ConstraintCheck, Answered {
   element: ElementRef;
 }
 
@@ -2369,6 +2418,7 @@ export interface ConstraintReport {
   violated: number;
   unknown: number;
   constraints: ConstraintReportEntry[];
+  answers: AnswerCounts;
 }
 
 /**
@@ -2391,7 +2441,7 @@ export function* constraintReportSteps(model: Model): Steps<ConstraintReport> {
   // Problems panel by the other door.
   const read = pathValuesNested(model);
   yield;
-  const checks = (yield* checkConstraintsSteps(read)).filter((c) => {
+  const checks = asAsked(read, yield* checkConstraintsSteps(read)).filter((c) => {
     const el = model.get(c.id);
     return el?.attrs.isLibrary !== true && !isNonNormativeStatement(model, c.id);
   });
@@ -2410,9 +2460,10 @@ export function* constraintReportSteps(model: Model): Steps<ConstraintReport> {
       element: el
         ? ref(model, el)
         : { id: c.id, eClass: '«unknown»', qualifiedName: '' },
+      ...answerOfCheck(c),
     });
   }
-  return withWritten(read, { total: checks.length, satisfied, violated, unknown, constraints });
+  return withWritten(read, { total: checks.length, satisfied, violated, unknown, constraints, answers: answerCounts('check', constraints) });
 }
 
 /* ─────────────────────────── Dimensional analysis ───────────────────────── */
@@ -2520,6 +2571,8 @@ export function unitReport(model: Model): UnitReport {
 export interface SolvedValue {
   element: ElementRef;
   value: number;
+  /** The equations the value comes from that may have more than one root: it is one of the values they allow. */
+  severalRoots?: string[];
 }
 
 /**
@@ -2608,9 +2661,9 @@ export interface AnalysisReport {
    */
   feasible: boolean;
   /** The numerically-violated equality/inequality constraints. */
-  violations: AnalysisViolation[];
+  violations: (AnalysisViolation & Answered)[];
   /** The relations neither engine could judge (never silently dropped). */
-  unknowns: AnalysisUnknown[];
+  unknowns: (AnalysisUnknown & Answered)[];
   /**
    * The features the equations leave free — no value states them and no
    * relation fixes them: no value is reported for them, and a relation over
@@ -2647,16 +2700,19 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
     const at = id.indexOf('@');
     const el = model.get(at < 0 ? id : id.slice(0, at));
     if (!el || el.attrs.isLibrary === true) continue;
-    if (at < 0) values.push({ element: ref(model, el), value });
-    else instanceValues.push({ element: { id: el.id, eClass: el.eClass, qualifiedName: id.slice(at + 1) }, value });
+    const roots = solved.severalRoots?.get(id);
+    const several = roots === undefined ? {} : { severalRoots: roots };
+    if (at < 0) values.push({ element: ref(model, el), value, ...several });
+    else instanceValues.push({ element: { id: el.id, eClass: el.eClass, qualifiedName: id.slice(at + 1) }, value, ...several });
   }
   values.push(...instanceValues);
 
   // Numeric feasibility: violated equalities/inequalities at the solved values.
   yield;
   const numeric = yield* checkConstraintsNumericSteps(model);
-  const violations: AnalysisViolation[] = [];
-  const unknowns: AnalysisUnknown[] = [];
+  const violations: (AnalysisViolation & Answered)[] = [];
+  const unknowns: (AnalysisUnknown & Answered)[] = [];
+  const notAsked = notAskedRows(model, numeric.some((c) => c.result === 'violated'));
   for (const c of numeric) {
     yield;
     const element = numericRef(model, c);
@@ -2669,6 +2725,7 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
         ...(c.slackUnit ? { unit: c.slackUnit } : {}),
         ...(c.context ? { context: c.context } : {}),
         ...(c.anchorId !== undefined ? { anchorId: c.anchorId } : {}),
+        ...answerOfConstraint(notAsked.has(c.id) ? 'unknown' : 'violated', notAsked.get(c.id) ?? ''),
       });
     } else if (c.result === 'unknown') {
       unknowns.push({
@@ -2679,6 +2736,7 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
         ...(c.context ? { context: c.context } : {}),
         ...(c.anchorId !== undefined ? { anchorId: c.anchorId } : {}),
         ...(c.cause !== undefined ? { cause: c.cause } : {}),
+        ...answerOfConstraint('unknown', c.reason ?? 'a value it reads is not known'),
       });
     }
   }
@@ -2686,7 +2744,7 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
   // reported through `unknowns`, never folded into this flag. A value the
   // model states twice, decided to differ, is as infeasible as a broken bound.
   const feasible = !numeric.some(
-    (c) => (c.kind === 'inequality' || c.conflict !== undefined) && c.result === 'violated',
+    (c) => (c.kind === 'inequality' || c.conflict !== undefined) && c.result === 'violated' && !notAsked.has(c.id),
   );
 
   // A design freedom is reported as one: its value was withheld above — an
@@ -3009,11 +3067,16 @@ export function executionReport(model: Model): ExecutionReport {
 }
 
 /** A time-stepped simulation of one state machine (JSON-serialisable). */
+/** A trace whose constraint readings carry their answer. */
+export type AnsweredTrace = Omit<SimTrace, 'samples'> & { samples: (Omit<SimTrace['samples'][number], 'constraints'> & { constraints: (SimTrace['samples'][number]['constraints'][number] & Answered)[] })[] };
+
 export interface SimulationReport {
   /** Whether a state machine was found and simulated. False where the machine is one this interpreter does not run. */
   ran: boolean;
   /** The simulated behavior and its time-series. Present where a machine was found; one that did not start says why in its samples. */
-  trace?: SimTrace;
+  trace?: AnsweredTrace;
+  /** Of each constraint at each step. */
+  answers: AnswerCounts;
   /** What was simulated, or why nothing was. */
   message: string;
 }
@@ -3043,6 +3106,9 @@ function machineToSimulate(model: Model, asked: string | undefined): { id: Eleme
   if (inside !== null && inside.holder !== null) return { why: inside.message };
   // An element of another kind that owns transitions itself is run too, as the execution report does.
   if (isSimulatable(model, meant.id) || model.children(meant.id).some((c) => c.eClass === 'TransitionUsage')) return { id: meant.id };
+  // One whose states have their steps from elsewhere (`state s : D;`) does something, and is not run: said in the words of `reach`.
+  const left = machinesNotWalked(model, meant.id).find((x) => x.machine.id === meant.id);
+  if (left !== undefined) return { why: `${model.qualifiedName(meant.id) || meant.id} is a state machine that is not run: ${left.why.replace('a walk reads', 'a run reads')}.` };
   const typed = model.typesOf(meant.id).filter((t) => isSimulatable(model, t.id)).map((t) => model.qualifiedName(t.id));
   return {
     why: `${model.qualifiedName(meant.id) || meant.id} has no transition of its own, so there is nothing to simulate${typed.length > 0 ? `; its transitions are those of ${typed.join(' and ')}, which can be simulated` : ''}.`,
@@ -3059,10 +3125,13 @@ function machineToSimulate(model: Model, asked: string | undefined): { id: Eleme
  * `simulationSession`/`simulate` instead.
  */
 export function simulationReport(model: Model, machine?: ElementId | string): SimulationReport {
-  return withWritten(pathValuesNested(model), simulationOf(model, machine));
+  const { trace, ...rest } = simulationOf(model, machine);
+  const samples = trace?.samples.map((s) => ({ ...s, constraints: answered(s.constraints, (c) => answerOfConstraint(c.status, 'a value it reads is not known at this step')) }));
+  const answers = answerCounts('simulate', (samples ?? []).flatMap((s) => s.constraints));
+  return withWritten(pathValuesNested(model), { ...rest, ...(trace !== undefined ? { trace: { ...trace, samples: samples! } } : {}), answers });
 }
 
-function simulationOf(model: Model, machine?: ElementId | string): SimulationReport {
+function simulationOf(model: Model, machine?: ElementId | string): Omit<SimulationReport, 'answers' | 'trace'> & { trace?: SimTrace } {
   const found = machineToSimulate(model, machine);
   if ('why' in found) return { ran: false, message: found.why };
   const targetId = found.id;

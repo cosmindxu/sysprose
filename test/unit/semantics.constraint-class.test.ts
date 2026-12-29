@@ -1353,9 +1353,10 @@ describe('refine and fault-tree state what they sent, and nothing in them is pin
     expect(need(classesOf(result))).toMatchObject({ scope: 'run', query: 'fault-tree' });
   });
 
-  it('reads a vacuity whose core is the axioms and the goal\'s own guard as not-evaluable, any other core as vacuous (a5 F4)', async () => {
+  it('reads a vacuity the goal\'s own guard makes as not-evaluable, and names the assumptions where the core has one (a5 F4)', async () => {
     // A scripted backend: the negation is unsat; a script holding the goal's guard is unsat with every label as its
-    // core, less the premise's where `premiseInCore` is false; any other script is sat. The core decides the word.
+    // core, less the premise's where `premiseInCore` is false; any other script is sat. The assumptions hold at a point
+    // where the goal divides by zero: that point satisfies them, so nothing is vacuous.
     const scripted = (premiseInCore: boolean): Z3Backend => ({
       ...fakeBackend('sat'),
       async check(script) {
@@ -1376,7 +1377,7 @@ describe('refine and fault-tree state what they sent, and nothing in them is pin
       return [r.judgement.outcome, r.judgement.detail.split(' (core')[0]];
     };
     expect(await word(false)).toEqual(['not-evaluable', "not evaluable at the model's values: the relation divides by `VF::P::y`, which the axioms fix at 0 wherever they hold"]);
-    expect((await word(true))[0]).toBe('vacuous');
+    expect(await word(true)).toEqual(['not-evaluable', "not evaluable at the model's values: the relation divides by `VF::P::y`, which the axioms and the assumptions fix at 0 wherever they hold"]);
   });
 
   it('is a label: the fault tree serialises the same under any levels', async () => {

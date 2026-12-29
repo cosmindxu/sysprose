@@ -31,6 +31,7 @@ import { compareCoverage } from '../test/support/compared/coverage-answers';
 import { compareDeep } from '../test/support/compared/deep-answers';
 import { compareFaults } from '../test/support/compared/fault-answers';
 import { compareDesigns } from '../test/support/compared/linear-answers';
+import { compareFamilies } from '../test/support/compared/family-answers';
 import { compareLinks } from '../test/support/compared/link-answers';
 import { compareForms } from '../test/support/compared/form-answers';
 import { compareEnds } from '../test/support/compared/end-answers';
@@ -48,7 +49,7 @@ const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   values: compareValues, proofs: compareProofs, bounds: compareBounds, refinement: compareRefinement,
   actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
   'fault trees': compareFaults, 'promises further down': compareDeep, coverage: compareCoverage, 'nested ports': comparePorts, 'ends of a definition': compareEnds, 'open designs': compareDesigns,
-  'ends of one thing': compareAskedThings, 'ends said from elsewhere': compareSaidFromElsewhere, 'ends of parts in doubt': comparePartsInDoubt, 'names of one thing': compareNames,
+  'ends of one thing': compareAskedThings, 'ends said from elsewhere': compareSaidFromElsewhere, 'ends of parts in doubt': comparePartsInDoubt, 'names of one thing': compareNames, families: compareFamilies,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────

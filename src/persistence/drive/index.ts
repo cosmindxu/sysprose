@@ -19,7 +19,7 @@
  *   {@link FakeDrivePicker} for tests.
  */
 
-export type { DriveConfig, DriveFileRef, DriveFileMeta, DriveSession } from './types';
+export type { DriveConfig, DriveFileRef, DriveFileMeta, DriveRevision, DriveSession } from './types';
 export {
   DRIVE_DOWNLOAD_MAX_BYTES,
   DRIVE_FIELDS,

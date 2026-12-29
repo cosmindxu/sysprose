@@ -199,44 +199,33 @@ describe('a bound hit can never masquerade as a finding', () => {
     expect(r.diagnostics.filter((d) => d.code === DEAD_TRANSITION_CODE)).toEqual([]);
   }, 90_000);
 
-  it('a 70-step completion chain is not a bound: the chase stops at the budget, as the interpreter’s does', () => {
-    // It used to be cut off as `boundHit: 'completion'` with both lists
-    // emptied. The interpreter's chase fires 64 transitions and stops at `s64`,
-    // every run, so `s65` … `s70` are states no run enters — decided, under
-    // the `maxCompletion 64` the bounds line prints — and `s64 -> s65` is
-    // ENABLED at `s64`, which is not dead though nothing fires it.
+  it('a 70-step completion chain is followed to its end, by the walk and by the interpreter', () => {
+    // SysML sets no limit to steps without an event. `s65` … `s70` were once
+    // called unreachable, for a budget of 64 of this tool's own.
     const { model, machineId } = completionChain(70);
     const walk = exploreMachine(model, machineId);
     expect(walk.boundHit).toBe('none');
     expect(walk.exhaustive).toBe(true);
-    expect(walk.chaseKeyed).toBe(true);
-    expect(walk.chaseStops).toBe(1);
+    expect(walk).toMatchObject({ chaseKeyed: false, chaseStops: 0, chaseCut: false });
 
     const r = reachReport(model);
     const chain = r.machines[0];
     expect(chain.exhaustive).toBe(true);
     expect(chain.states.total).toBe(71);
-    expect(chain.states.unreachable.map((s) => s.name)).toEqual(['s65', 's66', 's67', 's68', 's69', 's70']);
-    expect(chain.transitions.dead.map((t) => `${t.from!.name}->${t.to!.name}`)).toEqual([
-      's65->s66',
-      's66->s67',
-      's67->s68',
-      's68->s69',
-      's69->s70',
-    ]);
-    expect(chain.qualification).toContain('maxCompletion 64');
+    expect(chain.states.unreachable).toEqual([]);
+    expect(chain.transitions).toMatchObject({ fired: 70, dead: [], enabledNeverFired: [] });
+    expect(chain.qualification).toContain('maxCompletion 70');
     expect(r.diagnostics.filter((d) => d.code === BOUND_EXHAUSTED_CODE)).toEqual([]);
     // And the interpreter agrees, state for state.
     const run = runStateMachine(model, machineId, []);
-    expect(run.completionBudgetHit).toBe(true);
+    expect(run.completionBudgetHit).toBe(false);
     const visited = new Set(run.visited);
     for (const s of chain.states.reachable) expect(visited.has(s.id), s.name).toBe(true);
-    for (const s of chain.states.unreachable) expect(visited.has(s.id), s.name).toBe(false);
   });
 
   it('the interpreter now says when its own chase ran out of budget', () => {
     const long = completionChain(70);
-    const cut = runStateMachine(long.model, long.machineId, []);
+    const cut = runStateMachine(long.model, long.machineId, [], { maxCompletion: MAX_COMPLETION });
     expect(cut.completionBudgetHit, 'a chase cut off at 64 steps reported as quiescence').toBe(true);
     expect(cut.fired).toHaveLength(MAX_COMPLETION);
 
@@ -2647,7 +2636,7 @@ describe('a completion CYCLE, and the budget the interpreter spends on it', () =
     // The interpreter fires `maxCompletion` transitions and only THEN asks
     // whether anything is still enabled, so a chain of exactly 64 is one it
     // completes cleanly. The walk has to agree: no position is carried and
-    // nothing stops.
+    // nothing stops. (The budget is the caller's here; without one both go on.)
     const at = completionChain(MAX_COMPLETION);
     expect(runStateMachine(at.model, at.machineId, []).completionBudgetHit).toBe(false);
     expect(exploreMachine(at.model, at.machineId).boundHit).toBe('none');
@@ -2655,23 +2644,19 @@ describe('a completion CYCLE, and the budget the interpreter spends on it', () =
     expect(exploreMachine(at.model, at.machineId).chaseKeyed).toBe(false);
     expect(reachReport(at.model).machines[0].states.unreachable).toEqual([]);
 
-    // One more, and the chase stops one short of the end — on both surfaces.
+    // One more, and a run with that budget stops one short of the end; the walk knows that the machine goes on.
     const over = completionChain(MAX_COMPLETION + 1);
-    expect(runStateMachine(over.model, over.machineId, []).completionBudgetHit).toBe(true);
-    expect(exploreMachine(over.model, over.machineId).boundHit).toBe('none');
-    expect(exploreMachine(over.model, over.machineId).exhaustive).toBe(true);
-    expect(reachReport(over.model).machines[0].states.unreachable.map((s) => s.name)).toEqual(['s65']);
+    const budget = { maxCompletion: MAX_COMPLETION };
+    expect(runStateMachine(over.model, over.machineId, [], budget).completionBudgetHit).toBe(true);
+    expect(exploreMachine(over.model, over.machineId, budget)).toMatchObject({ boundHit: 'none', exhaustive: true, chaseCut: true });
+    for (const opts of [{}, budget]) expect(reachReport(over.model, opts).machines[0].states.unreachable).toEqual([]);
   });
 });
 
 /**
- * THE CHASE BUDGET IS PART OF THE SEMANTICS (plan O1, C1 and H2, review B's
- * probes). The interpreter chases trigger-less transitions for at most 64
- * steps after each event, then takes the next event wherever the chase
- * stopped. A walk that did not model that missed runs the interpreter takes,
- * and published absences over them: `unreachable`, `dead`, a `pass`, a
- * `not-covered` — one of them live on v9 (`admissionFails`). Each case below
- * is checked against the interpreter itself, not against a number.
+ * STEPS WITHOUT AN EVENT, ONE AFTER THE OTHER (the note above `exploreMachine`). A chase that comes to rest is followed to its
+ * end, however long. One that goes round for ever is stopped by the interpreter after 64 steps, where it takes the next event;
+ * SysML does not say that such an event is ever taken, so what only it leads to is told neither reached nor unreachable.
  */
 describe('the chase budget, followed the way the interpreter follows it', () => {
   async function load(text: string): Promise<{ model: Model; machineId: ElementId; id: (n: string) => ElementId }> {
@@ -2731,7 +2716,7 @@ describe('the chase budget, followed the way the interpreter follows it', () => 
     }
   }`;
 
-  it('livelock-two: the interpreter on [go, e] ends in c, so c is reachable and ac fires', async () => {
+  it('livelock-two: only an event taken while the chase goes round leads to c, so c and ac are undecided', async () => {
     const { model, machineId, id } = await load(LIVE_TWO);
     const run = runStateMachine(model, machineId, ['go', 'e']);
     expect(run.finalState).toBe(id('c'));
@@ -2741,52 +2726,47 @@ describe('the chase budget, followed the way the interpreter follows it', () => 
     expect(m.exhaustive).toBe(true);
     expect(m.states.unreachable).toEqual([]);
     expect(m.transitions.dead).toEqual([]);
-    expect(m.states.reachable.map((s) => s.name)).toContain('c');
+    expect(m.states.reachable.map((s) => s.name)).toEqual(['s0', 'a', 'b']);
+    expect(m.states.undecided.map((s) => s.name)).toEqual(['c']);
+    expect(m.transitions.undecided.map((t) => t.name)).toEqual(['ac']);
+    const text = textOf(reachMachineLines(m, 1));
+    expect(text).toContain('3 of 4 state(s) reachable; 3 of 4 transition(s) fired, 0 dead; 1 state(s) and 1 transition(s) undecided');
+    expect(text).toContain('undecided    LiveTwo::M::c — only by an event taken while steps without one go round for ever');
   });
 
-  it('longchain: the chase from c1 stops at c65 where `e` leaves, so z is reachable and esc is not dead', async () => {
-    // `jump` lands in c30, so the first walk to c65 is a short one — and the
-    // chase a run takes from c1 is hidden behind it unless the position is
-    // part of the configuration.
+  it('the answer does not hang on how the length of the cycle divides the budget', async () => {
+    // The event leaves `b`, where a budget of 64 never stops a cycle of two entered at `a`: `c` was called unreachable.
+    const at = LIVE_TWO.replace('first a accept e', 'first b accept e');
+    expect(at).not.toBe(LIVE_TWO);
+    const m = reachReport((await load(at)).model).machines[0];
+    expect(m.states.unreachable).toEqual([]);
+    expect(m.states.undecided.map((s) => s.name)).toEqual(['c']);
+  });
+
+  it('longchain: `e` leaves c65, and the chase goes on to c70 before any event, so z is unreachable and esc dead', async () => {
     const { model, machineId, id } = await load(longChain());
-    expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('z'));
+    expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('c70'));
 
     const m = reachReport(model).machines[0];
     expect(m.exhaustive).toBe(true);
-    expect(m.states.reachable.map((s) => s.name)).toContain('z');
-    expect(m.states.unreachable).toEqual([]);
-    expect(m.transitions.dead.map((t) => t.name)).not.toContain('esc');
+    expect(m.states.unreachable.map((s) => s.name)).toEqual(['z']);
+    expect(m.transitions.dead.map((t) => t.name)).toEqual(['esc']);
   });
 
-  it('chain65: no run gets past c65, so c66 … c70 are unreachable — and the interpreter agrees', async () => {
+  it('chain65: a run gets to c70, and the interpreter agrees', async () => {
     const { model, machineId, id } = await load(chain65());
-    for (const events of [[], ['go'], ['go', 'go'], ['go', 'go', 'go']]) {
-      const run = runStateMachine(model, machineId, events);
-      expect(run.visited.includes(id('c66')), events.join(',')).toBe(false);
+    for (const events of [['go'], ['go', 'go'], ['go', 'go', 'go']]) {
+      expect(runStateMachine(model, machineId, events).finalState, events.join(',')).toBe(id('c70'));
     }
     const m = reachReport(model).machines[0];
     expect(m.exhaustive).toBe(true);
-    expect(m.states.unreachable.map((s) => s.name)).toEqual(['c66', 'c67', 'c68', 'c69', 'c70']);
-    // `t65` (c65 -> c66) is enabled at the stop, so it is not dead; the four after it are.
-    expect(m.transitions.dead.map((t) => t.name)).toEqual(['t66', 't67', 't68', 't69']);
-    // And no run FIRES `t65`, so the count that says `fired` leaves it out:
-    // `go` and `t1` … `t64`, 65 of the 70, beside the 4 dead — the 70th is the
-    // one enabled where the budget stops the chase.
-    expect(m.transitions.fired).toBe(65);
-    // And the 70th is named (behaviour-rest S2): on the count line, on a row of
-    // its own with no code, and under `--json`'s `transitions.enabledNeverFired`.
-    expect(m.transitions.enabledNeverFired.map((t) => t.name)).toEqual(['t65']);
-    const text = textOf(reachMachineLines(m, 1));
-    expect(text).toContain('66 of 71 state(s) reachable; 65 of 70 transition(s) fired, 4 dead, 1 enabled and never fired');
-    expect(text).toContain('    never fired  t65 (c65 -> c66) — enabled where a run reaches, and taken by no run');
-    expect(reachMachineLines(m, 1).find((l) => l.kind === 'never-fired')?.code).toBeNull();
+    expect(m.states.unreachable).toEqual([]);
+    expect(m.transitions).toMatchObject({ fired: 70, dead: [], enabledNeverFired: [], undecided: [] });
   });
 
-  it('a chain whose last state steps back: the step back is due only where the budget stops the one chase, so it is not fired', async () => {
-    // `s0 → … → s64` on completion, and `s64 → s63`. The machine names no
-    // trigger, so it keeps the walk without the position, and that walk
-    // follows the step back into a configuration it already knows — but the
-    // interpreter's chase reaches `s64` on its 64th step and stops there.
+  it('a chain whose last state steps back: the step back is fired, though the interpreter’s budget stops before it', async () => {
+    // `s0 → … → s64` on completion, and `s64 → s63`: the interpreter's chase
+    // reaches `s64` on its 64th step and is cut off there, as it says.
     const { model, machineId } = completionChain(MAX_COMPLETION);
     const f = new ModelFactory(model);
     const named = (n: string) => model.all().find((e) => e.declaredName === n)!.id;
@@ -2799,8 +2779,8 @@ describe('the chase budget, followed the way the interpreter follows it', () => 
     expect(m.exhaustive).toBe(true);
     expect(m.transitions.total).toBe(MAX_COMPLETION + 1);
     expect(m.transitions.dead).toEqual([]);
-    expect(m.transitions.fired).toBe(MAX_COMPLETION);
-    expect(m.transitions.enabledNeverFired.map((t) => t.id)).toEqual([back.id]);
+    expect(m.transitions.fired).toBe(MAX_COMPLETION + 1);
+    expect(m.transitions.enabledNeverFired).toEqual([]);
   });
 
   it('a transition the priority rule beats wherever it is enabled is counted neither fired nor dead', async () => {
@@ -2888,19 +2868,18 @@ describe('the chase budget, followed the way the interpreter follows it', () => 
     expect(exploreMachine(completionChain(10).model, completionChain(10).machineId).budgetStops).toEqual([]);
   });
 
-  it('a stopped chase is not a deadlock, and the exactness gate names the budget where nothing else fails', () => {
-    // A trigger-less chain longer than the budget: the run stops at s64 with
-    // `s64 -> s65` due. Not a deadlock — a transition is enabled there — and
-    // not an inescapable set either: the walk says why it will not say.
-    const { model } = completionChain(70);
+  it('a stopped chase is not a deadlock, and a long one ends in its own', async () => {
+    // A run is stopped on the cycle with a step due: a transition is enabled there.
+    const { model } = await load(LIVE_TWO);
     const m = reachReport(model).machines[0];
+    expect(exploreMachine(model, stateMachinesIn(model)[0].id).chaseStops).toBeGreaterThan(0);
     expect(m.deadlocks).toEqual([]);
     expect(m.exactness.walkIsExact).toBe(false);
-    expect(m.exactness.failedClause).toBe('budget');
-    expect(m.trapCensus.refusedByGate).toBe('budget');
     expect(m.traps).toEqual([]);
-    const lines = textOf(reachMachineLines(m, 1));
-    expect(lines).toContain(TRAP_REFUSAL_SENTENCE.budget);
+    // The chain of 70 stops at its last state, where nothing leads on.
+    const long = reachReport(completionChain(70).model).machines[0];
+    expect(long.deadlocks.map((d) => [d.leaf.name, d.steps])).toEqual([['s70', 70]]);
+    expect(long.exactness.walkIsExact).toBe(true);
   });
 });
 
@@ -3163,10 +3142,9 @@ describe('a completion livelock: a cycle the interpreter’s chase goes round wi
     expect(short.livelocksWithheld).toEqual([]);
   });
 
-  it('a cycle the chase cannot go all the way round inside its budget is no reachable cycle, and is not reported', async () => {
-    // `go` starts a 60-step chain into a ten-state cycle: the chase stops at
-    // the cycle's fifth state, the interpreter never enters the other five,
-    // and `reach` says they are unreachable — so the reachable part is a path.
+  it('a cycle the interpreter’s budget does not let it go all the way round is reached all the same', async () => {
+    // `go` starts a 60-step chain into a ten-state cycle: the interpreter is
+    // cut off at the cycle's fifth state, and says so.
     const states = ['s0', ...Array.from({ length: 60 }, (_, i) => `c${i + 1}`), ...Array.from({ length: 10 }, (_, i) => `m${i}`)];
     const lines = states.map((s) => `state ${s};`);
     lines.push('transition go first s0 accept go then c1;');
@@ -3178,8 +3156,8 @@ describe('a completion livelock: a cycle the interpreter’s chase goes round wi
     expect(run.completionBudgetHit).toBe(true);
     expect(run.finalState).toBe(id('m4'));
     const m = reachReport(model).machines[0];
-    expect(names(m.states.unreachable)).toEqual(['m5', 'm6', 'm7', 'm8', 'm9']);
-    expect(m.livelocks).toEqual([]);
+    expect(names(m.states.unreachable)).toEqual([]);
+    expect(m.transitions.dead).toEqual([]);
     expect(m.livelocksWithheld).toEqual([]);
   });
 
@@ -3260,13 +3238,12 @@ describe('a completion livelock: a cycle the interpreter’s chase goes round wi
     expect(behaviourReport(m, { machineId: sm.id }).diagnostics.filter((d) => d.code === COMPLETION_LIVELOCK_CODE)).toHaveLength(1);
   });
 
-  it('a chain that reaches a back-edge on the budget’s last step is no livelock — one state shorter, it is', async () => {
+  it('a chain that reaches a back-edge on the budget’s last step is a livelock too, one the interpreter does not get round', async () => {
     // Review S5's edge chains, no trigger anywhere: `c0 → … → c(n+1)` and a
     // back-edge `c(n+1) → cn`. At n = 62 the chase fires its 64th step into
     // c63 ⇄ c62's second state and comes back once, so it goes round; at n = 63
-    // its 64th step lands on c64 and the back-edge out of it is a step the
-    // interpreter never fires — the walk without the chase position used to
-    // record it and close a cycle no run goes round.
+    // its 64th step lands on c64 and it is cut off there: the machine goes
+    // round, and the row says that no run of the simulator does.
     const chain = async (n: number) => {
       const lines: string[] = [];
       for (let i = 0; i <= n + 1; i++) lines.push(`state c${i};`);
@@ -3286,7 +3263,7 @@ describe('a completion livelock: a cycle the interpreter’s chase goes round wi
       expect(run.completionBudgetHit, `${n}`).toBe(true);
       expect(run.fired.map((f) => f.transitionId), `${n}`).not.toContain(long.id('back'));
       const m = reachReport(long.model).machines[0];
-      expect(m.livelocks, `${n}`).toEqual([]);
+      expect(m.livelocks.map((l) => [names(l.states), l.entryBy]), `${n}`).toEqual([[[`c${n}`, `c${n + 1}`], 'walk']]);
       expect(m.livelocksWithheld, `${n}`).toEqual([]);
     }
   }, 60_000);

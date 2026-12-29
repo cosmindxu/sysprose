@@ -21,7 +21,7 @@
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { ALLOCATION_KINDS, LINK_KINDS } from '../validation/rules-allocation';
 import type { ContractRef } from './contracts';
-import { carriersOn } from './keywords';
+import { carriersOn, unfollowedAbout } from './keywords';
 import type { GammaEdge } from './refinement';
 import { LINK_FAILURE_DEFINITION, LINK_FAILURE_QUALIFIED_NAME } from './verification-vocabulary';
 
@@ -93,7 +93,11 @@ function carrierPaths(model: Model, gamma: readonly GammaEdge[]): Map<ElementId,
 export function linkFailureCensus(model: Model, gamma: readonly GammaEdge[]): LinkFailureCensus {
   const paths = carrierPaths(model, gamma);
   const events: LinkFailureEvent[] = [];
-  const unread: UnreadLinkFailure[] = [];
+  const unread: UnreadLinkFailure[] = unfollowedAbout(model, isLinkFailureCarrier).map((u) => ({
+    carrierId: u.carrier.id,
+    holder: model.qualifiedName(u.carrier.ownerId ?? '') || u.carrier.id,
+    reason: `what the \`${LINK_FAILURE_QUALIFIED_NAME}\` carrier written here annotates is not known (${u.sentence}), so no failure event was created for it`,
+  }));
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true) continue;
     const carriers = carriersOn(model, el.id, isLinkFailureCarrier);

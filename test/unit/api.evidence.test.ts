@@ -343,6 +343,25 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     expect(textOf(reparsed)).toBe(text);
   }, 60_000);
 
+  it('says of a record that its model has changed since, and of one attached at once that it has not', async () => {
+    const records = await literalRecords(await parse(SUBJECT));
+    expect(attachEvidence(await parse(SUBJECT), records).stale).toEqual([]);
+    const later = await parse(SUBJECT);
+    const read = later.all().find((e) => e.attrs.isLibrary !== true && typeof e.attrs.value === 'number')!;
+    later.update(read.id, { attrs: { value: Number(read.attrs.value) + 1 } });
+    const report = attachEvidence(later, records);
+    expect(report.stale).toHaveLength(records.length);
+    expect(report.attached).toBe(records.length);
+  }, 60_000);
+
+  it('records a relation true of every model as nothing shown of this one, as the run that made it ends', async () => {
+    const model = await parse('package T { private import ScalarValues::*; part def S { attribute d : Real = 1.0; } part s : S; requirement def R { subject s : S; require constraint { s.d <= s.d } } requirement r : R; satisfy r by s; }');
+    const report = await verifyModel(model, { engine: 'smt' });
+    expect(report.exitCode).toBe(2);
+    expect(report.records.map((r) => [r.verdict, r.claim, r.code])).toEqual([['inconclusive', 'inconclusive', 'verification/tautology']]);
+    expect(report.records[0]!.flags.node).toBe(process.versions.node);
+  }, 60_000);
+
   it('writes the verdict facet from the claim — a point evaluation never writes `pass`', async () => {
     const model = await parse(SUBJECT);
     attachEvidence(model, await literalRecords(model));
@@ -473,7 +492,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     const model = await parse(PER_INSTANCE);
     const { records } = await verifyModel(model, { engine: 'literal' });
     expect(records.map((r) => [r.schema, r.claim, r.instance])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-values', undefined],
+      ['sysprose-evidence/1', 'holds-at-default', undefined],
       ['sysprose-evidence/2', 'refuted', { requirement: 'H::LoadReq', reading: 'H::p1' }],
       ['sysprose-evidence/2', 'holds-at-values', { requirement: 'H::LoadReq', reading: 'H::p2' }],
     ]);
@@ -593,7 +612,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
       obligation: { ...refuted.obligation, clause: own.obligation.clause, obligationDigest: own.obligation.obligationDigest },
       instance: { requirement: 'H::LoadReq', reading: '' },
     };
-    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-values', 'refuted']);
+    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-default', 'refuted']);
     expect(summariseEvidence([own, empty])?.verdict).toBe('fail');
   }, 60_000);
 
@@ -623,7 +642,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     );
     const { records } = await verifyModel(model, { engine: 'literal' });
     expect(records.map((r) => [r.schema, r.claim, r.instance, r.obligation.requirement])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-values', undefined, 'H::LoadReq'],
+      ['sysprose-evidence/1', 'holds-at-default', undefined, 'H::LoadReq'],
       [
         'sysprose-evidence/2',
         'refuted',

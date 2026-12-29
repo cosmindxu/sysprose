@@ -191,6 +191,7 @@ export function RequirementsTable(): JSX.Element {
         <input
           className="req-cell-input"
           data-testid="req-cell-input"
+          aria-label="Value of this cell"
           autoFocus
           defaultValue={value}
           onClick={(e) => e.stopPropagation()}
@@ -261,6 +262,7 @@ export function RequirementsTable(): JSX.Element {
         <select
           className="req-attr-select"
           data-testid="req-attr-select"
+          aria-label="Value of this cell"
           data-col-key={column.key}
           value={value}
           disabled={!writable}
@@ -286,6 +288,7 @@ export function RequirementsTable(): JSX.Element {
         <input
           className="req-cell-input"
           data-testid="req-attr-input"
+          aria-label="Value of this cell"
           data-col-key={column.key}
           autoFocus
           defaultValue={value}

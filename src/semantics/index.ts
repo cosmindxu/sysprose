@@ -255,6 +255,7 @@ export {
   aboutTargets,
   aboutAccepted,
   carriersOn,
+  unfollowedAbout,
   READ_ABOUT_TYPES,
   type AboutReading,
   hasKeyword,

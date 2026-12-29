@@ -71,6 +71,9 @@ function driveUnsaved(store: AppState): boolean {
  * A model that is only what could be read of a text with a syntax error (applied,
  * or imported) is not stored in this browser: the copy there may be the good one.
  * The strip says so, and how to go on (`readingFault`).
+ *
+ * Where this browser holds another copy under the project's name — another project's,
+ * or this one's saved from another tab since — nothing is stored and the strip asks.
  */
 export function runSave(): Promise<void> {
   const kept = applyTypedTextToSave();
@@ -85,7 +88,7 @@ export function runSave(): Promise<void> {
     sayWhatTheBrowserKept(kept);
     return Promise.resolve();
   }
-  return store.saveProject().then(() => sayWhatTheBrowserKept(kept));
+  return store.saveTypedInBrowser(kept);
 }
 
 /**

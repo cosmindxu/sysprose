@@ -19,6 +19,9 @@ export {
   createDefaultStore,
   isLocalStorageAvailable,
   isIndexedDBAvailable,
+  ProjectInTheWay,
+  stampOf,
+  withStamp,
 } from './store';
 
 export type { ModelFormat, ImportResult } from './io';
@@ -37,6 +40,7 @@ export type {
   DriveGateway,
   DriveGatewayCall,
   DriveGatewayOp,
+  DriveRevision,
   DrivePicked,
   DrivePicker,
   DriveSession,

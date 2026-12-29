@@ -367,11 +367,12 @@ describe('fmiModelDescription — a feature two asserted equations give two valu
     expect([by.K.description, by.Y.description]).toEqual([undefined, undefined]);
   });
 
-  it('holds a stated value this tool cannot evaluate at the placeholder, and the note says so', () => {
+  it('gives no start to a value worked out from another that this tool cannot evaluate: the importer works it out', () => {
     const md = describeP(`attribute A : ScalarValues::Real; attribute Bb : ScalarValues::Real = A + 1.0;`);
     const by = Object.fromEntries(md.variables.map((v) => [v.name, v]));
-    expect(by.Bb).toMatchObject({ start: '0', startDefaulted: true });
-    expect(by.Bb.description).toContain('the model states none this tool reads');
+    expect(by.Bb).toMatchObject({ causality: 'calculatedParameter', start: undefined });
+    expect(by.A).toMatchObject({ start: '0', startDefaulted: true });
+    expect(by.A.description).toContain('the model states none this tool reads');
   });
 
   it('falls to the default in a definition whose own equation is consistent while a usage elsewhere contradicts it', () => {

@@ -197,9 +197,15 @@ describe('runActionFlow — accept and send actions', () => {
     f.succession(accept.id, send.id, act.id);
     f.succession(send.id, done.id, act.id);
 
-    const trace = runActionFlow(m, act.id);
+    const trace = runActionFlow(m, act.id, { store: { temperature: 20 } });
     expect(trace.steps.find((s) => s.id === accept.id)!.note).toBe('accept temperature');
     expect(trace.steps.find((s) => s.id === send.id)!.note).toBe('send alarm');
+    expect(trace.complete).toBe(true);
+    // With none given, the run does not know that one comes: it stops there, and what comes after is not performed.
+    const alone = runActionFlow(m, act.id);
+    expect(alone.complete).toBe(false);
+    expect(alone.steps.map((s) => s.id)).toEqual([start.id, accept.id]);
+    expect(alone.unread!.join(' ')).toContain('it waits for `temperature`');
   });
 });
 

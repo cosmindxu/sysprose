@@ -1522,6 +1522,8 @@ export interface ConstraintCheck {
    * row the unit-aware reading compared.
    */
   sides?: ConstraintSides;
+  /** Set where the relation is false and the model does not ask for it there ({@link ./constraint-standing}): `message` says why. */
+  notAsked?: true;
   /** On a worklist row's check ({@link checksByRow}) only: why the row abstains (A.9). */
   cause?: InstanceAbstention;
 }
@@ -1617,6 +1619,8 @@ export interface SpecialisationInstance {
   anchorId?: ElementId;
   /** Why the reading abstained, when it did (A.9). */
   abstention?: InstanceAbstention;
+  /** As {@link ConstraintCheck.notAsked}, of this reading. */
+  notAsked?: true;
   /**
    * Why an `unknown` reading has no verdict (A.9), whichever step abstained:
    * the reading itself ({@link abstention}), or a name it read through a
@@ -2499,6 +2503,8 @@ export interface InstanceRollupRow {
   /** Where the row points — the relation for a roll-up, the anchor rule otherwise. */
   elementId: ElementId;
   severity: 'warning' | 'info';
+  /** What the readings the row is about came to, by the worst of them. */
+  result: ConstraintCheck['result'];
   message: string;
   /** On the roll-up row: the counts, with the first few violated paths listed. */
   instances?: InstanceCounts & { listed: string[] };
@@ -2507,6 +2513,9 @@ export interface InstanceRollupRow {
   /** The relation this row is about (its qualified name). */
   relation?: string;
 }
+
+/** The worst of what the instances came to. */
+const resultOfCounts = (c: InstanceCounts): ConstraintCheck['result'] => (c.violated > 0 ? 'violated' : c.unknown + c.unread > 0 ? 'unknown' : 'satisfied');
 
 /** Split a group's instances into the four C.2 counts, `unread` being the past-cap tail. */
 function countInstances(insts: readonly SpecialisationInstance[]): InstanceCounts {
@@ -2668,6 +2677,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
     out.push({
       elementId: check.id,
       severity: 'info',
+      result: 'unknown',
       message: `${rel} (${check.expression}) read per instance in ${quotePath(inst.qualifiedName)}: ${countsSentence(counts, [], [inst], inst.unread.atLeast === true)}`,
       instances: { ...counts, listed: [] },
       relation,
@@ -2678,6 +2688,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
       out.push({
         elementId: anchorFor(model, check, inst),
         severity: inst.result === 'violated' ? 'warning' : 'info',
+        result: inst.result,
         message: inst.message,
         instance: instanceLabel(inst),
         relation,
@@ -2703,6 +2714,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
     out.push({
       elementId: check.id,
       severity: counts.violated > 0 ? 'warning' : 'info',
+      result: resultOfCounts(counts),
       message: foldedRollupMessage(rel, check.expression, [...byUsage.keys()], counts, listed, group),
       instances: { ...counts, listed },
       relation,
@@ -2723,6 +2735,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
       out.push({
         elementId: check.id,
         severity: counts.violated > 0 ? 'warning' : 'info',
+        result: resultOfCounts(counts),
         message: rollupMessage(rel, check.expression, rows[0]!.context, definition, counts, listed, rows),
         instances: { ...counts, listed },
         relation,
@@ -2744,6 +2757,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
       out.push({
         elementId: anchorFor(model, check, only),
         severity: 'info',
+        result: 'unknown',
         message: `${rel} (${check.expression}) ${unread ? 'is not read' : 'could not be read'} in ${quotePath(instanceLabel(only))}: ${why.startsWith(head) ? why.slice(head.length) : why}`,
         instance: instanceLabel(only),
         relation,
@@ -2787,6 +2801,7 @@ function violatedInstanceRow(model: Model, check: ConstraintCheck, relation: str
   return {
     elementId: anchorFor(model, check, inst),
     severity: 'warning',
+    result: 'violated',
     message: violatedInstanceMessage(model, quotePath(relation), check.expression, inst) + also,
     instance: instanceLabel(inst),
     relation,
@@ -2825,6 +2840,7 @@ function foldViaRows(model: Model, check: ConstraintCheck, rows: readonly Specia
     out.push({
       elementId: anchorFor(model, check, first),
       severity: result === 'violated' ? 'warning' : 'info',
+      result,
       message: `${quotePath(relation)} (${check.expression}): ${list.length} of ${rows.length} contexts a binding carries a value into ${foldVerdictWords(result, cause)} (${list.slice(0, 5).map((i) => quotePath(i.context)).join(', ')}${more})`,
       relation,
     });
@@ -5338,6 +5354,8 @@ export interface ReadOptions {
    * derived mass). An operand's own value fault is left to that operand's row.
    */
   binding?: boolean;
+  /** The body has a `[unit]` this tool does not know: its number is no bare one, and that is said elsewhere. */
+  unknownUnit?: boolean;
 }
 
 /**
@@ -5378,10 +5396,6 @@ export function readRefusalOf(
   const amounts = foreignNames(model, nameToId, markers, memo);
   const foreign = foreignUnitFault(node, (n) => (skip.has(n) ? 'number' : amounts(n)));
   if (foreign !== undefined) return { reason: 'unit', detail: foreign };
-  const mixed = opts.binding || markers.size > 0
-    ? undefined
-    : mixedUnitsFault(node, (n) => (skip.has(n) ? undefined : storedAs(model, nameToId.get(n), n, memo)));
-  if (mixed !== undefined) return { reason: 'unit', detail: mixed };
   const refused = operands ? operandRefusal(model, node, nameToId, markers, memo, skip, chains) : undefined;
   if (refused) {
     return {
@@ -5390,6 +5404,11 @@ export function readRefusalOf(
       byDefinition: refused.byDefinition,
     };
   }
+  // After the operands: why a name has no value at all says more than what stands beside it.
+  const mixed = opts.binding || opts.unknownUnit || markers.size > 0
+    ? undefined
+    : mixedUnitsFault(node, (n) => (skip.has(n) ? undefined : storedAs(model, nameToId.get(n), n, memo)));
+  if (mixed !== undefined) return { reason: 'unit', detail: mixed };
   // An IDENTITY (`attribute t2 = t1`) states that two points are one, and
   // converts across the scale as a binding does ({@link relationRefused}).
   const offset = identity ? undefined : absoluteOperandFault(model, node, nameToId, markers, memo, skip);

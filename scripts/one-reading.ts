@@ -59,7 +59,7 @@ const time = new Map<string, number>();
 const count = { models: 0, features: 0, valued: 0, compared: new Map<string, number>(), missing: new Map<string, number>(), constraints: 0, verdicts: 0, decided: 0, behaviours: 0, names: 0, blocks: 0, variants: 0, variantRows: 0, variantFiles: new Set<string>() };
 const bump = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 const same = (a: unknown, b: unknown) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))) || (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b));
-const word = (s: string) => (/^(satisfied|holds|proved|holds-at-values)$/.test(s) ? 'T' : /^(violated|refuted)$/.test(s) ? 'F' : '-');
+const word = (s: string) => (/^(satisfied|holds|proved|holds-at-values|holds-at-default)$/.test(s) ? 'T' : /^(violated|refuted)$/.test(s) ? 'F' : '-');
 const short = (f: string) => f.split('/').slice(-2).join('/');
 
 interface Row { n: string; key: string; v: unknown; id?: string; ref?: unknown }

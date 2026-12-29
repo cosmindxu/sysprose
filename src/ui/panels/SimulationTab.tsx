@@ -188,6 +188,7 @@ export function SimulationTab(): JSX.Element {
             <span className="sim-sep" />
             <select
               data-testid="sim-event"
+              aria-label="Event to send"
               value={event}
               onChange={(e) => setEvent(e.currentTarget.value)}
               disabled={triggers.length === 0}
@@ -215,6 +216,7 @@ export function SimulationTab(): JSX.Element {
             <input
               type="range"
               data-testid="sim-cursor"
+              aria-label="Step of the run"
               min={0}
               max={Math.max(0, trace.length - 1)}
               value={index}

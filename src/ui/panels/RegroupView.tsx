@@ -114,6 +114,7 @@ function BundleLabel(props: {
   return (
     <input
       data-testid="regroup-bundle-label"
+      aria-label="Name of the bundle"
       className="regroup-label-input"
       value={draft}
       onChange={(e) => setDraft(e.currentTarget.value)}
@@ -164,6 +165,7 @@ function PortNameInput(props: {
   return (
     <input
       data-testid="regroup-port-name"
+      aria-label="Name of the port"
       data-endpoint-id={port.insideEndpointId}
       className="regroup-port-input"
       value={draft}

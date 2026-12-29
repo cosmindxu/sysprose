@@ -1491,6 +1491,8 @@ const MOVED_BY_THE_CENSUS = {
    * examples, and `totals` gained `traps: 0`.
    */
   trapsField: 'traps',
+  /** The answer of a machine in the words every command has, beside its own: `test/campaign/answers.test.ts` holds it to them. */
+  answerFields: ['answer', 'by', 'whyUndecided'],
   /**
    * The event-completeness reading (sm-par S4): one new machine field, `eventCompleteness`, `null` on all three shipped
    * machines (each names no trigger, so there is no alphabet to read) — no row, count or finding moves.
@@ -1503,6 +1505,8 @@ const MOVED_BY_THE_CENSUS = {
    */
   startNoteField: 'startNote',
   trapCensusField: 'trapCensus',
+  /** What only an event taken in a chase without an end leads to, in `states` and `transitions`: empty where no trigger is named. */
+  undecidedField: 'undecided',
   /**
    * O1 S4's one re-recorded sentence (review B's M1), the reason on every
    * `walked` census row: the clause that ends it, before and after.
@@ -1541,9 +1545,14 @@ function withoutLivelocks(report: { machines: unknown; totals: unknown; diagnost
   const machines = (report.machines as Record<string, unknown>[]).map((m) =>
     Object.fromEntries(
       Object.entries(m).filter(
-        ([k]) => !(machineFields as readonly string[]).includes(k) && k !== MOVED_BY_THE_CENSUS.eventsField &&
+        ([k]) => !(machineFields as readonly string[]).includes(k) && !(MOVED_BY_THE_CENSUS.answerFields as readonly string[]).includes(k) && k !== MOVED_BY_THE_CENSUS.eventsField &&
           k !== MOVED_BY_THE_CENSUS.startNoteField,
-      ),
+      ).map(([k, v]) => {
+        if (k !== 'states' && k !== 'transitions') return [k, v];
+        const { [MOVED_BY_THE_CENSUS.undecidedField]: undecided, ...rest } = v as Record<string, unknown>;
+        expect(undecided, k).toEqual([]);
+        return [k, rest];
+      }),
     ),
   );
   const totals = Object.fromEntries(

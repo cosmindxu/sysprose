@@ -56,7 +56,7 @@ import {
 } from './patterns';
 import { isDwellLabel, machineRegion } from './config';
 import { profileLines } from './profile';
-import { DWELL_SENTENCE, environmentSentence, environmentTriggers } from './publishable';
+import { DWELL_SENTENCE, EVENT_IN_A_CHASE, environmentSentence, environmentTriggers } from './publishable';
 
 /* ───────────────────────────────── the lines ────────────────────────────── */
 
@@ -72,6 +72,7 @@ export type ReportLineKind =
   | 'start-note'
   | 'send-note'
   | 'undecided'
+  | 'undecided-chase'
   | 'unreachable'
   | 'dead'
   | 'never-fired'
@@ -200,6 +201,9 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
         // with none the line reads as it always has.
         (m.transitions.enabledNeverFired.length > 0
           ? `, ${m.transitions.enabledNeverFired.length} enabled and never fired`
+          : '') +
+        (m.states.undecided.length + m.transitions.undecided.length > 0
+          ? `; ${m.states.undecided.length} state(s) and ${m.transitions.undecided.length} transition(s) undecided`
           : ''),
       { elementId: id, withholds: m.suppressed },
     ),
@@ -232,6 +236,12 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
         },
       ),
     );
+  }
+  for (const s of m.states.undecided) {
+    out.push(line('undecided-chase', `    undecided    ${s.qualifiedName} — ${EVENT_IN_A_CHASE}`, { elementId: s.id, withholds: true }));
+  }
+  for (const t of m.transitions.undecided) {
+    out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${EVENT_IN_A_CHASE}`, { elementId: t.id, withholds: true }));
   }
   for (const s of m.states.unreachable) {
     out.push(
