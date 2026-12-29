@@ -1391,8 +1391,10 @@ describe('variability — redundant constraints (V3)', () => {
     expect(red(s)).toEqual([]);
   });
   it('a family with an unread constraint is silent', () => {
-    const s = fam('assert constraint t { a == a::a1 or not (a == a::a1) } assert constraint u { 1 == 1 }');
+    const s = fam('assert constraint t { a == a::a1 or not (a == a::a1) } attribute n : ScalarValues::Real; assert constraint u { n > 1.0 }');
     expect(red(s)).toEqual([]);
+    // One that holds in each configuration is known, and leaves nothing open.
+    expect(red(fam('assert constraint t { a == a::a1 or not (a == a::a1) } assert constraint u { 1 == 1 }'))).toEqual(['t']);
   });
   it('a cut enumeration is silent', () => {
     const pts = Array.from({ length: 21 }, (_, i) => `variation part p${i} { variant part v${i}a : E; variant part v${i}b : E; }`).join(' ');
@@ -1658,13 +1660,7 @@ describe('variability — constraints outside the superset owner body (S4)', () 
     for (const o of neg.owners) expect(o.configurations[0]!.status).toBe('holds');
     expect(neg.exitCode).toBe(0);
 
-    // Accepted over-approximation (a FALSE REFUSAL, sound direction): two variability owners each name their own
-    // point `engine`, and the mention test is name-based, so each owner reports the other's direct `assert` as
-    // displaced although neither clause crosses an owner. The candidate set is model-wide, so this applies to ANY
-    // two variability owners in the loaded model that share a point name — across packages and files too, and
-    // each of three such owners reports the other two. Both families become upper bounds (exit 2); the negative
-    // control above (distinct point names) stays clean. Pinned so the false refusal is a known, accepted cost of
-    // the total scan and not silently ignored.
+    // Nor where the two points have one name: `engine` in A is A's, and each family is judged by its own constraint.
     const coll = R(`package Coll { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
       part def A { variation part engine : Engine { variant part a4 : E4; variant part a6 : E6; }
         assert constraint ca { engine == engine::a4 } }
@@ -1673,11 +1669,11 @@ describe('variability — constraints outside the superset owner body (S4)', () 
       part x : A { part :>> engine = engine::a4; } part y : B { part :>> engine = engine::b4; } }`);
     expect(coll.owners).toHaveLength(2);
     for (const o of coll.owners) {
-      expect(o.displaced).toHaveLength(1);
-      expect(o.displaced[0]!.placement).toBe('enclosing-element');
-      expect(o.analysis!.exact).toBe(false);
+      expect(o.displaced).toEqual([]);
+      expect(o.analysis!.exact).toBe(true);
+      expect(o.configurations[0]!.status).toBe('holds');
     }
-    expect(coll.exitCode).toBe(2);
+    expect(coll.exitCode).toBe(0);
 
     // Asymmetry: `assert not constraint` is a direct `assert` member refused with its own reason, while a
     // displaced value clause (a body past the atom grammar, in a variant body) is reported and never leaks into

@@ -99,22 +99,26 @@
  */
 import { familyReading } from './path-values';
 import { withWritten } from './written-text';
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { unreadCall } from './calculation-calls';
-import { assertedOfFeatures, assertedOutside, isAssertion, type Asserted, type Points } from './family-assertions';
-import { generalizationsOf, redefinedClosure } from './inheritance';
+import { resolveFullName } from './bind';
+import { partsOf, tokensOf, WORDS } from './expression-tokens';
+import { assertedOfFeatures, assertedOutside, isAssertion, readsSelected, type Asserted, type Points } from './family-assertions';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf, payloadOf } from './connectors';
 import { asSelected, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
+import { bodySays, isOfKind, isType, promisesIn, type WrittenPromise } from './promises';
+import { clausesSaidBy, type Said } from './requirement-clauses';
 import { plainReadingFault, type UnitScale } from './relations';
 import { readText, type Quantity } from './units-eval';
 import { statedRational } from './exact';
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { DIMENSIONLESS, resolveUnit } from './units';
-import { conjugateDirection, declaredDefinitions, definitionsConform, directedFeaturesOf, effectiveDirection, portConjugated, mismatchFeatureText, payloadDefinition, portMismatches } from './port-conformance';
+import { declaredDefinitions, definitionsConform, directedFeaturesOf, directionSeen, mismatchFeatureText, payloadDefinition, portItemsOf, portMismatches } from './port-conformance';
 
 /** Diagnostic codes of this module (catalogued by the integrator). */
 export const VARIABILITY_CODES = {
@@ -182,6 +186,8 @@ export interface ConstraintRow {
   /** The words of the file, where `text` is what they are read as. */
   written?: string;
   read: boolean;
+  /** Not read for a selection, and evaluated with the values of the selected variants: it is decided in every valid configuration. */
+  decided?: true;
   reason?: string;
 }
 
@@ -241,8 +247,10 @@ export interface FamilyEvaluation {
   coverage: string;
   /** Violated and undecided configurations (at most 50 of each); a holding one is counted only. */
   items: ConfigurationEvaluation[];
-  /** True when constraints this analysis does not read could exclude a violating configuration: no error is raised. */
+  /** True when each violating configuration may be excluded by another constraint, one that is not decided there: no error is raised. */
   qualified: boolean;
+  /** The one configuration it is asked in, by id, where it is no matter of the others. */
+  configurationId?: string;
 }
 
 export interface ConnectionBreak {
@@ -286,8 +294,8 @@ export interface ConfigurationReport {
   blockedBy?: string[];
   /** Connectors of the owner that are ill-typed under this (complete) selection. */
   connectionBroken?: ConnectionBreak[];
-  /** What the constraints that are evaluated say with this configuration's own values, which may replace a default of the family. */
-  evaluated?: { id: string; name: string; word: ConfigurationEvaluation['word']; values: string[]; reason?: string }[];
+  /** What the constraints and requirements that are evaluated say with this configuration's own values, which may replace a default of the family. */
+  evaluated?: { kind: FamilyEvaluation['kind']; id: string; name: string; word: ConfigurationEvaluation['word']; values: string[]; reason?: string }[];
   note?: string;
 }
 
@@ -1184,6 +1192,8 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
   const relevant = [...new Set(flows.flatMap((x) => x.ends.map((e) => (e.start.kind === 'point' ? e.start.id : e.start.point))))];
   const cache = new Map<string, Array<{ connector: string; why: string; kind: 'flow' }>>();
   const violates = (role: 'source' | 'target', d: string | undefined): boolean => (role === 'source' ? d === 'in' : d === 'out');
+  /** The ends whose direction is not told in some configuration. */
+  const open = new Map<string, { connector: string; why: string }>();
   const breaks = (sel: Sel): Array<{ connector: string; why: string; kind: 'flow' }> => {
     if (flows.length === 0) return [];
     const key = relevant.map((id) => sel.get(id) ?? '-').join('|');
@@ -1201,8 +1211,7 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
         // A variant-owned flow may also name something outside the variant (`ecu.q.f`): not read from the variant.
         if (e.start.kind === 'variant' && featureIn(model, cur, e.names[0]!) === undefined) continue;
         let missing: string | undefined;
-        // The end's direction as its port has it ({@link directedFeaturesOf}), turned by the ports around that one.
-        let conj = false;
+        // The port of the way that the others are in.
         let port: ElementRecord | undefined;
         for (const n of e.names) {
           const f = featureIn(model, cur, n);
@@ -1210,10 +1219,7 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
             missing = n;
             break;
           }
-          if (cur.id !== vid && cur.eClass === 'PortUsage') {
-            if (port !== undefined && portConjugated(model, port.id)) conj = !conj;
-            port = cur;
-          }
+          if (cur.id !== vid && cur.eClass === 'PortUsage') port ??= cur;
           cur = f;
         }
         const pointName = model.get(e.start.kind === 'point' ? e.start.id : e.start.point)?.declaredName ?? '?';
@@ -1230,12 +1236,14 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
           continue;
         }
         // Direction (§7.16, §7.12.3).
-        const inPort = port === undefined ? undefined : directedFeaturesOf(model, port.id).find((x) => x.el.id === cur!.id);
-        if (inPort?.contradicts) {
+        const inPort = port === undefined ? undefined : portItemsOf(model, port.id).find((x) => x.el.id === cur!.id);
+        if (inPort?.open === 'contradicts' && cur.ownerId !== null && directedFeaturesOf(model, port!.id).some((x) => x.el.id === cur!.id)) {
           out.push({ kind: 'flow', connector: label(c), why: `its ${e.role} ${path} is \`in\` by one of the types its port has in this configuration and \`out\` by another (SysML v2 §7.12.3)` });
+        } else if (inPort?.open !== undefined) {
+          open.set(`${c.id} ${e.role}`, { connector: label(c), why: `its ${e.role} ${path} is in a port of a port that has a \`~\`, and which way it goes there is not decided (SysML v2 §7.12.3); write the \`~\` on the inner port` });
         } else if (inPort !== undefined) {
-          const d = conj ? conjugateDirection(inPort.direction) : inPort.direction;
-          const wasD = guard && model.get(e.end!)?.ownerId !== null && model.get(model.get(e.end!)!.ownerId!)?.eClass === 'PortUsage' ? effectiveDirection(model, e.end!) : undefined;
+          const d = inPort.direction;
+          const wasD = guard && model.get(e.end!)?.ownerId !== null && model.get(model.get(e.end!)!.ownerId!)?.eClass === 'PortUsage' ? directionSeen(model, e.end!) : undefined;
           if (violates(e.role, d) && !violates(e.role, wasD)) {
             out.push({ kind: 'flow', connector: label(c), why: `its ${e.role} ${path} is an \`${d}\` feature in this configuration; a flow's ${e.role} is ${e.role === 'source' ? 'an output' : 'an input'} (SysML v2 §7.16, §7.12.3)` });
           }
@@ -1245,10 +1253,10 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
     cache.set(key, out);
     return out;
   };
-  return { breaks, notRead: unreadNotes };
+  return { breaks, notRead: () => [...unreadNotes, ...open.values()] };
 }
 
-type FlowChecker = { breaks: (sel: Sel) => Array<{ connector: string; why: string; kind: 'flow' }>; notRead: Array<{ connector: string; why: string }> };
+type FlowChecker = { breaks: (sel: Sel) => Array<{ connector: string; why: string; kind: 'flow' }>; notRead: () => Array<{ connector: string; why: string }> };
 
 /* ───────────────────────────── configurations ──────────────────────────── */
 
@@ -1639,12 +1647,23 @@ function chainRefusal(model: Model, inst: ElementRecord, segs: readonly string[]
 }
 
 interface EvalScope {
-  /** The simple name the expression uses for the point's selected part (`eng`, or a requirement's subject). */
+  points: readonly VariabilityPoint[];
+  /** The points by the name an expression uses for the selected part (`eng`). */
   alias: Map<string, VariabilityPoint>;
-  /** Where an unqualified name is looked up (the owner, the configuration, or the requirement). */
+  /** Where a name is looked up: the owner, or the configuration. */
   holder: ElementRecord;
   /** The usage of the model whose values are read, where one is asked and not the family as declared. */
   cfg?: ElementRecord;
+  /** Of a clause of a requirement: the name of its subject, the way from `holder` to what that is, and the requirement whose names the others are. */
+  asked?: { subject: string | undefined; place: readonly string[]; within: ElementRecord };
+}
+
+/** The scope of a text over the names of `holder`, the family or, with values of its own, a configuration. */
+function scopeOf(f: Formula, holder: ElementRecord, cfg?: ElementRecord): EvalScope {
+  const alias = new Map<string, VariabilityPoint>();
+  // One in a variant may have the name of another: that of the family itself is meant by the name alone.
+  for (const p of f.points) if (p.configurable && (!alias.has(p.name) || p.activatedBy === null)) alias.set(p.name, p);
+  return { points: f.points.filter((p) => p.configurable), alias, holder, ...(cfg === undefined ? {} : { cfg }) };
 }
 
 /**
@@ -1665,9 +1684,17 @@ function pointIn(model: Model, cfg: ElementRecord, p: VariabilityPoint, variant:
   return variant;
 }
 
+/** The number a package around the constraint `id` states under `name`, which is the same in every configuration. */
+function ofPackage(model: Model, id: ElementId, name: string): InstanceRead {
+  const named = resolveFullName(model, name, id);
+  const holder = named?.ownerId == null ? undefined : model.get(named.ownerId);
+  if (named === undefined || !isUsage(named) || isLibrary(named) || holder?.eClass.endsWith('Package') !== true) return undefined;
+  return typeof named.attrs.value === 'number' ? valueOf(model, named, holder, '', new Set()) : undefined;
+}
+
 /** The text of the constraint `id` in one configuration. */
 function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
-  const configuration = selText([...sc.alias.values()], sel).join(', ');
+  const configuration = selText([...sc.points], sel).join(', ');
   const why = unreadCall(model, id);
   if (why !== undefined) return { configuration, word: 'UNDECIDED', values: [], reason: why };
   const read: string[] = [];
@@ -1691,15 +1718,20 @@ function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, 
   const kept = new Set<string>();
   for (const [pid, key] of sel) {
     if (key === null) continue;
-    const p = [...sc.alias.values()].find((x) => x.id === pid);
+    const p = sc.points.find((x) => x.id === pid);
     const variant = p?.variants.find((x) => x.key === key);
     kept.add(variant?.referenced ?? KEY_ELEMENT(key));
   }
   type Value = Extract<InstanceRead, { value: unknown }>;
   const walk = (name: string): Value | undefined => {
-    const parts = name.split('.');
-    const alias = sc.alias.get(parts[0]!);
-    const start = alias === undefined ? sc.holder : parts.length > 1 ? model.get(alias.id) : undefined;
+    const written = name.split('.');
+    // A clause names its subject, which is a part here, or a limit of the requirement.
+    const ofFamily = sc.asked === undefined || written[0] === sc.asked.subject;
+    const parts = sc.asked !== undefined && ofFamily ? [...sc.asked.place, ...written.slice(1)] : written;
+    if (parts.length === 0) return undefined;
+    const holder = ofFamily ? sc.holder : sc.asked!.within;
+    const alias = ofFamily ? sc.alias.get(parts[0]!) : undefined;
+    const start = alias === undefined ? holder : parts.length > 1 ? model.get(alias.id) : undefined;
     const selected = start === undefined || alias === undefined ? start : asSelected(model, start, kept);
     const at = selected === undefined || alias === undefined || sc.cfg === undefined ? selected : pointIn(model, sc.cfg, alias, selected);
     if (at !== undefined && 'refusal' in at) {
@@ -1710,17 +1742,17 @@ function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, 
     // A point named alone (`variation attribute bw { variant attribute hi = 20.0; … }`) is its selected variant's value.
     const alone = alias !== undefined && parts.length === 1 ? model.get(alias.id) : undefined;
     const chosen = alone === undefined ? undefined : asSelected(model, alone, kept);
-    const multiple = from === undefined || alias === undefined || parts.length < 2 ? undefined : chainRefusal(model, from, parts.slice(1), kept);
+    const multiple = from === undefined || parts.length < 2 ? undefined : chainRefusal(model, from, alias === undefined ? parts : parts.slice(1), kept);
     if (multiple !== undefined) {
       unread.push(`${name} (${multiple})`);
       return undefined;
     }
     const walked =
       chosen !== undefined && chosen.id !== alone!.id
-        ? valueOf(model, chosen, sc.holder, '', kept)
+        ? valueOf(model, chosen, holder, '', kept)
         : from === undefined
           ? undefined
-          : readPath(model, from, alias === undefined ? parts : parts.slice(1), '', kept);
+          : (readPath(model, from, alias === undefined ? parts : parts.slice(1), '', kept) ?? (alias === undefined && parts === written ? ofPackage(model, id, name) : undefined));
     if (walked !== undefined && 'refusal' in walked) {
       unread.push(`${name} (${walked.refusal})`);
       return undefined;
@@ -1731,12 +1763,12 @@ function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, 
       return undefined;
     }
     let v: number | boolean | undefined;
-    const p = sc.alias.get(parts[0]);
+    const p = alias;
     if (p !== undefined) {
       if (!sel.get(p.id)) unread.push(`${name} (${p.name} has no selected variant here)`);
       else if (parts.length !== 2) unread.push(`${name} (only point.attribute is read)`);
-      else v = pointValue(model, p, parts[1], sel);
-    } else if (parts.length === 1) v = statedValue(model, sc.holder, parts[0]);
+      else v = pointValue(model, p, parts[1]!, sel);
+    } else if (parts.length === 1) v = statedValue(model, holder, parts[0]!);
     if (v === undefined && !unread.some((u) => u.startsWith(name))) unread.push(`${name} (no stated number or Boolean)`);
     return v === undefined ? undefined : { value: v };
   };
@@ -1796,13 +1828,14 @@ function summarise(
   text: string,
   results: ConfigurationEvaluation[],
   total: number,
-  qualified: boolean,
+  inDoubt: (configuration: number) => boolean,
   enumerated: boolean,
 ): FamilyEvaluation {
   const count = (w: ConfigurationEvaluation['word']): number => results.filter((x) => x.word === w).length;
   const violated = count('VIOLATED');
   const undecided = count('UNDECIDED');
   const complete = enumerated && results.length === total;
+  const qualified = violated > 0 && results.every((x, i) => x.word !== 'VIOLATED' || inDoubt(i));
   const verdict: FamilyEvaluation['verdict'] = violated > 0 && !qualified ? 'violated' : violated === 0 && undecided === 0 && complete ? 'holds' : 'undecided';
   return {
     kind,
@@ -1823,27 +1856,17 @@ function nameOrText(name: string, text: string): string {
   return name === '<anonymous>' ? `\`${text.length > 60 ? `${text.slice(0, 57)}...` : text}\`` : name;
 }
 
-/** The point a `satisfy` source chain ends at, when its qualifier names the owner or the configuration. */
-function satisfyPoint(chain: string, points: VariabilityPoint[], allowed: Set<string>): VariabilityPoint | undefined {
-  const parts = chain.split('.').map((x) => x.trim());
-  const last = parts[parts.length - 1];
-  if (parts.slice(0, -1).some((q) => !allowed.has(q))) return undefined;
-  const cands = points.filter((p) => p.name === last && p.activatedBy === null);
-  return cands.length === 1 ? cands[0] : undefined;
-}
-
-/** What is evaluated with the values a configuration has itself, by the configuration. `qualified`: a constraint that is not read may exclude it. */
-type OwnReadings = Map<string, { id: string; name: string; r: ConfigurationEvaluation; qualified: boolean }[]>;
-const readIn = (own: OwnReadings, configuration: string, reading: OwnReadings extends Map<string, (infer R)[]> ? R : never): void => {
-  own.set(configuration, [...(own.get(configuration) ?? []), reading]);
-};
-
-/** What the definitions a family uses assert of its features, each in every valid configuration. */
-interface Settled {
-  /** Those that are written out; `open` where one is undecided in some configuration. */
-  rows: { row: ConstraintRow; open: boolean; asserted: Asserted }[];
-  /** How many of them are violated in some configuration and undecided in none: listed among the constraints not read for a selection. */
-  counted: number;
+/**
+ * What is said of a family that no `point == point::variant` says: an assertion of its own body or of a definition it uses, over the
+ * values of what is selected. ONE RULE for all of them: each is evaluated in every valid configuration. One that is decided in each
+ * is read; and only one that is undecided in a configuration leaves in doubt whether the others allow that configuration.
+ */
+interface Judged {
+  row: ConstraintRow;
+  /** Of a definition the family uses. */
+  asserted?: Asserted;
+  /** Its reading in each of the valid configurations, in their order; none where they are not enumerated or it is not written out. */
+  per?: ConfigurationEvaluation[];
 }
 
 /** The most configurations an assertion of a definition is evaluated in. */
@@ -1856,7 +1879,7 @@ const assertedIn = (a: Asserted, sel: Sel): boolean => a.of.length === 0 || a.of
 
 /** An assertion of {@link assertedOfFeatures} read in one configuration: nothing is violated where it is not asserted. */
 function evaluateAsserted(model: Model, a: Asserted, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
-  return assertedIn(a, sel) ? evaluateText(model, a.constraint.id, text, sc, sel) : { configuration: selText([...sc.alias.values()], sel).join(', '), word: 'HOLDS', values: [] };
+  return assertedIn(a, sel) ? evaluateText(model, a.constraint.id, text, sc, sel) : { configuration: selText([...sc.points], sel).join(', '), word: 'HOLDS', values: [] };
 }
 
 /** An assertion of {@link assertedOfFeatures} as a row of the family, which no `point == point::variant` stands in. */
@@ -1869,145 +1892,260 @@ const assertedRow = (a: Asserted): ConstraintRow => ({
   reason: 'text' in a.as ? 'stands in a definition the family uses, and says of its features what no comparison `point == point::variant` says' : `stands in a definition the family uses, and is not evaluated here: ${a.as.why}`,
 });
 
-function evaluateFamily(
-  model: Model,
-  owner: ElementRecord,
-  f: Formula,
-  rows: ConstraintRow[],
-  asserted: Settled,
-  completeCfgs: Map<string, { name: string; sel: Sel }>,
-  diags: VariabilityDiagnostic[],
-  ownerName: string,
-  own: OwnReadings,
-): FamilyEvaluation[] {
-  const out: FamilyEvaluation[] = [];
-  // One that is evaluated in every configuration leaves no other in doubt.
-  const unreadOther = (selfUnread: number): boolean => f.unread - asserted.counted - selfUnread > 0;
-  const all: Sel[] | null = f.valid;
-  const alias = new Map(f.points.filter((p) => p.configurable).map((p) => [p.name, p] as const));
-  // Every enumerated configuration is evaluated, over the selection constraints read (`valid`).
-  const emit = (ev: FamilyEvaluation, per: Array<{ cfg: string; r: ConfigurationEvaluation }>, anchor: string): void => {
-    for (const { cfg, r } of per.filter((x) => x.r.word === 'VIOLATED').slice(0, 20)) {
-      diags.push({
-        code: VARIABILITY_CODES.configurationViolates,
-        severity: ev.qualified ? 'warning' : 'error',
-        message: `${ownerName}: in ${cfg} the ${ev.kind} ${ev.name} is VIOLATED (${r.values.join(', ') || 'no value'})${ev.qualified ? ' — unless a constraint that is not read excludes this configuration' : ''}`,
-        elementId: anchor,
-      });
+const isOpenIn = (j: Judged, configuration: number): boolean => j.per === undefined || j.per[configuration]?.word === 'UNDECIDED';
+
+/**
+ * Every assertion the selections do not decide, evaluated in each valid configuration. One of a definition that is undecided or
+ * violated in one of them joins `rows`. The count of the valid configurations stays an upper bound beside each such one, of either kind.
+ */
+function judgedIn(model: Model, owner: ElementRecord, f: Formula, rows: ConstraintRow[], definitions: boolean): Judged[] {
+  const sc = scopeOf(f, owner);
+  const own = rows.filter((row) => !row.read).map((row): Judged => {
+    const { negated, isNegated } = model.require(row.id).attrs;
+    const text = negated === true || isNegated === true ? `not (${row.text})` : row.text;
+    return { row, ...(f.valid === null ? {} : { per: f.valid.map((sel) => evaluateText(model, row.id, text, sc, sel)) }) };
+  });
+  const used = (definitions ? assertedOfFeatures(model, owner, variantsOf(f)) : []).map((asserted): Judged => {
+    const row = assertedRow(asserted);
+    const per = !('text' in asserted.as) || f.valid === null || f.valid.length > EVALUATED ? undefined : f.valid.map((sel) => evaluateAsserted(model, asserted, row.text, sc, sel));
+    return { row, asserted, ...(per === undefined ? {} : { per }) };
+  });
+  for (const j of [...own, ...used]) {
+    if (j.per?.some((r) => r.word === 'UNDECIDED') === false) {
+      j.row.decided = true;
+      delete j.row.reason;
+      if (j.per.every((r) => r.word === 'HOLDS')) continue;
     }
-  };
-  // 1. attribute constraints of the owner that are not selection constraints.
-  const inDefinitions = new Map(asserted.rows.map((a) => [a.row, a] as const));
-  const attrRows = rows.filter((r) => !r.read && r.asserted !== true && f.points.some((p) => r.text.includes(p.name)));
-  for (const row of [...attrRows, ...inDefinitions.keys()]) {
-    const sc: EvalScope = { alias, holder: owner };
-    const inDefinition = inDefinitions.get(row);
-    const per = (all ?? []).map((sel) => ({
-      cfg: `the configuration ${selText(f.points, sel).join(', ')}`,
-      r: inDefinition === undefined ? evaluateText(model, row.id, row.text, sc, sel) : evaluateAsserted(model, inDefinition.asserted, row.text, sc, sel),
-    }));
-    const ev = summarise('constraint', row.id, nameOrText(row.name, row.text), row.text, per.map((x) => x.r), all?.length ?? 0, unreadOther(inDefinition?.open === false ? 0 : 1), all !== null);
-    out.push(ev);
-    emit(ev, per, row.id);
-    // What a definition asserts of the features of a configuration is looked for there ({@link assertedInConfigurations}).
-    for (const [cid, c] of inDefinition !== undefined ? [] : completeCfgs) {
-      // In the configuration's own values: it may replace a default of the family.
-      const cfg = model.require(cid);
-      const r = evaluateText(model, row.id, row.text, { alias, holder: cfg, cfg }, c.sel);
-      readIn(own, cid, { id: row.id, name: ev.name, r, qualified: ev.qualified });
-      if (r.word === 'VIOLATED') {
-        diags.push({ code: VARIABILITY_CODES.configurationViolates, severity: ev.qualified ? 'warning' : 'error', message: `${c.name}: the constraint ${ev.name} is VIOLATED (${r.values.join(', ')})`, elementId: cid });
-      }
-    }
+    f.unread++;
+    if (j.asserted !== undefined) rows.push(j.row);
   }
-  // 2. requirements satisfied by a part on a path through a point.
-  const cfgNames = new Map([...completeCfgs].map(([id, c]) => [id, c.name.split('::').pop() ?? c.name] as const));
-  const ownerNames = new Set([owner.declaredName ?? '', 'self'].filter((x) => x !== ''));
-  for (const sat of model.all().filter((e) => e.eClass === 'Satisfy' && !isLibrary(e))) {
-    const holderId = sat.ownerId ?? '';
-    const chain = sat.attrs.sourceChain ?? sat.attrs.sourceRef ?? model.get(sat.source?.[0] ?? '')?.declaredName;
-    if (typeof chain !== 'string') continue;
-    const familyLevel = holderId === owner.id;
-    const cfg = completeCfgs.get(holderId);
-    const allCfgs = model.all().some((e) => e.id === holderId && isUsage(e) && ['Subsetting', 'FeatureTyping'].some((c) => targets(model, e.id, c).some((t) => t.id === owner.id)));
-    if (!familyLevel && !allCfgs) continue;
-    const allowed = new Set([...ownerNames, model.get(holderId)?.declaredName ?? '']);
-    const p = satisfyPoint(chain, f.points, allowed);
-    if (p === undefined) continue;
-    const req = model.get(sat.target?.[0] ?? '');
-    if (!req) continue;
-    const name = `${req.declaredName ?? '<anonymous>'} (satisfied by ${chain})`;
-    const subject = members(model, req.id).find((m) => m.attrs.requirementRole === 'subject');
-    const bodies = members(model, req.id).filter((m) => m.eClass === 'ConstraintUsage' && m.attrs.requirementRole === 'require');
-    const assumes = members(model, req.id).filter((m) => m.eClass === 'ConstraintUsage' && m.attrs.requirementRole === 'assume');
-    const texts = bodies.map((b) => (typeof b.attrs.expression === 'string' ? (b.attrs.expression as string).replace(/\s+/g, ' ').trim() : ''));
-    const subjectName = subject?.declaredName;
-    const sc: EvalScope = { alias: new Map(subjectName ? [[subjectName, p]] : []), holder: req };
-    const evalOne = (sel: Sel): ConfigurationEvaluation => {
-      const at = cfg === undefined ? sc : { ...sc, cfg: model.require(holderId) };
-      const cfgLabel = selText(f.points, sel).join(', ');
-      if (subjectName === undefined || bodies.length === 0 || texts.some((t) => t === '') || assumes.length > 0) {
-        return { configuration: cfgLabel, word: 'UNDECIDED', values: [], reason: 'the requirement has no subject, no `require constraint` body, or an `assume` (not read)' };
-      }
-      const rs = texts.map((t, i) => evaluateText(model, bodies[i]!.id, t, at, sel));
-      const bad = rs.find((r) => r.word === 'VIOLATED');
-      const und = rs.find((r) => r.word === 'UNDECIDED');
-      const values = [...new Set(rs.flatMap((r) => r.values))];
-      if (bad) return { configuration: cfgLabel, word: 'VIOLATED', values };
-      if (und) return { configuration: cfgLabel, word: 'UNDECIDED', values, reason: und.reason };
-      return { configuration: cfgLabel, word: 'HOLDS', values };
-    };
-    const sels: Array<{ cfg: string; sel: Sel }> = familyLevel
-      ? (all ?? []).map((sel) => ({ cfg: `the configuration ${selText(f.points, sel).join(', ')}`, sel }))
-      : cfg
-        ? [{ cfg: cfgNames.get(holderId) ?? cfg.name, sel: cfg.sel }]
-        : [];
-    const per = sels.map((x) => ({ cfg: x.cfg, r: evalOne(x.sel) }));
-    if (!familyLevel && !cfg) {
-      out.push(summarise('requirement', sat.id, name, texts.join(' and '), [{ configuration: cfgNames.get(holderId) ?? holderId, word: 'UNDECIDED', values: [], reason: 'the configuration is not a complete valid selection' }], 1, false, true));
-      continue;
-    }
-    const ev = summarise('requirement', sat.id, name, texts.join(' and '), per.map((x) => x.r), sels.length, unreadOther(0), familyLevel ? all !== null : true);
-    out.push(ev);
-    emit(ev, per, sat.id);
+  return [...own, ...used];
+}
+
+/** What the definitions a complete configuration uses, itself and by what it has from the family, assert of its features, with its own values. */
+function assertedInConfiguration(model: Model, owner: ElementRecord, f: Formula, cfg: ElementRecord, name: string, sel: Sel): { row: ConstraintRow; r: ConfigurationEvaluation }[] {
+  return assertedOfFeatures(model, cfg, variantsOf(f)).filter((a) => a.constraint.ownerId !== owner.id && assertedIn(a, sel)).map((a) => {
+    const row = assertedRow(a);
+    return { row, r: 'text' in a.as ? evaluateText(model, row.id, row.text, scopeOf(f, cfg, cfg), sel) : { configuration: name, word: 'UNDECIDED', values: [], reason: a.as.why } };
+  });
+}
+
+/** A requirement that a part of a family or of a configuration, or that one itself, is said to satisfy. */
+interface Promised {
+  satisfy: ElementRecord;
+  name: string;
+  text: string;
+  clauses: { said: Said; subject: string | undefined }[];
+  /** The names from the family to the part. */
+  place: readonly string[];
+  /** The variants that have it: it is no matter of a configuration without one of them. */
+  variants: readonly ElementId[];
+  /** Why it is not evaluated. */
+  why?: string;
+}
+
+/** `place` as names of the family `at`, and the variants it goes through; `undefined` where it leads to nothing. */
+function inFamily(model: Model, at: ElementRecord, place: readonly string[]): { place: string[]; variants: ElementId[] } | undefined {
+  const out = { place: [] as string[], variants: [] as ElementId[] };
+  let cur = at;
+  for (const name of place) {
+    const kinds = [cur, ...redefinedClosure(model, cur), ...model.typesOf(cur.id)];
+    const variant = kinds.flatMap((g) => members(model, g.id)).find((m) => isVariantUsage(m) && nameOf(model, m) === name);
+    const next = variant ?? featureIn(model, cur, name);
+    if (next === undefined) return undefined;
+    if (variant === undefined) out.place.push(name);
+    else out.variants.push(variant.id);
+    cur = next;
   }
   return out;
 }
 
 /**
- * What the definitions a family uses assert of its features, evaluated in every valid configuration: one that does not hold in
- * each of them joins `rows`, as an assertion of the family itself that compares no variants does, and leaves the count of the
- * valid ones an upper bound.
+ * The requirements that something of `at`, the family or a configuration, is said to satisfy, wherever that is written
+ * ({@link ./promises}), and in which a selection has a part. Any other is the matter of a check, and is not here.
  */
-function settledIn(model: Model, owner: ElementRecord, f: Formula, rows: ConstraintRow[]): Settled {
-  const alias = new Map(f.points.filter((p) => p.configurable).map((p) => [p.name, p] as const));
-  const out: Settled = { rows: [], counted: 0 };
-  for (const a of assertedOfFeatures(model, owner, variantsOf(f))) {
-    const row = assertedRow(a);
-    const words = !('text' in a.as) || f.valid === null || f.valid.length > EVALUATED ? undefined : new Set(f.valid.map((sel) => evaluateAsserted(model, a, row.text, { alias, holder: owner }, sel).word));
-    const open = words === undefined || words.has('UNDECIDED');
-    if (words !== undefined) out.rows.push({ row, open, asserted: a });
-    if (!open && !words!.has('VIOLATED')) continue;
-    rows.push(row);
-    f.unread++;
-    if (!open) out.counted++;
+function promisedOf(model: Model, at: ElementRecord, f: Formula): Promised[] {
+  if (!model.ofKind('Satisfy').some((s) => !isLibrary(s))) return [];
+  const promises = promisesIn(model);
+  const names: string[] = [];
+  let root = at;
+  while (!isType(root) && root.ownerId !== null) {
+    const holder = model.require(root.ownerId);
+    const name = effectiveNameOf(model, root);
+    if (name === undefined || !(isUsage(holder) || isType(holder))) break;
+    names.unshift(name);
+    root = holder;
   }
-  return out;
+  const holding = promises.of(root);
+  const below = (h: { place: readonly string[] }): boolean => names.every((n, i) => h.place[i] === n);
+  const placed: { satisfy: ElementRecord; at?: { place: string[]; variants: ElementId[] }; why?: string }[] = [];
+  const place = (satisfy: ElementRecord, path: readonly string[], why?: string): void => {
+    const there = inFamily(model, at, path);
+    placed.push({ satisfy, ...(there === undefined ? { why: `where \`${path.join('.')}\` leads is not told` } : { at: there }), ...(why === undefined ? {} : { why }) });
+  };
+  // What is promised of a variation is asked with the variant selected, and not of each again.
+  for (const h of holding.held) if (below(h) && !(h.byThat && (inFamily(model, at, h.place.slice(names.length))?.variants.length ?? 0) > 0)) place(h.promise.satisfy, h.place.slice(names.length));
+  for (const h of holding.loose) if (below(h)) place(h.promise.satisfy, h.place.slice(names.length), '`::` after a usage may name the part of every such usage, or of this one');
+  // The parts from the outermost one down to `at`: what is promised of one of them, by a path through `at`, is promised here. What
+  // selects a variant (`part :>> eng = eng::big;`) is that part by another name, which `Promises.of` does not follow.
+  const chain = [root];
+  for (const n of names) chain.push(featureIn(model, chain[chain.length - 1]!, n) ?? at);
+  const fromAt = (p: WrittenPromise): string[] | undefined => {
+    const path = p.path.map((step) => effectiveNameOf(model, step) ?? '');
+    const k = chain.findIndex((el, i) => isOfKind(model, el, p.holder.id) && names.slice(i).every((n, j) => path[j] === n));
+    return k < 0 ? undefined : path.slice(names.length - k);
+  };
+  for (const s of new Set([...holding.open, ...holding.openOfItself])) {
+    const paths = promises.written.flatMap((p) => (p.satisfy === s ? [fromAt(p)] : []));
+    if (paths.length > 0 && paths.every((path) => path !== undefined)) for (const path of paths) place(s, path!);
+    else placed.push({ satisfy: s, why: 'which part satisfies it is not told' });
+  }
+  for (const p of promises.written) {
+    const i = p.holder.id === root.id ? -1 : p.path.findIndex((step) => step.id === at.id);
+    if (i >= 0) place(p.satisfy, p.path.slice(i + 1).map((step) => effectiveNameOf(model, step) ?? ''));
+  }
+  const points = variantsOf(f);
+  const pointNames = new Set(f.points.map((p) => p.name));
+  const out = new Map<string, Promised>();
+  for (const { satisfy, at: there, why } of placed) for (const id of satisfy.target ?? []) {
+    const requirement = model.get(id);
+    if (requirement === undefined) continue;
+    const clauses = clausesSaidBy(model, requirement).map((said) => {
+      const subject = effectiveFeatures(model, said.within).find((g) => g.attrs.requirementRole === 'subject');
+      return { said, subject: subject && effectiveNameOf(model, subject) };
+    });
+    const part = there?.place ?? [];
+    const selected = (path: readonly string[]): boolean => readsSelected(model, at, path, points);
+    const isAsked = ({ said, subject }: Promised['clauses'][number]): boolean =>
+      tokensOf(said.refused === undefined ? said.text : String(said.clause.attrs.expression ?? '')).some((t) => {
+        if (t.is !== 'name' || WORDS.has(t.text)) return false;
+        const [first, ...rest] = partsOf(t.text).map((n) => unquoteName(n)!);
+        return (first === subject && selected([...part, ...rest])) || (said.refused !== undefined && [first!, ...rest].some((n) => pointNames.has(n)));
+      });
+    if (there !== undefined && !(clauses.length === 0 ? selected(part) : clauses.some(isAsked))) continue;
+    const { sourceChain, sourceRef } = satisfy.attrs;
+    const source = model.get(satisfy.source?.[0] ?? '');
+    const by = [sourceChain, sourceRef, satisfy.attrs.sourceSpelled, source && effectiveNameOf(model, source)].find((x) => typeof x === 'string');
+    const body = bodySays(model, satisfy) ? 'what the body of its `satisfy` says is not read' : undefined;
+    const key = JSON.stringify([satisfy.id, part, there?.variants]);
+    if (out.has(key)) continue;
+    out.set(key, {
+      satisfy,
+      name: `${effectiveNameOf(model, requirement) ?? '<anonymous>'} (satisfied by ${by ?? 'what holds it'})`,
+      text: clauses.map((c) => String(c.said.clause.attrs.expression ?? c.said.text).replace(/\s+/g, ' ').trim()).join(' and '),
+      clauses,
+      place: part,
+      variants: there?.variants ?? [],
+      ...(why ?? body) === undefined ? {} : { why: (why ?? body)! },
+    });
+  }
+  return [...out.values()];
 }
 
-/** What the definitions a complete configuration uses, itself and by what it has from the family, assert of its features, with its own values. */
-function assertedInConfigurations(model: Model, f: Formula, completeCfgs: Map<string, { name: string; sel: Sel }>): { configuration: { id: string; name: string }; row: ConstraintRow; r: ConfigurationEvaluation }[] {
-  const alias = new Map(f.points.filter((p) => p.configurable).map((p) => [p.name, p] as const));
-  const points = variantsOf(f);
-  return [...completeCfgs].flatMap(([id, c]) => {
-    const cfg = model.require(id);
-    return assertedOfFeatures(model, cfg, points).filter((a) => assertedIn(a, c.sel)).map((a) => {
-      const row = assertedRow(a);
-      const r: ConfigurationEvaluation = 'text' in a.as ? evaluateText(model, row.id, row.text, { alias, holder: cfg, cfg }, c.sel) : { configuration: c.name, word: 'UNDECIDED', values: [], reason: a.as.why };
-      return { configuration: { id, name: c.name }, row, r };
-    });
-  });
+/** What a part is said to satisfy, in one configuration: all it assumes implies all it requires. */
+function evaluatePromised(model: Model, p: Promised, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
+  const configuration = selText([...sc.points], sel).join(', ');
+  const undecided = (reason: string, values: string[] = []): ConfigurationEvaluation => ({ configuration, word: 'UNDECIDED', values, reason });
+  if (!p.variants.every((v) => [...sel.values()].some((key) => key !== null && KEY_ELEMENT(key) === v))) return { configuration, word: 'HOLDS', values: [] };
+  if (p.why !== undefined) return undecided(p.why);
+  if (p.clauses.length === 0) return undecided('the requirement states no constraint: a text alone is not evaluated');
+  const read = p.clauses.map(({ said, subject }) => ({
+    role: said.role,
+    r: said.refused !== undefined ? undecided(said.refused) : evaluateText(model, said.clause.id, said.text, { ...sc, asked: { subject, place: p.place, within: model.require(said.within) } }, sel),
+  }));
+  const values = [...new Set(read.flatMap(({ r }) => r.values))];
+  const words = (role: Said['role']): Set<string> => new Set(read.filter((x) => x.role === role).map((x) => x.r.word));
+  const [assumed, required] = [words('assume'), words('require')];
+  if (assumed.has('VIOLATED') || !(required.has('VIOLATED') || required.has('UNDECIDED'))) return { configuration, word: 'HOLDS', values };
+  if (required.has('VIOLATED') && !assumed.has('UNDECIDED')) return { configuration, word: 'VIOLATED', values };
+  return undecided(read.find(({ r }) => r.word === 'UNDECIDED')!.r.reason!, values);
 }
+
+/** One assertion or promise, read with the values a configuration has itself. */
+interface OwnReading {
+  kind: FamilyEvaluation['kind'];
+  id: string;
+  name: string;
+  r: ConfigurationEvaluation;
+  /** The assertion of a definition it uses. */
+  row?: ConstraintRow;
+}
+
+function evaluateFamily(
+  model: Model,
+  owner: ElementRecord,
+  f: Formula,
+  judged: readonly Judged[],
+  displaced: boolean,
+  definitions: boolean,
+  cfgs: readonly ElementRecord[],
+  completeCfgs: Map<string, { name: string; sel: Sel }>,
+  diags: VariabilityDiagnostic[],
+  ownerName: string,
+): { evaluations: FamilyEvaluation[]; own: Map<string, OwnReading[]> } {
+  const out: FamilyEvaluation[] = [];
+  const all: Sel[] | null = f.valid;
+  // A configuration is in doubt only where another assertion is undecided in it, or one is written where this tool does not read it.
+  const inDoubt = (self?: Judged) => (configuration: number): boolean => displaced || judged.some((j) => j !== self && isOpenIn(j, configuration));
+  const say = (ev: FamilyEvaluation, where: string, r: ConfigurationEvaluation, doubt: boolean, anchor: string): void => {
+    diags.push({
+      code: VARIABILITY_CODES.configurationViolates,
+      severity: doubt ? 'warning' : 'error',
+      message: `${ownerName}: in ${where} the ${ev.kind} ${ev.name} is VIOLATED (${r.values.join(', ') || 'no value'})${doubt ? ' — unless a constraint that is not read excludes this configuration' : ''}`,
+      elementId: anchor,
+    });
+  };
+  const emit = (ev: FamilyEvaluation, per: readonly ConfigurationEvaluation[], doubt: (configuration: number) => boolean, anchor: string): void => {
+    out.push(ev);
+    for (const [i, r] of [...per.entries()].filter(([, x]) => x.word === 'VIOLATED').slice(0, 20)) say(ev, `the configuration ${selText(f.points, all![i]!).join(', ')}`, r, doubt(i), anchor);
+  };
+  // 1. The assertions, in every valid configuration.
+  const mentions = (row: ConstraintRow): boolean => row.asserted === true || f.points.some((p) => row.text.includes(p.name));
+  for (const j of judged) {
+    if ((j.asserted !== undefined && j.per === undefined) || (!mentions(j.row) && !j.row.decided)) continue;
+    const per = j.per ?? [];
+    emit(summarise('constraint', j.row.id, nameOrText(j.row.name, j.row.text), j.row.text, per, all?.length ?? 0, inDoubt(j), all !== null), per, inDoubt(j), j.row.id);
+  }
+  // 2. The requirements something of the family is said to satisfy.
+  const keyOf = (p: Promised): string => JSON.stringify([p.satisfy.id, p.place]);
+  const ofFamily = promisedOf(model, owner, f);
+  for (const p of ofFamily) {
+    const per = (all ?? []).map((sel) => evaluatePromised(model, p, scopeOf(f, owner), sel));
+    emit(summarise('requirement', p.satisfy.id, p.name, p.text, per, all?.length ?? 0, inDoubt(), all !== null), per, inDoubt(), p.satisfy.id);
+  }
+  // 3. Both in each configuration that is written, with its own values: it may replace a default of the family.
+  const own = new Map<string, OwnReading[]>();
+  const shared = new Set(ofFamily.map(keyOf));
+  for (const cfg of cfgs) {
+    const c = completeCfgs.get(cfg.id);
+    const read: OwnReading[] = [];
+    if (c !== undefined) {
+      const sc = scopeOf(f, cfg, cfg);
+      for (const { row, asserted } of judged) if (asserted === undefined) read.push({ kind: 'constraint', id: row.id, name: nameOrText(row.name, row.text), r: evaluateText(model, row.id, row.text, sc, c.sel) });
+      if (definitions) read.push(...assertedInConfiguration(model, owner, f, cfg, c.name, c.sel).map(({ row, r }): OwnReading => ({ kind: 'constraint', id: row.id, name: row.name, r, row })));
+      own.set(cfg.id, read);
+    }
+    for (const p of promisedOf(model, cfg, f)) {
+      const r = c === undefined ? undefined : evaluatePromised(model, p, scopeOf(f, cfg, cfg), c.sel);
+      if (r !== undefined) read.push({ kind: 'requirement', id: p.satisfy.id, name: p.name, r });
+      if (shared.has(keyOf(p))) continue;
+      const doubt = displaced || read.some((x) => x.kind === 'constraint' && x.r.word === 'UNDECIDED');
+      const name = nameOf(model, cfg) ?? cfg.id;
+      const per: ConfigurationEvaluation[] = [r ?? { configuration: name, word: 'UNDECIDED', values: [], reason: 'the configuration is not a complete valid selection' }];
+      const ev = { ...summarise('requirement', p.satisfy.id, p.name, p.text, per, 1, () => doubt, true), configurationId: cfg.id };
+      out.push(ev);
+      if (r?.word === 'VIOLATED') say(ev, name, r, doubt, p.satisfy.id);
+    }
+    for (const x of read) {
+      if (x.r.word !== 'VIOLATED' || (x.kind === 'requirement' && !ofFamily.some((p) => p.satisfy.id === x.id))) continue;
+      diags.push({ code: VARIABILITY_CODES.configurationViolates, severity: isInDoubt(x, read, displaced) ? 'warning' : 'error', message: `${c!.name}: the ${x.kind} ${x.name} is VIOLATED (${x.r.values.join(', ')})`, elementId: cfg.id });
+    }
+  }
+  return { evaluations: out, own };
+}
+
+/** May another assertion exclude the configuration `x` is read in, one that is not decided there or stands where this tool does not read it? */
+const isInDoubt = (x: OwnReading, read: readonly OwnReading[], displaced: boolean): boolean => displaced || read.some((o) => o !== x && o.kind === 'constraint' && o.r.word === 'UNDECIDED');
 
 /* ─────────────── explanation of a void family and of dead variants (V3) ─────────────── */
 
@@ -2137,6 +2275,9 @@ function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPo
  * `require`/`assume` clause or a plain `constraint` usage → require-assume. Also: a configuration check by the
  * immediate owner alone would miss a clause one level inside a configuration, so it walks the whole chain.
  *
+ * A clause of a requirement is no constraint of the family, and is asked of each configuration a `satisfy` says meets it
+ * ({@link promisedOf}); where one names something else by a path that is not followed, the clause stays in.
+ *
  * The classification is TOTAL: a clause outside the owner's chain and outside its subtree (another root package,
  * a root-level assertion) is still reported as enclosing-element with its holder named — the file's root
  * namespace where the clause has no owning element to name. The architecture plan's
@@ -2150,7 +2291,9 @@ function displacedConstraints(
   points: VariabilityPoint[],
   cfgs: ElementRecord[],
   allConstraints: ElementRecord[],
+  formula: () => Formula,
 ): DisplacedConstraint[] {
+  const pointIds = new Set(points.map((p) => p.id));
   const direct = new Set(
     members(model, owner.id)
       .filter((c) => c.eClass === 'ConstraintUsage' && c.attrs.requirementRole === 'assert')
@@ -2162,12 +2305,25 @@ function displacedConstraints(
   const variants = new Set(points.flatMap((p) => p.variants.map((v) => KEY_ELEMENT(v.key))));
   const enclosing = new Set(model.ancestors(owner.id).map((a) => a.id));
   const qname = (e: ElementRecord | undefined): string => (e === undefined ? '' : model.qualifiedName(e.id) || e.declaredName || e.id);
+  // What a requirement requires restricts nothing by itself: it is said of what a `satisfy` names, and asked there.
+  const requirementHolds = (c: ElementRecord): boolean => (c.attrs.requirementRole === 'require' || c.attrs.requirementRole === 'assume') && /^(Requirement|Concern|Viewpoint)/.test(model.get(c.ownerId ?? '')?.eClass ?? '');
+  let unasked: Set<ElementId> | undefined;
+  const askedWhereSatisfied = (c: ElementRecord): boolean => {
+    if (unasked === undefined) {
+      const f = formula();
+      const asked = new Set([owner, ...cfgs].flatMap((at) => promisedOf(model, at, f).map((p) => p.satisfy.id)));
+      unasked = new Set(model.ofKind('Satisfy').filter((s) => !isLibrary(s) && !asked.has(s.id))
+        .flatMap((s) => (s.target ?? []).flatMap((id) => (model.get(id) === undefined ? [] : clausesSaidBy(model, model.require(id)).map((said) => said.clause.id)))));
+    }
+    return !unasked.has(c.id);
+  };
   const out: DisplacedConstraint[] = [];
   for (const c of allConstraints) {
     if (direct.has(c.id)) continue;
     const text = typeof c.attrs.expression === 'string' ? (c.attrs.expression as string).replace(/\s+/g, ' ').trim() : '';
     const tokens = new Set(text.split(/[^A-Za-z0-9_]+/));
-    if (![...names].some((n) => tokens.has(n))) continue;
+    if (![...names].some((n) => tokens.has(n)) || namesOthers(model, c, text, names, pointIds)) continue;
+    if (requirementHolds(c) && askedWhereSatisfied(c)) continue;
     const name = c.declaredName ?? '<anonymous>';
     const chain = model.ancestors(c.id); // immediate owner first
     const cfg = chain.find((e) => cfgIds.has(e.id));
@@ -2272,6 +2428,25 @@ function displacedConstraints(
     }
   }
   return out;
+}
+
+/**
+ * Is every name of `text`, the body of `c`, that is spelled like a point of the family (`names`) another thing's? A Truck has an `engine`
+ * as a Car has, and its rules say nothing of the Car. A name that is not followed to an end may be the point.
+ */
+function namesOthers(model: Model, c: ElementRecord, text: string, names: ReadonlySet<string>, points: ReadonlySet<string>): boolean {
+  const isPoint = (f: ElementRecord): boolean => [f, ...redefinedClosure(model, f)].some((g) => points.has(g.id) || (g.ownerId !== null && points.has(g.ownerId)));
+  return tokensOf(text).every((t) => {
+    if (t.is !== 'name' || WORDS.has(t.text)) return true;
+    const path = partsOf(t.text).map((n) => unquoteName(n)!);
+    if (!path.some((n) => names.has(n))) return true;
+    let at = resolveFullName(model, partsOf(t.text)[0]!, c.ownerId);
+    for (const [i, n] of path.entries()) {
+      if (i > 0 && at !== undefined) at = featureIn(model, at, n) ?? members(model, at.id).find((m) => nameOf(model, m) === n);
+      if (at === undefined || isPoint(at)) return false;
+    }
+    return true;
+  });
 }
 
 /** What is asserted of a connection outside the owner and its configurations that connects something through one of the owner's points. */
@@ -2545,11 +2720,12 @@ function variabilityRead(model: Model): VariabilityReport {
     // A clause over one of the points written outside the owner's body is not read: report it (never a silent
     // HOLDS), withhold the configuration it is written in, and make the family count an upper bound.
     const cfgs = configurationsOf(model, e);
-    const displaced = displacedConstraints(model, e, points, cfgs, allConstraints);
+    const displaced = displacedConstraints(model, e, points, cfgs, allConstraints, () => buildFormula(points, read, 0));
     if (asserts) displaced.push(...displacedConnections(model, e, points, cfgs));
-    const f = buildFormula(points, read, rows.filter((x) => !x.read).length + displaced.filter((d) => d.scope === 'family').length);
-    const settled = asserts ? settledIn(model, e, f, rows) : { rows: [], counted: 0 };
-    for (const r of rows.filter((x) => !x.read)) {
+    const outside = displaced.filter((d) => d.scope === 'family').length;
+    const f = buildFormula(points, read, outside);
+    const judged = judgedIn(model, e, f, rows, asserts);
+    for (const r of rows.filter((x) => !x.read && x.decided !== true)) {
       diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${r.name} is not read — it ${r.reason}; the analyses treat it as absent`, elementId: r.id });
     }
     for (const d of displaced) {
@@ -2568,13 +2744,13 @@ function variabilityRead(model: Model): VariabilityReport {
     const connBreaks = connectionChecker(model, e);
     const flowBreaks = flowChecker(model, e);
     const breaksOf = (sel: Sel): ConnectionBreakBase[] => [...connBreaks(sel), ...flowBreaks.breaks(sel)];
-    for (const n of flowBreaks.notRead) diagnostics.push({ code: VARIABILITY_CODES.flowNotRead, severity: 'info', message: `${name}: the flow ${n.connector} is not read per configuration — ${n.why}`, elementId: e.id });
     if (analysis.established && f.valid !== null) {
       for (const sel of f.valid) {
         for (const b of breaksOf(sel)) analysis.connectionBroken.push({ configuration: selText(f.points, sel).join(', '), ...b });
       }
       for (const b of analysis.connectionBroken.slice(0, 50)) diagnostics.push({ code: VARIABILITY_CODES.connectionBroken, severity: 'error', message: `${name}: in the configuration ${b.configuration} the ${b.kind ?? 'connection'} ${b.connector} breaks — ${b.why}`, elementId: e.id });
     }
+    for (const n of flowBreaks.notRead()) diagnostics.push({ code: VARIABILITY_CODES.flowNotRead, severity: 'info', message: `${name}: the flow ${n.connector} is not read per configuration — ${n.why}`, elementId: e.id });
     if (!analysis.established) {
       diagnostics.push({ code: VARIABILITY_CODES.notEstablished, severity: 'warning', message: `${name}: family analyses not established — ${analysis.reason}`, elementId: e.id });
     } else {
@@ -2586,37 +2762,31 @@ function variabilityRead(model: Model): VariabilityReport {
     }
     const completeCfgs = new Map<string, { name: string; sel: Sel }>();
     const cfgReports = configurations(model, e, f, diagnostics, breaksOf, completeCfgs, cfgs, withheld);
-    const own: OwnReadings = new Map();
-    const evaluations = evaluateFamily(model, e, f, rows, settled, f.valid === null ? new Map() : completeCfgs, diagnostics, name, own);
+    const { evaluations, own } = evaluateFamily(model, e, f, judged, outside > 0, asserts, cfgs, f.valid === null ? new Map() : completeCfgs, diagnostics, name);
     // One that is already reported as not read is not reported again under another name.
     const reported = new Set(displaced.map((d) => d.id));
-    for (const a of asserts && f.valid !== null ? assertedInConfigurations(model, f, completeCfgs) : []) {
-      const { id, name: cfgName } = a.configuration;
-      const inFamily = settled.rows.find((x) => x.row.id === a.row.id && x.row.name === a.row.name);
-      const qualified = f.unread - settled.counted - (inFamily?.open === true ? 1 : 0) > 0;
-      readIn(own, id, { id: a.row.id, name: a.row.name, r: a.r, qualified });
-      if (a.r.word === 'VIOLATED') {
-        diagnostics.push({ code: VARIABILITY_CODES.configurationViolates, severity: qualified ? 'warning' : 'error', message: `${cfgName}: the constraint ${a.row.name} is VIOLATED (${a.r.values.join(', ')})`, elementId: id });
-      }
-      // Undecided in the family too, it is listed there, and the configuration holds over the constraints read.
-      if (a.r.word !== 'UNDECIDED' || reported.has(a.row.id) || rows.some((r) => r.id === a.row.id && r.name === a.row.name)) continue;
-      const reason = `a definition that the configuration ${cfgName} uses asserts it, and it is not evaluated here: ${a.r.reason ?? 'it is undecided'}`;
-      displaced.push({ id: a.row.id, name: a.row.name, text: a.row.text, placement: 'configuration-body', scope: 'configuration', configurationId: id, holder: cfgName, reason });
-      diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${a.row.name} is not read — ${reason}`, elementId: a.row.id });
-      const rep = cfgReports.find((r) => r.id === id);
-      if (rep?.status !== 'holds' && rep?.status !== 'holds-over-read-constraints') continue;
-      rep.status = 'not-evaluated';
-      rep.note = `the constraint ${a.row.name} is not read in this configuration: no verdict is given over it`;
-    }
     for (const rep of cfgReports) {
       const read = own.get(rep.id);
       if (read === undefined) continue;
-      rep.evaluated = read.map(({ id, name, r }) => ({ id, name, word: r.word, values: r.values, ...(r.reason !== undefined ? { reason: r.reason } : {}) }));
-      const more = read.filter((x) => x.r.word === 'VIOLATED' && !x.qualified);
-      if (more.length === 0) continue;
-      rep.status = 'violated';
-      rep.violated = more.map((c) => c.name);
-      rep.violatedIds = more.map((c) => c.id);
+      rep.evaluated = read.map(({ kind, id, name, r }) => ({ kind, id, name, word: r.word, values: r.values, ...(r.reason !== undefined ? { reason: r.reason } : {}) }));
+      const broken = read.filter((x) => x.r.word === 'VIOLATED' && !isInDoubt(x, read, outside > 0));
+      if (broken.length > 0) {
+        rep.status = 'violated';
+        rep.violated = broken.map((c) => c.name);
+        rep.violatedIds = broken.map((c) => c.id);
+      } else if (rep.status === 'holds' || rep.status === 'holds-over-read-constraints') {
+        rep.status = outside > 0 || read.some((x) => x.r.word !== 'HOLDS') ? 'holds-over-read-constraints' : 'holds';
+      }
+      for (const { row, r } of read) {
+        // Undecided in the family too, it is listed there, and the configuration holds over the constraints read.
+        if (row === undefined || r.word !== 'UNDECIDED' || reported.has(row.id) || rows.some((x) => x.id === row.id && x.name === row.name && x.decided !== true)) continue;
+        const reason = `a definition that the configuration ${rep.name} uses asserts it, and it is not evaluated here: ${r.reason ?? 'it is undecided'}`;
+        displaced.push({ id: row.id, name: row.name, text: row.text, placement: 'configuration-body', scope: 'configuration', configurationId: rep.id, holder: rep.name, reason });
+        diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${row.name} is not read — ${reason}`, elementId: row.id });
+        if (rep.status !== 'holds' && rep.status !== 'holds-over-read-constraints') continue;
+        rep.status = 'not-evaluated';
+        rep.note = `the constraint ${row.name} is not read in this configuration: no verdict is given over it`;
+      }
     }
     const behaviour = behaviourOf(model, e, f, name, diagnostics);
     owners.push({ id: e.id, name, status: 'read', reasons: [], points, constraints: rows, displaced, analysis, configurations: cfgReports, evaluations, behaviour });
@@ -2644,7 +2814,7 @@ function verdictOf(owners: OwnerReport[]): VariabilityVerdictCounts {
     if (!o.analysis.established) v.undecided++;
     else if (o.analysis.void) v.voidFamilies++;
     if (!o.points.some((p) => p.configurable)) v.undecided++;
-    v.undecided += o.constraints.filter((c) => !c.read).length;
+    v.undecided += o.constraints.filter((c) => !c.read && c.decided !== true).length;
     // A family-scope displaced clause makes the count an upper bound: undecided. A configuration-scope one is
     // already counted through its configuration's `not-evaluated` status below.
     v.undecided += o.displaced.filter((d) => d.scope === 'family').length;
@@ -3213,7 +3383,7 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
           (p.sharedAcrossInstances ? '  (one shared choice for every instance)' : ''),
       );
     }
-    for (const c of o.constraints) out.push(`  constraint ${c.name}: ${c.read ? 'read' : `NOT READ — ${c.reason}`}`);
+    for (const c of o.constraints) out.push(`  constraint ${c.name}: ${c.read ? 'read' : c.decided === true ? 'evaluated with the values of each configuration' : `NOT READ — ${c.reason}`}`);
     for (const d of o.displaced) out.push(`  constraint ${d.name}: NOT READ — ${d.reason}`);
     const a = o.analysis!;
     if (!a.established) out.push(`  family: not established — ${a.reason}`);
@@ -3226,7 +3396,9 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
         for (const b of a.connectionBroken.slice(0, 20)) out.push(`      ${b.configuration}: ${b.kind === 'flow' ? 'FLOW BROKEN ' : ''}${b.connector} — ${b.why}`);
       }
       if (a.redundant.length > 0) out.push(`    redundant constraints: ${a.redundant.join(', ')} (removing one leaves the valid configurations unchanged)`);
-      if (!a.exact) out.push('    (constraints not read: the count is an upper bound; dead, core and void remain sound)');
+      if (!a.exact) out.push(o.displaced.some((d) => d.scope === 'family') || o.constraints.some((c) => !c.read && c.decided !== true)
+        ? '    (constraints not read: the count is an upper bound; dead, core and void remain sound)'
+        : '    (what is violated below takes no configuration out of the count: it is an upper bound; dead, core and void remain sound)');
       for (const c of a.configurations) out.push(`    - ${c.join(', ')}`);
     }
     if (a.void && a.voidCore !== null) out.push(`    void explained: ${a.voidCore.length === 0 ? 'the variation structure alone admits no configuration' : `conflicting constraints (minimal): ${a.voidCore.join(', ')}`}`);
@@ -3244,16 +3416,18 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
       // selection is one the per-configuration evaluation found VIOLATED, say so beside it: a bare
       // HOLDS next to a violated constraint would read as the configuration satisfying it. That is
       // with the family's values: with its own, where it has another, the configuration may satisfy it.
+      const at = (kind: string, of: string, values: readonly string[]): string => `${kind} ${of}${values.length > 0 ? ` — ${values.join(', ')}` : ''}`;
+      for (const x of c.evaluated ?? []) {
+        if (x.word === 'VIOLATED') out.push(`    VIOLATES ${at(x.kind, x.name, x.values)} (its selection is valid; the configuration does not satisfy it)`);
+        if (x.word === 'UNDECIDED') out.push(`    undecided here: ${at(x.kind, x.name, [])}${x.reason === undefined ? '' : ` — ${x.reason}`}`);
+      }
       const picked = c.selections.map((s) => s.text.replace(/^:>>\s*/, '')).sort().join(', ');
       for (const ev of o.evaluations) {
         for (const it of ev.items) {
-          if (it.word !== 'VIOLATED') continue;
-          const cfg = it.configuration.split(', ').sort().join(', ');
+          if (it.word !== 'VIOLATED' || ev.configurationId !== undefined) continue;
           const own = c.evaluated?.find((x) => x.id === ev.id && x.name === ev.name);
-          if (picked === '' || cfg !== picked || own?.word === 'HOLDS') continue;
-          const values = own?.word === 'VIOLATED' ? own.values : it.values;
-          const at = `${ev.kind} ${ev.name}${values.length > 0 ? ` — ${values.join(', ')}` : ''}`;
-          out.push(own?.word === 'VIOLATED' ? `    VIOLATES ${at} (its selection is valid; the configuration does not satisfy it)` : `    the family's values violate ${at} (its selection is valid; whether its own values do too is not decided)`);
+          if (picked === '' || it.configuration.split(', ').sort().join(', ') !== picked || own?.word === 'HOLDS' || own?.word === 'VIOLATED') continue;
+          out.push(`    the family's values violate ${at(ev.kind, ev.name, it.values)} (its selection is valid; whether its own values do too is not decided)`);
         }
       }
       for (const s of c.selections) out.push(`    ${s.status}  ${s.text} — ${s.reason}`);

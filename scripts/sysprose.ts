@@ -2728,10 +2728,10 @@ function refinementLines(group: RefinementGroup): string[] {
     ]),
     ...group.obligations
       .filter((o) => o.witness.length > 0)
-      .map(
-        (o) =>
-          `      witness: ${o.witness.map((w) => `${w.symbol} = ${witnessNumber(w)}`).join(', ')} (stored magnitudes)`,
-      ),
+      .flatMap((o) => [
+        `      witness: ${o.witness.map((w) => `${w.symbol} = ${witnessNumber(w)}`).join(', ')} (stored magnitudes)`,
+        ...(o.aside === undefined ? [] : [`        ${o.aside}`]),
+      ]),
     // The equalities γ actually asserted, so a reader can see WHICH statements
     // of their model joined the quantities the obligations turned on.
     ...(group.gamma.length > 0

@@ -102,6 +102,7 @@ import {
   tieSentence,
   type PointValues,
   type Rational,
+  withinTolerance,
 } from './exact';
 import { type ExprNode } from './expr';
 import {
@@ -145,7 +146,7 @@ import {
 } from './smt/z3-bridge';
 import { linkFailureCensus, withheldEdges, type LinkFailureCensus, type LinkFailureEvent } from './link-failures';
 import { type DerivationMemo } from './units-eval';
-import { goneFrom, isOfKind, pathNames, placeName, promisesIn, type HeldPromise, type WrittenPromise } from './promises';
+import { bodySays, goneFrom, isOfKind, pathNames, placeName, promisesIn, type HeldPromise, type WrittenPromise } from './promises';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { featureNamed, STEP_KINDS } from './path-values';
 import { isRequirementElement } from './requirement-clauses';
@@ -366,6 +367,8 @@ export interface RefinementObligation {
   witness: WitnessValue[];
   /** Was every asserted relation re-read as true at that point, in process? */
   witnessConfirmed: boolean;
+  /** Which numbers of the model the counterexample does not keep, and why that is none the less one. */
+  aside?: string;
   /** How many solver checks this row cost. */
   checks: number;
 }
@@ -1054,6 +1057,22 @@ interface ReadGroup {
   facts: FactReading | undefined;
   /** Why the group is not read over the parts it names ({@link apartByPart}), or not by all that is promised of them. */
   misread: string[];
+  /** The numbers its parts state for themselves with `=`, which a counterexample may leave aside ({@link leftAside}). */
+  chosen?: readonly Fact[];
+}
+
+/** What a counterexample leaves aside: `y == 3` of the part d, where it gives d another y. */
+function leftAside(model: Model, read: ReadGroup, values: PointValues): string | undefined {
+  const text = (f: Fact): string => `\`${f.row.expression.replace(/\s+/g, ' ')}\` of \`${f.place}\``;
+  const worked = (read.facts?.design ?? []).filter((f) => !f.fact.soft && truthOf([f.row], values) === false).map((f) => text(f.fact));
+  // Of one design a value has the name it has in the type.
+  const written = (read.chosen ?? []).filter((f) => {
+    const stated = Number(/^\S+ == (\S+)$/.exec(f.row.expression.replace(/\s+/g, ' '))?.[1] ?? NaN);
+    const has = [f.of!, ...f.vars.map((v) => model.qualifiedName(v.featureId))].map((n) => values.get(n)).find((v) => v !== undefined);
+    return !Number.isNaN(stated) && typeof has === 'number' && !withinTolerance(has, stated);
+  }).map(text);
+  const said = [...new Set([...worked, ...written])].sort();
+  return said.length === 0 ? undefined : `it leaves ${said.join(' and ')} aside: a number a part states for itself is a choice of this design and no promise, and the question is asked of every part that keeps its promises`;
 }
 
 /**
@@ -1103,7 +1122,7 @@ function readWithin(model: Model, prepared: Prepared, d: Decomposition, made: re
     promised: components,
     asked: [system, ...components],
   });
-  return { system, components, gamma: gammaFor(read.gamma, read.contracts, facts?.sure ?? []), facts, misread: [...read.shared.values()] };
+  return { system, components, gamma: gammaFor(read.gamma, read.contracts, facts?.sure ?? []), facts, misread: [...read.shared.values()], chosen: read.stated.filter((f) => f.kind === 'value' && !f.soft && f.said !== true && isPartOf(f.place) && f.refusal === undefined) };
 }
 
 /** What holds the parts a question is about, its name, and whether something is said of a value of a part of it, but by the promises `dropped`. */
@@ -1364,8 +1383,8 @@ function gammaAround(model: Model, prepared: Prepared, stated: Stated, except?: 
  *    that is worked out from others and what that reads, and what is asserted elsewhere. A part's own assert is no promise of it: taken
  *    for one, it would make the promise the model lacks look unneeded. So where it alone excludes every counterexample, nothing is said,
  *    and it is named.
- *  - A DESIGN POINT, and not read at all: a number a part states for a feature of its own, by `=` or by `default`, unless it
- *    is a parameter: one that a formula beside it reads and no promise, wiring or what is owed speaks of. The question is about every part that keeps its promises, and not about the one the file holds:
+ *  - A DESIGN POINT, and not read at all: a number a part states for a feature of its own, by `=` or by `default`, written out or
+ *    worked out from numbers of that part alone (`y = k * 1.0` with `k = 3.0`), unless it is a parameter: one that a formula beside it reads and no promise, wiring or what is owed speaks of. The question is about every part that keeps its promises, and not about the one the file holds:
  *    one that promises `y <= 3` may have 3, whatever stands there today. So it neither proves nor stands against a counterexample.
  *  - What is UNREAD may exclude a counterexample as well, and is named.
  *
@@ -1377,7 +1396,7 @@ function gammaAround(model: Model, prepared: Prepared, stated: Stated, except?: 
  * and is no promise that the divisor is another.
  *
  * And nothing is claimed of a system that cannot be ({@link askTogether}): where what is asserted, of the parts too, and how values are
- * computed, by a `default` too, cannot hold together with the promises; or where all the file fixes, the plain values of the parts
+ * computed, by a `default` too, and the numbers the system has with `=`, cannot hold together with the promises; or where all the file fixes, the plain values of the parts
  * included, contradicts itself before any promise: of the values in question or of any other of it. A plain `default` that cannot
  * stand is another matter: it is there to be given anew, so it is left out.
  */
@@ -1389,6 +1408,8 @@ interface FactRow {
   label: string;
   /** A value that is computed from no other. */
   plain: boolean;
+  /** Of the system asked about itself, and not of a part of it. */
+  ofSystem: boolean;
   /** The values it gives, by the names of the question. */
   gives: readonly string[];
   /** Those it reads beside, of one that is not read what it is about; absent where that is not told. */
@@ -1610,9 +1631,10 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // the formula.
   const partOf = (f: Fact): string => f.part ?? f.place;
   const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
-  const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && prepared.facts.isPlain(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
+  const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && isPlain(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
   const symbols = [...new Set([...readNames([...clausesOf(read.contracts), ...read.gamma.map((g) => g.row)]).map((n) => n.name), ...read.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName))])];
   const within = (names: readonly string[]): string[] => symbols.filter((x) => names.some((n) => x === n || x.startsWith(`${n}::`)));
+  const { isSystem } = of;
   const rowsOf = (facts: readonly Fact[]): FactRow[] => facts.map((fact): FactRow => {
     const origin = rowOf(fact.row);
     const row: RelationRow = { ...origin, vars: fact.vars, ...(fact.refusal === undefined ? {} : { encodable: fact.refusal as Refusal }) };
@@ -1620,7 +1642,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     const read = encodeRow(row);
     const of = fact.of === undefined ? [] : read.encoded === undefined ? within([fact.of]) : [fact.of];
     const about = read.encoded !== undefined || fact.refusal === undefined ? fact.vars.map((v) => v.qualifiedName) : fact.about === undefined ? undefined : within(fact.about);
-    return { fact, plain: isPlain(fact), row: read, label: `${fact.row.expression.replace(/\s+/g, ' ')}${fact.place === '' ? '' : ` in ${fact.place}`}`, gives: of, reads: about?.filter((n) => !of.includes(n)) };
+    return { fact, plain: isPlain(fact), ofSystem: isSystem(fact.place), row: read, label: `${fact.row.expression.replace(/\s+/g, ' ')}${fact.place === '' ? '' : ` in ${fact.place}`}`, gives: of, reads: about?.filter((n) => !of.includes(n)) };
   });
   const rows = rowsOf(read.facts);
   const every = rows.filter((r) => r.row.encoded !== undefined);
@@ -1653,7 +1675,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // What a requirement asserts holds of whatever it is about, and is read nowhere here.
   for (const o of inRequirements) {
     const row = rowOf(o);
-    unread.push({ plain: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression, gives: [], reads: undefined });
+    unread.push({ plain: false, ofSystem: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression, gives: [], reads: undefined });
   }
   const rest = { facts: rowsOf(read.rest.facts).filter((r) => r.row.encoded !== undefined), gamma: read.rest.gamma };
   return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm, false)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
@@ -2010,6 +2032,12 @@ async function askTogether(model: Model, run: RunWith, facts: FactReading | unde
   if (facts.firm.length > 0) {
     const second = await askHeld(model, run, q, [...facts.sure, ...facts.firm], facts.gamma);
     if (second.outcome.status !== 'sat' || second.open !== undefined) return second;
+  }
+  // `attribute t : Real = 9.0; bind t = c.y;` of the system, beside a promised `c.y <= 4.0`: no such system can be, as with an assert.
+  const own = facts.known.filter((f) => f.ofSystem && f.plain && !f.fact.soft && !facts.firm.includes(f));
+  if (own.length > 0) {
+    const third = await askHeld(model, run, q, [...facts.sure, ...facts.firm, ...own], facts.gamma);
+    if (third.outcome.status !== 'sat' || third.open !== undefined) return third;
   }
   return (await askFixed(model, run, facts, q.gamma)) ?? first;
 }
@@ -3380,7 +3408,7 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
     return encodeRow(row);
   };
   for (const s of model.ofKind('Satisfy')) {
-    if (!model.children(s.id).some((c) => !SAYS_NOTHING.has(c.eClass))) continue;
+    if (!bodySays(model, s)) continue;
     for (const c of contracts.filter((x) => s.target?.includes(x.id) === true)) for (const part of s.source ?? []) {
       const key = satisfiedBy(c.id, part);
       for (const k of [key, asPromised(key, s.id)]) rows.set(k, (rows.get(k) ?? rows.get(c.id) ?? []).map(ofBody));
@@ -3402,9 +3430,6 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
     byType: usagesByType(model),
   };
 }
-
-/** What may stand in a body and says nothing of what the body is of. */
-const SAYS_NOTHING: ReadonlySet<string> = new Set(['Documentation', 'Comment', 'TextualRepresentation']);
 
 /** Why a requirement is not read where the body of its `satisfy` says something of it. */
 const UNREAD_BODY: Refusal = { reason: 'unread-definition', detail: 'what the body of its `satisfy` says is not read' };
@@ -4043,6 +4068,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
         open: beyond(outcome, open),
         checks: checks - before,
         census,
+        aside: (values) => leftAside(model, read, values),
         proved:
           `obligation (3) proved (negation unsat) over ${premises.length} sub-contract(s), ${census}` +
           ` — in normal form \`nf(C) = ¬A ∨ G\`, so mutual support cannot buy the verdict`,
@@ -4125,6 +4151,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
         open: beyond(outcome, open),
         checks: checks - before,
         census,
+        aside: (values) => leftAside(model, read, values),
         proved: `assumption of \`${name}\` discharged by its siblings and the connections (negation unsat), ${census}`,
         refuted:
           `assumption of \`${name}\` not discharged` +
@@ -4377,6 +4404,8 @@ function obligationRow(input: {
   confirm: (values: PointValues) => { ok: true } | { ok: false; why: string };
   /** Why the answer is none, whatever the solver said ({@link askWith}). */
   open?: string | undefined;
+  /** What to say of the counterexample ({@link leftAside}). */
+  aside?: (values: PointValues) => string | undefined;
 }): RefinementObligation {
   const shape = {
     kind: input.kind,
@@ -4428,15 +4457,17 @@ function obligationRow(input: {
       witnessConfirmed: false,
     };
   }
+  const aside = input.aside?.(rereadPoint(input.outcome));
   return {
     ...shape,
     outcome: 'refuted',
     code: input.code,
     detail:
       `${input.refuted}: witness ${witnessSentence(input.outcome.witness)} (stored magnitudes), ` +
-      `${REREAD}. ${input.census}. Nothing here is about ordering or time`,
+      `${REREAD}. ${aside === undefined ? '' : `Note that ${aside}. `}${input.census}. Nothing here is about ordering or time`,
     witness: input.outcome.witness,
     witnessConfirmed: true,
+    ...(aside === undefined ? {} : { aside }),
   };
 }
 
