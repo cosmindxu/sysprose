@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Model } from '../../src/core/index';
 import { ModelApi } from '../../src/api/sdk';
 import { runActionFlow, runStateMachine, solveFeasible } from '../../src/semantics/index';
+import { behaviourReport } from '../../src/semantics/mc/patterns';
 import { verifyModel } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
 
@@ -85,4 +86,22 @@ describe('what stands for a thing that an import gives is that thing', () => {
 it('the numeric solver reads a value a definition gives where the definition is written', async () => {
   const { model } = await loadModelText(`package P { ${LAMPS} part lamp : Lamp; part def Boat { private import Other::*; attribute v : Real = lamp.w; } part b : Boat; constraint k { b.v >= 20.0 } }`);
   expect(solveFeasible(model!).feasible).not.toBe(false);
+});
+
+describe('a machine written elsewhere, in a part that has a feature of the name its guard reads', () => {
+  it('says that it did not decide', async () => {
+    const { model } = await loadModelText(`package P { attribute lim : ScalarValues::Real = 5.0; state def M { entry; then a; state a; state b; transition first a if lim <= 10.0 then b; }
+      part def Base { attribute lim : ScalarValues::Real = 50.0; } part def Spec :> Base { state m : M; } part s : Spec; }`);
+    const run = runStateMachine(model!, model!.all().find((e) => e.declaredName === 'm')!.id);
+    expect(JSON.stringify(run)).toContain('neither true nor false');
+  });
+});
+
+it('a start value a special gives by a name of its own is read, though a library has the name too', async () => {
+  // `kg` is a feature of K; where H is written it would be the unit.
+  const { model } = await loadModelText(`package P { private import ScalarValues::*; private import SI::*; attribute def e1;
+    part def H { attribute g : Integer default := 0; attribute y : Integer default := 0; exhibit state st { entry; then s0; state s0 { entry assign y := 1; } state s1; transition t first s1 accept e1 then s0; } }
+    part def K :> H { attribute kg : Integer default = 0; attribute :>> g := kg; } part h1 : K; part h2 : K { attribute :>> kg = 3; } attribute c0 : Integer := 3; bind h2.y = c0; }`);
+  const { properties } = behaviourReport(model!, { machineId: model!.all().find((e) => e.declaredName === 'st')!.id, pattern: 'pattern=absence, scope=globally, p=g == 3' });
+  expect(properties.map((r) => r.claim)).toEqual(['pass', 'fail']); // Of H itself, and of the special.
 });

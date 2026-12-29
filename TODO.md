@@ -2998,3 +2998,7 @@ Small additions that rest on what exists:
 - [x] **`bounds` gives a bound beside a contradiction elsewhere in the file.** DONE 2026-12-28, by the rule at the top of
       src/semantics/asked-thing.ts: what contradicts itself in the thing asked, or in what it has to do with, leaves no end (`vacuous`),
       though it shares no feature with the measure. In a part it has nothing to do with it takes no answer away, by design.
+- [ ] **A lost answer: an end of a connection that a part writes again**, where a special of that part says anything of what the end is
+      joined to (`hot :>> w connect … to bay.lamp.in1;` and `hotter :> hot` with `bay.lamp.colour` of its own), has no value in `hot` either.
+- [ ] **`bounds` says "there can be none" of a thing where one sentence says something of it and of another that cannot be**
+      (`assert constraint { s.n <= top and k.a + 5.0 + top < 1.0 }`), or where the type of the other reads the shared constant. As two sentences, the first has its bounds.

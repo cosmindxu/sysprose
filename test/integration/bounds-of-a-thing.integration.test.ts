@@ -772,4 +772,10 @@ describe('one thing beside another that cannot be', () => {
     holds(`part k { attribute a : Real = 3.0; attribute c : Real; } attribute top : Real = 3.0; attribute y : Real = k.a + 5.0; assert constraint { y + top < 1.0 }
       part def S { attribute m : Real; attribute n : Real; assert constraint { m <= 7.5 } assert constraint { n <= top } } part s : S;`,
     ['P::S::m, s.m, s.n', ['open', 'open']], ['k.a', ['vacuous', 'vacuous']]), 60_000);
+  it.each([
+    ['said by the package', 'part k { attribute a : Real; assert constraint { a >= 0.0 } } assert constraint { k.a + 5.0 + top < 1.0 }'],
+    ['said by the use of a constraint def', 'part k { attribute a : Real; assert constraint { a >= 0.0 } } constraint def Under { in u : Real; u + top < 1.0 } assert constraint under : Under { in u = k.a + 5.0; }'],
+    ['said by the other itself', 'part k { attribute a : Real; assert constraint { a >= 0.0 and a <= -1.0 } } assert constraint { k.a + top < 100.0 }'],
+  ])('nor where the constant has no value: %s', (_title, k) =>
+    holds(`${k} attribute top : Real; assert constraint { top >= 0.0 and top <= 2.0 } part s { attribute n : Real; assert constraint { n >= 0.0 and n <= top } }`, ['s.n', ['open', 'open']]), 60_000);
 });

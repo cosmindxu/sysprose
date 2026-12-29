@@ -400,6 +400,8 @@ function ownerWith(model: Model, owner: ElementId, head: string): ElementId | un
   for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) {
     const found = featureIn(model, at, head);
     if (found === undefined) continue;
+    // What `owner` has itself is meant by what it says, whatever the name is where a general is written: a `kg` of its own is no kilogram.
+    if (at === owner) return at;
     const writtenIn = [owner, ...generalizationsOf(model, owner).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)];
     return writtenIn.some((from) => isGivenNearer(model, from, head, at!, found)) ? undefined : at;
   }

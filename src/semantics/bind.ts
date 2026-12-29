@@ -233,8 +233,10 @@ const GIVES_NAMES = /Import$|^Membership$/;
  */
 export function isGivenNearer(model: Model, from: ElementId, name: string, at: ElementId, found: ElementId): boolean {
   let gives = false;
-  for (let a: ElementId | null = from; !gives && a !== null && a !== at; a = model.get(a)?.ownerId ?? null) gives = model.children(a).some((c) => GIVES_NAMES.test(c.eClass));
-  if (!gives) return false;
+  let a: ElementId | null = from;
+  for (; !gives && a !== null && a !== at; a = model.get(a)?.ownerId ?? null) gives = model.children(a).some((c) => GIVES_NAMES.test(c.eClass));
+  // Where `at` is not around `from`, `found` is what a part elsewhere has, and the name may mean another thing here.
+  if (!gives && a === at) return false;
   const meant = resolveFullName(model, /^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`, from);
   if (meant === undefined || meant.id === found) return false;
   const line = new Set([meant.id, ...redefinedClosure(model, meant).map((g) => g.id)]);
