@@ -717,3 +717,15 @@ describe('what is asked of one and said of others', () => {
   it('an initial value is one the value may leave', () =>
     holds('part def E { attribute x : Real := 4.0; attribute y : Real; assert constraint { x <= 10.0 } assert constraint { y <= x } } part p : E;', ['p.x, p.y, P::E::x', ['open', 'open']]), 60_000);
 });
+
+describe('a value whose place is not found', () => {
+  // The number is that of a thing, and that thing was asked for in each round and never taken in: the search had no end.
+  it.each([
+    ['of a link with no name', 'part def Bat { port o; } part def Lamp { port i; } part bat : Bat; part lamp : Lamp; connect bat.o to lamp.i { attribute loss : Real = 0.5; }', 'loss'],
+    ['of a part with a short name alone', 'part <engine> { attribute mass : Real = 5.0; }', 'mass'],
+    ['of a part given another type further down', 'part def P { attribute a default = 11.0; } part def P2 :> P { attribute :>> a default = 13.0; } part def H { part p : P; } part def H1 :> H { part :>> p { attribute q :>> a = 16.0; } } part def U { part w : H1 { part :>> p : P2; } attribute k = 5.0; bind k = w.p.a; } part u : U { attribute :>> k = 7.0; }', 'u.k'],
+  ])('is open, and the search ends: %s', async (_, body, measure) => {
+    const { bounds } = await report(await load(body), measure);
+    expect(bounds.map((b) => b.outcome)).toEqual(['inconclusive', 'inconclusive']);
+  }, 20_000);
+});

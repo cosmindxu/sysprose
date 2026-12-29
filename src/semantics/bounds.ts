@@ -754,7 +754,9 @@ export function prepareBounds(
     const rows = reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows;
     const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
-    if (prepared.more.length + prepared.read.length === 0) {
+    // Nothing is asked for twice: without a place nothing is taken in, and what is asked for stays asked for.
+    const isNew = (id: ElementId): boolean => !others.includes(id) && !numbersOf.includes(id);
+    if (!prepared.more.some((id) => !others.includes(id)) && !prepared.read.some(isNew)) {
       const others = (opts.isAlongside === true ? [] : prepared.others).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
       return others.length === 0 ? prepared : { ...prepared, alongside: others };
     }
