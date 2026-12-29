@@ -1016,9 +1016,13 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     o.status = statusOf(o.encodable);
   }
   // Two parts said to be equal and constraints asserted by their names are read as symbols nothing else reads: asserted so, they
-  // would limit nothing in the parts, nor what the constraints say.
+  // would limit nothing in the parts, nor what the constraints say. So would a value that is a constraint, `ok = levelOk`, and what is
+  // required so: a design is found beside it that has none of it.
   for (const o of out) {
-    if (o.role === 'obligation' || o.encodable !== true || o.source === 'feature-value' || o.source === 'bind') continue;
+    if (o.encodable !== true) continue;
+    const isValue = o.source === 'feature-value' || o.source === 'bind';
+    if (isValue && !o.vars.some((v) => v.featureId !== o.element.id && isConstraintUsage(model, v.featureId))) continue;
+    if (o.role === 'obligation' && o.vars.some((v) => isOneOfEnumeration(model, v.featureId))) continue;
     const refused = refusedByName(model, o);
     if (refused === undefined) continue;
     o.encodable = refused;
@@ -1109,6 +1113,8 @@ export function refusedByName(model: Model, { vars, node }: Pick<Obligation, 'va
   return { reason: 'unread-definition', detail: constraint ? `\`${v.path}\` is a constraint, and what it says is not read through its name` : `\`${v.path}\` has features of its own, and what is said of it as a whole is not read` };
 }
 
+const isConstraintUsage = (model: Model, id: ElementId): boolean => { const f = model.get(id); return f !== undefined && f.attrs.isLibrary !== true && isConstraint(f); };
+
 /** Is `id` typed by an enumeration whose literals are names alone, with no features of their own? */
 function isOneOfEnumeration(model: Model, id: ElementId): boolean {
   return model.has(id) && model.typesOf(id).some((t) => t.eClass === 'EnumerationDefinition' && !effectiveFeatures(model, t.id).some((x) => x.attrs.isLibrary !== true && isUsage(x.eClass) && x.eClass !== 'EnumerationUsage'));
@@ -1164,7 +1170,7 @@ function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: bool
     if (r.encodable === true && (r.node === null || !callsSomething(r.node))) continue;
     // A feature of which there is none has no value, whatever has one, and a binding that lists its two ends says no more.
     if (r.source === 'feature-value' && isAbsentValue(model.get(r.instance?.baseId ?? r.element.id)?.attrs.value)) continue;
-    if (r.source === 'bind' && r.vars.length === 2) continue;
+    if (r.source === 'bind' && r.vars.length === 2 && !r.vars.some((v) => isConstraintUsage(model, v.featureId))) continue;
     const about = aboutOf(model, r.instance?.baseId ?? r.element.id, r.expression);
     const listed = new Set(r.vars.flatMap((v) => lineOf(v.featureId)));
     if (about === undefined || about.nothing || about.beyond || about.named.size === 0 || ![...about.named].every((id) => listed.has(id))) short.set(r, about);

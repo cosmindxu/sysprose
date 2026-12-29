@@ -355,7 +355,7 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
   let cur = model.get(id);
   while (cur && !visited.has(cur.id)) {
     visited.add(cur.id);
-    parts.unshift(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? (cur.eClass === 'Satisfy' ? satisfyNameOf(model, cur) : undefined) ?? `«${cur.eClass}»`);
+    parts.unshift(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? satisfyNameOf(model, cur) ?? `«${cur.eClass}»`);
     cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
   return parts.join('::');
@@ -365,8 +365,8 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
  * What a `satisfy` with features in its body is called, `«satisfy r by p»`, and `«satisfy r by p»#2` for the second that reads the same:
  * the `lim` of each is a value of its own.
  */
-function satisfyNameOf(model: Model, el: ElementRecord): string | undefined {
-  if (el.ownerId === null || ownFeatures(model, el.id).length === 0) return undefined;
+export function satisfyNameOf(model: Model, el: ElementRecord): string | undefined {
+  if (el.eClass !== 'Satisfy' || el.ownerId === null || ownFeatures(model, el.id).length === 0) return undefined;
   const named = (id: ElementId | undefined): string => (id === undefined || !model.has(id) ? '…' : (effectiveNameOf(model, model.require(id)) ?? '…'));
   const spelled = (s: ElementRecord): string => {
     const chain = s.attrs.sourceChain ?? s.attrs.sourceRef;

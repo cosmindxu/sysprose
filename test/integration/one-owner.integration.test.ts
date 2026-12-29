@@ -225,3 +225,30 @@ describe('a flow between two values', () => {
     expect(JSON.stringify(groups)).toContain('1 item flow(s), taken as equalities');
   }, 60_000);
 });
+
+describe('a constraint that is named, and two parts that are said to be equal, are not taken for nothing', () => {
+  // No tank has a level of 60: `levelOk` is said to hold by its name. None of the plants has 60 in its pump: it is the cooling, 4 at most.
+  const tank = (how: string): string => `part def Tank { attribute level : Real; attribute c : Real; constraint levelOk { level <= 4.0 } ${how} } requirement q { subject t : Tank; require constraint { t.level >= 60.0 } }`;
+  const NAMED = [
+    ['in a value', 'attribute ok : Boolean = levelOk; assert constraint { ok }'],
+    ['in a binding', 'attribute ok : Boolean; bind ok = levelOk; assert constraint { ok }'],
+    ['in an assertion', 'constraint cOk { c <= 5.0 } assert constraint { levelOk and cOk }'],
+  ] as const;
+
+  it.each(NAMED)('%s', async (_name, how) => {
+    expect(await consistent(tank(how))).toEqual(['inconclusive']);
+    const { results } = await verifyModel(await load(tank(how)), { engine: 'smt', free: ['P::Tank::level'] });
+    expect(results.find((r) => r.clause.qualifiedName.startsWith('P::q'))!.claim).toBe('inconclusive');
+  }, 60_000);
+
+  it('two parts said to be equal in a requirement', async () => {
+    const plant = 'part def Pump { attribute flow : Real; } part def Plant { part pump : Pump; part cooling : Pump; assert constraint { cooling.flow <= 4.0 } }';
+    const said = 'requirement r { subject p : Plant; require constraint { p.pump == p.cooling } } requirement r2 { subject p : Plant; require constraint { p.pump.flow >= 60.0 } }';
+    expect(await consistent(`${plant} ${said}`)).toEqual(['inconclusive']);
+  }, 60_000);
+
+  it('and what they are not about keeps its answer', async () => {
+    const other = tank('attribute ok : Boolean = levelOk;').replace('t.level >= 60.0', 't.c >= 60.0');
+    expect(await consistent(other)).toEqual(['consistent']);
+  }, 60_000);
+});
