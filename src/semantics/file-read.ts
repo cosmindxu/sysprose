@@ -15,9 +15,10 @@ export function fileRead(model: Model): Model {
   const top = model.roots().filter((el) => el.attrs.isLibrary !== true);
   if (!top.some((el) => el.ownerId === null && (isUsage(el.eClass) || isType(el)))) return model;
   const copy = model.clone();
-  const taken = new Set(model.all().map((el) => el.declaredName));
+  // No name has it in it either, for a report is freed of it as a text.
+  const names = model.all().flatMap((el) => [el.declaredName ?? '', el.declaredShortName ?? '']);
   let name = 'the_file';
-  while (taken.has(name)) name += '_';
+  while (names.some((n) => n.includes(name))) name += '_';
   const { id } = copy.create('Package', { declaredName: name, attrs: { isFile: true } });
   for (const el of top) copy.reparent(el.id, id);
   return copy;

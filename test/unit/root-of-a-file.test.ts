@@ -2,7 +2,9 @@
  * What stands at the root of a file, in no package, is read like what is in one: a file is a namespace (SysML v2 §8.2.2.5.1).
  */
 import { describe, expect, it } from 'vitest';
+import { boundsReport } from '../../src/api/verification';
 import { pathValuesNested } from '../../src/semantics/path-values';
+import { namesBack } from '../../src/semantics/reading-names';
 import { serializeUserModelSignals } from '../../src/text/health';
 import { loadModelText } from '../../src/text/load';
 import { validate } from '../../src/validation';
@@ -38,11 +40,22 @@ describe('a file with elements in no package', () => {
     const reading = pathValuesNested(model);
     for (const name of ['top', 'E::x', 'K::kk', 'R']) {
       const el = model.resolveQualifiedName(name)!;
-      expect(reading.qualifiedName(el.id)).toBe(name);
+      expect(namesBack(reading, reading.qualifiedName(el.id))).toBe(name);
       expect(reading.resolveQualifiedName(name)?.id).toBe(el.id);
     }
     expect(model.all().length).toBe(before);
     expect(serializeUserModelSignals(model).text).not.toContain('package P');
+  });
+
+  it('is bounded by a constraint at the root, and told by the names of the text', async () => {
+    const text = (name: string): string => `part def E { attribute x : ScalarValues::Real; assert constraint { x >= 1.0 and x <= 10.0 } } part ${name} : E; assert constraint { ${name}.x <= 7.0 }`;
+    // The second name has in it what the reading calls the file.
+    for (const name of ['q', 'the_file_x']) {
+      const report = await boundsReport(await load(text(name)), { measure: `${name}.x`, sense: 'max' });
+      expect(report.bounds[0], name).toMatchObject({ outcome: 'optimum', value: 7 });
+      expect(JSON.stringify(report).replaceAll('the_file_x', '')).not.toContain('the_file');
+      expect(JSON.stringify(report)).not.toContain('the file_x');
+    }
   });
 
   it('and one with packages only is read without a copy', async () => {
