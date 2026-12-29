@@ -77,12 +77,12 @@ export class DefaultsRestedOn {
     }
     const defs = sharedDefinitions(this.model);
     const placeOf = (r: Obligation): string => r.element.qualifiedName.slice(r.element.qualifiedName.lastIndexOf(' in ') + 4);
-    const isIn = (r: Obligation, name: string): boolean => [name, `${name}::`, `${name}.`].some((n, k) => (k === 0 ? placeOf(r) === n : placeOf(r).startsWith(n)));
+    const isIn = (r: Obligation, name: string): boolean => [name, `${name}::`, `${name}.`, `${name} (`].some((n, k) => (k === 0 ? placeOf(r) === n : placeOf(r).startsWith(n)));
     const joined = row.instance !== undefined || asked.length === 0 ? [] : [...read].flatMap((id) => {
       const f = this.model.get(id);
-      return f === undefined || once.has(id) || !defaultGivesWaySomewhere(this.model, f)
-        ? []
-        : [{ feature: id, said: { feature: defs.qualifiedNameOf(id), value: valueOf(f), otherwise: asked.map((r) => ({ place: placeOf(r), value: null, asked: true })) } }];
+      if (f === undefined || once.has(id) || !defaultGivesWaySomewhere(this.model, f)) return [];
+      const there = asked.filter((r) => this.givesWayAt(row, f, r.instance!.path ?? defs.instanceNameOf(r.instance!.contextId)));
+      return there.length === 0 ? [] : [{ feature: id, said: { feature: defs.qualifiedNameOf(id), value: valueOf(f), otherwise: there.map((r) => ({ place: placeOf(r), value: null, asked: true })) } }];
     });
     // A relation of the type itself is asked of each that gives otherwise what it may rest on ({@link ./proof-contexts}): where one of
     // two parts of a type is changed and the relation has no row there, it is about the other.
@@ -95,6 +95,13 @@ export class DefaultsRestedOn {
       return otherwise.length === 0 ? [] : [{ feature: v.feature.id, said: { feature: defs.qualifiedNameOf(v.feature.id), value: v.value, otherwise } }];
     });
     return [...joined, ...stated];
+  }
+
+  /** Does the default `f`, by whatever path the relation's owner has it, give way in the part `at` of another? */
+  private givesWayAt(row: Obligation, f: ElementRecord, at: string): boolean {
+    const owner = this.model.get(row.element.id)?.ownerId;
+    if (owner == null) return false;
+    return [...sharedDefinitions(this.model).denote(owner)].some(([name, d]) => d.feature.id === f.id && defaultGivesWayIn(this.model, f, [at, ...name.split('.').slice(0, -1)].join('::')));
   }
 
   /** What a row is about, where that is something others specialise; nothing where it is about one part. */

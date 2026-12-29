@@ -82,6 +82,15 @@ describe('a default that another place gives another value', () => {
     expect((await verifyModel(inPart, { engine: 'smt' })).results.map((r) => r.claim)).toEqual([DEFAULT, DEFAULT, 'refuted']);
   }, 60_000);
 
+  it('names for each default the parts where a binding gives that one another value, and calls none unasked that has a row', async () => {
+    const P1 = 'part def P1 { attribute load : Real default 1.0; attribute lim : Real default 10.0; constraint c { load <= lim } }';
+    const Q = (l: string): string => `part def Q { attribute L : Real default ${l}; part p : P1; bind p.load = L; } part q : Q { attribute :>> L = 4.0; }`;
+    const R = 'part def R { attribute M : Real default 10.0; part p : P1; bind p.lim = M; } part r : R { attribute :>> M = 6.0; }';
+    const first = async (body: string): Promise<string> => told(await verifyModel(await load(body), { engine: 'smt' }))[0]!;
+    expect(await first(`${P1} ${Q('1.0')} ${R}`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not q::p=null; P1::lim=10.0 not r::p=null`);
+    expect(await first(`${P1} ${Q('5.0')} part z : P1 { attribute :>> lim = 8.0; }`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not Q::p=null; P1::lim=10.0 not z=8.0`);
+  }, 60_000);
+
   it('names no variation, but its variants', async () => {
     const body = `${BOAT} variation part def Kind :> Boat { variant part slow : Boat { attribute :>> v = 10.0; } variant part fine : Boat; } part def Fleet { part one : Kind; } part fleet : Fleet;`;
     expect(told(await verifyModel(await load(body), { engine: 'smt' }))[0]).toBe(`Boat::lit ${DEFAULT} Boat::v=12.0 not Kind::slow=10.0`);
