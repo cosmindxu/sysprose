@@ -46,7 +46,7 @@ export function namesPutIn(model: Model): Model {
   const names = new Set([...former, ...hidden.map((e) => effectiveNameOf(model, e)!)]);
   const texts = textsSaying(model, names);
   const named = hidden.length === 0 ? model : withNamesOfTheirOwn(model, hidden, texts);
-  return othersLeftOut(named, named === model ? texts : textsSaying(named, names), names, former);
+  return othersLeftOut(named, named === model ? texts : textsSaying(named, names), names);
 }
 
 /** The texts of the model that say one of `names`. */
@@ -156,7 +156,7 @@ function renamed(model: Model, f: ElementRecord, name: string, own: string, el: 
 }
 
 /** The texts with a name that a search by name still takes for a private feature of a general, or for one that has another name there. */
-function othersLeftOut(model: Model, texts: readonly Text[], names: ReadonlySet<string>, former: ReadonlySet<string>): Model {
+function othersLeftOut(model: Model, texts: readonly Text[], names: ReadonlySet<string>): Model {
   const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
   const unread = new Map<ElementId, string[]>();
   for (const { el, field, text } of texts) {
@@ -164,8 +164,6 @@ function othersLeftOut(model: Model, texts: readonly Text[], names: ReadonlySet<
       const head = t.is === 'name' && !WORDS.has(t.text) ? partsOf(t.text)[0]! : undefined;
       const name = unquoteName(head);
       if (name === undefined || !names.has(name)) return [];
-      // A name with a colon is not followed there.
-      if (former.has(name) && name.includes(':')) return [`\`${head!}\` is not read: a redefinition gives it another name in a special, and this tool does not follow a name with a \`:\` in it there`];
       return notWhatItSeems(model, el, head!, name) ?? [];
     });
     if (why.length === 0) continue;

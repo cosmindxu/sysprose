@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
+import { verifyModel } from '../../src/api/verification';
 import { runStateMachine } from '../../src/semantics/execute';
 import { serializeUserModelSignals } from '../../src/text/health';
 import { loadModelText } from '../../src/text/load';
@@ -126,34 +127,42 @@ it('a name with a dot in it that a redefinition renames is not taken for the one
   expect(r.wrong).toEqual([]);
 });
 
-describe('a name with a dot or a space in it', () => {
+describe('a name with a dot, a colon or a space in it', () => {
   it('is one name in a run: read, changed, and told as it is written', async () => {
-    for (const name of ['n.q', 'n q']) {
+    for (const name of ['n.q', 'n::q', 'n q']) {
       const { model } = await load(`state def M { attribute '${name}' : Real := 0.0; entry; then 's.1'; state 's.1'; state 's.2';
         transition 't.1' first 's.1' accept 'go.q' do assign '${name}' := '${name}' + 1.0 then 's.2'; transition 't.2' first 's.2' accept 'go.q' do assign '${name}' := '${name}' + 1.0 then 's.1'; }`);
       const machine = [...model.all()].find((el: any) => el.declaredName === 'M' && el.attrs.isLibrary !== true);
-      const run = runStateMachine(model, machine.id, ['go.q', 'go.q']);
+      const run = runStateMachine(model, machine.id, ["'go.q'", "'go.q'"]);
       expect(run.valueStore.get(name), name).toBe(2);
-      expect(JSON.stringify([run, [...run.valueStore]])).not.toContain('\u2024');
+      expect(JSON.stringify([run, [...run.valueStore]])).not.toMatch(/[\u2024\ua789]/);
     }
   });
 
   it('decides as the same model does with plain names, or not at all', async () => {
     const NAMED = /\b(?:part|port|item|attribute|def)\s+([a-zA-Z_]\w*)/g;
     let definite = 0;
-    for (const seed of [2, 6, 10, 13, 23]) {
+    for (const [seed, mark] of [[2, '.'], [6, '.'], [10, '.'], [13, '.'], [23, '.'], [6, '::'], [10, '::'], [23, '::']] as const) {
       const drawn = drawOneFeature(seed);
       const names = new Set([...drawn.text.matchAll(NAMED)].map((m) => m[1]!).filter((n) => !/^(def|part|port|item|attribute)$/.test(n)));
-      const text = drawn.text.replace(/(?<!['\w])[A-Za-z_]\w*(?!['\w])/g, (w) => (names.has(w) ? `'${w}.q'` : w));
+      const text = drawn.text.replace(/(?<!['\w])[A-Za-z_]\w*(?!['\w])/g, (w) => (names.has(w) ? `'${w}${mark}q'` : w));
       const { model } = await loadModelText(text, { fileName: 'm.sysml' });
       const rows = new ModelApi(model!).checkConstraints();
       for (const asked of drawn.asked) {
         const said = rows.find((r) => model!.get(r.id)?.declaredName === asked.name)?.result;
         if (said !== 'satisfied' && said !== 'violated') continue;
         definite++;
-        expect(said === 'satisfied', `${seed} ${asked.text}`).toBe(asked.holds);
+        expect(said === 'satisfied', `${seed} ${mark} ${asked.text}`).toBe(asked.holds);
       }
     }
     expect(definite).toBeGreaterThan(5);
+  });
+
+  it('stands in quotes in a qualified name where it holds two colons', async () => {
+    const { model } = await load(`requirement def 'R::1' { attribute k : Real = 1.0; require constraint c { k < 2.0 } }`);
+    expect(new ModelApi(model).checkConstraints().map((r) => r.result)).toEqual(['satisfied']);
+    const rows = JSON.stringify(await verifyModel(model));
+    expect(rows).toContain("P::'R::1'::c");
+    expect(rows).not.toMatch(/[\u2024\ua789]/);
   });
 });
