@@ -554,13 +554,13 @@ function withoutDefaults(model: Model, row: RelationRow): RelationRow {
       const value = String(given.attrs.value);
       if (given.attrs.connectedEnd === undefined) return { step: steps[i - 1]!, value };
       const around = steps.slice(0, i - 2);
-      const to = startsFrom([...around, ...value.split('.'), ''], around.length + 1);
+      const to = startsFrom([...around, ...refSegments(value), ''], around.length + 1);
       if (to !== undefined) return to;
     }
     return undefined;
   };
   for (const v of row.vars) {
-    const it = startsFrom(v.path.split('.'));
+    const it = startsFrom(refSegments(v.path));
     if (it === undefined) continue;
     const out: RelationRow = { ...row, encodable: { reason: 'unread-definition', detail: `\`${v.path}\` is read through \`${it.step} == ${it.value}\`, which is only a value it starts from, and no promise` } };
     if (o !== undefined) ORIGIN.set(out, o);
@@ -931,7 +931,7 @@ function endPlace(model: Model, el: ElementRecord, row: RelationRow, v: Contract
   if (end === undefined) return undefined;
   for (let at = el.ownerId === null ? undefined : model.get(el.ownerId); at !== undefined && !at.eClass.endsWith('Package'); at = at.ownerId == null ? undefined : model.get(at.ownerId)) {
     const path = pathBelow(model, end, at.id);
-    if (path !== undefined) return [effectiveQualifiedName(model, at.id), ...path.split('.').slice(0, -1)].join('::');
+    if (path !== undefined) return [effectiveQualifiedName(model, at.id), ...refSegments(path).slice(0, -1)].join('::');
     const holder = model.get(end)?.ownerId;
     if (generalizationsOf(model, at.id).some((g) => g.id === holder)) return effectiveQualifiedName(model, at.id);
   }
@@ -969,7 +969,7 @@ function apartByPart(
     const there = !ofInstance(from) ? undefined : definitions.instancesRead(el, vars.map((v) => v.path), from!.instance!.path);
     for (const v of vars) {
       const frame = read.get(v.path);
-      const [head, ...below] = v.path.split('.').slice(0, -1);
+      const [head, ...below] = refSegments(v.path).slice(0, -1);
       const subject = frame !== undefined && head !== undefined && below.length === 0 && model.get(frame.reader)?.attrs.requirementRole === 'subject';
       if (frame === undefined) {
         const place = part === null ? endPlace(model, el, row, v) : undefined;
@@ -2248,7 +2248,7 @@ function readAt(model: Model, r: EncodedRow, at: PlacedAt): EncodedRow {
     const f = model.get(v.featureId);
     const frame = frames.get(v.path);
     if (f === undefined || frame === undefined) return v;
-    const [head, ...below] = v.path.split('.');
+    const [head, ...below] = refSegments(v.path);
     // A requirement's own (`lim`, `b.lim`) is of no part, and not the feature of that name its part may have.
     if (isRequirementElement(model.require(frame.reader))) return named(model, v, f.attrs.requirementRole === 'subject' ? at.place : [at.place, at.usage, ...refSegments(v.path)].join('::'));
     if (v.instance === undefined && definitions.pinnedIn(frame.reader, f)) return v;

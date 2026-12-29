@@ -14,7 +14,8 @@
  * none, so most models are their own reading.
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
-import { isDefinition, isSpecialization, isUsage } from '@core/index';
+import { isDefinition, isSpecialization, isUsage, refSegments } from '@core/index';
+import { resolveFullName } from './bind';
 import { typeOf } from './calculation-kinds';
 import { referenceRefusal, valuesNobodyGives } from './defining-equation';
 import { isKindOf } from './metaclasses';
@@ -217,24 +218,34 @@ function placesOf(model: Model, owner: ElementRecord, named: readonly ElementRec
 }
 
 /** A path from the owner of a usage to the feature an end is connected to. */
-interface Connected { path: string; to: ElementId; }
+interface Connected { path: string; to: ElementId; /** What the first name of the path means, where the path is not as it is written. */ head?: ElementId; }
 
 /**
- * `lamp.i` for the `P::Fast::lamp.i` of a connection in P::Fast: Save writes a path so where a general has a feature of the first name
- * too. Left as it is where something nearer has a feature of that name, which `lamp.i` would then be of.
+ * `lamp.i`, and which lamp, for the `P::Fast::lamp.i` of a connection in P::Fast: Save writes a path so where a general has a feature of
+ * the first name too. What the names mean is resolved, as the loader does it, and not compared as text.
  */
-function fromHere(model: Model, u: ElementRecord, chain: string): string {
-  const around = model.ancestors(u.id).find((a) => chain.startsWith(`${effectiveQualifiedName(model, a.id)}::`));
-  if (around === undefined) return chain;
-  const rest = chain.slice(effectiveQualifiedName(model, around.id).length + 2);
-  const first = namesOf(rest)?.[0];
-  const nearest = first === undefined ? undefined : model.ancestors(u.id).find((a) => featureNamed(model, a.id, first) !== undefined);
-  return nearest?.id === around.id ? rest : chain;
+function fromHere(model: Model, u: ElementRecord, chain: string): Omit<Connected, 'to'> {
+  const steps = [''];
+  for (const s of chain.match(/'(?:[^'\\]|\\[^])*'|[^'.]+|\./g) ?? []) {
+    if (s === '.') steps.push('');
+    else steps[steps.length - 1] += s;
+  }
+  const around = new Set(model.ancestors(u.id).map((a) => a.id));
+  let meant = resolveFullName(model, steps[0]!, u.ownerId);
+  if (meant === undefined || (!around.has(meant.id) && refSegments(steps[0]!).length < 2)) return { path: chain };
+  let below = 1;
+  // `P::hot.lamp.i` within hot starts with what is around the connection, too.
+  for (; around.has(meant.id) && below < steps.length; below++) {
+    const next: ElementRecord | undefined = featureNamed(model, meant.id, namesOf(steps[below]!)?.[0] ?? '');
+    if (next === undefined) return { path: chain };
+    meant = next;
+  }
+  return { path: [quote(effectiveNameOf(model, meant) ?? ''), ...steps.slice(below)].join('.'), head: meant.id };
 }
 
 /** What `u` itself connects to the end at each place; an empty list where it connects nothing there. */
 function connectedBy(model: Model, u: ElementRecord, places: readonly Place[]): { at: Connected[][] } | { why: string } {
-  const spelled = (to: ElementId, chain: unknown): Connected => ({ to, path: typeof chain === 'string' && chain.includes('.') ? fromHere(model, u, chain) : pathDown(model, u, to) });
+  const spelled = (to: ElementId, chain: unknown): Connected => ({ to, ...(typeof chain === 'string' && chain.includes('.') ? fromHere(model, u, chain) : pathDown(model, u, to)) });
   if (u.attrs.sourceRef !== undefined || u.attrs.targetRef !== undefined) return { why: `the model has nothing under the name \`${String(u.attrs.sourceRef ?? u.attrs.targetRef)}\`` };
   const at: Connected[][] = places.map(() => []);
   const own = ownEnds(model, u.id);
@@ -277,15 +288,17 @@ export function connectedAtPlaces(model: Model, usage: ElementRecord): { places:
 }
 
 /** `w.n` for the n of the part w beside `u`: a path that ends at a feature of one part of the model is kept as that feature alone. */
-function pathDown(model: Model, u: ElementRecord, to: ElementId): string {
+function pathDown(model: Model, u: ElementRecord, to: ElementId): Omit<Connected, 'to'> {
   const around = new Set(model.ancestors(u.id).map((a) => a.id));
   const names: string[] = [];
+  let head = to;
   for (let at = model.get(to); at !== undefined; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
+    head = at.id;
     names.unshift(quote(effectiveNameOf(model, at) ?? ''));
     // One of a general of what is around `u` is had by its name there.
     if (at.ownerId === null || around.has(at.ownerId) || [...around].some((a) => generalizationsOf(model, a).some((g) => g.id === at!.ownerId))) break;
   }
-  return names.join('.');
+  return { path: names.join('.'), head };
 }
 
 const quote = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`);
@@ -307,6 +320,8 @@ function stepsTo(model: Model, u: ElementRecord, c: Connected, follow: FollowEnd
   for (let scope = u.ownerId; scope !== null; scope = model.get(scope)?.ownerId ?? null) {
     const head = featureNamed(model, scope, names[0]!);
     if (head === undefined) continue;
+    // `P::lamp.i` beside a lamp here is not of that one.
+    if (c.head !== undefined && !line(head).includes(c.head)) return undefined;
     const steps = [follow(scope, head) ?? head];
     for (const name of names.slice(1)) {
       const before = steps[steps.length - 1]!;
@@ -395,7 +410,7 @@ function startOf(model: Model, owner: ElementId | null, names: readonly string[]
 /** What `usage` itself connects, whichever end it is for. */
 function connectedAnywhere(model: Model, usage: ElementRecord): Connected[] {
   const refs = ownEnds(model, usage.id).flatMap((e) => model.relationshipsFrom(e.id)).filter((r) => r.eClass === 'ReferenceSubsetting' || r.eClass === 'Subsetting');
-  return [...(usage.source ?? []), ...(usage.target ?? []), ...refs.flatMap((r) => r.target ?? [])].filter((id) => model.has(id)).map((to) => ({ to, path: pathDown(model, usage, to) }));
+  return [...(usage.source ?? []), ...(usage.target ?? []), ...refs.flatMap((r) => r.target ?? [])].filter((id) => model.has(id)).map((to) => ({ to, ...pathDown(model, usage, to) }));
 }
 
 /** The features `u` connects to each of its ends, itself or by what it is one of: all it connects to each, where which is which is not known. */

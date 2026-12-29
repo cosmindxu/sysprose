@@ -173,15 +173,23 @@ describe('what a connection connects at each end, for a report that lists what i
 });
 
 describe('an interface written again in a special', () => {
-  // With the name of what is around it cut off, the path was that of the nearer one: 4.0, and `low` was proved.
+  const SOCKETS = 'private import ScalarValues::*; port def Sock { attribute v : Real; } interface def Plug { end sup : Sock; end load : Sock; } part def Bat { port o : Sock { attribute :>> v default 12.0; } } part def Lamp { port i : Sock { attribute :>> v default 9.0; } }';
+  const HOT = '{ port :>> i { attribute :>> v = 24.0; } }';
+  const claims = async (text: string): Promise<string[]> => (await verifyModel((await loadModelText(text)).model!, {})).results.map((r) => r.claim);
+
+  // Each names the lamp of 24, so the limit is broken. Read as the nearer lamp's 9 it was proved; not read is allowed.
   it.each([
-    ['of its own', 'part x : B { port :>> p { attribute :>> dia = 14.0; } } part def Boat { part x : B { port :>> p { attribute :>> dia = 4.0; } } part y : B; interface i : F connect M::x.p to y.p; } part b : Boat;'],
-    ['it inherits', 'part x : B { port :>> p { attribute :>> dia = 14.0; } } part def Hull { part x : B { port :>> p { attribute :>> dia = 4.0; } } } part def Boat :> Hull { part y : B; interface i : F connect M::x.p to y.p; } part b : Boat;'],
+    ['of its own', `part lamp : Lamp ${HOT} part def Boat { part bat : Bat; part lamp : Lamp; interface wire : Plug connect bat.o to P::lamp.i; } part b : Boat;`],
+    ['it inherits', `part lamp : Lamp ${HOT} part def Hull { part lamp : Lamp; } part def Boat :> Hull { part bat : Bat; interface wire : Plug connect bat.o to P::lamp.i; } part b : Boat;`],
+    ['with no dot in the path', `part lamp : Lamp ${HOT} part def Boat { part bat : Bat; part lamp : Lamp; interface wire : Plug connect bat.o to P::lamp::i; } part b : Boat;`],
+    ['of a package of the same name further out', `part lamp : Lamp; package Q { package P { part lamp : Lamp ${HOT} } part def Boat { part bat : Bat; interface wire : Plug connect bat.o to P::lamp.i; } } part b : Q::Boat;`],
   ])('a path by the name of the package is not that of a nearer part of the name: %s', async (_name, body) => {
-    const text = `package M { private import ScalarValues::*; port def NP { attribute dia : Real; } part def B { port p : NP; } interface def F { end a : NP; end b : NP; } ${body} assert constraint own { b.i.a.dia <= 5.0 } }`;
-    for (const { code } of (await verifyModel((await loadModelText(text)).model!, {})).results) expect(code).not.toBeNull();
-    const own = `package M { private import ScalarValues::*; port def NP { attribute dia : Real; } part def B { port p : NP; } interface def F { end a : NP; end b : NP; } ${body.replace(/M::x/, 'z').replace('part x : B { port :>> p { attribute :>> dia = 14.0; } }', 'part z : B { port :>> p { attribute :>> dia = 14.0; } }')} constraint own { b.i.a.dia <= 5.0 } }`;
-    expect((await verifyModel((await loadModelText(own)).model!, {})).results.map((r) => r.code)).toContain('verification/refuted');
+    expect(await claims(`package P { ${SOCKETS} ${body} constraint own { b.wire.load.v <= 10.0 } }`)).toEqual(['inconclusive']);
+  });
+  it('a path by the name of what is around the connection is read', async () => {
+    const hot = (path: string): string => `package P { ${SOCKETS} part def Boat { part bat : Bat; part lamp : Lamp; interface wire : Plug connect bat.o to lamp.i; } part hot : Boat { part :>> lamp ${HOT} interface :>> wire : Plug connect bat.o to ${path}; } constraint own { hot.wire.load.v <= 10.0 } }`;
+    for (const path of ['lamp.i', 'P::hot.lamp.i', 'P::hot::lamp.i']) expect(await claims(hot(path)), path).toEqual(['refuted']);
+    expect(await claims(serializeModel(parseModel(hot('lamp.i')).model))).toEqual(['refuted']);
   });
   it('is read as before once the model is saved and loaded again', async () => {
     // Save writes `P::Fast::x.p`, and the end was then not followed.

@@ -194,3 +194,15 @@ for (const [rule, cases] of CASES)
       else expect(tree.outcome).toBe(outcome === 'not-refined' ? 'top-event-open' : outcome);
     });
   });
+
+describe('a name with a dot in it is one name', () => {
+  const SOCKETS = "port def Sock { attribute v : Real; } interface def Plug { end sup : Sock; end load : Sock; } part def Bat { port o : Sock; } part def Lamp { port i : Sock; } requirement rb { subject x : Bat; require constraint { x.o.v <= 12.0 } }";
+  // Cut at the dot, the promise and what is owed were of two different things, and `refine` said that the one does not give the other.
+  it.each([
+    ['of an interface', "part def S { part b : Bat; part lamp : Lamp; interface 'wi.re' : Plug connect b.o to lamp.i; } satisfy rb by S::b;", "s.'wi.re'.sup.v"],
+    ['of a part', "part def S { part 'b.1' : Bat; } satisfy rb by S::'b.1';", "s.'b.1'.o.v"],
+  ])('%s', async (_title, body, owed) => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; ${SOCKETS} ${body} part s0 : S; requirement rs { subject s : S; require constraint { ${owed} <= 12.0 } } satisfy rs by s0; }`);
+    expect((await refinementReport(model!, {})).groups.map((g) => g.outcome)).toEqual(['refined']);
+  });
+});
