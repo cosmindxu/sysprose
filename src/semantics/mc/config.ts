@@ -1047,6 +1047,22 @@ function inheritedRegion(model: Model, id: ElementId, chain: readonly ElementId[
   const otherName = (e: ElementRecord): ElementRecord | undefined => parametersFor(model, e).find((p) => p.declaredName !== e.declaredName);
   const inPlace = ownKept.find((e) => e.ownerId === id && otherName(e) !== undefined);
   if (inPlace) return refuse('redefined', inPlace.id, `${name(inPlace.id)} is by its place the parameter ${name(otherName(inPlace)!.id)} of its general machine`);
+  // A name in a guard or an action of the general is what it is where that is written. One the machine has of its own under that name
+  // is another feature, and a walk keeps one value per name: it read the machine's own for the general's.
+  const mine = new Map(ownKept.filter((e) => e.ownerId === id && isUsage(e.eClass) && e.declaredName !== undefined).map((e) => [e.declaredName!, e]));
+  for (const p of mine.size === 0 ? [] : parts) {
+    const there = regionScope(model, p.g);
+    const touches = [
+      ...p.b.transitions.flatMap((t) => [guardTouch(model, t, there), effectTouch(model, t, there)?.touch]),
+      ...p.b.descendants.filter((e) => e.attrs.stateSubaction !== undefined).map((e) => touchOf(model, e, there)),
+      ...(['entry', 'do', 'exit'] as const).flatMap((phase) => rootBehaviours(model, p.g, phase)).map((e) => touchOf(model, e, there)),
+    ];
+    for (const n of new Set(touches.flatMap((t) => (t === undefined ? [] : [...t.reads, ...t.writes])))) {
+      const [e, other] = [mine.get(n), there.feature(n) ?? there.around(n)];
+      if (e === undefined || other === undefined || other.id === e.id || redefinedClosure(model, e).some((g) => g.id === other.id)) continue;
+      return refuse('redefined', e.id, `${name(e.id)} has the name of ${name(other.id)}, which ${name(p.g)} reads under it, and is another feature`);
+    }
+  }
   // `parallel` is written on the machine, and what its general holds is performed as the general says: together with states or
   // steps of its own, one of the two would be read the other way.
   const together = [

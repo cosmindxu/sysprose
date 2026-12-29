@@ -3777,7 +3777,11 @@ export function stateMachinesIn(model: Model, scopeId?: ElementId): ElementRecor
   // `exhibit state st : D;` holds nothing of its own and is reported through `D`; asked for by itself, it is the machine it has
   // from there, which is what a run of it runs.
   const asked = held.length === 0 ? model.get(scopeId) : undefined;
-  if (asked !== undefined && isLoneMachineUsage(model, asked) && machineRegion(model, scopeId).bases.length > 0 && machineRegion(model, scopeId).transitions.length > 0) return [asked];
+  if (asked === undefined || !isLoneMachineUsage(model, asked)) return held;
+  const region = machineRegion(model, scopeId);
+  if (region.bases.length > 0 && region.transitions.length > 0) return [asked];
+  // One that is not read together with its general has no steps here, and the report of it says why.
+  if (region.refused !== undefined && machineGenerals(model, scopeId).some((g) => machineRegion(model, g.id).transitions.length > 0)) return [asked];
   return held;
 }
 
