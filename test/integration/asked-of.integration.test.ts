@@ -315,6 +315,25 @@ describe('a set of requirements that is asked of several', () => {
   });
 });
 
+describe('what is not read of a requirement is not left out where it is asked of a part', () => {
+  const F = 'part def F { attribute a : Real; attribute b : Real; } part p : F; part q : F;';
+  const UNREAD = 'constraint { e.a.foo(3) == e.b }';
+  const TWO = `require constraint { e.a >= 5.5 } require ${UNREAD}`;
+  it.each([
+    ['beside one asked of every one', `requirement r { subject e : F; ${TWO} } satisfy r by p; requirement s { subject e : F; require constraint { e.b <= 9.0 } }`],
+    // Without what it assumes it would be asked where the text does not ask it, and contradict what every one is asked.
+    ['as what is assumed', `requirement r { subject e : F; assume ${UNREAD} require constraint { e.a >= 5.5 } } satisfy r by p; requirement s { subject e : F; require constraint { e.a <= 1.0 } }`],
+    ['by its definition', `requirement def R { subject e : F; ${TWO} } requirement r : R; satisfy r by p; requirement s { subject e : F; require constraint { e.b <= 9.0 } } satisfy s by q;`],
+    ['by the definition of one about a named part', `requirement def R { subject e : F; ${TWO} } requirement r : R { subject e = p; } requirement s { subject e : F; require constraint { e.b <= 9.0 } } satisfy s by q;`],
+  ])('%s', async (_name, says) => {
+    for (const withValues of [false, true]) {
+      const [group] = (await consistencyReport(await load(`${F} ${says}`), { withValues })).groups;
+      expect(group!.outcome).toBe('inconclusive');
+      expect(group!.refused.map((r) => r.expression)).toContain('e.a.foo(3) == e.b');
+    }
+  }, 60_000);
+});
+
 describe('the evidence a run writes', () => {
   // The record of the part that is of another type was refused: it was "produced against a different file", and the requirement was `pass`.
   it('is taken back by the model it was written of, and what is not told of one part is not told', async () => {

@@ -103,7 +103,7 @@ import { askedOfEach, askedRows, askedSets, type AskedTogether } from './asked-o
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
-import { generalizationsOf, subjectTypeOf } from './inheritance';
+import { effectiveQualifiedName, generalizationsOf, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
 import { listedNumberRows } from './listed-numbers';
@@ -1363,13 +1363,40 @@ const isOnlyAskedBy = (model: Model, id: ElementId, general: ElementId): boolean
  * an H2 where A is of any H) is asked where that requirement is: no H that is no H2 has to meet it.
  */
 function clausesIn({ contracts, asked: model, own: { clausesOf }, at }: AskedSet): ReadonlyMap<ElementId, EncodedRow[]> {
-  if (at !== undefined) return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => at.contexts.has(e.row.instance?.contextId ?? ''))]));
+  if (at !== undefined) return new Map([...clausesOf].map(([id, rows]) => [id, readAt(model, id, rows, at.contexts)]));
   const members = new Set(contracts.map((c) => c.id));
   const asked = (id: ElementId, row: Obligation): boolean => {
     const heir = model.get(row.instance?.contextId ?? '')?.eClass === 'Satisfy' ? undefined : requirementReadIn(model, row)?.id;
     return heir === undefined || heir === id || members.has(heir) || (model.has(id) && generalizationsOf(model, id).some((g) => g.id === heir));
   };
   return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row) && model.get(e.row.instance?.contextId ?? '')?.attrs.asked !== true)]));
+}
+
+/**
+ * What the requirement `id` says at the parts `contexts` name. Each clause of it is read there, or is listed as one that is not: a row
+ * that could not be read is filed where it is written, and left out here it made a set "consistent" by a design that breaks it; and a
+ * demand whose assumption was left out was made of a part the text does not make it of, and "inconsistent" with the others.
+ */
+function readAt(model: Model, id: ElementId, rows: readonly EncodedRow[], contexts: ReadonlySet<ElementId>): EncodedRow[] {
+  const clauseOf = ({ row }: EncodedRow): ElementId => row.instance?.baseId ?? row.element.id;
+  const clauses = new Map<ElementId, EncodedRow>();
+  for (const e of rows) if (e.row.instance === undefined || !clauses.has(clauseOf(e))) clauses.set(clauseOf(e), e);
+  const isAsked = (context: ElementId): boolean => {
+    const asked = model.get(context)?.target?.[0];
+    return asked !== undefined && (asked === id || generalizationsOf(model, asked).some((g) => g.id === id));
+  };
+  return [...contexts].flatMap((context) => {
+    const filed = rows.filter((e) => e.row.instance?.contextId === context);
+    if (filed.length === 0 && !isAsked(context)) return [];
+    const read = new Set(filed.map(clauseOf));
+    const readings = [...new Set(filed.map((e) => e.row.requirement!.id))];
+    return [...filed, ...[...clauses].filter(([clause]) => !read.has(clause)).flatMap(([, e]) => {
+      const refusal: Refusal = e.refusal ?? { reason: 'unread-definition', detail: `it is not read of \`${effectiveQualifiedName(model, model.get(context)?.source?.[0] ?? '')}\`` };
+      // What is assumed is assumed of all that the requirement asks there.
+      const of = e.row.role === 'premise' && readings.length > 0 ? readings : [`${e.row.requirement?.id ?? id}@${context}`];
+      return of.map((reading): EncodedRow => ({ row: { ...e.row, requirement: { ...e.row.requirement!, id: reading } }, vars: e.vars, refusal }));
+    })];
+  });
 }
 
 /**
