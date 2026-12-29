@@ -545,16 +545,26 @@ function withoutDefaults(model: Model, row: RelationRow): RelationRow {
   const at = o?.instance?.contextId ?? model.get(row.baseId)?.ownerId;
   if (at == null || row.encodable !== true || !row.vars.some((v) => v.path.includes('.'))) return row;
   const denoted = sharedDefinitions(model).denote(at);
-  for (const v of row.vars) {
-    const steps = v.path.split('.');
-    for (let i = 1; i < steps.length; i++) {
+  /** The step of `steps` that is given whole by a value it only starts from. What an end is connected to is no such value: it is read as what it is there. */
+  const startsFrom = (steps: readonly string[], from = 1): { step: string; value: string } | undefined => {
+    for (let i = from; i < steps.length; i++) {
       const f = denoted.get(steps.slice(0, i).join('.'))?.feature;
       const given = f === undefined || f.attrs.requirementRole === 'subject' ? undefined : [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
       if (given === undefined || (given.attrs.defaultValue !== true && given.attrs.initialValue !== true)) continue;
-      const out: RelationRow = { ...row, encodable: { reason: 'unread-definition', detail: `\`${v.path}\` is read through \`${steps[i - 1]!} == ${String(given.attrs.value)}\`, which is only a value it starts from, and no promise` } };
-      if (o !== undefined) ORIGIN.set(out, o);
-      return out;
+      const value = String(given.attrs.value);
+      if (given.attrs.connectedEnd === undefined) return { step: steps[i - 1]!, value };
+      const around = steps.slice(0, i - 2);
+      const to = startsFrom([...around, ...value.split('.'), ''], around.length + 1);
+      if (to !== undefined) return to;
     }
+    return undefined;
+  };
+  for (const v of row.vars) {
+    const it = startsFrom(v.path.split('.'));
+    if (it === undefined) continue;
+    const out: RelationRow = { ...row, encodable: { reason: 'unread-definition', detail: `\`${v.path}\` is read through \`${it.step} == ${it.value}\`, which is only a value it starts from, and no promise` } };
+    if (o !== undefined) ORIGIN.set(out, o);
+    return out;
   }
   return row;
 }
