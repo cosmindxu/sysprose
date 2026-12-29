@@ -35,7 +35,7 @@
  */
 
 import { noteText } from '../run-value';
-import { evaluateDecided, statedRational, type DecidedResult } from '../exact';
+import { evaluateHeld, statedRational, type DecidedResult } from '../exact';
 import { errOf, exactOf, kept as keptNumber, plainOf } from '../run-number';
 import { anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
@@ -139,14 +139,14 @@ export function evalStr(raw: unknown, store: ReadonlyMap<string, unknown>, scope
   if (s === '') return undefined;
   try {
     if (isRunScope(scope)) return valueInRun(s, store, scope, into);
-    return keptOf(evaluateDecided(parseExpr(s), storeScope(store, scope), (name) => exactOf(store.has(name) ? store.get(name) : scope(name)), { errs: (name) => errOf(store.get(name)) }));
+    return keptOf(evaluateHeld(parseExpr(s), storeScope(store, scope), (name) => exactOf(store.has(name) ? store.get(name) : scope(name)), { errs: (name) => errOf(store.get(name)) }));
   } catch {
     return undefined;
   }
 }
 
 /** What an expression comes to, as a run holds it. */
-const keptOf = (r: DecidedResult): unknown => (!('value' in r) ? undefined : typeof r.value === 'number' ? keptNumber(r.value, r.exact, r.err) : r.value);
+const keptOf = (r: DecidedResult): unknown => (!('value' in r) ? undefined : typeof r.value === 'number' ? keptNumber(r.value, r.exact, r.error) : r.value);
 
 /**
  * `(1, 2, 3)` / `(a, b + 1)` — a sequence literal (KerML §8.4.4.10): its top-level comma-separated items, each
@@ -1152,7 +1152,7 @@ export function literalValueOf(feat: ElementRecord | undefined): unknown {
   }
   // A self-contained literal expression (e.g. "5", "true") with no references.
   try {
-    return keptOf(evaluateDecided(parseExpr(s), () => undefined));
+    return keptOf(evaluateHeld(parseExpr(s), () => undefined, () => undefined, {}));
   } catch {
     return undefined;
   }

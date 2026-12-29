@@ -56,11 +56,45 @@ export type { Rational };
  */
 export const REL_TOL = 1e-9;
 
+/**
+ * HOW FAR A DOUBLE MAY BE FROM THE NUMBER IT STANDS FOR, where that has no exact reading. The relative tolerance is one of the
+ * two sides compared, and a difference forgets the size of what it was taken from: `(a ^ 0.5) ^ 2.0 - b` at 1700000000.1 and
+ * 1700000000.0 is 0.0999999, off by 1e-7, and beside 0.1 that is no tie to 1e-9. So each operation on such a number carries a
+ * bound of its error on, and two sides nearer than theirs are undecided ({@link decideComparison}).
+ */
+const ROUNDING = 2 ** -50;
+
+/** The error bound of `value`, the result of `op` on two doubles with the bounds `ea` and `eb` (0 for one that is exact). */
+export function errorAfter(op: '+' | '-' | '*' | '/' | '%' | '^', a: number, b: number, value: number, ea = 0, eb = 0): number {
+  const own = ROUNDING * (Math.abs(value) + (op === '+' || op === '-' ? Math.max(Math.abs(a), Math.abs(b)) : 0));
+  const relative = (v: number, e: number): number => (e === 0 ? 0 : v === 0 ? Infinity : e / Math.abs(v));
+  switch (op) {
+    case '+':
+    case '-':
+      return ea + eb + own;
+    case '*':
+      return Math.abs(a) * eb + Math.abs(b) * ea + ea * eb + own;
+    case '/':
+      // Past half of the divisor the divisor may be zero as well.
+      return eb * 2 >= Math.abs(b) ? Infinity : 2 * ((ea + Math.abs(value) * eb) / Math.abs(b)) + own;
+    case '^': {
+      // To first order, doubled; a base or an exponent known no nearer than this says nothing of the power.
+      const by = Math.abs(b) * relative(a, ea) + Math.abs(Math.log(Math.abs(a) || 1)) * eb;
+      return by > 0.1 ? Infinity : Math.abs(value) * (2 * by + ROUNDING * (1 + Math.abs(b * Math.log(Math.abs(a) || 1)))) + own;
+    }
+    case '%':
+      // One rounded across a multiple of the divisor is a whole divisor off.
+      return ea + eb === 0 ? own : Math.abs(b) + own;
+  }
+}
+
 /** The comparison operators a relation body writes. */
 export type ComparisonOperator = '<' | '<=' | '>' | '>=' | '==' | '=' | '!=';
 
 /** How a comparison reads two sides no exact reading decides ({@link decideComparison}). */
 export interface DecideOptions {
+  /** The error bound of a name's value ({@link errorAfter}), where what holds it kept one: a run does. */
+  errs?: (name: string) => number | undefined;
   /** An absolute tolerance beside the relative one — a solver's, for its own values. */
   absTol?: number;
   /**
@@ -72,12 +106,12 @@ export interface DecideOptions {
    * no exact reading decides is undecided.
    */
   searched?: boolean;
+  /** How far the two sides may be from the numbers they stand for, together ({@link errorAfter}). */
+  error?: number;
 }
 
 /** One comparison no exact reading decided, for the sentence that says so. */
 export interface Tie {
-  /** The two differ by more than the tolerance, but by less than rounding may have moved them ({@link errorOf}). */
-  rounded?: true;
   op: ComparisonOperator;
   x: number;
   y: number;
@@ -358,7 +392,8 @@ function raw(op: ComparisonOperator, x: number, y: number): boolean {
  *  - both sides with an exact reading (`ex`, `ey`): the rationals decide, in
  *    or out of any band — `0.1 + 0.2 > 0.3` is false and `1.0e16 + 1.0 >
  *    1.0e16` true, whatever the doubles round them to;
- *  - else, outside the tolerance ({@link withinTolerance}), the doubles;
+ *  - else, outside the tolerance ({@link withinTolerance}) and the error the
+ *    two sides carry (`error`), the doubles; within that error, undecided;
  *  - inside it, over values a solve produced (`searched`), `==`, `<=` and
  *    `>=` hold — the solve's own claim — and everything else is UNDECIDED:
  *    `undefined`, which a surface publishes as unknown, never as either
@@ -374,83 +409,24 @@ export function decideComparison(
 ): boolean | undefined {
   if (ex !== undefined && ey !== undefined) return byOrder(op, compareRationals(ex, ey));
   if (!Number.isFinite(x) || !Number.isFinite(y)) return raw(op, x, y);
-  if (!withinTolerance(x, y, opts.absTol ?? 0)) return byOrder(op, x < y ? -1 : 1);
+  if (!withinTolerance(x, y, opts.absTol ?? 0)) return Math.abs(x - y) <= (opts.error ?? 0) ? undefined : byOrder(op, x < y ? -1 : 1);
   if (opts.searched !== true) return undefined;
   return op === '<' || op === '>' || op === '!=' ? undefined : true;
 }
 
-/**
- * How far a double that has an exact reading, and is the nearest one to it or as good as, may be off; and what one more operation on
- * doubles adds.
- */
-const rounding = (v: number): number => Math.abs(v) * 2 ** -52 + Number.MIN_VALUE;
-
-/** How far `v` may be off the number it stands for: `err` where that was followed, else what the relative tolerance grants it. */
-export const errorIn = (v: number, exact: Rational | undefined, err: number | undefined): number =>
-  exact !== undefined ? rounding(v) : (err ?? REL_TOL * Math.abs(v));
-
-/**
- * How far `v`, the double `a op b` comes to, may be off, where `a` and `b` may be off by `ea` and `eb`.
- *
- * A relative tolerance on the two sides of a comparison knows nothing of what was subtracted on the way: in `2.0 ^ 0.5 + 1.0e17 -
- * 1.0e17 > 1.0` a root is added to a number beside which it is lost, and the 0 that is left was compared with 1 as if it were known.
- */
-export function errorOf(op: '+' | '-' | '*' | '/' | '%' | '^', a: number, ea: number, b: number, eb: number, v: number): number {
-  switch (op) {
-    case '+':
-    case '-':
-      return ea + eb + rounding(v);
-    case '*':
-      return Math.abs(a) * eb + Math.abs(b) * ea + ea * eb + rounding(v);
-    case '/':
-      return Math.abs(b) <= eb ? Infinity : (ea + Math.abs(v) * eb) / (Math.abs(b) - eb) + rounding(v);
-    case '%': {
-      // A whole divisor off where the quotient may lie on either side of a whole number.
-      const q = a / b;
-      const eq = Math.abs(b) <= eb ? Infinity : (ea + Math.abs(q) * eb) / (Math.abs(b) - eb) + rounding(q);
-      return Math.floor(q - eq) !== Math.floor(q + eq) || eq >= 1 ? Infinity : ea + (Math.abs(q) + 1) * eb + rounding(a) + rounding(v);
-    }
-    case '^': {
-      if (a === 0 && ea === 0) return 0;
-      if (Math.abs(a) <= ea) return Infinity;
-      const da = ea / (Math.abs(a) - ea);
-      return Math.abs(v) * Math.expm1(Math.abs(b) * da + eb * (Math.abs(Math.log(Math.abs(a))) + da)) + 4 * rounding(v);
-    }
-  }
-}
-
-/**
- * {@link decideComparison}, where it is known how far each side may be off: `undefined` too where the two differ by no more than that. A
- * value a solve produced (`searched`) is known to the solve's tolerance only, and is compared by that.
- */
-export function decideWithin(
-  op: ComparisonOperator,
-  x: number,
-  y: number,
-  ex: Rational | undefined,
-  ey: Rational | undefined,
-  err: number,
-  opts: DecideOptions = {},
-): boolean | undefined {
-  const b = decideComparison(op, x, y, ex, ey, opts);
-  if (b === undefined || (ex !== undefined && ey !== undefined) || opts.searched === true || !Number.isFinite(x) || !Number.isFinite(y)) return b;
-  return Math.abs(x - y) > err ? b : undefined;
-}
-
 /** The sentence for a {@link Tie}: what the two sides were, and why nothing decided them. */
-export function tieSentence(tie: Pick<Tie, 'x' | 'y' | 'solved' | 'rounded'>): string {
-  if (tie.rounded === true) {
-    return (
-      `its two sides come to ${tie.x} and ${tie.y}, and rounding may have moved them by more than that difference: an operand is ` +
-      'computed by an operation exact arithmetic does not follow (a fractional power), and is added to or taken from a much larger ' +
-      'number — so the comparison is undecided rather than read either way'
-    );
-  }
+export function tieSentence(tie: Pick<Tie, 'x' | 'y' | 'solved'>): string {
   if (tie.solved === true) {
     return (
       `its two sides, ${tie.x} and ${tie.y}, are within the solve's tolerance of one another and an ` +
       'operand is a value the solve produced, known only to that tolerance — the comparison turns on a ' +
       'difference the solve does not know, so it is undecided rather than read either way'
+    );
+  }
+  if (!withinTolerance(tie.x, tie.y)) {
+    return (
+      `its two sides, ${tie.x} and ${tie.y}, are nearer to one another than the rounding of their calculation, and no exact ` +
+      'reading decides them (a fractional power), so the comparison is undecided rather than read either way'
     );
   }
   return (
@@ -471,14 +447,14 @@ export type ExactScope = (name: string) => Rational | undefined;
  * a number, when it has one — or unknown, carrying the tie it could not
  * decide when that was why.
  */
-export type DecidedResult = { value: unknown; exact?: Rational; err?: number } | { unknown: true; tie?: Tie; absorbable?: true };
+export type DecidedResult = { value: unknown; exact?: Rational; error?: number } | { unknown: true; tie?: Tie; absorbable?: true };
 
 type Folded = DecidedResult;
 
 const UNKNOWN: Folded = { unknown: true };
 /** A scope miss: the one unknown the connective table ({@link connective}) may absorb. */
 const MISSING: Folded = { unknown: true, absorbable: true };
-const known = (r: Folded): r is { value: unknown; exact?: Rational; err?: number } => !('unknown' in r);
+const known = (r: Folded): r is { value: unknown; exact?: Rational; error?: number } => !('unknown' in r);
 const absorbable = (r: Folded): boolean => !known(r) && r.absorbable === true;
 
 /**
@@ -516,17 +492,15 @@ export function evaluateDecided(
   node: ExprNode,
   scope: (name: string) => unknown,
   exact: ExactScope = () => undefined,
-  opts: EvaluateOptions = {},
+  opts: DecideOptions = {},
 ): DecidedResult {
-  return fold(node, scope, exact, opts);
+  const r = fold(node, scope, exact, opts);
+  // A name carries no error of its own: a number that lost more than the tolerance to rounding is given to none.
+  if (known(r) && typeof r.value === 'number' && r.error !== undefined && r.error > REL_TOL * Math.abs(r.value)) return UNKNOWN;
+  return r;
 }
 
-/** `errs`: how far the value of a name that has no exact reading may be off, where that is known. */
-export interface EvaluateOptions extends DecideOptions {
-  errs?: (name: string) => number | undefined;
-}
-
-function fold(node: ExprNode, scope: (name: string) => unknown, exact: ExactScope, opts: EvaluateOptions): Folded {
+function fold(node: ExprNode, scope: (name: string) => unknown, exact: ExactScope, opts: DecideOptions): Folded {
   switch (node.kind) {
     case 'num': {
       const r = numeralRational(node);
@@ -543,9 +517,8 @@ function fold(node: ExprNode, scope: (name: string) => unknown, exact: ExactScop
       const v = scope(name);
       if (v === undefined) return MISSING;
       const e = typeof v === 'number' ? exact(name) : undefined;
-      if (e) return { value: v, exact: e };
-      const err = typeof v === 'number' ? opts.errs?.(name) : undefined;
-      return err === undefined ? { value: v } : { value: v, err };
+      const error = e === undefined && typeof v === 'number' ? opts.errs?.(name) : undefined;
+      return e ? { value: v, exact: e } : error === undefined ? { value: v } : { value: v, error };
     }
     case 'call':
     case 'arrow':
@@ -556,7 +529,7 @@ function fold(node: ExprNode, scope: (name: string) => unknown, exact: ExactScop
       if (node.op === 'not') return typeof r.value === 'boolean' ? { value: !r.value } : UNKNOWN;
       if (typeof r.value !== 'number') return UNKNOWN;
       if (node.op === '+') return r;
-      return r.exact ? { value: -r.value, exact: negateRational(r.exact) } : { ...r, value: -r.value };
+      return { value: -r.value, ...(r.exact ? { exact: negateRational(r.exact) } : {}), ...(r.error !== undefined ? { error: r.error } : {}) };
     }
     case 'binary':
       return foldBinary(node, scope, exact, opts);
@@ -569,11 +542,14 @@ function fold(node: ExprNode, scope: (name: string) => unknown, exact: ExactScop
   }
 }
 
+/** {@link evaluateDecided} for a caller that keeps the error bound with the number, as a run does: it is given one that is far off too. */
+export const evaluateHeld = (node: ExprNode, scope: (name: string) => unknown, exact: ExactScope, opts: DecideOptions): DecidedResult => fold(node, scope, exact, opts);
+
 function foldBinary(
   node: Extract<ExprNode, { kind: 'binary' }>,
   scope: (name: string) => unknown,
   exact: ExactScope,
-  opts: EvaluateOptions,
+  opts: DecideOptions,
 ): Folded {
   const op = node.op;
   // The connective table of `evaluate`, exactly ({@link connective}).
@@ -596,13 +572,13 @@ function foldBinary(
     case '=':
     case '==':
     case '!=':
-      if (typeof a === 'number' && typeof b === 'number') return decided(op, a, b, l, r, opts);
+      if (typeof a === 'number' && typeof b === 'number') return decided(op, a, b, l.exact, r.exact, { ...opts, error: (l.error ?? 0) + (r.error ?? 0) });
       return { value: op === '!=' ? a !== b : a === b };
     case '<':
     case '<=':
     case '>':
     case '>=':
-      if (typeof a === 'number' && typeof b === 'number') return decided(op, a, b, l, r, opts);
+      if (typeof a === 'number' && typeof b === 'number') return decided(op, a, b, l.exact, r.exact, { ...opts, error: (l.error ?? 0) + (r.error ?? 0) });
       if (typeof a === 'string' && typeof b === 'string') {
         return { value: op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : a >= b };
       }
@@ -610,17 +586,17 @@ function foldBinary(
     case '+':
       // String concatenation when either side is a string, as `evaluate` reads it.
       if (typeof a === 'string' || typeof b === 'string') return { value: String(a) + String(b) };
-      return arithmetic(op, l, r, (x, y) => x + y, addRationals);
+      return arithmetic('+', l, r, (x, y) => x + y, addRationals);
     case '-':
-      return arithmetic(op, l, r, (x, y) => x - y, subtractRationals);
+      return arithmetic('-', l, r, (x, y) => x - y, subtractRationals);
     case '*':
-      return arithmetic(op, l, r, (x, y) => x * y, multiplyRationals);
+      return arithmetic('*', l, r, (x, y) => x * y, multiplyRationals);
     case '/':
-      return arithmetic(op, l, r, (x, y) => x / y, divideRationals);
+      return arithmetic('/', l, r, (x, y) => x / y, divideRationals);
     case '%':
-      return arithmetic(op, l, r, remainderOf, remainderRational);
+      return arithmetic('%', l, r, remainderOf, remainderRational);
     case '^':
-      return arithmetic(op, l, r, (x, y) => x ** y, powerRational);
+      return arithmetic('^', l, r, (x, y) => x ** y, powerRational);
   }
   return UNKNOWN;
 }
@@ -630,13 +606,13 @@ function decided(
   op: ComparisonOperator,
   x: number,
   y: number,
-  l: { exact?: Rational; err?: number },
-  r: { exact?: Rational; err?: number },
+  ex: Rational | undefined,
+  ey: Rational | undefined,
   opts: DecideOptions,
 ): Folded {
-  const b = decideWithin(op, x, y, l.exact, r.exact, errorIn(x, l.exact, l.err) + errorIn(y, r.exact, r.err), opts);
+  const b = decideComparison(op, x, y, ex, ey, opts);
   if (b !== undefined) return { value: b };
-  return { unknown: true, tie: { op, x, y, ...(opts.searched === true ? { solved: true } : withinTolerance(x, y) ? {} : { rounded: true }) } };
+  return { unknown: true, tie: { op, x, y, ...(opts.searched === true ? { solved: true } : {}) } };
 }
 
 /**
@@ -645,20 +621,21 @@ function decided(
  * operands have one and exact arithmetic follows the operator.
  */
 function arithmetic(
-  op: '+' | '-' | '*' | '/' | '%' | '^',
-  l: { value: unknown; exact?: Rational; err?: number },
-  r: { value: unknown; exact?: Rational; err?: number },
+  op: Parameters<typeof errorAfter>[0],
+  l: { value: unknown; exact?: Rational; error?: number },
+  r: { value: unknown; exact?: Rational; error?: number },
   f: (x: number, y: number) => number,
   g: (x: Rational, y: Rational) => Rational | undefined,
 ): Folded {
-  const [a, b, ea, eb] = [l.value, r.value, l.exact, r.exact];
+  const { value: a, exact: ea } = l;
+  const { value: b, exact: eb } = r;
   if (typeof a !== 'number' || typeof b !== 'number') return UNKNOWN;
   if (!Number.isFinite(a) || !Number.isFinite(b)) return UNKNOWN;
   const e = ea !== undefined && eb !== undefined ? g(ea, eb) : undefined;
   // A remainder of rounded operands may be a whole divisor off ({@link remainderOf}): the exact one is taken where there is one.
   const value = f === remainderOf && e !== undefined ? rationalValue(e) : f(a, b);
   if (!Number.isFinite(value)) return UNKNOWN;
-  return e ? { value, exact: e } : { value, err: errorOf(op, a, errorIn(a, ea, l.err), b, errorIn(b, eb, r.err), value) };
+  return e ? { value, exact: e } : { value, error: errorAfter(op, a, b, value, l.error, r.error) };
 }
 
 /* ──────────────────── an identity, not merely an equality ─────────────── */

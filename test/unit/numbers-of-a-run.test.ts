@@ -66,6 +66,6 @@ describe('a root beside a number of another size', () => {
       assert constraint c4 { two ^ 0.5 > 1.4 } assert constraint c5 { two ^ 0.5 * 1000.0 - 1000.0 < 415.0 }`);
     const got = checkConstraints(model);
     expect(got.map((c) => c.result)).toEqual(['unknown', 'unknown', 'unknown', 'satisfied', 'satisfied']);
-    expect(got[0]!.message).toContain('rounding may have moved them');
+    expect(got[0]!.message).toContain('nearer to one another than the rounding of their calculation');
   });
 });

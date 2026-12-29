@@ -7,7 +7,7 @@
  * number of a store is the decimal it prints as, exactly. One that is not (a third; a root, known only to within its rounding) is held as a
  * {@link RunNumber}, which says what it stands for. A comparison neither reading decides has no value, and what asks it is told so.
  */
-import { compareRationals, errorIn, rationalValue, writtenRational, type Rational } from './exact';
+import { REL_TOL, compareRationals, rationalValue, writtenRational, type Rational } from './exact';
 
 /** A number that is not the decimal it prints as. */
 export class RunNumber {
@@ -41,7 +41,7 @@ function nearest(r: Rational): number {
 /** A number as a run keeps it: `value`, which is `exact` where that is known and may else be off by `err`. */
 export function kept(value: number, exact: Rational | undefined, err?: number): number | RunNumber {
   if (!Number.isFinite(value)) return value;
-  if (exact === undefined) return new RunNumber(value, undefined, errorIn(value, undefined, err));
+  if (exact === undefined) return new RunNumber(value, undefined, err ?? REL_TOL * Math.abs(value));
   const near = nearest(exact);
   const v = Number.isFinite(near) ? near : value;
   const plain = writtenRational(v);

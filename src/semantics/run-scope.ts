@@ -14,7 +14,7 @@ import { isMeantElsewhere } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { parseExpr } from './expr';
-import { evaluateDecided, rationalValue, statedRational, withinTolerance, type Rational } from './exact';
+import { evaluateHeld, rationalValue, statedRational, withinTolerance, type Rational } from './exact';
 import { errOf, exactOf, kept, plainOf, sameHeldValue } from './run-number';
 import { declaredFacetsOf, isRefusalReason, quantityIn, quantityRefsIn, readText, readingsIn, unitRefsIn, valueDerivation, type DerivationMemo, type Quantity, type Reading } from './units-eval';
 import { DIMENSIONLESS, dimEqual, dimensionOf, resolveUnit } from './units';
@@ -687,7 +687,7 @@ function heldReading(value: unknown, facets: Facets = NO_FACETS): Reading | unde
   if (typeof v !== 'number') return undefined;
   const [exact, err] = [exactOf(value), errOf(value)];
   const unit = facets.unit === undefined ? undefined : resolveUnit(facets.unit);
-  const q: Quantity = { magnitude: v, ...(exact === undefined ? {} : { exact }), ...(err === undefined ? {} : { err: err * (unit?.factorToSI ?? 1) }), dimension: (facets.unit ? dimensionOf(facets.unit) : undefined) ?? facets.kindDimension ?? DIMENSIONLESS };
+  const q: Quantity = { magnitude: v, ...(exact === undefined ? {} : { exact }), ...(err === undefined ? {} : { error: err * Math.abs(unit?.factorToSI ?? 1) }), dimension: (facets.unit ? dimensionOf(facets.unit) : undefined) ?? facets.kindDimension ?? DIMENSIONLESS };
   if (facets.unit !== undefined) {
     q.unit = facets.unit;
     if (unit?.offsetSI) q.absolute = true;
@@ -912,10 +912,10 @@ export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, sc
   const { holds, held } = reader;
   const plainly = (): unknown => {
     const value = (name: string): unknown => (holds(name) ? held(name) : scope(name));
-    const r = evaluateDecided(parseExpr(text), (name) => plainOf(value(as(name))), (name) => (holds(as(name)) ? exactOf(held(as(name))) : statedIn(scope, as(name))), {
+    const r = evaluateHeld(parseExpr(text), (name) => plainOf(value(as(name))), (name) => (holds(as(name)) ? exactOf(held(as(name))) : statedIn(scope, as(name))), {
       errs: (name) => errOf(value(as(name))),
     });
-    return !('value' in r) ? undefined : typeof r.value === 'number' ? kept(r.value, r.exact, r.err) : r.value;
+    return !('value' in r) ? undefined : typeof r.value === 'number' ? kept(r.value, r.exact, r.error) : r.value;
   };
   const target = into === undefined ? undefined : scope.facets(into);
   const units = unitRefsIn(text).length > 0;
@@ -926,7 +926,7 @@ export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, sc
   if (r !== undefined && 'q' in r) {
     const wanted = (target?.unit ? dimensionOf(target.unit) : undefined) ?? target?.kindDimension ?? DIMENSIONLESS;
     const q = dimEqual(r.q.dimension, wanted) ? quantityIn(r.q, target?.unit) : undefined;
-    return q && kept(q.magnitude, q.exact, r.q.err === undefined ? undefined : r.q.err / (target?.unit === undefined ? 1 : Math.abs(resolveUnit(target.unit)!.factorToSI)));
+    return q && kept(q.magnitude, q.exact, r.q.error === undefined ? undefined : r.q.error / (target?.unit === undefined ? 1 : Math.abs(resolveUnit(target.unit)!.factorToSI)));
   }
   // A bare number beside quantities of one unit is in that unit, as a check reads `mtow <= 25.0`.
   const one = new Set([...withUnits, ...(into !== undefined && dimensioned(target, undefined) ? [into] : [])].map((n) => scope.facets(n)?.unit ?? ''));
