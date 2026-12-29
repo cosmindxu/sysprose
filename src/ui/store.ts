@@ -218,7 +218,7 @@ import {
   type SimSample,
 } from '@semantics/index';
 import { said } from '@semantics/written-text';
-import { parseModelDescription, importFmiBlock } from '@interop/index';
+import { parseModelDescription, importFmiBlock, notImported } from '@interop/index';
 import { GENERATOR_ID, LEGACY_STORAGE_DB } from '../branding';
 import {
   fetchLinkedModel,
@@ -1390,6 +1390,9 @@ function solveUnknowns(model: Model, unknowns: AnalysisUnknown[]): Diagnostic[] 
   return out;
 }
 
+/** What a reader has to know of a value that is one root of several, or nothing. */
+const rootNote = (roots: string[] | undefined): string => (roots === undefined ? '' : ` (one root of ${roots.map((r) => `\`${r}\``).join(', ')}, which may have others)`);
+
 /** The value rows: an instance value folds per feature past five, keeping the first three paths. */
 function solveValues(model: Model, values: SolvedValue[]): Diagnostic[] {
   const out: Diagnostic[] = [];
@@ -1404,7 +1407,7 @@ function solveValues(model: Model, values: SolvedValue[]): Diagnostic[] {
         id: `solve#value#${out.length}`,
         ruleId: 'solve',
         severity: 'info',
-        message: `value: ${v.element.declaredName || v.element.qualifiedName || v.element.id} = ${v.value}`,
+        message: `value: ${v.element.declaredName || v.element.qualifiedName || v.element.id} = ${v.value}${rootNote(v.severalRoots)}`,
         elementId: v.element.id,
       });
     }
@@ -1416,7 +1419,7 @@ function solveValues(model: Model, values: SolvedValue[]): Diagnostic[] {
           id: `solve#value#${out.length}`,
           ruleId: 'solve',
           severity: 'info',
-          message: `value: ${v.element.qualifiedName} = ${v.value}`,
+          message: `value: ${v.element.qualifiedName} = ${v.value}${rootNote(v.severalRoots)}`,
           elementId: v.element.id,
         });
       }
@@ -1512,7 +1515,7 @@ function analysisDiagnostics(model: Model, report: AnalysisReport): Diagnostic[]
     severity: 'info',
     message: `MoE: ${mo.name || mo.id} = ${mo.value ?? '(unknown)'}${
       mo.unit ? ` [${mo.unit}]` : ''
-    }${mo.dimension ? ` {${mo.dimension}}` : ''}`,
+    }${mo.dimension ? ` {${mo.dimension}}` : ''}${rootNote(mo.severalRoots)}`,
     elementId: mo.id,
   }));
   // An unjudged relation is not a satisfied one: saying "all satisfied" beside
@@ -4301,7 +4304,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     importFmi(xml) {
       const parsed = parseModelDescription(xml);
-      if (!parsed.valid) {
+      const why = notImported(parsed);
+      if (why !== undefined) {
         stopAnalysis(); // its rows would replace this one
         // Not a real FMI modelDescription — don't silently create a junk block.
         set({
@@ -4311,7 +4315,7 @@ export const useAppStore = create<AppState>((set, get) => {
               id: 'fmi-import#invalid',
               ruleId: 'fmi-import',
               severity: 'error',
-              message: 'Not a valid FMI modelDescription.xml (no <fmiModelDescription> root).',
+              message: why,
             },
           ],
         });
@@ -4324,6 +4328,10 @@ export const useAppStore = create<AppState>((set, get) => {
         const id = importFmiBlock(model, parsed); // ADDS a block (does not replace)
         set(singleSel(id));
         afterMutation();
+        if (parsed.notRead.length > 0) {
+          const message = `Not imported: ${parsed.notRead.map((n) => `${n.name} (${n.why})`).join(', ')}.`;
+          set((s) => ({ diagnostics: [...s.diagnostics, { id: 'fmi-import#not-read', ruleId: 'fmi-import', severity: 'warning', message, elementId: id }] }));
+        }
       } catch (err) {
         console.error('FMI import failed', err);
         endEdit();
@@ -6038,3 +6046,11 @@ async function loadStandardLibraryAsync(): Promise<void> {
 // the app is interactive with the user sample first and gains the full library
 // (and resolved types) a moment later.
 void loadStandardLibraryAsync();
+
+/** Say in the problem list what an FMI export left out ({@link FmiModelDescription.notes}), as the import does. */
+export function sayFmiNotes(notes: readonly string[]): void {
+  const id = 'fmi-export#left-out';
+  useAppStore.setState((s) => ({
+    diagnostics: [...s.diagnostics.filter((d) => d.id !== id), ...(notes.length > 0 ? [{ id, ruleId: 'fmi-export', severity: 'warning' as const, message: notes.join(' ') }] : [])],
+  }));
+}
