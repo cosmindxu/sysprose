@@ -2702,8 +2702,10 @@ function longestChase(walk: Walked): number {
 }
 
 /**
- * Is a configuration on a cycle of steps without an event? Asked once for each, over all that such steps lead to from it (Tarjan's
- * components); what lies past `most` of them is taken to be on none, for a walk that long is cut off itself.
+ * Can the steps without an event from a configuration go on for ever: is it on a cycle of them, or do they lead into one? A chase
+ * that has no end does not come to rest from its first step on, so an event that comes on the way into the cycle is as open as one
+ * that comes on it. Asked once for each, over all that such steps lead to from it (Tarjan's components, each closed after those it
+ * leads to); what lies past `most` of them is taken to be on none, for a walk that long is cut off itself.
  */
 export function goesRound(
   model: Model,
@@ -2746,8 +2748,8 @@ export function goesRound(
       if (under !== undefined) under.low = Math.min(under.low, top.low);
       if (top.low !== top.order) continue;
       const members = open.splice(open.lastIndexOf(top));
-      const cycle = members.length > 1 || top.next.some((n) => n.hash === top.hash);
-      for (const m of members) known.set(m.hash, cycle);
+      const endless = members.length > 1 || top.next.some((n) => n.hash === top.hash || known.get(n.hash) === true);
+      for (const m of members) known.set(m.hash, endless);
     }
     return known.get(hash)!;
   };

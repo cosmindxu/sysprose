@@ -92,4 +92,23 @@ describe('an event that leaves a cycle of steps without one', () => {
       expect(m.ask(['absence', 'state b']).claim).toBe('fail');
     });
   }
+
+  // The chain from `a` has no end either: that no event comes between two steps is said of one that has.
+  for (const [what, ways] of Object.entries({
+    'the way into it': 'transition t1 first a then b; transition t2 first b then b;',
+    'a longer way into it': 'transition t1 first a then x; transition t2 first x then b; transition t3 first b then d; transition t4 first d then b;',
+    'a state from which one way comes to rest and one does not': 'transition t1 first a then x; transition t2 first a then b; transition t3 first b then b;',
+  })) {
+    it(`and so does one that leaves ${what}`, async () => {
+      const m = await machine(`entry; then a; state a; state b; state c; state d; state x; ${ways} transition t first a accept go then c;`);
+      expect([m.exhaustive, m.undecided, m.unreached.includes('c'), m.dead]).toEqual([true, ['c'], false, []]);
+      for (const asked of [['absence', 'state c'], ['cover', 'state c'], ['existence', 'state c']] as Asked[]) expect(m.ask(asked).claim, asked.join()).toBe('inconclusive');
+    });
+  }
+
+  it('but not one that leaves a chain that comes to rest', async () => {
+    const m = await machine('entry; then a; state a; state c; state x; transition t1 first a then x; transition t first a accept go then c;');
+    expect([m.exhaustive, m.undecided, m.unreached, m.dead]).toEqual([true, [], ['c'], ['t']]);
+    expect(m.ask(['absence', 'state c']).claim).toBe('pass');
+  });
 });

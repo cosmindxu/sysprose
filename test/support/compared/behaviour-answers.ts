@@ -7,7 +7,7 @@
 import { runActionFlow, executeBehavior, runStateMachine, type BehaviorExecution, type StateRunResult } from '../../../src/semantics/execute';
 import { SimulationSession, simulateStateMachine } from '../../../src/semantics/simulate';
 import { reachReport } from '../../../src/semantics/mc/explore';
-import { behaviourReport } from '../../../src/semantics/mc/patterns';
+import { behaviourReport, checkProperty } from '../../../src/semantics/mc/patterns';
 import { drawAction, drawActionWithOwn } from '../independent/actions';
 import { drawInheritedAction } from '../independent/inherited-actions';
 import { drawMachine } from '../independent/machine-models';
@@ -206,6 +206,14 @@ export async function compareLongRuns(seeds: Seeds): Promise<Compared> {
         if (said === 'not told') { tally.open(`${far}: ${want}, and not told`); continue; }
         tally.definite(`${far}: ${said}`);
         if (said !== want) tally.wrong(seed, 'ANOTHER ANSWER', `${s} is ${said}; the text gives ${want} (chase of ${longest})`, text);
+      }
+      // The same asked as a property, of the states that the drawn transitions name first.
+      for (const s of ['s1', 's2', 's3']) {
+        const { claim } = checkProperty(model, idOf(`${packageOf(seed)}::h::st`), { pattern: 'absence', scope: 'globally', p: `state ${s}`, source: 'flag', carrier: null });
+        const want = entered.has(s) ? 'fail' : perhaps.has(s) ? 'inconclusive' : 'pass';
+        if (claim === 'inconclusive') { tally.open(`property: ${want}, and not decided`); continue; }
+        tally.definite(`property: ${claim}`);
+        if (claim !== want) tally.wrong(seed, 'ANOTHER VERDICT', `absence of ${s} is ${claim}; the text gives ${want} (chase of ${longest})`, text);
       }
     }
   }
