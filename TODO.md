@@ -2636,6 +2636,13 @@ every reader, which is why comparing the readers never showed them.
       `part def S { part e : E; }`, and a requirement `u.e.y >= 3.0` on an S: "consistent" at y = 3, and y is 2 (asked of an E it is
       "inconsistent", which is right). `bindingRows` files the general's binding for E and nobody for the e of S; `verify` is undecided
       there, also where the promise holds. `bounds` files it (`instanceRelationRows` in src/semantics/obligations.ts, the `whole` loop).
+- [ ] **`bounds` gives ends for a thing whose type forbids one of its values** (2026-12-29, published version too). `attribute k : Natural
+      = -3;` beside `b <= 10.0` leaves `p.b` at most 10, though there can be no such `p`; so with `Integer = 2.5` and with a text for a
+      number. The load warns of the value (`validation/value-type-mismatch`), and `p.k` itself is vacuous. No end is to be given for a
+      thing that has such a value, or refers to one that has.
+- [ ] **`bounds` does not read which part a requirement in a type is about**: `requirement local { subject p = pl; … }` in `part def Yard`
+      leaves the end of `yard.pl.m` open. In a part it is read, and so is `satisfy Heavy by pl;` in the type. A value of a thing with no
+      name of its own (`part <engine>`, a link with no name) is open too.
 - [ ] **`bounds` misses a value that is stated twice, in two forms** (2026-12-28, published version too). (1) One value that redefines two:
       `part def A { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def B { attribute x2 : Real = z + 2.0; attribute z :
       Real; }`, `part def E :> A, B { attribute w : Real :>> x, x2 = 3.0; }`, `part p : E;`: y is 2, and z is 1, of which `bounds`

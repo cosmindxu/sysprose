@@ -3793,7 +3793,9 @@ is one of several variants, where the variants say something of their own (ask
 for the value inside one variant); a part that may be absent, where a relation
 reads it and the ends would not be the same without it; a value a binding ties
 to that of a type (`bind D::u = …`), where not every part of that type can
-exist; and a value that is only a start (`:=`).
+exist; what a requirement is about, where that is not read (`subject p = pl`
+in a type), or where it names one thing and another is said to satisfy it; and
+a value that is only a start (`:=`).
 
 **Exact, or honest about not being exact.** Four answers, and they are not the
 same sentence:
@@ -3877,13 +3879,11 @@ own `load` where no relation reads top's a's — is `verification/not-evaluable`
 at exit **2**, in a sentence that names the binding, before any solver runs. A measure read
 through one it does read — a plain end, a part valued with another (`part pp
 : T0 = top.a`), a reference in a definition read in an instance — is bounded
-at what it stands for. Nor is a measure bounded where an instance's own binding
-joins the path to a `default` and its type's asserted equation over that path is
-not read there (Q's `p.x == 50.0` over q1's `bind p.x = K` and `K default =
-9.0`, for `--measure q1.p.x`): the default stands, the assert holds in that
-instance too, and this tool does not read it there, so the model may contradict
-itself unreported — `verification/not-evaluable` at exit **2**, in a sentence
-that names the assert.
+at what it stands for. Where an
+instance's own binding joins the path to a `default` and its type asserts
+another value of that path (Q's `p.x == 50.0` over q1's `bind p.x = K` and `K
+default = 9.0`, for `--measure q1.p.x`), the default stands and so does the
+assert: the answer is **vacuous**, and the core names both.
 
 **The point z3 stopped at is re-read before the number is published.** Every
 design point this lane prints goes back through the tool's own evaluator first
