@@ -1,14 +1,16 @@
 /**
  * Models in which something is said of the value of a part from elsewhere: by a reference that is given it, by the name of its type,
  * `E::x <= 4.0`, by a binding of two such names, through a value a requirement works out from it, by what a requirement asserts of
- * its subject, or of a constant it is limited by. ./linear decides the ends of a value exactly.
+ * its subject, or of a constant it is limited by; and in which it reads a number of another thing, of which something more is said
+ * ({@link drawNumberRead}). ./linear decides the ends of a value exactly.
  *
  * Written from the standard alone. A definition's assertions hold of each of its instances and of those of its specials (SysML 7.6.3);
  * a requirement definition says what it does of each subject it is asked of, and of the bound one where its subject is given (7.21.2);
  * an asserted constraint holds whoever writes it (7.20.2). Where a relation names a value by its type from outside, the standard has no
  * instance for it to be read in: with one thing of that type in the model it can be said of no other; with several it is NOT TOLD of
  * which, and an end is right only where it is the same whichever it is ({@link AskedEnd.is} is empty otherwise). Asked of any one of the
- * type, it is said of that one.
+ * type, it is said of that one; whether a binding holds of the others of the type as well is NOT TOLD, so that no end is right where one
+ * of these cannot be.
  *
  * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool.
  */
@@ -47,6 +49,113 @@ function claimOf({ of, op, k, unread }: Said, thing: string): Claim {
   const [x, others] = [sum(of.slice(0, 1)), sum(of.slice(1))];
   const above = (a: Sum, b: Sum): Claim => ({ left: a, op: '>=', right: b });
   return { any: [{ all: [above(x, { '': 1 }), { left: plus(x, others), op, right: { '': k } }] }, { all: [above({ '': 1 }, x), { left: plus({ '': 1 }, others), op, right: { '': k } }] }] };
+}
+
+/** What is said of a number that is read, or of what that is one value with. */
+interface Told {
+  claim: Claim;
+  /** The values it names. */
+  of: readonly string[];
+  /** Only where requirements are asked. */
+  required?: true;
+  unread?: true;
+  /** Of another who reads the number too: whether that one can be is its own matter. */
+  byReader?: true;
+}
+
+/**
+ * A part h that reads a number of a part g, a constant, what is worked out from these, or a value of a part q that has no number of
+ * its own, or one an equation in its type gives; and what the package, g, its type and other parts say of that number. It is what h
+ * reads only where all of that can hold: a value with two numbers is none.
+ */
+function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
+  const half = (): number => d.upTo(17) / 2;
+  const OPS: readonly Op[] = ['<=', '>=', '=='];
+  const num = (n: number): string => (d.chance(0.25) ? `${real(n * 2)} / 2.0` : real(n));
+  const [w, c] = [half(), half()];
+  /** Mostly what it is anyway. */
+  const like = (n: number): number => (d.chance(0.5) ? n : half());
+  const told: Told[] = [];
+  const say = (of: readonly string[], left: Sum, op: Op, right: Sum, how: Omit<Told, 'claim' | 'of'> = {}): void => { told.push({ claim: { left, op, right }, of, ...how }); };
+  const is = (name: string, n: number): void => say([name], { [name]: 1 }, '==', { '': n });
+  const inside: Record<string, string[]> = { N: ['attribute w : Real;', 'attribute m : Real;'], g: [`attribute :>> w = ${num(w)};`], q: [] };
+  const lines: string[] = [`attribute c : Real = ${num(c)};`];
+  is('g.w', w);
+  is('c', c);
+  if (d.chance(0.4)) { const n = like(w); inside.q!.push(`attribute :>> w = ${num(n)};`); is('q.w', n); }
+  // Of every N.
+  if (d.chance(0.35)) {
+    const byM = d.chance(0.5);
+    const [op, n] = [d.of<Op>(byM ? ['==', ...OPS] : OPS), half()];
+    inside.N!.push(byM ? `assert constraint { w == m * 2.0 } assert constraint { m ${op} ${real(n)} }` : `assert constraint { w ${op} ${real(n)} }`);
+    for (const t of ['g', 'q']) {
+      if (byM) say([`${t}.w`, `${t}.m`], { [`${t}.w`]: 1 }, '==', { [`${t}.m`]: 2 });
+      say([byM ? `${t}.m` : `${t}.w`], { [byM ? `${t}.m` : `${t}.w`]: 1 }, op, { '': n });
+    }
+  }
+  const count = 1 + d.upTo(3);
+  for (let i = 0; i < count; i++) {
+    const [op, n] = [d.of(OPS), half()];
+    const one = (a: string, b: string): void => { lines.push(d.chance(0.5) ? `bind ${a} = ${b};` : `assert constraint { ${a} == ${b} }`); say([a, b], { [a]: 1 }, '==', { [b]: 1 }); };
+    switch (d.upTo(12)) {
+      case 0: case 1: { const z = like(w); lines.push(`attribute z${i} : Real = ${num(z)};`); is(`z${i}`, z); one('g.w', `z${i}`); break; }
+      case 2: { const z = like(c); lines.push(`attribute z${i} : Real = ${num(z)};`); is(`z${i}`, z); one('c', `z${i}`); break; }
+      case 3: one('g.w', 'q.w'); break;
+      case 4: one('c', d.of(['g.w', 'q.w'])); break;
+      case 5: {
+        const unread = d.chance(0.5);
+        lines.push(`assert constraint { ${unread ? 'NumericalFunctions::max(g.w, 1.0)' : 'g.w'} ${op} ${real(n)} }`);
+        told.push({ claim: unread ? claimOf({ of: [[1, 'w']], op, k: n, unread }, 'g') : { left: { 'g.w': 1 }, op, right: { '': n } }, of: ['g.w'], ...(unread ? { unread } : {}) });
+        break;
+      }
+      case 8: { const q = d.of(['q.w', 'g.w']); lines.push(`assert constraint { c == ${q} * 2.0 }`); say(['c', q], { c: 1 }, '==', { [q]: 2 }); break; }
+      case 9: lines.push(`assert constraint { g.w ${op} q.w * 2.0 }`); say(['g.w', 'q.w'], { 'g.w': 1 }, op, { 'q.w': 2 }); break;
+      case 10: { const [q, z] = [d.of(['q.w', 'c']), like(w)]; lines.push(`attribute z${i} : Real = ${num(z)}; bind ${q} = z${i};`); is(`z${i}`, z); say([q, `z${i}`], { [q]: 1 }, '==', { [`z${i}`]: 1 }); break; }
+      case 6: lines.push(`requirement ofN${i} { subject s : N; require constraint { s.w ${op} ${real(n)} } }`); for (const t of ['g', 'q']) say([`${t}.w`], { [`${t}.w`]: 1 }, op, { '': n }, { required: true }); break;
+      case 7: {
+        lines.push(`part k${i} { attribute x : Real; assert constraint { x <= g.w } assert constraint { x >= ${real(n)} } }`);
+        say([`k${i}.x`, 'g.w'], { [`k${i}.x`]: 1 }, '<=', { 'g.w': 1 }, { byReader: true });
+        say([`k${i}.x`], { [`k${i}.x`]: 1 }, '>=', { '': n }, { byReader: true });
+        break;
+      }
+      default: {
+        lines.push(`part k${i} { attribute x : Real; bind x = g.w; assert constraint { x ${op} ${real(n)} } }`);
+        say([`k${i}.x`, 'g.w'], { [`k${i}.x`]: 1 }, '==', { 'g.w': 1 });
+        say([`k${i}.x`], { [`k${i}.x`]: 1 }, op, { '': n });
+      }
+    }
+  }
+  const read = d.of(['g.w', 'g.w', 'c', 'y', 'q.w', 'q.w']);
+  if (read === 'y') { lines.push('attribute y : Real = g.w * 2.0 + c;'); say(['y', 'g.w', 'c'], { y: 1 }, '==', { 'g.w': 2, c: 1 }); }
+  const op = d.of(OPS);
+  const byRequirement = d.chance(0.3);
+  if (byRequirement) lines.push(`requirement rh { subject s : H; require constraint { s.v ${op} ${read} } }`);
+  // Said of every H, so of each its own.
+  for (const h of ['h', 'any H']) say([`${h}.v`, read], { [`${h}.v`]: 1 }, op, { [read]: 1 }, byRequirement ? { required: true } : {});
+  const ends = (value: string, requirements: boolean, loose: boolean): { is: AskedEnd['is'][number]; unread: boolean } => {
+    const reached = new Set([value]);
+    const held = new Set<Told>();
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const t of told) {
+        if (held.has(t) || (t.required && !requirements) || (t.byReader && !loose) || !t.of.some((name) => reached.has(name))) continue;
+        held.add(t);
+        for (const name of t.of) reached.add(name);
+        grew = true;
+      }
+    }
+    const all: Claim = { all: [...held].map((t) => t.claim) };
+    return { is: mayHold(all) ? rangeOf(value, all)! : 'none', unread: [...held].some((t) => t.unread) };
+  };
+  const asked = ([['h.v', 'h.v'], ['H::v', 'any H.v'], ...(d.chance(0.3) ? [['g.w', 'g.w']] : [])] as [string, string][]).map(([measure, value]): AskedEnd => {
+    const requirements = d.chance(0.5);
+    const [own, loose] = [ends(value, requirements, false), ends(value, requirements, true)];
+    return { measure, requirements, free: false, is: JSON.stringify(own.is) === JSON.stringify(loose.is) ? [own.is] : [own.is, loose.is], unread: own.unread };
+  });
+  return {
+    text: [`part def N { ${inside.N!.join(' ')} }`, `part g : N { ${inside.g!.join(' ')} }`, `part q : N { ${inside.q!.join(' ')} }`, ...lines, `part def H { attribute v : Real;${byRequirement ? '' : ` assert constraint { v ${op} ${read} }`} }`, 'part h : H;'],
+    asked,
+  };
 }
 
 export function drawSaidFromElsewhere(seed: number): DrawnThings {
@@ -158,7 +267,11 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
   };
   /** Told where each of several gives the same. */
   const ends = (thing: string, type: string, value: string, requirements: boolean): Pick<AskedEnd, 'is' | 'unread'> => {
-    const each = Array.from({ length: things.length ** 2 }, (_, nth) => endsWith(nth, thing, type, value, requirements));
+    const all = (name: string, of: string, v: string): ReturnType<typeof endsWith>[] => Array.from({ length: things.length ** 2 }, (_, nth) => endsWith(nth, name, of, v, requirements));
+    const each = all(thing, type, value);
+    // By the types a binding names from outside; the first of one that is written in it is each one's own.
+    const named = statements.flatMap(({ joins }) => (joins === undefined ? [] : [joins.right[0], ...(joins.within ? [] : [joins.left[0]])])).filter((t) => thing.startsWith('any ') && isA(type, t));
+    if (each[0]!.is !== 'none' && things.some((t) => named.some((of) => isA(t.type, of)) && all(t.name, t.type, types[t.type]!.values[0]!).some((e) => e.is === 'none'))) return { is: [], unread: true };
     return { is: new Set(each.map((e) => JSON.stringify(e.is))).size === 1 ? [each[0]!.is] : [], unread: each.some((e) => e.unread || JSON.stringify(e.is) !== JSON.stringify(each[0]!.is)) };
   };
 
@@ -173,6 +286,8 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
     if (by !== undefined) references.push(`ref part ${by} : ${type} = ${name};`);
     asked.push({ measure: isAny ? `${type}::${value}` : `${by ?? name}.${value}`, requirements, free: false, ...ends(name, type, value, requirements) });
   }
+  // By dice of its own, so that what is drawn above stays what it was.
+  const numbers = drawNumberRead(new Draw(seed * 6151 + 11));
   const inside = (some: readonly Said[]): string => some.map((s) => ` assert constraint { ${textOf(s)} }`).join('');
   const text = [
     `attribute top : Real = ${real(top)};`,
@@ -183,6 +298,7 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
     ...things.filter((t) => t.name !== 's.e').map((t) => `part ${t.name} : ${t.type} {${inside(t.said)} }`),
     ...statements.map((s) => s.text),
     ...references,
+    ...numbers.text,
   ].join('\n');
-  return { text, asked };
+  return { text, asked: [...asked, ...numbers.asked] };
 }

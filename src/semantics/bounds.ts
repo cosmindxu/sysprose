@@ -85,7 +85,7 @@
  */
 
 import { twoValuesIn } from './evaluate-model';
-import { type ElementId, type Model } from '@core/index';
+import { isUsage, type ElementId, type Model } from '@core/index';
 import {
   contractsOf,
   sortOf,
@@ -96,7 +96,8 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
-import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Statement } from './asked-thing';
+import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
+import { isType, namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
@@ -574,6 +575,13 @@ interface Prepared {
   };
   /** The one more of a type that is asked about, by its name, and the type. */
   named?: { one: string; type: string };
+  /**
+   * The same without `parts`, which the thing need not have and a relation reads: an end is given only where it is one with them and
+   * without them.
+   */
+  without?: { parts: readonly string[]; prepared: Prepared };
+  /** Things a relation asked here may hold of as well, by its name of their type: where one of them cannot be, it is not told. */
+  alongside?: readonly Prepared[];
 }
 
 /** What a check leaves open that is answered with neither yes nor no. */
@@ -654,6 +662,26 @@ interface Said extends Statement {
 }
 
 /**
+ * `model` with all of it in one package, where it has something in none: a name at the root of a file is a name like any other, and the
+ * relations are not read by one there. `within` is a name as it is in the package, and `without` an answer as it is in the file.
+ */
+export function inOnePackage(model: Model): { model: Model; within: (name: string) => string; without: <T>(of: T) => T } | undefined {
+  const top = model.roots().filter((el) => el.attrs.isLibrary !== true);
+  if (!top.some((el) => isUsage(el.eClass) || isType(el))) return undefined;
+  const copy = model.clone();
+  const taken = new Set(model.all().map((el) => el.declaredName));
+  let name = 'the_file';
+  while (taken.has(name)) name += '_';
+  const { id } = copy.create('Package', { declaredName: name });
+  for (const el of top) copy.reparent(el.id, id);
+  return {
+    model: copy,
+    within: (of) => (top.some((el) => el.declaredName === namesIn(of)[0]) ? `${name}::${of}` : of),
+    without: (of) => inStrings(of, (x) => x.split(`${name}::`).join('').split(name).join('the file')),
+  };
+}
+
+/**
  * The pure half of a run: read the thing the measure is of ({@link ./asked-thing}), release, encode, and gather what holds of it.
  *
  * Separated from the deciding half because BOTH halves are needed even when
@@ -672,6 +700,8 @@ export function prepareBounds(
     /** The worklist read at revision `rowsRev`, as {@link BoundsOptions.rows}. */
     rows?: readonly Obligation[];
     rowsRev?: number;
+    /** It is asked only whether there can be this thing, beside another ({@link Prepared.alongside}). */
+    isAlongside?: boolean;
   },
 ): Prepared {
   // A caller's rows are used only if they are this model's own default worklist
@@ -705,15 +735,18 @@ export function prepareBounds(
   }
   const released = [...names].sort();
 
-  // The value it is written as and no other: `s.w.dia`, where what it is there is not read, is not that of any W.
-  const spelled = [opts.measureSpelling, opts.measureSymbol, model.qualifiedName(opts.measureId)].find((name) => name !== undefined && (placeNamed(model, name) ?? valueNamed(model, name)) !== undefined);
+  // The value it is written as and no other: `s.w.dia`, where what it is there is not read, is not that of any W. A name alone says of
+  // no thing whose value it is: it is that of the one it is unique for.
+  const isWhose = opts.measureSpelling !== undefined && opts.measureSpelling !== model.qualifiedName(opts.measureId) && namesIn(opts.measureSpelling).length > 1;
+  const spelled = [opts.measureSpelling, ...(isWhose ? [] : [opts.measureSymbol, spelledName(model, opts.measureId)])].find((name) => name !== undefined && (placeNamed(model, name) ?? valueNamed(model, name)) !== undefined);
   const place = spelled === undefined ? undefined : placeNamed(model, spelled);
   const contracts = contractsOf(model);
   // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
   const onEvery = onTypes(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
   const others: ElementId[] = [];
+  let numbersOf: ElementId[] = [];
   for (;;) {
-    const asked: AskedReading = place === undefined ? { model, roots: [], asked: new Set(), onEvery: new Set() } : askedReading(model, place.root, others, onEvery);
+    const asked: AskedReading = place === undefined ? { model, roots: [], read: new Set(), asked: new Map(), onEvery: new Set() } : askedReading(model, place.root, others, numbersOf, onEvery);
     const whole = asked.roots.filter((id) => isThing(asked.model.require(id)));
     const worklist = { whole, measured: opts.measureId };
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
@@ -721,8 +754,12 @@ export function prepareBounds(
     const rows = reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows;
     const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
-    if (prepared.more.length === 0) return prepared;
+    if (prepared.more.length + prepared.read.length === 0) {
+      const others = (opts.isAlongside === true ? [] : prepared.others).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
+      return others.length === 0 ? prepared : { ...prepared, alongside: others };
+    }
     others.push(...prepared.more);
+    numbersOf = [...numbersOf, ...prepared.read].filter((id) => !others.includes(id));
   }
 }
 
@@ -735,7 +772,7 @@ function gather(
   contracts: readonly Contract[],
   opts: { measureId: ElementId; measureSymbol?: string; measureSpelling?: string; withRequirements?: boolean },
   released: string[],
-): Prepared & { more: ElementId[] } {
+): Prepared & { more: ElementId[]; read: ElementId[]; others: ElementId[] } {
   const { rows, free } = read;
   const definitions = sharedDefinitions(read.model);
   // The measure by the name it has in the thing, once values are released: `h.x` is not every H's x then.
@@ -796,8 +833,6 @@ function gather(
     return [{ s, reach, rows: s.encoded.filter((row) => !row.encoded) }];
   });
   const facts = factsOf({ ...read, at: own }, measureName, measureId, readable.filter((x) => x.assertions.length > 0).map((x) => x.s), refused);
-  const assertions = readable.filter((x) => facts.held.has(x.s)).flatMap((x) => x.assertions);
-
   // The measure's own facets are read off ANY row that names it — including one
   // this run does not assert. A feature released by `--free all` is still the
   // feature the file declares, with the unit the file declares.
@@ -812,72 +847,79 @@ function gather(
     siOffset: v.siOffset,
   };
 
-  const { kept, reached } = reachable(assertions, [measureName]);
-  const beside = readable.filter((x) => facts.held.has(x.s) && !facts.conditional(x.s)).flatMap((x) => x.assertions).filter((a) => !kept.includes(a));
-  const reachedSet = reachedBy([...kept.flatMap((a) => a.rows.map((r) => ({ vars: r.row.vars, symbols: r.vars.map((x) => x.qualifiedName) }))), { vars: [], symbols: reached }]);
-  const features = new Set(reachedSet.features).add(measureId);
-  // A value that nothing asked here reads limits nothing.
-  const about = refused.filter((r) => facts.concerns(r.s, r.reach) && !(r.rows.length === 1 && isOfTwo(read.model, r.rows[0]!.row)));
-  const readHere = [whatIsRead(read.model, assertions.flatMap((a) => a.rows.map((r) => r.row)), about.flatMap((r) => r.rows.map((x) => x.row)))];
-  const concerning = about.flatMap((r): ((typeof refused)[number] & { near: boolean })[] => {
-    const isOutside = facts.limitsOutside(r.s);
-    const reach = isOutside ? r.reach : reachWhereAsked(read.model, r.s.rows[0]!, r.reach, readHere);
-    if (!facts.concerns(r.s, reach)) return [];
-    const near = refusalReaches(reach, { features, symbols: reachedSet.symbols });
-    if (near) return [{ ...r, near }];
-    // One that shares nothing with the measure moves no end, but may leave no such thing. Not where it need not hold, or can be met.
-    const alone = (id: ElementId, symbol?: string): boolean => {
-      // What is said of another's value, or that a constant has one, is not among what holds of these.
-      if (symbol !== undefined && !facts.isOfThing(symbol)) return false;
-      const line = redefinedLine(read.model, id);
-      const isIt = (x: ElementId): boolean => x === id || line.includes(x) || redefinedLine(read.model, x).includes(id);
-      return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !about.some((o) => o !== r && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
+  /** What a part says that need not be there rules nothing out where nobody else reads what it has; `isWithout`, no such part is there. */
+  const isGone = (s: Said, isWithout: boolean): boolean => facts.absent(s).some((part) => isWithout || !facts.readAbsent.has(part));
+  const over = (isWithout: boolean): Prepared => {
+    const assertions = readable.filter((x) => facts.held.has(x.s) && !isGone(x.s, isWithout)).flatMap((x) => x.assertions);
+    const { kept, reached } = reachable(assertions, [measureName]);
+    const beside = assertions.filter((a) => !kept.includes(a));
+    const reachedSet = reachedBy([...kept.flatMap((a) => a.rows.map((r) => ({ vars: r.row.vars, symbols: r.vars.map((x) => x.qualifiedName) }))), { vars: [], symbols: reached }]);
+    const features = new Set(reachedSet.features).add(measureId);
+    // A value that nothing asked here reads limits nothing.
+    const about = refused.filter((r) => facts.concerns(r.s, r.reach) && !(isWithout && isGone(r.s, true)) && !(r.rows.length === 1 && isOfTwo(read.model, r.rows[0]!.row)));
+    const readHere = [whatIsRead(read.model, assertions.flatMap((a) => a.rows.map((r) => r.row)), about.flatMap((r) => r.rows.map((x) => x.row)))];
+    const concerning = about.flatMap((r): ((typeof refused)[number] & { near: boolean })[] => {
+      const isOutside = facts.limitsOutside(r.s);
+      const reach = isOutside ? r.reach : reachWhereAsked(read.model, r.s.rows[0]!, r.reach, readHere);
+      if (!facts.concerns(r.s, reach)) return [];
+      const near = refusalReaches(reach, { features, symbols: reachedSet.symbols });
+      if (near) return [{ ...r, near }];
+      // One that shares nothing with the measure moves no end, but may leave no such thing. Not where it need not hold, or can be met.
+      const alone = (id: ElementId, symbol?: string): boolean => {
+        // What is said of another's value, or that a constant has one, is not among what holds of these.
+        if (symbol !== undefined && !facts.isOfThing(symbol)) return false;
+        const line = redefinedLine(read.model, id);
+        const isIt = (x: ElementId): boolean => x === id || line.includes(x) || redefinedLine(read.model, x).includes(id);
+        return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !about.some((o) => o !== r && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
+      };
+      const isMet = ({ row }: EncodedRow): boolean =>
+        (featureOfValue(row) !== undefined && row.valueIsLimited !== true && !isOutside && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone);
+      return isGone(r.s, isWithout) || (r.rows.length === 1 && isMet(r.rows[0]!)) ? [] : [{ ...r, near }];
+    });
+    // Without a place it is not known what holds of it: `k` in a part where a binding joins it to what is not read. Nor where it is left unread.
+    const left = measure === null && at !== undefined ? unreadHere(at.feature) : undefined;
+    // What its type says of a value counts though no relation reads it: a `Natural` is no less than 0.
+    const isRead = variablesOf(kept).some((x) => x.qualifiedName === measureName);
+    const alike = isRead || v?.restricted === undefined ? undefined : [...encodedOf.values()].flatMap((row) => row.vars).find((x) => x.qualifiedName === v.qualifiedName);
+    const typed = alike && { ...alike, qualifiedName: measureName };
+    const why =
+      typed !== undefined && typed.floor === undefined ? `which numbers a ${typed.restricted} may be is not read`
+      : place === undefined ? `\`${opts.measureSpelling ?? own}\` is not read in what it is a value of, so what holds of it is not known`
+      : left !== undefined && at!.feature.attrs.noOne !== true ? `${left} is not read there`
+      : left;
+    const nowhere = why === undefined ? [] : [{ symbol: measureName, feature: at?.feature ?? model.require(measureId), name: own, why }];
+    const isNear = (name: string): boolean => reachedSet.symbols.has(name) || [own, ...reachedSet.symbols].some((x) => x.startsWith(`${name}::`));
+    const silent = [...nowhere, ...facts.silent.filter((t) => !(isWithout && facts.isIn(t.name)))].map((t: Silent) => ({ near: isNear(t.symbol), isOwn: t.isOwn, axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
+    const listed = (near: boolean): RefusedAxiom[] => [...once(concerning.filter((r) => r.near === near).flatMap((r) => r.rows.map(refusalOf))), ...silent.filter((t) => t.near === near && (near || t.isOwn !== true)).map((t) => t.axiom)];
+    // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
+    const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);
+    const equated =
+      equatedPartsMeasureRefusal(model, measureId, measureName, opts.measureSpelling) ??
+      (value !== undefined ? refusalSentence(value.derivation, measureName, value.byDefinition) : undefined) ??
+      // Nor has one an asserted relation gives it over a name of two values: of those the model states for a feature,
+      // these axioms may hold one alone, the other being of the part it is bound to (`f.u` beside `:>> e.u = 2 [kg]; bind e.u = f.u`).
+      (free.size > 0 ? undefined : twoValuesAmong(model, kept.flatMap((a) => a.rows)));
+    return {
+      measure,
+      symbol: measureName,
+      own,
+      thing: place === undefined ? own : effectiveQualifiedName(read.model, read.roots[0]!),
+      assertions: kept,
+      refused: once(refused.flatMap((r) => r.rows.map(refusalOf))),
+      relevantRefusals: listed(true),
+      relevantRefusedRows: concerning.filter((r) => r.near).flatMap((r) => r.rows),
+      ...(equated !== undefined ? { equated } : {}),
+      released,
+      requirements: [...new Set(readable.flatMap(({ s: { contract }, assertions: made }) => (contract !== undefined && made.some((a) => kept.includes(a)) ? [contract.qualifiedName] : [])))],
+      variables: [...variablesOf(kept), ...(typed?.floor === undefined ? [] : [typed])],
+      nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
+      syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
+      beside: { assertions: beside, variables: variablesOf(beside), refusals: listed(false) },
+      ...(read.named === undefined ? {} : { named: read.named }),
     };
-    const isMet = ({ row }: EncodedRow): boolean =>
-      (featureOfValue(row) !== undefined && row.valueIsLimited !== true && !isOutside && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone);
-    return facts.conditional(r.s) || (r.rows.length === 1 && isMet(r.rows[0]!)) ? [] : [{ ...r, near }];
-  });
-  // Without a place it is not known what holds of it: `k` in a part where a binding joins it to what is not read. Nor where it is left unread.
-  const left = measure === null && at !== undefined ? unreadHere(at.feature) : undefined;
-  // What its type says of a value counts though no relation reads it: a `Natural` is no less than 0.
-  const isRead = variablesOf(kept).some((x) => x.qualifiedName === measureName);
-  const alike = isRead || v?.restricted === undefined ? undefined : [...encodedOf.values()].flatMap((row) => row.vars).find((x) => x.qualifiedName === v.qualifiedName);
-  const typed = alike && { ...alike, qualifiedName: measureName };
-  const why =
-    typed !== undefined && typed.floor === undefined ? `which numbers a ${typed.restricted} may be is not read`
-    : place === undefined ? `\`${opts.measureSpelling ?? own}\` is not read in what it is a value of, so what holds of it is not known`
-    : left !== undefined && at!.feature.attrs.noOne !== true ? `${left} is not read there`
-    : left;
-  const nowhere = why === undefined ? [] : [{ symbol: measureName, feature: at?.feature ?? model.require(measureId), name: own, why }];
-  const silent = [...nowhere, ...facts.silent].map((t) => ({ near: reachedSet.symbols.has(t.symbol), axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
-  const listed = (near: boolean): RefusedAxiom[] => [...once(concerning.filter((r) => r.near === near).flatMap((r) => r.rows.map(refusalOf))), ...silent.filter((t) => t.near === near).map((t) => t.axiom)];
-  // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
-  const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);
-  const equated =
-    equatedPartsMeasureRefusal(model, measureId, measureName, opts.measureSpelling) ??
-    (value !== undefined ? refusalSentence(value.derivation, measureName, value.byDefinition) : undefined) ??
-    // Nor has one an asserted relation gives it over a name of two values: of those the model states for a feature,
-    // these axioms may hold one alone, the other being of the part it is bound to (`f.u` beside `:>> e.u = 2 [kg]; bind e.u = f.u`).
-    (free.size > 0 ? undefined : twoValuesAmong(model, kept.flatMap((a) => a.rows)));
-  return {
-    measure,
-    symbol: measureName,
-    own,
-    thing: place === undefined ? own : effectiveQualifiedName(read.model, read.roots[0]!),
-    assertions: kept,
-    refused: once(refused.flatMap((r) => r.rows.map(refusalOf))),
-    relevantRefusals: listed(true),
-    relevantRefusedRows: concerning.filter((r) => r.near).flatMap((r) => r.rows),
-    ...(equated !== undefined ? { equated } : {}),
-    released,
-    requirements: [...new Set(readable.flatMap(({ s: { contract }, assertions: made }) => (contract !== undefined && made.some((a) => kept.includes(a)) ? [contract.qualifiedName] : [])))],
-    variables: [...variablesOf(kept), ...(typed?.floor === undefined ? [] : [typed])],
-    nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
-    syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
-    beside: { assertions: beside, variables: variablesOf(beside), refusals: listed(false) },
-    ...(read.named === undefined ? {} : { named: read.named }),
-    more: facts.more,
   };
+  const parts = [...facts.readAbsent];
+  return { ...over(false), ...(parts.length === 0 ? {} : { without: { parts, prepared: over(true) } }), more: facts.more, read: facts.read, others: facts.alongside };
 }
 
 function twoValuesAmong(model: Model, rows: readonly EncodedRow[]): string | undefined {
@@ -1023,12 +1065,17 @@ function ofTypeAlone({ variables, assertions, symbol }: Prepared): ScriptAsserti
 export function namedByType<T>(of: T, named: { one: string; type: string }): T {
   const name = named.one.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const [within, itself] = [new RegExp(` in ${name}(?![\\w':])`, 'g'), new RegExp(`${name}(?![\\w'])`, 'g')];
-  const put = (x: unknown): unknown => {
-    if (typeof x === 'string') return x.replace(within, '').replace(itself, () => named.type);
-    if (Array.isArray(x)) return x.map(put);
-    return x !== null && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, put(v)])) : x;
+  return inStrings(of, (x) => x.replace(within, '').replace(itself, () => named.type));
+}
+
+/** `of` with each text in it as `put` has it. */
+function inStrings<T>(of: T, put: (text: string) => string): T {
+  const each = (x: unknown): unknown => {
+    if (typeof x === 'string') return put(x);
+    if (Array.isArray(x)) return x.map(each);
+    return x !== null && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, each(v)])) : x;
   };
-  return put(of) as T;
+  return each(of) as T;
 }
 
 /**
@@ -1046,6 +1093,39 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     withRequirements,
     ...(opts.rows !== undefined ? { rows: opts.rows, rowsRev: opts.rowsRev } : {}),
   });
+  const result = await decided(model, prepared, opts, rollup);
+  const isGiven = (b: Bound): boolean => b.code === null || b.outcome === 'bound-without-optimality';
+  const census = axiomSentence(prepared, withRequirements);
+  const open = (b: Bound, why: string): Bound => ({ sense: b.sense, outcome: 'inconclusive', code: 'verification/not-evaluable', detail: `no ${b.sense} of \`${prepared.own}\` is claimed: ${why}. ${census}`, value: null, siValue: null, term: '', witness: [], checks: b.checks });
+  let { bounds, checks } = result;
+  if (prepared.without !== undefined && bounds.some((b) => b.outcome !== 'inconclusive')) {
+    const { parts, prepared: less } = prepared.without;
+    const other = await decided(model, less, opts, rollup);
+    checks += other.checks;
+    const said = (b: Bound): string => (b.outcome === 'vacuous' ? 'there can be no such thing' : b.outcome === 'inconclusive' ? `the ${b.sense} is not known` : b.outcome === 'unbounded' ? `there is no ${b.sense}` : `the ${b.sense} is ${b.value}`);
+    bounds = bounds.map((b, i) => {
+      const c = other.bounds[i]!;
+      return b.outcome === 'inconclusive' || (b.outcome === c.outcome && b.term === c.term && b.value === c.value) ? b : open(b, `${parts.map((p) => `\`${p}\``).join(', ')} need not be there, and a relation reads what is in it: with it ${said(b)}, without it ${said(c)}`);
+    });
+  }
+  for (const other of bounds.some(isGiven) ? (prepared.alongside ?? []) : []) {
+    const refusals = [...other.relevantRefusals, ...other.beside.refusals];
+    const of = [...other.assertions, ...other.beside.assertions];
+    let isKnown = refusals.length === 0 && other.equated === undefined;
+    if (isKnown && of.length > 0) {
+      const is = (k: 'nonlinear' | 'syntacticNonlinear'): boolean => of.some((a) => a.rows.some((r) => r.encoded?.[k] === true));
+      const script = encodeScript({ variables: variablesOf(of), assertions: of.map((a) => a.assertion), nonlinear: is('nonlinear'), syntacticNonlinear: is('syntacticNonlinear') });
+      isKnown = (await opts.backend.check(script.text, { timeoutMs: opts.timeoutMs, variables: script.symbols, witness: false })).status === 'sat';
+      checks += 1;
+    }
+    if (!isKnown) bounds = bounds.map((b) => (isGiven(b) ? open(b, `a relation names a value by its type, which \`${other.thing}\` is or has one of too, and ${refusals.length > 0 ? 'it is not known whether there can be such a thing' : 'there can be none, or it is not known'}: whether the relation holds of that one is not told`) : b));
+  }
+  return { ...result, bounds, checks };
+}
+
+/** What the solver says of what was prepared. */
+async function decided(model: Model, prepared: Prepared, opts: BoundsOptions, rollup: ClassRollup): Promise<BoundsResult & Pick<Prepared, 'named'>> {
+  const withRequirements = opts.withRequirements === true;
   const census = axiomSentence(prepared, withRequirements);
   const base = {
     measure: prepared.measure,
