@@ -173,7 +173,7 @@ function rational(num: bigint, den: bigint): Rational | undefined {
  * terms, which the operations below keep their results in. Never abandoned:
  * the number is the one written, however long.
  */
-function lowest(r: Rational): Rational {
+export function lowest(r: Rational): Rational {
   const g = gcd(abs(r.num), r.den);
   return g > 1n ? { num: r.num / g, den: r.den / g } : r;
 }

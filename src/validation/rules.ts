@@ -119,6 +119,7 @@ import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from 
 // erased at build time, so this edge exists in one direction at runtime.
 import {
   EVIDENCE_SLICE_DEPTH,
+  askedWorklist,
   evidenceHolders,
   liveEvidence,
   modelVersionOf,
@@ -128,7 +129,8 @@ import {
   type ScopedStaleness,
 } from '../api/evidence';
 import { collapsedText } from '../text/visible-text';
-import { obligationsOf, type Obligation } from '../semantics/obligations';
+import { askedReading } from '../semantics/asked-of';
+import type { Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { answerOfConstraint } from '../semantics/answer';
 import { answerOfCheck, answerOfSelection, asAsked, countKinds, kindOfCheck, NOTHING_SAID, type ConstraintsSaid } from '../semantics/constraint-standing';
@@ -1741,7 +1743,7 @@ const constraintViolation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = askedReading(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1806,7 +1808,7 @@ const targetBySpecialisation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = askedReading(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1879,7 +1881,7 @@ const constraintByInstance: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = askedReading(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const check of yield* takeSweep(model)) {
@@ -2288,7 +2290,7 @@ const staleEvidence: ValidationRule = {
     // `--engine literal`, or by a build older than the scope field, never pays
     // for it — and neither does a file with no evidence, which returned above.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model), { places: true }));
+    const worklist = (): readonly Obligation[] => (rows ??= askedWorklist(model));
     const out: Diagnostic[] = [];
     for (const holder of holders) {
       // ONE RECORD PER OBLIGATION, and only the live one. A requirement may
@@ -2380,7 +2382,7 @@ const requirementReworded: ValidationRule = {
     const diag = diagBuilder(this.id, this.severity);
     // Built once, and only where the words of some record have changed.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model), { places: true }));
+    const worklist = (): readonly Obligation[] => (rows ??= askedWorklist(model));
     return evidenceHolders(model).flatMap((holder) => {
       const records = reworded(model, holder, worklist);
       if (records.length === 0) return [];

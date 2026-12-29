@@ -2246,7 +2246,10 @@ function wholeRequirementRows(
       const asked = `${m.clause!.id}=${there[i]}\n${under}`;
       if (!isAsked && seen.has(asked)) return;
       if (!isAsked) seen.add(asked);
-      add(rowsOfRelation(model, m, memo, [context]), m.clause);
+      // Read through the features another part has its row by: what is worked out there is worked out here.
+      const alike = m.clause!.said.through.length > 0 ? undefined : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && symbols(r.vars) === there[i]);
+      const rows = rowsOfRelation(model, m, memo, [context]);
+      add(alike === undefined ? rows : rows.map((r) => ({ ...r, instance: { ...r.instance!, sameAs: alike.element.id } })), m.clause);
     });
   }
 
@@ -2351,6 +2354,8 @@ function placesOfTheAccount(model: Model, rows: readonly Obligation[], budget: {
     const context = unasked === undefined ? undefined : model.get(unasked.context);
     if (unasked === undefined || context === undefined) continue;
     const { row, below, says } = unasked;
+    // Satisfied by what is not of the type of its subject: who asks says so ({@link ./asked-of}).
+    if (below.length === 0 && row.requirement !== null && definitions.clausesAt(context.id).length === 0) continue;
     const place = row.requirement !== null ? spelledSatisfier(model, context) : definitions.contextName(context.id);
     const spelled = below.length === 0 ? place : `${place} (${below.join('.')})`;
     if (budget.left <= 0) {
@@ -2359,8 +2364,6 @@ function placesOfTheAccount(model: Model, rows: readonly Obligation[], budget: {
     }
     budget.left--;
     const why: NotAsked['why'] = { where: spelled, detail: `${spelled} says ${says === undefined ? 'something' : `\`${says}\``} of its own, which this relation may rest on, and it is not read there` };
-    // Satisfied by what is not of the type of the subject, a requirement is read for none.
-    if (below.length === 0 && row.requirement !== null && definitions.clausesAt(context.id).length === 0) notAsked.push({ row, context, name: undefined, why });
     if (below.length === 0) {
       asked.push({ row, context });
       continue;

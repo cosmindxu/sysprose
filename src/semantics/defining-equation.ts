@@ -49,7 +49,7 @@ import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
 import { isGivenNearer, resolveFullName, unreadScopes, type UnreadScope } from './bind';
 import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
-import { evaluateDecided } from './exact';
+import { evaluateDecided, lowest } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { callsSomething } from './expression-tokens';
 import { isKindOf } from './metaclasses';
@@ -18146,6 +18146,14 @@ function constantOf(f: ElementRecord): Constant | undefined {
   const body = parseRelationBody(v.trim());
   if (!body || (body.hadUnit && !body.resolved)) return undefined;
   return exactConstant(body.node, body.literals);
+}
+
+/** The constant the value of `f` is, one text for one value in whatever unit it is written: `1000.0 [g]` is `1.0 [kg]`. */
+export function constantText(f: ElementRecord): string | undefined {
+  const c = constantOf(f);
+  if (c === undefined) return undefined;
+  const { num, den } = lowest(c.si);
+  return `${num}/${den} ${JSON.stringify(c.dimension ?? null)}`;
 }
 
 /**

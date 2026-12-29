@@ -166,7 +166,7 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
-import { askedRows } from '../semantics/asked-of';
+import { askedReading, askedRows } from '../semantics/asked-of';
 import { placeNamed, valueNamed } from '../semantics/asked-thing';
 import {
   METHOD_NOT_PERFORMED_CODE,
@@ -600,7 +600,7 @@ export interface ObligationReport {
  * their model is out of reach.
  */
 export function obligationsReport(model: Model, opts: ObligationOptions = {}): ObligationReport {
-  const reading = pathValuesNested(model);
+  const reading = askedReading(model);
   return withWritten(reading, obligationsRead(reading, opts));
 }
 
@@ -1538,7 +1538,7 @@ function freeableSentence(rows: readonly Obligation[]): string {
  * loaded, and that is a dynamic import. Everything after that answer is pure.
  */
 export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
-  const reading = pathValuesNested(model);
+  const reading = askedReading(model);
   return withWritten(reading, await verifyReading(reading, opts));
 }
 
@@ -1551,7 +1551,7 @@ const isDecided = (r: ObligationVerdict): boolean => r.claim !== 'inconclusive';
 
 /**
  * `results` with one line for all the places a relation is asked in for what they say of their own ({@link Obligation.ofPlace}) and is
- * undecided in. Where it is decided nowhere, no line: the one it has says of how many places that is so as well.
+ * undecided in. Where it is decided nowhere and has an undecided line, that one says of how many places it is so as well.
  */
 function inOneLine(rows: readonly Obligation[], results: readonly ObligationVerdict[]): ObligationVerdict[] {
   const places = new Map(rows.flatMap((r) => (r.ofPlace === true ? [[r.element.id, r] as const] : [])));
@@ -1562,6 +1562,8 @@ function inOneLine(rows: readonly Obligation[], results: readonly ObligationVerd
   const open = new Map<ElementId, ObligationVerdict[]>();
   for (const r of results) if (isOpen(r)) open.set(relationOf(r), [...(open.get(relationOf(r)) ?? []), r]);
   const decided = new Set(results.filter(isDecided).map(relationOf));
+  /** The relations with an undecided line of another kind, which says of how many places that is so as well. */
+  const lined = new Set(results.filter((r) => !isDecided(r) && !isOpen(r)).map(relationOf));
   const names = (them: readonly ObligationVerdict[]): string =>
     them.slice(0, 5).map((r) => r.clause.qualifiedName.slice(r.clause.qualifiedName.lastIndexOf(' in ') + 4)).join(', ') + (them.length > 5 ? ', …' : '');
   const said = new Set<ElementId>();
@@ -1570,7 +1572,7 @@ function inOneLine(rows: readonly Obligation[], results: readonly ObligationVerd
     const them = open.get(relation) ?? [];
     if (them.length === 0) return [r];
     if (isOpen(r)) {
-      if (!decided.has(relation) || them[0] !== r) return [];
+      if ((!decided.has(relation) && lined.has(relation)) || them[0] !== r) return [];
       return [them.length === 1 ? r : { ...r, detail: `${r.detail}. It is undecided in ${them.length - 1} more place${them.length > 2 ? 's' : ''} that say${them.length > 2 ? '' : 's'} something of ${them.length > 2 ? 'their' : 'its'} own: ${names(them.slice(1))}` }];
     }
     if (decided.has(relation) || said.has(relation)) return [r];

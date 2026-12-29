@@ -15,7 +15,7 @@
  * The places are those of {@link ./promises}. A part that is reached by a reference is one of another thing, which no path from the
  * thing that holds the reference leads to: it is promised there as if it had been named ({@link followed}).
  */
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { isPackage, isType, pathOf, spelled, stepsOf, subjectOf } from './asked-names';
 import { isThing, onTypes, whereNamed } from './asked-thing';
 import { conforms } from './conformance';
@@ -23,7 +23,7 @@ import { contractsOf, type Contract } from './contracts';
 import { sharedDefinitions } from './defining-equation';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import type { Obligation } from './obligations';
-import { readingBeside } from './path-values';
+import { pathValuesNested, readingBeside } from './path-values';
 import { isOfKind, pathNames, promisesIn, type Promises, type WrittenPromise } from './promises';
 import { aboutOneNamed, satisfyNaming } from './requirement-readings';
 import { clausesSaidBy } from './requirement-clauses';
@@ -381,8 +381,30 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
 export function askedOfEach(model: Model): Model {
   const more: ElementRecord[] = [];
   const parts = model.all().filter((u) => u.attrs.isLibrary !== true && u.attrs.implicit !== true && isThing(u) && u.ownerId !== null && !model.ancestors(u.id).some((a) => a.attrs.requirementRole !== undefined || /^(?:Requirement|Constraint|Calculation|Concern)|Case/.test(a.eClass)));
-  for (const c of onTypes(model, contractsOf(model))) {
+  const contracts = contractsOf(model);
+  // One that another holds or takes in is asked of what that one is asked of.
+  const { inOthers } = sayers(model, contracts);
+  const isHeld = (id: ElementId): boolean => inOthers.has(id) || model.ancestors(id).some((a) => isRequirement(a.eClass));
+  for (const c of onTypes(model, contracts)) {
+    if (isHeld(c.id)) continue;
     for (const u of parts) if (conforms(model, u.id, c.subject!.typeId!)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
   }
   return readingBeside(model, more);
+}
+
+const asked = new WeakMap<Model, { rev: number; reading: Model }>();
+
+/**
+ * `model` as `verify` and its records ask it: as every check reads it, and what is said of every one of a type asked of each part that
+ * has a value of its own ({@link askedOfEach}).
+ */
+export function askedReading(model: Model): Model {
+  const from = pathValuesNested(model);
+  const hit = asked.get(from);
+  if (hit !== undefined && hit.rev === from.rev) return hit.reading;
+  const reading = askedOfEach(from);
+  asked.set(from, { rev: from.rev, reading });
+  // One that is handed in is this reading already.
+  asked.set(reading, { rev: reading.rev, reading });
+  return reading;
 }

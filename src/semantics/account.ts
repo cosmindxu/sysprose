@@ -13,7 +13,8 @@
  *  - `A3` the place has a row, and that reads something else: the statement that gave way, or one of another thing;
  *  - `A4` a requirement was taken out of a set, and no other one of the set says what it says ({@link leftOutOfSets}).
  *
- * Only scripts/account.ts calls it: it changes no answer.
+ * `verify` asks the places of `A2` as well (./obligations, `places`), and what `A3` finds is withheld, with the statement named
+ * (./withheld). `A1` and `A4` are told by scripts/account.ts alone, and change no answer.
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isRelationship, isUsage, refSegments } from '@core/index';
@@ -21,6 +22,7 @@ import { resolveFullName } from './bind';
 import { holdsOne } from './calculation-kinds';
 import type { Contract } from './contracts';
 import { isBindingEdge } from './connectors';
+import { constantText } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
@@ -772,8 +774,8 @@ function withoutTheSameNumber(said: Map<string, Said[]>, either: ReadonlySet<Ele
   }
 }
 
-/** The number the value `v` is, with its unit. */
-const numberOf = (v: ElementRecord): string => `${String(v.attrs.valueText ?? v.attrs.value)} ${String(v.attrs.unit ?? '')}`;
+/** The number the value `v` is: one text for one number, in whatever unit it is written. */
+const numberOf = (v: ElementRecord): string => constantText(v) ?? `${String(v.attrs.valueText ?? v.attrs.value)} ${String(v.attrs.unit ?? '')}`;
 
 /** A statement, or, where all it says is a number, that number: `m = 5.0` and another `m = 5.0` in its place say the same. */
 function asSaid(s: Said, isEither: boolean): string {
@@ -969,9 +971,24 @@ function thingsOf(model: Model): Things {
   return things;
 }
 
+const stated = new WeakMap<Model, { rev: number; model: Model }>();
+/**
+ * What is written in the model of `reading`, and beside it what the reading asks of each part of a type ({@link ./asked-of}): that is a
+ * `satisfy` nobody wrote, and a place like one that is.
+ */
+function statedIn(reading: Model): Model {
+  const hit = stated.get(reading);
+  if (hit?.rev === reading.rev) return hit.model;
+  const written = writtenModel(reading);
+  const asked = reading.ofKind('Satisfy').filter((s) => s.attrs.ofEvery === true && [s.ownerId, ...(s.source ?? []), ...(s.target ?? [])].every((id) => id !== null && written.has(id)));
+  const model = asked.length === 0 ? written : written.readingWith(new Map(), new Map(), asked);
+  stated.set(reading, { rev: reading.rev, model });
+  return model;
+}
+
 /** The account of `rows`, the worklist of a reading of a model. `asserted`: what is asserted is asked as well. */
 export function accountOf(reading: Model, rows: readonly Obligation[], asserted = false): Account {
-  const model = writtenModel(reading);
+  const model = statedIn(reading);
   const things = thingsOf(model);
   const statements = statementsOf(model);
   const written = (id: ElementId): ElementId => (model.has(id) ? id : originOf(reading, id));

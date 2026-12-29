@@ -116,7 +116,7 @@ export class DefaultsRestedOn {
     // And the type of its subject, where nothing says which one of that type it is about.
     const id = row.requirement?.id;
     const type = id === undefined ? undefined : defs.subjectTypeOf(id);
-    if (type && defs.subjectInstance(id!) === undefined && this.readsItsSubject(row) && !linksToRequirement(this.model, id!, SATISFY).some((l) => this.readsAsWritten(type, l))) types.push(type);
+    if (type && defs.subjectInstance(id!) === undefined && this.readsItsSubject(row) && !linksToRequirement(this.model, id!, SATISFY).some((l) => this.model.get(l.statement)?.attrs.ofEvery !== true && this.readsAsWritten(type, l))) types.push(type);
     return types;
   }
 
