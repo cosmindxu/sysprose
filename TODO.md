@@ -3008,5 +3008,5 @@ Small additions that rest on what exists:
 - [ ] **A lost answer: `bounds --measure P::Q::lamp.w`** where Q has `lamp` by a public import, and an end of a thing that contradicts itself where another cannot be either.
 - [ ] **Lost answers: `bounds --with-requirements` is inconclusive where a requirement names what it is about in a way that is not followed**:
   `subject = w;` with no name, one that specialises another usage (`requirement a :> base { subject q = w; }`), one inside another
-  requirement, and `subject q = w;` with no type where an equation in the type gives the value. The first and the last are read with
+  requirement, one in a part definition that names a part of it, an alias or a name in brackets, a reference that a `bind` gives, and `subject q = w;` with no type where an equation in the type gives the value. The first and the last are read with
   the subject written `subject q : D = w;`.

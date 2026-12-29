@@ -838,6 +838,13 @@ describe('a requirement that names the one it is about, and has what it asks fro
   it('with the limit each gives', () => holds(`${W(';')} requirement def R { subject q : D; attribute top : Real; require constraint { q.u <= top } }
     requirement a : R { subject q : D = w; attribute :>> top = 2.0; } requirement b : R { subject q : D = w2; attribute :>> top = 6.0; }`, ['w.u', ['none', 2], REQ], ['w2.u', ['none', 6], REQ]), 60_000);
   it('and what it asserts holds, asked or not', () => holds(`${W(';')} ${R('assert')} requirement a : R { subject q : D = w; }`, ['w.u', ['none', 3.5]], ['w2.u', ['none', 'none']]), 60_000);
+  it.each([
+    ['a part has', 'part sys { ref part r : D = w; } requirement a : R { subject q : D = sys.r; }'],
+    ['the part around it has', 'part sys { ref part r : D = w; requirement a : R { subject q : D = r; } }'],
+    ['a type has, and one of it gives', 'part def Sys { ref part r : D; } part s1 : Sys { ref part :>> r = w; } requirement a : R { subject q : D = s1.r; }'],
+    ['is given as another', 'part sys { ref part r : D = w; ref part t : D = r; } requirement a : R { subject q : D = sys.t; }'],
+  ])('named by a reference that %s', (_title, says) => holds(`${W(';')} ${R('require')} ${says}`, ['w.u', ['none', 3.5], REQ], ['w2.u', ['none', 'none'], REQ]), 60_000);
+  it('and that is bound to it: that one is open', () => holds(`${W(';')} ${R('require')} part sys { ref part r : D; bind r = w; } requirement a : R { subject q : D = sys.r; }`, ['w.u', ['open', 'open'], REQ]), 60_000);
   it('or it is not told, where the subject is not read', () => holds(`${W(';')} ${R('require')} requirement a : R { subject = w; }`, ['w.u', ['open', 'open'], REQ]), 60_000);
   // An equation in the type makes u one number, read by a name of the type; whose it is tells the reference it is read by.
   it.each([

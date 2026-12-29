@@ -208,7 +208,10 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
         const apart = new Draw(seed * 3571 + n);
         if (bound !== undefined && apart.chance(0.5)) {
           const isAsked = apart.chance(0.5);
-          Object.assign(statements[statements.length - 1]!, { text: `requirement def A${n} { subject q : ${type}; ${isAsked ? 'require' : 'assert'} constraint { ${textOf(s, 'q.')} } } requirement a${n} : A${n} { subject ${apart.of([`q : ${type}`, ':>> q'])} = ${bound.name}; }`, ...(isAsked ? { required: true } : {}) });
+          // And named by what another part has as its reference to it.
+          const isThrough = apart.chance(0.4);
+          const through = isThrough ? `part via${n} { ref part r : ${type} = ${bound.name}; } ` : '';
+          Object.assign(statements[statements.length - 1]!, { text: `${through}requirement def A${n} { subject q : ${type}; ${isAsked ? 'require' : 'assert'} constraint { ${textOf(s, 'q.')} } } requirement a${n} : A${n} { subject ${apart.of([`q : ${type}`, ':>> q'])} = ${isThrough ? `via${n}.r` : bound.name}; }`, ...(isAsked ? { required: true } : {}) });
         }
         break;
       }

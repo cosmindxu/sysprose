@@ -123,6 +123,36 @@ function placeBy(model: Model, spelling: string, featureOf: (root: ElementRecord
   return undefined;
 }
 
+/** The thing of a package, and the path in it, that `text` names where it is said in `scope`: `sys.r` is w where that r is given as w. */
+function whereNamed(model: Model, text: string, scope: ElementId | null, within = 8): { top: ElementRecord; path: string } | 'in a type' | undefined {
+  if (within === 0 || !isPlainName(text)) return undefined;
+  const definitions = sharedDefinitions(model);
+  const names = new Named(model);
+  const steps = namesIn(text);
+  const first = names.start(steps, scope);
+  const top = first && names.above(first);
+  if (first === undefined || top === undefined) return undefined;
+  // A part of a type is that of each of it, and of no other thing; what a reference of it is may be given anywhere.
+  if (isType(top)) return first.id !== top.id && first.eClass !== 'ReferenceUsage' && first.attrs.isRef !== true && first.attrs.value === undefined && steps.length === 1 ? 'in a type' : undefined;
+  const line = [first, ...model.ancestors(first.id)];
+  const to = line.slice(0, line.indexOf(top)).reverse().map((el) => effectiveNameOf(model, el));
+  if (to.includes(undefined)) return undefined;
+  const path = [...(to as string[]), ...steps.slice(steps.indexOf(effectiveNameOf(model, first) ?? '') + 1)];
+  const values = definitions.denote(top.id);
+  for (let i = 0; i <= path.length; i++) {
+    const here = i === 0 ? top : values.get(pathOf(path.slice(0, i)))?.feature;
+    if (here === undefined || here.attrs.initialValue === true) return undefined;
+    const equated = here.ownerId === null ? undefined : definitions.equatedPart(here, here.ownerId);
+    const given = equated?.path ?? here.attrs.value;
+    if (given === undefined) {
+      if (i > 0 && isGivenElsewhere(model, values, pathOf(path.slice(0, i)))) return undefined;
+      continue;
+    }
+    return typeof given !== 'string' ? undefined : whereNamed(model, [given, ...path.slice(i).map(spelled)].join('.'), equated?.from ?? here.ownerId, within - 1);
+  }
+  return { top, path: pathOf(path) };
+}
+
 /** What one more of a type is written as. One of another kind (a requirement, an action, a connection) is not read by itself. */
 const USAGE_OF: Readonly<Record<string, string>> = { PartDefinition: 'PartUsage', ItemDefinition: 'ItemUsage', PortDefinition: 'PortUsage', AttributeDefinition: 'AttributeUsage' };
 
@@ -135,7 +165,7 @@ export interface AskedReading {
   read: ReadonlySet<ElementId>;
   /** The contexts in which a requirement is asked of one of them, or of a part in it: of which. */
   asked: ReadonlyMap<ElementId, ElementId>;
-  /** Those that name one of these, or what is in it, by a value of their subject. */
+  /** Those that name one of these, or what is in it, by a value of their subject, and those of which it is not found what they name. */
   askedOf: ReadonlySet<ElementId>;
   /** The requirements that are: what one of them says of every one of a type is said there of these. */
   onEvery: ReadonlySet<ElementId>;
@@ -173,12 +203,11 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
   if (requirements.length + bound.length > 0) {
     const definitions = sharedDefinitions(model);
     // `requirement a : R { subject q = w; }` asks w for what R says, as `satisfy a by w` does.
-    const names = new Named(model);
     const boundTo = bound.flatMap((r) => {
       const subject = subjectOf(model, r.id);
-      const steps = typeof subject?.attrs.value === 'string' && isPlainName(subject.attrs.value) ? namesIn(subject.attrs.value) : undefined;
-      const top = steps && names.start(steps, r.id);
-      return top === undefined ? [] : [{ r, top: top.id, path: pathOf(steps!.slice(steps!.indexOf(effectiveNameOf(model, top) ?? '') + 1)) }];
+      const at = typeof subject?.attrs.value === 'string' ? whereNamed(model, subject.attrs.value, r.id) : undefined;
+      if (at === undefined) askedOf.add(r.id);
+      return at === undefined || at === 'in a type' ? [] : [{ r, top: at.top.id, path: at.path }];
     });
     for (const thing of things) {
       // A type of a kind that is not made by itself is read as it is written, and so is what is asked of it.
@@ -879,7 +908,9 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   });
   for (const id of r.askedOf) {
     if (statements.some((st) => isReadThere(id, st))) continue;
-    if (isAskedHere(id)) sayOpen(parts, `what \`${effectiveNameOf(model, model.require(id)) ?? 'a requirement'}\` asks of what it is about is not read, and may be about this one`);
+    const subject = subjectOf(model, id);
+    const type = subject && typeOfSubject(subject, id);
+    if (isAskedHere(id)) sayOpen(parts.filter((x) => type === undefined || conforms(model, x.kind, type.id)), `what \`${effectiveNameOf(model, model.require(id)) ?? 'a requirement'}\` asks of what it is about is not read, and may be about this one`);
   }
   for (const e of model.all()) {
     const requirement = e.eClass !== 'Satisfy' || e.attrs.asked === true ? undefined : e.target?.[0];
