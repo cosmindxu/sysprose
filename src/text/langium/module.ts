@@ -198,7 +198,15 @@ export function parseDocument(text: string): SysmlParseResult {
   cachedServices ??= createSysmlServices();
   const parser = cachedServices.Sysml.parser.LangiumParser;
   parserBuilt = true;
-  const result = parser.parse<Namespace>(text);
+  let result: ReturnType<typeof parser.parse<Namespace>>;
+  try {
+    result = parser.parse<Namespace>(text);
+  } catch (error) {
+    // Left half-way it would read nothing of a later text, and say so of a good one: "0 elements, no errors". The next text gets a new one.
+    cachedServices = undefined;
+    parserBuilt = false;
+    throw error;
+  }
   return {
     ast: result.value,
     lexerErrors: result.lexerErrors,
