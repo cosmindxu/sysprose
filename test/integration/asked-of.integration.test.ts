@@ -79,7 +79,7 @@ const CASES: readonly Case[] = [
     says: 'a definition: each of it, at its own value',
     model: `${D3} part def D2 :> D; part w : D { attribute :>> m = 8.0; } part w2 : D2 { attribute :>> m = 7.0; } ${LIGHT} satisfy r by D2;`,
     bounds: { 'w.m': [8, 8], 'w2.m': NEVER, 'P::D2::m': [3, 3] },
-    verify: { 'P::r': 'proved', 'P::r in P::w2': 'refuted' },
+    verify: { 'P::r': 'at default', 'P::r in P::w2': 'refuted' },
     sets: { 'P::D': ['consistent', 'inconsistent'] },
   },
   {
@@ -149,14 +149,14 @@ const CASES: readonly Case[] = [
     says: 'none said to satisfy it: every one, at its own value',
     model: `${D3} part w : D { attribute :>> m = 7.0; } ${LIGHT}`,
     bounds: { 'w.m': NEVER, 'P::D::m': [3, 3] },
-    verify: { 'P::r': 'proved' },
+    verify: { 'P::r': 'at default', 'P::r in P::w': 'refuted' },
     sets: { 'P::D': ['consistent', 'inconsistent'] },
   },
   {
     says: 'a subject that is given by name, beside one of every one',
     model: `${D9} part w : D { attribute :>> m = 3.0; } requirement def R { subject d : D; require constraint { d.m <= 5.0 } } requirement r : R { subject d = w; } requirement s { subject d : D; require constraint { d.m >= 2.0 } }`,
     bounds: { 'w.m': [3, 3], 'P::D::m': [9, 9] },
-    verify: { 'P::R in P::r': 'proved', 'P::s': 'proved' },
+    verify: { 'P::R in P::r': 'proved', 'P::s': 'at default', 'P::s in P::w': 'proved' },
     sets: { 'P::D': CAN },
   },
   {
@@ -184,7 +184,7 @@ const CASES: readonly Case[] = [
 
 const endOf = (b: { outcome: string; value: number | null }): End => (b.outcome === 'unbounded' ? 'none' : b.outcome === 'vacuous' ? 'vacuous' : b.outcome === 'inconclusive' ? 'open' : b.value!);
 /** One word for what `verify` says: a goal that is not decided is that, whatever the reason. */
-const claimOf = (claim: string): string => (['proved', 'refuted'].includes(claim) ? claim : 'inconclusive');
+const claimOf = (claim: string): string => (['proved', 'refuted'].includes(claim) ? claim : claim === 'holds-at-default' ? 'at default' : 'inconclusive');
 
 describe('a requirement is asked of the part that is said to satisfy it, by every command alike', () => {
   for (const { says, model: body, bounds, verify, sets } of CASES) {

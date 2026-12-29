@@ -613,7 +613,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
       obligation: { ...refuted.obligation, clause: own.obligation.clause, obligationDigest: own.obligation.obligationDigest },
       instance: { requirement: 'H::LoadReq', reading: '' },
     };
-    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-default', 'refuted']);
+    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-values', 'refuted']);
     expect(summariseEvidence([own, empty])?.verdict).toBe('fail');
   }, 60_000);
 

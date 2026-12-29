@@ -472,6 +472,8 @@ const asked = new WeakMap<Model, { rev: number; reading: Model }>();
  * has a value of its own ({@link askedOfEach}).
  */
 export function askedReading(model: Model): Model {
+  const made = asked.get(model);
+  if (made !== undefined && made.rev === model.rev) return made.reading;
   const from = satisfiedReading(model);
   const hit = asked.get(from);
   if (hit !== undefined && hit.rev === from.rev) return hit.reading;
