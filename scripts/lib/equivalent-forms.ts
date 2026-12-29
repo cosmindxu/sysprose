@@ -390,7 +390,7 @@ function blocksCase(d: Draw): Case {
 
 const verdicts = once(async (model) => (await verifyModel(model, { engine: 'literal' })).results);
 async function blocksAnswer({ model, root }: Place): Promise<string[]> {
-  return (await verdicts(model)).filter((r) => [`${root}::r`, `${root}::R`].includes(r.requirement?.qualifiedName ?? '')).map((r) => (r.claim === 'holds-at-values' ? 'holds' : r.claim === 'refuted' ? 'fails' : '?'));
+  return (await verdicts(model)).filter((r) => [`${root}::r`, `${root}::R`].includes(r.requirement?.qualifiedName ?? '')).map((r) => (r.claim.startsWith('holds-at-') ? 'holds' : r.claim === 'refuted' ? 'fails' : '?'));
 }
 
 /* ─────────────────────────────── contracts ─────────────────────────────── */
@@ -430,7 +430,7 @@ function contractsCase(d: Draw): Case {
 
 async function contractsAnswer({ model, root }: Place): Promise<string[]> {
   return (await verdicts(model)).filter((x) => x.requirement?.qualifiedName.startsWith(`${root}::`) && x.requirement.qualifiedName.endsWith(` in ${root}::p`))
-    .map((x) => (x.claim === 'holds-at-values' ? 'holds' : x.claim === 'refuted' ? 'fails' : x.claim === 'vacuous' ? 'not asked' : '?'));
+    .map((x) => (x.claim.startsWith('holds-at-') ? 'holds' : x.claim === 'refuted' ? 'fails' : x.claim === 'vacuous' ? 'not asked' : '?'));
 }
 
 /* ───────────────────────────────── links ───────────────────────────────── */

@@ -24,19 +24,19 @@ async function claims(body: string, engine: 'literal' | 'smt' = 'smt'): Promise<
 
 describe('a relation is asked of each part that gives otherwise what its proof may rest on', () => {
   const MODELS: [string, string, Record<string, string>][] = [
-    ['by an interface, in a part', `${wire('y.v == x.v')} ${ports()} ${SLOW} part fine : Boat { port :>> o { attribute :>> v = 13.0; } }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive', 'Boat::lit in fine': 'proved' }],
-    ['by an interface, in a special', `${wire('y.v == x.v')} ${ports()} part def Slow :> Boat { port :>> o { attribute :>> v = 10.0; } }`, { 'Boat::lit': 'proved', 'Boat::lit in Slow': 'inconclusive' }],
-    ['by an interface that says at least', `${wire('y.v >= x.v')} ${ports()} ${SLOW}`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
+    ['by an interface, in a part', `${wire('y.v == x.v')} ${ports()} ${SLOW} part fine : Boat { port :>> o { attribute :>> v = 13.0; } }`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive', 'Boat::lit in fine': 'proved' }],
+    ['by an interface, in a special', `${wire('y.v == x.v')} ${ports()} part def Slow :> Boat { port :>> o { attribute :>> v = 10.0; } }`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in Slow': 'inconclusive' }],
+    ['by an interface that says at least', `${wire('y.v >= x.v')} ${ports()} ${SLOW}`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive' }],
     // Two ports are at one end of the interface of slow. What it says of them is not read, and nothing is proved over them, of a Boat neither.
     ['by an interface between others', `${wire('y.v == x.v')} ${ports('port k : S;')} part slow : Boat { interface :>> w : W connect o to k; }`, { 'Boat::lit': 'inconclusive', 'Boat::lit in slow': 'inconclusive' }],
-    ['by the definition itself', `${numbers('b >= a')} part slow : Boat { attribute :>> a = 10.0; }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
-    ['by two assertions', `${numbers('c >= a', 'attribute c : Real; assert constraint { b >= c }')} part slow : Boat { attribute :>> a = 10.0; }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
-    ['between its parts', `part def E { attribute v : Real; } part def Boat { part o : E { attribute :>> v default 12.0; } part i : E; assert constraint { i.v >= o.v } constraint lit { i.v >= 12.0 } } part slow : Boat { part :>> o { attribute :>> v = 10.0; } }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
-    ['by a part of it', `part def W { attribute q : Real default 12.0; attribute r : Real; assert constraint { r >= q } } part def Boat { part w : W; constraint lit { w.r >= 12.0 } } part slow : Boat { part :>> w { attribute :>> q = 10.0; } }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
-    ['by a part of another type', `part def W { attribute q : Real default 12.0; attribute r : Real; assert constraint { r >= q } } part def W2 :> W { attribute :>> q = 10.0; } part def Boat { part w : W; constraint lit { w.r >= 12.0 } } part slow : Boat { part :>> w : W2; }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
-    ['by what it is a part of', 'part def Boat { attribute b : Real; } part def Sys { attribute k : Real default 12.0; part b : Boat { constraint lit { b >= 12.0 } } assert constraint { b.b >= k } } part s : Sys { attribute :>> k = 5.0; }', { 'Sys::b::lit': 'proved', 'Sys::b::lit in s::b': 'inconclusive' }],
-    ['of a requirement whose special has another subject', 'part def Boat { attribute a : Real default 12.0; attribute b : Real; assert constraint { b >= a } } part def Slow :> Boat { attribute :>> a = 10.0; } requirement def L { subject s : Boat; require constraint { s.b >= 12.0 } } requirement def L2 :> L { subject s : Slow :>> s; }', { 'L::k': 'proved', 'L::k in L2': 'inconclusive' }],
-    ['of a requirement in a part', 'part def Boat { attribute b : Real; } part def Sys { attribute k : Real default 12.0; part b : Boat; assert constraint { b.b >= k } requirement r { subject s : Boat = b; require constraint { s.b >= 12.0 } } } part s : Sys { attribute :>> k = 5.0; }', { 'Sys::r::k': 'proved', 'Sys::r::k in s': 'inconclusive' }],
+    ['by the definition itself', `${numbers('b >= a')} part slow : Boat { attribute :>> a = 10.0; }`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive' }],
+    ['by two assertions', `${numbers('c >= a', 'attribute c : Real; assert constraint { b >= c }')} part slow : Boat { attribute :>> a = 10.0; }`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive' }],
+    ['between its parts', `part def E { attribute v : Real; } part def Boat { part o : E { attribute :>> v default 12.0; } part i : E; assert constraint { i.v >= o.v } constraint lit { i.v >= 12.0 } } part slow : Boat { part :>> o { attribute :>> v = 10.0; } }`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive' }],
+    ['by a part of it', `part def W { attribute q : Real default 12.0; attribute r : Real; assert constraint { r >= q } } part def Boat { part w : W; constraint lit { w.r >= 12.0 } } part slow : Boat { part :>> w { attribute :>> q = 10.0; } }`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive' }],
+    ['by a part of another type', `part def W { attribute q : Real default 12.0; attribute r : Real; assert constraint { r >= q } } part def W2 :> W { attribute :>> q = 10.0; } part def Boat { part w : W; constraint lit { w.r >= 12.0 } } part slow : Boat { part :>> w : W2; }`, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive' }],
+    ['by what it is a part of', 'part def Boat { attribute b : Real; } part def Sys { attribute k : Real default 12.0; part b : Boat { constraint lit { b >= 12.0 } } assert constraint { b.b >= k } } part s : Sys { attribute :>> k = 5.0; }', { 'Sys::b::lit': 'holds-at-default', 'Sys::b::lit in s::b': 'inconclusive' }],
+    ['of a requirement whose special has another subject', 'part def Boat { attribute a : Real default 12.0; attribute b : Real; assert constraint { b >= a } } part def Slow :> Boat { attribute :>> a = 10.0; } requirement def L { subject s : Boat; require constraint { s.b >= 12.0 } } requirement def L2 :> L { subject s : Slow :>> s; }', { 'L::k': 'holds-at-default', 'L::k in L2': 'inconclusive' }],
+    ['of a requirement in a part', 'part def Boat { attribute b : Real; } part def Sys { attribute k : Real default 12.0; part b : Boat; assert constraint { b.b >= k } requirement r { subject s : Boat = b; require constraint { s.b >= 12.0 } } } part s : Sys { attribute :>> k = 5.0; }', { 'Sys::r::k': 'holds-at-default', 'Sys::r::k in s': 'inconclusive' }],
   ];
   it.each(MODELS)('%s', async (_name, body, says) => {
     expect(await claims(body)).toEqual(says);
@@ -50,21 +50,21 @@ describe('a relation is asked of each part that gives otherwise what its proof m
     for (const body of [`${X1} ${A1} ${BOAT}`, `${BOAT} ${A1} ${X1}`]) expect((await claims(body))['Boat::lit in A1']).toBe('inconclusive');
     const both = `part def Boat { attribute a : Real default 12.0; attribute d : Real default 8.0; attribute b : Real; assert constraint { b >= a } constraint lit { b >= d } }
       part def X1 :> Boat { attribute :>> a = 10.0; } part def X2 :> Boat { attribute :>> d = 11.0; } part x : X1, X2 { assert constraint { b >= 20.0 } } part y : X1, X2;`;
-    expect(await claims(both)).toMatchObject({ 'Boat::lit': 'proved', 'Boat::lit in x': 'proved', 'Boat::lit in y': 'inconclusive' });
+    expect(await claims(both)).toMatchObject({ 'Boat::lit': 'holds-at-default', 'Boat::lit in x': 'proved', 'Boat::lit in y': 'inconclusive' });
   }, 60_000);
 
   // Both read lit by a b that is worked out from their a: what it is in one says nothing of the other.
   it('and what is worked out in one is no answer for another, whichever is written first', async () => {
     const [fine, slow] = ['part fine : Boat { attribute :>> a = 13.0; }', 'part slow : Boat { attribute :>> a = 10.0; }'];
     for (const parts of [`${fine} ${slow}`, `${slow} ${fine}`]) {
-      expect(await claims(`${numbers('b == a')} ${parts}`, 'literal')).toEqual({ 'Boat::lit': 'holds-at-values', 'Boat::lit in fine': 'holds-at-values', 'Boat::lit in slow': 'refuted' });
-      expect(await claims(`${numbers('b == a')} ${parts}`, 'smt')).toEqual({ 'Boat::lit': 'proved', 'Boat::lit in fine': 'proved', 'Boat::lit in slow': 'refuted' });
+      expect(await claims(`${numbers('b == a')} ${parts}`, 'literal')).toEqual({ 'Boat::lit': 'holds-at-default', 'Boat::lit in fine': 'holds-at-values', 'Boat::lit in slow': 'refuted' });
+      expect(await claims(`${numbers('b == a')} ${parts}`, 'smt')).toEqual({ 'Boat::lit': 'holds-at-default', 'Boat::lit in fine': 'proved', 'Boat::lit in slow': 'refuted' });
     }
   }, 60_000);
 
   it('and not of one that gives nothing of it otherwise', async () => {
     expect(await claims(`${numbers('b >= a', 'attribute z : Real default 1.0;')} part same : Boat; part other : Boat { attribute :>> z = 2.0; }`)).toEqual({ 'Boat::lit': 'proved' });
-    expect(await claims(`${numbers('b == a')} part slow : Boat { attribute :>> a = 10.0; }`), 'b is worked out from a').toEqual({ 'Boat::lit': 'proved', 'Boat::lit in slow': 'refuted' });
+    expect(await claims(`${numbers('b == a')} part slow : Boat { attribute :>> a = 10.0; }`), 'b is worked out from a').toEqual({ 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'refuted' });
   }, 60_000);
 });
 
@@ -78,7 +78,7 @@ describe('and however far down that is given', () => {
   const WEAK = 'part def Weak :> Ba { port :>> o { attribute :>> v = 10.0; } }';
   const boat = (from = 'ba.o', says = 'constraint lit { la.i.v >= 12.0 }', more = ''): string => `part def Boat { part ba : Ba; part la : La; ${more} interface w : W connect ${from} to la.i; ${says} }`;
   const DOWN = 'part :>> ba { port :>> o { attribute :>> v = 10.0; } }';
-  const [MET, OPEN] = [{ 'Boat::lit': 'proved' }, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }];
+  const [MET, OPEN] = [{ 'Boat::lit': 'holds-at-default' }, { 'Boat::lit': 'holds-at-default', 'Boat::lit in slow': 'inconclusive' }];
   const CE = `${LINK} part def Ce { port o : S { attribute :>> v default 12.0; } } part def Ba { part ce : Ce; }`;
 
   it.each<[string, string, Record<string, string>]>([
@@ -92,19 +92,19 @@ describe('and however far down that is given', () => {
     ['by way of another part', `${BA} part def Fu { port p : S; } ${boat('fu.p', 'constraint lit { la.i.v >= 12.0 }', 'part fu : Fu; interface u : W connect ba.o to fu.p;')} part slow : Boat { ${DOWN} }`, OPEN],
     ['in a part of a system', `${BA} ${boat()} part def Sys { part b : Boat; } part slow : Sys { part :>> b { ${DOWN} } }`, { ...MET, 'Boat::lit in slow::b': 'inconclusive' }],
     ['by a part that refers to the ports', `${BA} part def R { ref port x : S; ref port y : S; assert constraint { y.v == x.v } } part def Boat { part ba : Ba; part la : La; part w : R { ref port :>> x = ba.o; ref port :>> y = la.i; } constraint lit { la.i.v >= 12.0 } } part slow : Boat { ${DOWN} }`, OPEN],
-    ['of a relation in the part it is joined to', `${BA} part def Boat { part ba : Ba; part la : La { constraint lit { i.v >= 12.0 } } interface w : W connect ba.o to la.i; } part slow : Boat { ${DOWN} }`, { 'Boat::la::lit': 'proved', 'Boat::la::lit in slow::la': 'inconclusive' }],
-    ['of what slow is said to satisfy', `${BA} ${boat('ba.o', '')} requirement lit { subject b : Boat; require constraint { b.la.i.v >= 12.0 } } part slow : Boat { ${DOWN} } satisfy lit by slow;`, { 'lit::k': 'proved', 'lit::k in slow': 'inconclusive' }],
+    ['of a relation in the part it is joined to', `${BA} part def Boat { part ba : Ba; part la : La { constraint lit { i.v >= 12.0 } } interface w : W connect ba.o to la.i; } part slow : Boat { ${DOWN} }`, { 'Boat::la::lit': 'holds-at-default', 'Boat::la::lit in slow::la': 'inconclusive' }],
+    ['of what slow is said to satisfy', `${BA} ${boat('ba.o', '')} requirement lit { subject b : Boat; require constraint { b.la.i.v >= 12.0 } } part slow : Boat { ${DOWN} } satisfy lit by slow;`, { 'lit::k': 'holds-at-default', 'lit::k in slow': 'inconclusive' }],
   ])('%s', async (_name, body, says) => {
     expect(await claims(body)).toEqual(says);
   }, 30_000);
 
   it('of the one of two that is changed', async () => {
     const two = `${BA} part def Boat { part b1 : Ba; part b2 : Ba; part la : La; part lb : La; interface w1 : W connect b1.o to la.i; interface w2 : W connect b2.o to lb.i; constraint one { la.i.v >= 12.0 } constraint two { lb.i.v >= 12.0 } }`;
-    expect(await claims(`${two} part slow : Boat { ${DOWN.replace('ba', 'b1')} }`)).toEqual({ 'Boat::one': 'proved', 'Boat::one in slow': 'inconclusive', 'Boat::two': 'proved' });
+    expect(await claims(`${two} part slow : Boat { ${DOWN.replace('ba', 'b1')} }`)).toEqual({ 'Boat::one': 'holds-at-default', 'Boat::one in slow': 'inconclusive', 'Boat::two': 'proved' });
   }, 30_000);
 
   it('and of none that changes nothing on the way', async () => {
-    expect(await claims(`${BA} ${boat()} part red : Boat { attribute colour : Real = 1.0; } part def Tug :> Boat { part :>> la { attribute lumen : Real = 2.0; } } part t : Tug;`)).toEqual(MET);
+    expect(await claims(`${BA} ${boat()} part red : Boat { attribute colour : Real = 1.0; } part def Tug :> Boat { part :>> la { attribute lumen : Real = 2.0; } } part t : Tug;`)).toEqual({ 'Boat::lit': 'proved' });
   }, 30_000);
 });
 
@@ -117,7 +117,7 @@ describe('and of each variant once', () => {
     ['of a definition that varies', `variation part def Kind :> Boat { ${KINDS} } part def Fleet { part one : Kind; } part fleet : Fleet;`, { 'Boat::lit in Kind': 'inconclusive', 'Boat::lit in Fleet::one': 'inconclusive', 'Boat::lit in Kind::slow': 'refuted', 'Boat::lit in Kind::fine': 'proved' }],
     ['of a part in a variant', 'part def Hull; part def Fleet { variation part one : Hull { variant part slow : Hull { part b : Boat { attribute :>> a = 10.0; } } variant part fine : Hull { part b : Boat; } } } part fleet : Fleet;', { 'Boat::lit in Fleet::one::slow::b': 'refuted' }],
   ])('%s', async (_name, body, says) => {
-    expect(await claims(`${OF_BOAT} ${body}`)).toEqual({ 'Boat::lit': 'proved', ...says });
+    expect(await claims(`${OF_BOAT} ${body}`)).toEqual({ 'Boat::lit': 'holds-at-default', ...says });
   }, 30_000);
 });
 
@@ -151,7 +151,7 @@ describe('what an inherited part asserts of its references is said of the parts 
 
   it('in a part of another', async () => {
     const of = await claims(`${boat()} part def Sys { part b : Boat; constraint lit { b.i.v >= 12.0 } constraint lat { b.i.v >= 10.0 } } part sys : Sys { part :>> b { ${TEN} } }`);
-    expect(of).toEqual({ 'Sys::lit': 'proved', 'Sys::lit in sys': 'inconclusive', 'Sys::lat': 'proved', 'Sys::lat in sys': 'proved' });
+    expect(of).toEqual({ 'Sys::lit': 'holds-at-default', 'Sys::lit in sys': 'inconclusive', 'Sys::lat': 'holds-at-default', 'Sys::lat in sys': 'proved' });
   }, 30_000);
 
   it('through a reference of a reference, and of a part', async () => {

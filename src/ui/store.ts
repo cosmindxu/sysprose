@@ -67,6 +67,7 @@
  * the tests call them directly.
  */
 
+import { answerCounts } from '../semantics/answer';
 import { machineHolding } from '@semantics/mc/explore';
 import { create } from 'zustand';
 import * as Y from 'yjs';
@@ -1545,15 +1546,17 @@ function analysisDiagnostics(model: Model, report: AnalysisReport): Diagnostic[]
   // an `unjudged` row below would be the same silent-drop failure in words.
   const unjudged = report.unknowns?.length ?? 0;
   const unjudgedNote = unjudged > 0 ? ` ${unjudged} constraint(s) unjudged.` : '';
+  // One that is false and not asked for is none: `check` says why.
+  const violated = report.violations.filter((v) => v.answer !== 'undecided');
   const feasibility: Diagnostic = {
     id: 'solve#feasible',
     ruleId: 'solve',
     severity: report.feasible ? 'info' : 'warning',
     message: report.feasible
       ? `Feasibility: no violated inequality constraint.${unjudgedNote}`
-      : `Feasibility: ${report.violations.length} violated constraint(s).${unjudgedNote}`,
+      : `Feasibility: ${violated.length} violated constraint(s).${unjudgedNote}`,
   };
-  const violations = solveViolations(model, report.violations);
+  const violations = solveViolations(model, violated);
   const unknowns = solveUnknowns(model, report.unknowns ?? []);
   const values = solveValues(model, report.values);
   const free = solveFree(model, report.free ?? []);
@@ -2121,6 +2124,7 @@ export function flushRecompute(): void {
 const NO_EVIDENCE_REPORT: EvidenceStatusReport = {
   graph: '',
   rows: [],
+  answers: answerCounts('evidence-status', []),
   current: 0,
   stale: 0,
   unrecorded: 0,

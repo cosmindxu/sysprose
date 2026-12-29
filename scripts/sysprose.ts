@@ -83,6 +83,7 @@
  * See docs/DIAGNOSTIC-CODES.md for what a diagnostic `code` means.
  */
 
+import { answerOfCoverage, withheldAnswers, type AnswerCounts } from '../src/semantics/answer';
 import { interfacesLines, interfacesReport } from '../src/semantics/mc/interfaces';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
@@ -199,6 +200,7 @@ import { isAsserted } from '../src/semantics/defining-equation';
 import {
   variabilityLines,
   variabilityReport,
+  type AnsweredVariabilityReport,
   type VariabilityReport,
   type VariabilityVerdictCounts,
 } from '../src/semantics/variability';
@@ -209,6 +211,7 @@ import {
   linkBudgetLines,
   linkBudgetReport,
   validateLinkBudgetOptions,
+  type AnsweredLinkBudgetReport,
   type LinkBudgetReport,
   type LinkBudgetVerdictCounts,
 } from '../src/semantics/link-budgets';
@@ -319,11 +322,11 @@ interface Report {
    */
   faultTree?: FaultTreeReport;
   /** The run of `variability`, which judges configurations and families (VARIABILITY_EXIT_CODES). */
-  variability?: VariabilityReport;
+  variability?: AnsweredVariabilityReport;
   /** The run of `icd`, which judges the interfaces (ICD_EXIT_CODES). */
   icd?: IcdReport;
   /** The run of `links --budget`, which judges physical capacity (LINK_BUDGET_EXIT_CODES). */
-  linkBudgets?: LinkBudgetReport;
+  linkBudgets?: AnsweredLinkBudgetReport;
   /** The run of `contracts --compose`: a refuted composition is the one decided negative that moves the exit (1). */
   compose?: ComposeVerdict;
 }
@@ -334,6 +337,7 @@ interface ComposeVerdict {
   refuted: number;
   open: number;
   undecided: number;
+  answers: AnswerCounts;
   exitCode: number;
 }
 
@@ -818,6 +822,8 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
         refinedBy: r.refs.refinedBy.map((x) => x.label),
         tracedTo: r.refs.tracedTo.map((x) => x.label),
         derivedFrom: r.refs.derivedFrom.map((x) => x.label),
+        // Of the link alone, and of a requirement alone: a statement tagged as prose is asked nothing.
+        ...(st ? answerOfCoverage(st) : {}),
       };
     });
   // Anything the ratio counts that the table did not emit. The two populations
@@ -840,6 +846,7 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
       refinedBy: [],
       tracedTo: [],
       derivedFrom: [],
+      ...answerOfCoverage(st),
     });
   }
   const forms = requirementForms(model);
@@ -859,6 +866,7 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
     // What was ASKED for, so a consumer reading a payload out of a file knows
     // whether `rows` is the whole listing or one kind of it.
     kind: kindFilter ?? null,
+    answers: sat.answers,
     rows: shown,
   };
   const pct = coveragePercent(sat);
@@ -1581,7 +1589,7 @@ async function reportContractsCompose(model: Model, name: string, args: ParsedAr
       );
     }
   }
-  const compose: ComposeVerdict = { discharged: c.discharged, refuted: c.refuted, open: c.open, undecided: c.undecided, exitCode: c.refuted > 0 ? 1 : 0 };
+  const compose: ComposeVerdict = { discharged: c.discharged, refuted: c.refuted, open: c.open, undecided: c.undecided, answers: c.answers, exitCode: c.refuted > 0 ? 1 : 0 };
   return { json: { ...(base.json as object), compose: c }, text: `${base.text}\n${lines.join('\n')}`, compose };
 }
 
@@ -2126,7 +2134,7 @@ function whyLines(v: ObligationVerdict): string[] {
     // its second half — an axiom NOT listed may still carry the claim — is the
     // whole of what a reader may conclude from a proof whose solver named no
     // core at all.
-    return v.claim === 'proved'
+    return v.claim === 'proved' || v.claim === 'holds-at-default'
       ? ['    why: no core: the solver named none for this check', `    ${CORE_SUFFICIENCY_NOTE}`]
       : [];
   }
@@ -2412,7 +2420,7 @@ async function reportVerify(
     // sentence names what it is about — a proof — and names the other two.
     // It is also gated on a run that HAS rows: a model stating no obligation
     // has nothing to say this about.
-    ...(why && r.results.length > 0 && r.results.every((v) => v.claim !== 'proved')
+    ...(why && r.results.length > 0 && r.results.every((v) => v.claim !== 'proved' && v.claim !== 'holds-at-default')
       ? [
           '  --why named nothing: no row here is `proved`, and the core this flag prints is a ' +
             'core about a proof. A core shown under `verification/inconsistent-axioms` is step ' +
@@ -3539,6 +3547,7 @@ function judgedFromRecords(
       claim: record.claim,
       discharged:
         record.claim === 'proved' ||
+        record.claim === 'holds-at-default' ||
         (record.engine === 'literal' && record.claim === 'holds-at-values'),
       code: record.code ?? null,
       detail: record.detail,
@@ -4294,6 +4303,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
                   ? { ...built.compose, exitCode: degraded ? 2 : built.compose.exitCode }
                   : undefined;
 
+  // The same figures as yes, no and undecided, with the question they answer, for every judging command alike.
+  const answers = (built.verify ?? built.consistency ?? built.refinement ?? built.behaviour ?? built.bounds ?? built.faultTree ?? built.variability ?? built.icd ?? built.linkBudgets ?? built.compose)?.answers;
+  const cases = built.verify !== undefined && built.verify.cases.cases.length > 0 ? { caseAnswers: built.verify.cases.answers } : {};
+  // Over a file that did not load as it is written the exit code is 2, and nothing is answered.
+  const asLoaded = <T>(payload: T): T => (degraded ? withheldAnswers(payload, 'the file did not load as it is written, so what was read of it may not be the model it states') : payload);
+
   const body = flagGiven(parsed, 'json')
     ? JSON.stringify(
         {
@@ -4311,8 +4326,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
           // Top level, beside `ok` and `file`, for every judging subcommand: an
           // automation reads the verdict without knowing which payload key this
           // subcommand publishes under or how its report is shaped.
-          ...(verdict ? { verdict } : {}),
-          [cmd.payloadKey]: built.json,
+          ...(verdict ? { verdict: asLoaded({ ...verdict, answers, ...cases }) } : {}),
+          [cmd.payloadKey]: asLoaded(built.json),
         },
         null,
         2,

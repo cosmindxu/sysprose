@@ -83,7 +83,7 @@ export async function answersOf(model: Model, asked: readonly Asked[] = CHEAP): 
     }
   }
   if (asked.includes('proofs')) {
-    for (const r of (await verifyModel(model, { engine: 'smt' })).results) say(`proof ${r.requirement?.qualifiedName ?? '-'}: ${squash(r.expression)}`, r.claim === 'refuted' ? 'fails' : r.claim === 'proved' ? 'proved' : '?');
+    for (const r of (await verifyModel(model, { engine: 'smt' })).results) say(`proof ${r.requirement?.qualifiedName ?? '-'}: ${squash(r.expression)}`, r.claim === 'refuted' ? 'fails' : r.claim === 'proved' || r.claim === 'holds-at-default' ? 'proved' : '?');
     for (const g of (await consistencyReport(model)).groups) say(`together ${[...new Set(g.requirements.map((r) => plainName(r.qualifiedName)))].sort().join(' ')}`, g.outcome === 'inconclusive' ? '?' : g.outcome);
     for (const g of (await refinementReport(model)).groups) say(`refinement of ${g.system.qualifiedName} at ${g.part?.qualifiedName ?? '-'}`, g.outcome === 'inconclusive' ? '?' : g.outcome);
     for (const g of (await faultTreeReport(model)).groups) say(`fault tree of ${g.top.qualifiedName} at ${g.part?.qualifiedName ?? '-'}`, ['cut-sets', 'no-cut-set', 'top-event-open'].includes(g.outcome) ? g.outcome : '?');
