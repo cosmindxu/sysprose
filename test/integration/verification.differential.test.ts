@@ -19098,6 +19098,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
     // passed over its violation. A scope held for a copy over a diamond of overrides (defs, a definition holds it), for
     // twins in a usage (own), and for twins beside a value over a `default` (twins-default). Each instance is F by hand
     // (load = 50 or 60 > 10).
+    // In defs, S has L = 50 and 60, and its binding ties L to P's load: the literal engine reads neither, as the SMT engine.
     'withheld-instance-defs': probe(`package WID {
         part def P { attribute load default = 1.0; attribute m2 = 10.0 - load; constraint c { m2 >= 0.0 } }
         part def Q { attribute L; part p : P; }
@@ -19106,10 +19107,10 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
         part def S :> Q2, Q3 { bind p.load = L; }
         part s : S;
       }`, {
-      'WID::P::c': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q::p': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q2::p': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q3::p': ['T/T/T/X', 'T'],
+      'WID::P::c': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q::p': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q2::p': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q3::p': ['T/X/T/X', 'T'],
       'WID::P::c in WID::S::p': ['?/?/?/?', 'F'],
       'WID::P::c in WID::s::p': ['?/?/?/?', 'F'],
       'WID::Q3::«AttributeUsage» in WID::S#clash': ['F/-/F/-', 'F'],
@@ -19455,6 +19456,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
     }),
     // no-default twin (`load = 1.0`): its contradiction and SMT X land on the satisfy's row in one order and on r's in
     // the other, so no ref is pinned on the rows the two orders disagree over.
+    // P says load = 1.0 and p says 50.0: the literal engine judges nothing that reads it.
     'a5-hd2-r16': probe(`package R16 {
   part def P { attribute load : ScalarValues::Real = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
   part p : P { attribute :>> load = 50.0; }
@@ -19463,7 +19465,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   satisfy R by p;
 }`, {
       'R16::p::«AttributeUsage»#binding': ['F/-/F/-', null],
-      'R16::R::«ConstraintUsage»': ['T/T/T/X', null],
+      'R16::R::«ConstraintUsage»': ['T/X/T/X', null],
       'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/X', null],
       'R16::R::«ConstraintUsage» in R16::r': ['?/?/?/X', null],
     }),
@@ -19475,7 +19477,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   part def P { attribute load : ScalarValues::Real = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
 }`, {
       'R16::p::«AttributeUsage»#binding': ['F/-/F/-', null],
-      'R16::R::«ConstraintUsage»': ['T/T/T/X', null],
+      'R16::R::«ConstraintUsage»': ['T/X/T/X', null],
       'R16::R::«ConstraintUsage» in R16::«Satisfy»': ['?/-/?/-', null],
       'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/X', null],
       'R16::R::«ConstraintUsage» in R16::r': ['-/?/-/X', null],
