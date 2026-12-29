@@ -33,6 +33,9 @@ vi.mock('../../src/library/standard-library', () => ({
 // can sync a peer's document with it, as the relay would.
 const relay = vi.hoisted(() => ({
   status: null as ((e: { status: string }) => void) | null,
+  sync: null as ((is: boolean) => void) | null,
+  /** Whether the relay answers a page that joins at once. */
+  answers: true,
   doc: null as import('yjs').Doc | null,
   awareness: null as import('y-protocols/awareness').Awareness | null,
 }));
@@ -47,8 +50,11 @@ vi.mock('../../src/collab/provider', async (importOriginal) => {
       relay.awareness = awareness;
       return {
         provider: {
-          on: (event: string, listener: (e: { status: string }) => void) => {
-            if (event === 'status') relay.status = listener;
+          on: (event: string, listener: (e: never) => void) => {
+            if (event === 'status') relay.status = listener as typeof relay.status;
+            // The relay's first answer: what the room holds is in the document. Held back where a test plays the relay.
+            if (event === 'sync') relay.sync = listener as unknown as typeof relay.sync;
+            if (event === 'sync' && relay.answers) relay.sync!(true);
           },
           off: () => {},
         },
@@ -166,6 +172,8 @@ function reset(): void {
 }
 
 const st = () => useAppStore.getState();
+// A browser that holds no project: one a test before stored under the same name would have Save ask first.
+beforeEach(() => localStorage.clear());
 /**
  * Validate, Check or Solve with all of its work in this task, as on a small model over a machine at rest: here the first
  * model solved, or a loaded machine, takes longer than the page gives one task, and the rows then come in a later one.
@@ -2613,10 +2621,10 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
         await pageIsFile('retype Z then to Q');
       });
 
-      // The two readings that stay WEAKER or different than the file's, pinned with their reasons (docs/USER-GUIDE.md,
-      // 'Four more cases are not followed'): neither is a satisfied or refuted verdict the file does not give.
+      // A reading that agrees with the file's, and one that stays different, pinned with its reason (docs/USER-GUIDE.md,
+      // 'Four more cases are not followed'): it is no satisfied or refuted verdict the file does not give.
       it('the readings that differ from the file stay abstentions, not verdicts', async () => {
-        // A binding with a stale end is set aside: the numeric lane abstains where the file decides.
+        // A binding with a stale end is set aside: the default it would replace stands, and the page decides as the file does.
         load(`package DB {
   part def P { attribute load default = 11.0; }
   part def Q { attribute L; part p : P; }
@@ -2628,7 +2636,7 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
         st().deleteElement(st().model.children(byName('Q').id).find((c) => c.declaredName === 'L')!.id);
         const page = await surfaces(st().model);
         const file = await surfaces(reopened(st().model));
-        expect(page['DB::c1'], 'page: the numeric lane abstains (?)').toBe('F/F/?/F');
+        expect(page['DB::c1'], 'page').toBe('F/F/F/F');
         expect(file['DB::c1'], 'file: decided').toBe('F/F/F/F');
         // A name the stale copy still bears resolves on the page: the numeric lane reads the equation as imposed (t),
         // where the file's unresolved name decides nothing. No satisfied or refuted cell on any surface of either.
@@ -3830,8 +3838,10 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         // Weaker only: the page abstains where the file decides, never the other way (`X`: the file's SMT axioms are
         // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named. 32180 c4 (`u1.M == 21.0`): what D2 has of M is
         // the copy its binding made, which says nothing, so u1 has D3's `:>> M default = 14.0`, and the file reads that.
+        // 42267 c2 and c6 (`u0.N2 == 13.0`, `u1.N2 == 14.0`): once Q0's M is named N2, D1's `X :>> Q0::N2` answers to that name too, but
+        // D2 has an N2 of its own, 17, and that is what the name means (KerML 7.3.4.5). The file reads it.
         const F = 'F/F/F/X';
-        const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', '?/?/?/X'], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', '?/?/F/X'], 'G::c7': ['?/?/?/?', F] };
+        const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', F], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', F], 'G::c7': ['?/?/?/?', F] };
         // After K takes N's name, `u0.K` (c1) is read through D2's renamed redefinition `M2 :>> K` on the page as the
         // file reads it (closing-readings RN-1): the page no longer abstains there.
         const { 'G::c1': _c1, ...renamedN42267 } = weaker42267;
@@ -4341,8 +4351,9 @@ describe('google drive — the boot, and opening a file’s text', () => {
   });
 
   it('flushRecompute runs the recompute an edit is waiting on, now, with its force flag', () => {
-    useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
     st().createElement('PartDefinition', null, 'Flushed');
+    // Set past the Text view, whose keystrokes take the flag off.
+    useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
     expect(recomputePending()).toBe(true);
     expect(st().textBuffer).toBe('typed, not applied');
     flushRecompute();
@@ -4474,8 +4485,8 @@ describe('google drive — the boot, and opening a file’s text', () => {
     });
 
     it('is finished by flushRecompute in the task that calls it, with the force flag the edit gave it', () => {
-      useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
       st().createElement('PartDefinition', null, 'Flushed');
+      useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
       vi.advanceTimersToNextTimer();
       expect(recomputePending()).toBe(true);
       expect(forcedRecomputePending(), 'a local edit forced it').toBe(true);
@@ -7515,7 +7526,7 @@ describe('google drive', () => {
      * apply the older text over the edit: the edit goes first, as in a Drive
      * save's upload.
      */
-    it('Save right after an edit in the app holds the edit: the edit’s recompute goes before the typed text', async () => {
+    it('Save right after an edit in the app over typed text holds both: the text was applied before the edit', async () => {
       const { saved, restore } = recordingSave();
       try {
         await model();
@@ -7524,7 +7535,7 @@ describe('google drive', () => {
         st().createElement('PartDefinition', st().model.roots().find((r) => r.attrs.isLibrary !== true)!.id, 'Edited');
         expect(forcedRecomputePending()).toBe(true);
         await commandById('tb-save')!.run();
-        expect(saved).toEqual([['Drone', 'Edited']]);
+        expect(saved).toEqual([['Typed', 'Edited']]);
         expect(st().textDirty).toBe(false);
         expect(st().textBuffer).toContain('part def Edited;');
       } finally {
@@ -8250,7 +8261,8 @@ describe('unsaved work — what a command that replaces the model asks about', (
       expect(st().textBuffer, 'laid out afresh').toBe('package Swarm {\n    part def Drone;\n}');
       expect(unsaved(), 'saved as of the click').toBe(false);
       refuse();
-      await expect(saving).rejects.toThrow();
+      await saving;
+      expect(st().drive.notice?.message, 'said, not thrown into the console').toContain('Not saved');
       expect(unsaved(), 'nothing was stored').toBe(true);
       const run = vi.fn();
       st().driveGuard('New', 'dirty', run);
@@ -9317,13 +9329,15 @@ describe('a field’s change over text typed in the Text view and not applied', 
       expect(named('Later'), 'applied').toBe(true);
       expect(note(), 'the earlier change was made over the text applied since').toBeNull();
 
-      // ...or replaced by the model's own text: an edit in the app forces the recompute.
+      // ...or replaced by the model's own text, which the Text view's own button does.
       relay = await relayModel();
       st().setTextBuffer(OTHER(st().textBuffer));
       st().updateElement(relay, { declaredName: 'Kite' });
       st().createElement('PartDefinition', rootId(), 'Edited');
       flushRecompute();
-      expect(st().textDirty, 'the edit replaced the typed text').toBe(false);
+      expect(st().textDirty, 'the edit left the typed text').toBe(true);
+      st().regenerateText();
+      expect(st().textDirty, 'replaced').toBe(false);
       st().setTextBuffer(st().textBuffer.replace('part def Edited;', 'part def Edited;\n    part def Later;'));
       await runSave();
       expect(named('Later'), 'applied').toBe(true);
@@ -9669,9 +9683,9 @@ describe('the load health never vouches for a text that does not load (review 20
   });
 
   /* B's probes: a transition's free text, typed in Properties. */
-  const TERM = 'package T {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition go first a accept go then b;\n    transition b then final;\n  }\n}\n';
-  const CARRIER = 'package F {\n  state def M {\n    @SysproseVerification::PropertyPattern { attribute pattern = "cover"; attribute scope = "globally"; attribute p = "state final"; }\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n}\n';
-  const PLAIN = 'package G {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n}\n';
+  const TERM = 'package T {\n  state def M {\n    state a;\n    state b;\n    transition go first a accept go then b;\n    transition b then done;\n  }\n}\n';
+  const CARRIER = 'package F {\n  state def M {\n    @SysproseVerification::PropertyPattern { attribute pattern = "cover"; attribute scope = "globally"; attribute p = "state b"; }\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n}\n';
+  const PLAIN = 'package G {\n  state def M {\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n}\n';
   const TRANSITION_TEXT: Array<[string, string, string, string]> = [
     // S2: a triggered machine.
     [TERM, 'go', 'trigger', 'go now'],
@@ -10175,9 +10189,8 @@ describe('the load health never vouches for a text that does not load (review 20
   state def M {
     state s1;
     state s2;
-    state final;
     transition t1 first s1 then s2;
-    transition t2 first s2 then final;
+    transition t2 first s2 then done;
   }
   part def Pump { attribute rate = 2; }
   constraint def Lim { in attribute lim; lim <= 10 }
@@ -10209,7 +10222,7 @@ describe('the load health never vouches for a text that does not load (review 20
     ...['k\ng', 'kg]', 'kg; part def Z'].map((v): [string, () => void] => [`unit ${JSON.stringify(v)} (API)`, setRaw('rate', { unit: v })]),
     ...['1..', '1 2', '1]', '*..*'].map((v): [string, () => void] => [`multiplicity ${JSON.stringify(v)}`, setIn('p', 'multiplicity', v)]),
     ...['sideways', 'in out'].map((v): [string, () => void] => [`direction ${JSON.stringify(v)} (API)`, setRaw('lim', { direction: v })]),
-    ...['Pu\nmp', '', 'done', "a'b", 'part', 'Pump Two', 'Pump;'].map((v): [string, () => void] => [`name ${JSON.stringify(v)}`, renamed('Pump', v)]),
+    ...['Pu\nmp', '', 'then', "a'b", 'part', 'Pump Two', 'Pump;'].map((v): [string, () => void] => [`name ${JSON.stringify(v)}`, renamed('Pump', v)]),
     ...['s\n2', 'state'].map((v): [string, () => void] => [`state name ${JSON.stringify(v)}`, renamed('s2', v)]),
   ];
   it('a mutation fuzz of every verbatim field: 0 errors only over texts a terminal loads as the model on screen, and Reachability never `holds` over one it rejects', async () => {

@@ -22,14 +22,49 @@ import { LEGACY_STORAGE_DB } from '../branding';
  * the live {@link Model} class.
  */
 export interface ProjectStore {
-  /** Create or overwrite the project named `name`. */
-  saveProject(name: string, data: SerializedModel): Promise<void>;
+  /**
+   * Create or overwrite the project named `name`. With `over`, only what the caller knows of is overwritten: a copy that
+   * carries one of those stamps ({@link stampOf}), so with none of them nothing at all. Another copy of that name is left as it is,
+   * and the save rejects with {@link ProjectInTheWay}. The look and the write are one step, so no other tab's save falls
+   * between them.
+   */
+  saveProject(name: string, data: SerializedModel, opts?: { over?: readonly string[] }): Promise<void>;
   /** Load a project, or `null` when no project with that name exists. */
   loadProject(name: string): Promise<SerializedModel | null>;
   /** Names of all stored projects (unordered). */
   listProjects(): Promise<string[]>;
   /** Remove a project; a no-op when it does not exist. */
   deleteProject(name: string): Promise<void>;
+}
+
+/** `data` with the mark of one save beside the model, in its `meta`: which save a stored copy comes from. */
+export function withStamp(data: SerializedModel, stamp: string): SerializedModel {
+  return { ...data, meta: { ...data.meta, savedStamp: stamp } };
+}
+
+/** The mark of the save a stored copy comes from; empty for one an earlier build stored, which wrote none. */
+export function stampOf(data: SerializedModel): string {
+  const stamp = data.meta?.savedStamp;
+  return typeof stamp === 'string' ? stamp : '';
+}
+
+/** A save stored nothing: the browser holds another copy under that name than the one the caller knows of. */
+export class ProjectInTheWay extends Error {
+  override name = 'ProjectInTheWay';
+  constructor(
+    readonly project: string,
+    /** The stamp of the copy that is there. */
+    readonly stamp: string,
+  ) {
+    super(`another copy is stored under the name ${project}`);
+  }
+}
+
+/** Throw {@link ProjectInTheWay} when `there`, stored under `name`, is no copy `over` allows to overwrite. */
+function refuseOver(name: string, there: SerializedModel | null | undefined, over: readonly string[] | undefined): void {
+  if (over === undefined || !there) return;
+  const stamp = stampOf(there);
+  if (!over.includes(stamp)) throw new ProjectInTheWay(name, stamp);
 }
 
 /** Deep-clone a JSON-safe value (so stored snapshots never alias live data). */
@@ -49,7 +84,8 @@ function clone<T>(value: T): T {
 export class InMemoryStore implements ProjectStore {
   private readonly projects = new Map<string, SerializedModel>();
 
-  async saveProject(name: string, data: SerializedModel): Promise<void> {
+  async saveProject(name: string, data: SerializedModel, opts: { over?: readonly string[] } = {}): Promise<void> {
+    refuseOver(name, this.projects.get(name), opts.over);
     this.projects.set(name, clone(data));
   }
 
@@ -105,7 +141,9 @@ export class LocalStorageStore implements ProjectStore {
     return this.prefix + name;
   }
 
-  async saveProject(name: string, data: SerializedModel): Promise<void> {
+  async saveProject(name: string, data: SerializedModel, opts: { over?: readonly string[] } = {}): Promise<void> {
+    const raw = opts.over === undefined ? null : this.storage.getItem(this.key(name));
+    if (raw !== null) refuseOver(name, JSON.parse(raw) as SerializedModel, opts.over);
     this.storage.setItem(this.key(name), JSON.stringify(data));
   }
 
@@ -203,8 +241,31 @@ export class IndexedDBStore implements ProjectStore {
     });
   }
 
-  async saveProject(name: string, data: SerializedModel): Promise<void> {
-    await this.tx('readwrite', (store) => store.put(clone(data), name));
+  async saveProject(name: string, data: SerializedModel, opts: { over?: readonly string[] } = {}): Promise<void> {
+    if (opts.over === undefined) {
+      await this.tx('readwrite', (store) => store.put(clone(data), name));
+      return;
+    }
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      // One transaction: the browser runs no other tab's write between the look and the put.
+      const transaction = db.transaction(IndexedDBStore.STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(IndexedDBStore.STORE_NAME);
+      let refused: unknown = null;
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(refused ?? transaction.error);
+      transaction.onerror = () => reject(refused ?? transaction.error);
+      const there = store.get(name) as IDBRequest<SerializedModel | undefined>;
+      there.onsuccess = () => {
+        try {
+          refuseOver(name, there.result, opts.over);
+          store.put(clone(data), name);
+        } catch (err) {
+          refused = err;
+          transaction.abort();
+        }
+      };
+    });
   }
 
   async loadProject(name: string): Promise<SerializedModel | null> {

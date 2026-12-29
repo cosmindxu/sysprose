@@ -207,6 +207,7 @@ function TreeRow({
         {isRenaming ? (
           <input
             data-testid="tree-rename"
+            aria-label="New name"
             className="tree-rename-input"
             autoFocus
             defaultValue={name ?? ''}

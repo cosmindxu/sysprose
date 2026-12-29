@@ -164,7 +164,7 @@ function assertedAt(model: Model, way: readonly Step[], c: ElementRecord, points
   const many = way.slice(1).map((s) => manifold(model, s.at)).find((m) => m !== undefined);
   why ??= many;
   const of = way.slice(1).map((s) => s.name ?? `«${s.at.eClass}»`).join('.');
-  const name = `${c.declaredName ?? `\`${words.length > 60 ? `${words.slice(0, 57)}...` : words}\``}${of === '' ? '' : ` in ${of}`}`;
+  const name = `${nameOf(model, c) ?? `\`${words.length > 60 ? `${words.slice(0, 57)}...` : words}\``}${of === '' ? '' : ` in ${of}`}`;
   const body = c.attrs.negated === true || c.attrs.isNegated === true ? `not (${text.join('')})` : text.join('');
   return [{ constraint: c, name, as: why === undefined ? { text: body } : { why } }];
 }
@@ -351,6 +351,9 @@ function manifold(model: Model, f: ElementRecord): string | undefined {
   const plain = manyOf(model, f);
   return plain === undefined || /^1(\.\.1)?$/.test(plain) ? undefined : `\`${nameOf(model, f) ?? `«${f.eClass}»`}\` has the multiplicity [${plain}]`;
 }
+
+/** Has a selection a part in what `names`, a path from the family or from one of its configurations, has? */
+export const readsSelected = (model: Model, family: ElementRecord, names: readonly string[], points: Points): boolean => isSelected(model, [family], names, points);
 
 /**
  * Has a selection a part in what the path has, read from the last of `scopes`: does it go through one of `points`, or does what a

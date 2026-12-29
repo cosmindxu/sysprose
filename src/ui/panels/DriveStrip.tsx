@@ -61,6 +61,7 @@ export type DriveStripStatus =
   | 'link-unsupported'
   | 'saveas'
   | 'rewrite'
+  | 'save-over'
   | 'guard'
   | 'conflict'
   | 'saving'
@@ -101,13 +102,14 @@ const CLOSED_TAIL = DRIVE_MESSAGES.closed('');
  * file does not hold), or null for none.
  */
 export function driveStripStatus(d: DriveState, dirty: boolean): DriveStripStatus | null {
-  // Before a command replaces work nothing holds, the question is asked with
+  // Before a command replaces work nothing holds, or a save another project
+  // in this browser, the question is asked with
   // Google Drive or without it — and after a save in this browser, or an
   // export, kept typed text back, or an element went to the top level of the
   // model rather than into the standard library, the note says so with it or
   // without it. (An error notice carries the privacy page's link, which only
   // a configuration names.)
-  if (d.prompt?.kind === 'guard') return 'guard';
+  if (d.prompt?.kind === 'guard' || d.prompt?.kind === 'save-over') return d.prompt.kind;
   if (d.configStatus !== 'ready' || d.config === null) {
     if (d.link?.status === 'unsupported') return 'link-unsupported';
     return d.notice?.kind === 'info' ? 'info' : null;
@@ -321,6 +323,11 @@ export function DriveStrip(): JSX.Element | null {
         </>
       );
       break;
+    case 'save-over': {
+      const prompt = drive.prompt as SaveOverPrompt;
+      form = <SaveOverForm key={`${prompt.name}|${prompt.stamp}`} prompt={prompt} />;
+      break;
+    }
     case 'guard': {
       const prompt = drive.prompt as Extract<DrivePrompt, { kind: 'guard' }>;
       const keep = (
@@ -638,7 +645,7 @@ export function DriveStrip(): JSX.Element | null {
   }
 
   const note = driveStripNote(drive, status);
-  const alert = status === 'conflict' || status === 'error' || status === 'guard';
+  const alert = status === 'conflict' || status === 'error' || status === 'guard' || status === 'save-over';
   const tone = status === 'conflict' ? ' drive-strip-conflict' : status === 'error' ? ' drive-strip-error' : '';
   // A link the clipboard refused stays beside whatever row is showing — a
   // copy asked for during a save, an error or a question is not lost — in
@@ -673,6 +680,60 @@ export function DriveStrip(): JSX.Element | null {
         </div>
       )}
     </div>
+  );
+}
+
+type SaveOverPrompt = Extract<DrivePrompt, { kind: 'save-over' }>;
+
+/**
+ * Save met another copy under the project's name in this browser: keep both, under another name, or replace that one. The
+ * field takes no focus: the question comes up while the user may be typing, and Ctrl/Cmd+S leaves the keys where they are.
+ */
+function SaveOverForm({ prompt }: { prompt: SaveOverPrompt }): JSX.Element {
+  const [name, setName] = useState(prompt.suggested);
+  const empty = name.trim() === '';
+  return (
+    <form
+      className="drive-strip-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!empty) void store().answerSaveOver('rename', name);
+      }}
+    >
+      <label className="drive-strip-text drive-strip-field">
+        <span>{DRIVE_MESSAGES.saveOver(prompt.name, prompt.why)} Save this one as</span>
+        <input
+          data-testid="save-over-name"
+          className="drive-input"
+          value={name}
+          spellCheck={false}
+          onChange={(e) => setName(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') void store().answerSaveOver('cancel');
+          }}
+        />
+      </label>
+      <span className="drive-strip-actions">
+        <StripButton
+          testid="save-over-rename"
+          type="submit"
+          disabled={empty}
+          title={empty ? 'Type a name for the project' : 'Keep both projects in this browser'}
+        >
+          Save under this name
+        </StripButton>
+        <StripButton
+          testid="save-over-replace"
+          title={`Store this model in place of the ${prompt.name} this browser holds: that one is lost`}
+          onClick={() => void store().answerSaveOver('replace')}
+        >
+          Replace {prompt.name}
+        </StripButton>
+        <StripButton testid="save-over-cancel" title="Save nothing" onClick={() => void store().answerSaveOver('cancel')}>
+          Cancel
+        </StripButton>
+      </span>
+    </form>
   );
 }
 

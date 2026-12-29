@@ -16,7 +16,9 @@
  *      over the relay's cap closes only its own connection; the standard
  *      library is in no room's document (each page loads it itself);
  *   5. two elements each moved into the other at once are held alike by both
- *      pages and a page that joins.
+ *      pages and a page that joins;
+ *   6. a page that joins opens the room's model and adds none of its own, reads round
+ *      an entry another program wrote wrong, and says when it is cut off.
  *
  * Presence/awareness is lightweight and reliable; whole-model CRDT sync (both
  * clients carry the full standard library, which the room's document does not)
@@ -488,6 +490,61 @@ test('two peers who each move one of two elements into the other at once, and a 
       expect(roots).not.toContain(y);
       await expect(page.locator(`[data-elementid="${x}"]`).first()).toBeVisible({ timeout: SYNC });
     }
+    for (const [i, e] of errors.entries()) expect(e, `page${i + 1} console errors:\n${e.join('\n')}`).toEqual([]);
+  } finally {
+    for (const ctx of ctxs) await ctx.close();
+  }
+});
+
+test('a page that joins opens the room\'s model alone, reads round a malformed entry, and says when it is cut off', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const room = `e2e-join-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const ctxs = [await browser.newContext(), await browser.newContext()];
+  const [page1, page2] = [await ctxs[0]!.newPage(), await ctxs[1]!.newPage()];
+  const errors = [captureErrors(page1), captureErrors(page2)];
+  const own = (page: Page): Promise<string[]> =>
+    page.evaluate(() => {
+      const api = (window as unknown as { sysml: SysmlSdk }).sysml;
+      return api.elementsOfType('Package').filter((p) => api.roots().some((r) => r.id === p.id) && !p.id.startsWith('stdlib:')).map((p) => p.declaredName ?? '');
+    });
+  try {
+    const cut = await cuttable(page2);
+    await gotoRoom(page1, room);
+    await openCollabConnected(page1);
+    expect(await own(page1)).toEqual(['VehicleModel']);
+
+    // Another program in the room writes an element whose name is no text, and one that is none.
+    await new Promise<void>((done, reject) => {
+      const ws = new WebSocket(`${RELAY}/${encodeURIComponent(room)}`);
+      ws.on('error', reject);
+      ws.on('open', () => {
+        const doc = new Y.Doc();
+        doc.getMap('elements').set('bad1', new Y.Map<unknown>([['eClass', 'PartUsage'], ['declaredName', { marker: 1 }]]));
+        doc.getMap('elements').set('bad2', 'no element');
+        const enc = encoding.createEncoder();
+        encoding.writeVarUint(enc, 0);
+        syncProtocol.writeUpdate(enc, Y.encodeStateAsUpdate(doc));
+        ws.send(encoding.toUint8Array(enc), () => setTimeout(() => (ws.close(), done()), 500));
+      });
+    });
+    await expect(page1.getByTestId('room-unread')).toContainText('2 elements of this room cannot be read');
+
+    await gotoRoom(page2, room);
+    await openCollabConnected(page2);
+    expect(await own(page2), 'the sample once, not once for each page').toEqual(['VehicleModel']);
+    expect(await own(page1)).toEqual(['VehicleModel']);
+    await expect(page2.getByTestId('drive-strip')).toContainText('was not put into the room');
+    await page1.evaluate(() => (window as unknown as { sysml: SysmlSdk }).sysml.create('Package', { id: 'after-bad', declaredName: 'AfterBad', ownerId: null }));
+    await expect.poll(() => own(page2), { timeout: SYNC }).toEqual(['VehicleModel', 'AfterBad']);
+
+    // Page 2 is cut off: nothing comes through, and nothing closes the connection.
+    cut.hold();
+    const since = Date.now();
+    await expect(page2.getByTestId('room-cut-off')).toContainText('No connection to the room', { timeout: 25_000 });
+    console.log(`cut off, said after ${Date.now() - since} ms`);
+    await expect(page2.getByTestId('collab-status')).toHaveAttribute('data-connected', 'false');
+    cut.release();
+    await expect(page2.getByTestId('room-cut-off')).toHaveCount(0, { timeout: 25_000 });
     for (const [i, e] of errors.entries()) expect(e, `page${i + 1} console errors:\n${e.join('\n')}`).toEqual([]);
   } finally {
     for (const ctx of ctxs) await ctx.close();

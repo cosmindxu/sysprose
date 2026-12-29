@@ -302,6 +302,17 @@ function ProblemsTab(props: {
           data-concern={concern}
           onClick={() => d.elementId && select(d.elementId)}
           title={d.elementId ? 'Select the related element' : undefined}
+          // A row is reached and read by keyboard; the arrows go from row to row, Enter or the space bar selects.
+          tabIndex={0}
+          role={d.elementId ? 'button' : 'note'}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              const next = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling;
+              if (next instanceof HTMLElement && next.classList.contains('problem-row')) next.focus();
+            } else if ((e.key === 'Enter' || e.key === ' ') && d.elementId) select(d.elementId);
+            else return;
+            e.preventDefault();
+          }}
         >
           <span className={`problem-sev ${d.severity}`}>
             {icon(d.severity)} {d.severity}
@@ -429,6 +440,7 @@ function ApiTab(): JSX.Element {
       <textarea
         className="api-query"
         data-testid="api-query"
+        aria-label="Query, as JSON"
         spellCheck={false}
         value={queryText}
         onChange={(e) => setQueryText(e.target.value)}

@@ -754,21 +754,14 @@ describe('SI scaling is the gates’ decision, and the encoder follows it', () =
   });
 
   it('leaves a relation the gates did not scale in its own magnitudes', async () => {
-    const model = await load(UNSCALED);
-    const reading = relationWith(model, 'range');
+    // A bare `10.0` beside a kilometre feature says no one length, and is not encoded; beside metres it is ten of them.
+    expect(relationWith(await load(UNSCALED), 'range').encodable).toMatchObject({ reason: 'unit-unresolved' });
+    const reading = relationWith(await load(UNSCALED.replace('[km]', '[m]')), 'range');
     expect(reading.encodable).toBe(true);
-    // The declared-unit contract: a bare `10.0` beside a kilometre feature is
-    // ten kilometres, and the gates decline to scale precisely so that both
-    // surfaces read it that way.
     expect(reading.scale).toBeUndefined();
 
     const r = encodeRelation(reading.node!, encodeVariablesOf(reading));
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.term).toBe('(<= |P::Sensor::range| 10.0)');
-    expect(r.term, 'scaling here would report 5000 <= 10 for a constraint that holds').not.toContain(
-      '1000.0',
-    );
+    expect(r.ok && r.term).toBe('(<= |P::Sensor::range| 10.0)');
   });
 
   it('an explicit `scaled: false` is the same reading as no ScaleMap', async () => {

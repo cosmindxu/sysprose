@@ -22,6 +22,7 @@
  *    wire JSON surfaces metaclass-specific fields as open `additionalProperties`.
  */
 
+import { linearPattern, QueryRefused, type LinearPattern } from './linear-pattern';
 import type { ElementRecord, Model } from '@core/index';
 
 /** The primitive (leaf) comparison operators. */
@@ -246,43 +247,36 @@ function numericOf(x: unknown): number {
 }
 
 /** Cache compiled patterns so a query over N elements compiles once, not N times. */
-const regexCache = new Map<string, RegExp | null>();
+const patternCache = new Map<string, LinearPattern>();
 
-/**
- * ReDoS-safe `matches`. The pattern comes from unauthenticated callers
- * (`POST /queries`, stored queries), so we reject patterns whose shape admits
- * catastrophic backtracking (nested/adjacent unbounded quantifiers) and bound
- * both the pattern and the tested string length. A rejected pattern never
- * matches rather than blocking the event loop.
- */
-function safeRegexTest(pattern: string, input: string): boolean {
-  if (pattern.length > 1000 || input.length > 100_000) return false;
-  let re = regexCache.get(pattern);
-  if (re === undefined) {
-    re = isDangerousPattern(pattern) ? null : tryCompile(pattern);
-    regexCache.set(pattern, re);
+/** The work one query may take, in steps of a pattern and comparisons of a property: a few seconds at most. */
+const MAX_WORK = 100_000_000;
+/** What one comparison counts: it may build a qualified name. */
+const COMPARISON = 20;
+let work = 0;
+
+function spend(steps: number): void {
+  work += steps;
+  if (work > MAX_WORK) {
+    work = 0;
+    throw new QueryRefused('the query takes too much work for this model: ask for less at once, or write a shorter pattern');
   }
-  return re !== null && re.test(input);
 }
 
-/**
- * Reject the classic exponential-backtracking shape: an unbounded quantifier
- * (`+`, `*`, or `{n,}`) applied to a group or character class that itself
- * already contains an unbounded quantifier — e.g. `(a+)+`, `(a*)*`, `([a-z]+)*`.
- */
-function isDangerousPattern(pattern: string): boolean {
-  return /(\([^)]*[+*][^)]*\)|\[[^\]]*\]\+|\[[^\]]*\]\*)\s*[+*]|\)\s*[+*]\s*[+*]/.test(pattern);
-}
-
-function tryCompile(pattern: string): RegExp | null {
-  try {
-    return new RegExp(pattern);
-  } catch {
-    return null;
+/** `matches`: the pattern comes from whoever may call the server, so its time must not depend on its shape ({@link linearPattern}). */
+function matchesPattern(pattern: string, input: string): boolean {
+  let read = patternCache.get(pattern);
+  if (read === undefined) {
+    if (pattern.length > 1000) throw new QueryRefused('the pattern is too large');
+    read = linearPattern(pattern);
+    if (patternCache.size >= 200) patternCache.clear();
+    patternCache.set(pattern, read);
   }
+  return read.test(input, spend);
 }
 
 function evalPrimitive(model: Model, el: ElementRecord, c: PrimitiveConstraint): boolean {
+  spend(COMPARISON);
   const actual = getProperty(model, el, c.property);
   switch (c.operator) {
     case 'exists': {
@@ -302,7 +296,7 @@ function evalPrimitive(model: Model, el: ElementRecord, c: PrimitiveConstraint):
     case '>=':
       return actual != null && (actual as number | string) >= c.value;
     case 'matches':
-      return typeof actual === 'string' && safeRegexTest(String(c.value), actual);
+      return typeof actual === 'string' && matchesPattern(String(c.value), actual);
     case 'in':
       return Array.isArray(c.value) && c.value.some((v) => looseEq(v, actual));
     case 'contains': {
@@ -314,6 +308,22 @@ function evalPrimitive(model: Model, el: ElementRecord, c: PrimitiveConstraint):
       return false;
   }
 }
+
+/**
+ * Refuse a constraint this evaluation does not understand, before any element is asked: answered with "no match", one under a
+ * `not` would match everything.
+ */
+function understood(c: Constraint): void {
+  const comp = asComposite(c);
+  if (comp) {
+    for (const o of comp.operands) understood(o);
+    return;
+  }
+  const { operator, value } = (c ?? {}) as PrimitiveConstraint;
+  if (!OPERATORS.has(operator)) throw new QueryRefused(`the query has a condition with the operator ${JSON.stringify(operator) ?? 'missing'}, which is none of ${[...OPERATORS].join(' ')}, nor \`and\`, \`or\`, \`not\` with a list`);
+  if (operator === 'matches') matchesPattern(String(value), '');
+}
+const OPERATORS: ReadonlySet<unknown> = new Set(['=', '!=', '<', '>', '<=', '>=', 'in', 'contains', 'matches', 'exists']);
 
 /** Evaluate a constraint (leaf or composite) against a single element. */
 export function matchesConstraint(model: Model, el: ElementRecord, c: Constraint): boolean {
@@ -356,6 +366,8 @@ export function evaluateQuery(model: Model, query: Query = {}): QueryResult {
     pool = model.all();
   }
 
+  work = 0;
+  if (query.constraint) understood(query.constraint);
   const matched = query.constraint
     ? pool.filter((el) => matchesConstraint(model, el, query.constraint!))
     : pool;

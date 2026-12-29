@@ -485,34 +485,21 @@ describe('not decided — rows 5, 6 and 7, one per clause of `walkIsExact`', () 
 });
 
 describe('not decided — the chase budget, the clause after the three', () => {
-  /** `s0 → s1 → … → s70` on completion, and no trigger: a chain the budget stops at `s64`. */
-  function chain70(): { model: Model; machineId: ElementId } {
+  it('a chain longer than the budget is followed to its end, so the answer is the machine\u2019s and not the budget\u2019s', () => {
+    // `s0 → s1 → … → s70` on completion, and no trigger: one run, which visits every state. It was `not-decided` while the walk
+    // stopped at `s64`. The clause itself is held over a hand-made walk (`semantics.mc.publishable.test.ts`).
     const m = new Model();
     const f = new ModelFactory(m);
     const sm = f.stateDef('Chain');
     const states = Array.from({ length: 71 }, (_, i) => f.state(`s${i}`, sm.id));
     for (let i = 0; i < 70; i++) f.transition(states[i].id, states[i + 1].id, { ownerId: sm.id });
-    return { model: m, machineId: sm.id };
-  }
-
-  it('a walk that follows the budget is not read for the modality: `budget`, with the budget sentence and no value', () => {
-    // The first walk has to cut this chain, so the walk carries the chase
-    // position and stops at `s64` with `s64 -> s65` still due: no trigger, no
-    // dwell, no undecided guard — only clause (e) fails. Whatever an answer
-    // read over that relation would be, the gate does not read it as the
-    // machine's, and the row says which clause.
-    const { model, machineId } = chain70();
-    const walk = exploreMachine(model, machineId);
-    expect(walk.chaseKeyed).toBe(true);
-    expect(walk.chaseStops).toBe(1);
-    expect(walkIsExact(walk, walk.bounds).failedClause).toBe('budget');
-    const v = checkProperty(model, machineId, absence('state s10'));
-    expect(v.claim).toBe('fail');
-    const m = modalityOf(v);
-    expect(m.value).toBe('not-decided');
-    expect(m.failedClause).toBe('budget');
-    expect(m.sentence).toMatch(/^not decided: the interpreter\u2019s chase budget stops a run of this machine/);
-    expect(m.avoiding).toBeNull();
+    const walk = exploreMachine(m, sm.id);
+    expect(walkIsExact(walk, walk.bounds).failedClause).toBeNull();
+    for (const s of ['s10', 's70']) {
+      const v = checkProperty(m, sm.id, absence(`state ${s}`));
+      expect(v.claim).toBe('fail');
+      expect(modalityOf(v)).toMatchObject({ value: 'guaranteed', failedClause: null });
+    }
   });
 });
 

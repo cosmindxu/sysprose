@@ -8,7 +8,8 @@
  *    default is checked against it, and gives a value only to a feature that has neither;
  *  - a value given by a path (`:>> e.w = 5.0`) is a further value of that feature: it replaces nothing, not even a default;
  *  - a name is looked up from where it is written, and stands for that feature as redefined in the part that is read;
- *  - a bare number beside a quantity is in that quantity's declared unit where the relation has no other unit.
+ *  - a bare number beside a quantity is read where the quantity is in its coherent SI unit and the relation has no other unit;
+ *    beside one in another unit it says nothing, unless it is zero and the scale has no origin of its own.
  * `-` is "no answer": no value, two values, units that do not agree. `?` is a question the text does not settle, or that
  * this evaluator does not: there the surfaces are held to one another only.
  */
@@ -250,6 +251,8 @@ function isLeftUnit(s: Slot): boolean {
   return all.length > 1 && literalUnit(all.at(-1)!.value) === undefined && unitOf(s) !== UNITS[KINDS[s.kind].unit ?? ''];
 }
 
+const ONE = num('1');
+
 /** The units beside a bare number; `undefined` where a product or a quotient makes one nothing names. */
 type Units = () => Set<Unit> | undefined;
 
@@ -405,6 +408,9 @@ class Reading {
       if (units === undefined) return OPEN;
       const [unit] = units;
       if (units.size !== 1 || !sameDim(unit!.dim, quantity.dim)) return NONE;
+      const bare = quantity === r ? a : b;
+      const isShifted = unit!.offset.n !== 0n;
+      if (isShifted || (cmp(unit!.factor, ONE) !== 0 && bare.n !== 0n)) return NONE;
       dim = quantity.dim;
       if (quantity === r) a = inUnit(a, unit!);
       else b = inUnit(b, unit!);

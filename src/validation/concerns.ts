@@ -25,6 +25,7 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'function-port-allocation': 'method',
   'requirement-subject': 'method',
   'split-declaration': 'method',
+  'name-looks-alike': 'method',
   // Legal by the standard, and rarely meant: ports of unlike types joined, a value of two types neither of which knows the other.
   'connection-compatibility': 'method',
   'subset-type-conformance': 'method',
@@ -38,6 +39,7 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'flow-definition-unread': 'tool',
   'modifier-not-read': 'tool',
   'setting-not-read': 'tool',
+  'constraint-value-not-read': 'tool',
   'unwritable-note-body': 'tool',
 };
 
@@ -52,6 +54,7 @@ const APP_CONCERN: Readonly<Record<string, (d: Pick<Diagnostic, 'severity'>) => 
   solve: (d) => (d.severity === 'error' ? 'tool' : 'design'),
   simulate: (d) => (d.severity === 'error' ? 'tool' : 'design'),
   'fmi-import': () => 'tool',
+  'fmi-export': () => 'tool',
 };
 
 /** Codes of the load that say what this tool does not read, or how it reads it, of a text the language may well allow. */

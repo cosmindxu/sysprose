@@ -216,14 +216,14 @@ describe('the dispatch: a branching-time question never reaches the bad-prefix s
     expect(arm).toContain('switch (gate.failedClause)');
   });
 
-  it("the arm sits after the unsupported refusal and before `const found = withinOrders(() => search(` in `checkProperty`'s source", () => {
+  it("the arm sits after the unsupported refusal and before `let found = withinOrders(() => search(` in `checkProperty`'s source", () => {
     const body = /\nfunction checkPropertyRow\([\s\S]*?\n}\n/.exec(src);
     expect(body, 'patterns.ts no longer declares checkPropertyRow (the body of checkProperty)').not.toBeNull();
     const fn = body![0];
     const walk = fn.indexOf('const walk = exploreMachine(');
     const unsupported = fn.indexOf('if (walk.unsupported.length > 0) {');
     const arm = fn.indexOf("if (property.pattern.kind === 'branching') return recoveryRow(");
-    const search = fn.indexOf('const found = withinOrders(() => search(');
+    const search = fn.indexOf('let found = withinOrders(() => search(');
     expect(walk).toBeGreaterThan(-1);
     expect(unsupported).toBeGreaterThan(walk);
     expect(arm, 'checkProperty no longer dispatches the branching class').toBeGreaterThan(unsupported);
@@ -920,26 +920,21 @@ describe('the exactness gate refuses BOTH directions, one fixture per mechanism'
     expect(t.recovery).toEqual({ atomKind: 'state', targetConfigs: 1, cannotReach: null, bottomSccOverlap: null, refusedByGate: 'budget' });
   });
 
-  it('budget: a trigger-less chain of 70, whose walk follows the budget, is `inconclusive` under `verification/recovery-budget-withheld` with the budget sentence', () => {
-    // The first walk has to cut the chain, so the walk carries the chase
-    // position and stops at `s64` with a completion still due — clause (e),
-    // and nothing before it. `recoverable` and `not recoverable` would both be
-    // read off a relation whose resting point is the budget's.
+  it('budget: a trigger-less chain of 70 is followed to its end, so nothing is withheld: `s64` is left for good, and `s70` is reached from everywhere', () => {
+    // `inconclusive` under RECOVERY_BUDGET_CODE while the walk stopped at `s64` with a completion still due.
     const m = new Model();
     const f = new ModelFactory(m);
     const sm = f.stateDef('Chain');
     const states = Array.from({ length: 71 }, (_, i) => f.state(`s${i}`, sm.id));
     for (let i = 0; i < 70; i++) f.transition(states[i].id, states[i + 1].id, { ownerId: sm.id });
     const walk = exploreMachine(m, sm.id);
-    expect(walk.chaseKeyed).toBe(true);
-    expect(walkIsExact(walk, walk.bounds).failedClause).toBe('budget');
-    const v = checkProperty(m, sm.id, recovery('state s64'));
-    expectArmShape(v, walk.configs);
-    expect(v.claim).toBe('inconclusive');
-    expect(v.code).toBe(RECOVERY_BUDGET_CODE);
-    expect(v.detail).toMatch(/^inconclusive: a run of this machine comes to rest where the interpreter\u2019s chase budget stops it/);
-    expect(v.detail).toContain(CLAUSE_SENTENCE.budget);
-    expect(v.recovery).toEqual({ atomKind: 'state', targetConfigs: 1, cannotReach: null, bottomSccOverlap: null, refusedByGate: 'budget' });
+    expect(walkIsExact(walk, walk.bounds).failedClause).toBeNull();
+    const left = checkProperty(m, sm.id, recovery('state s64'));
+    expectArmShape(left, walk.configs);
+    expect(left.claim).toBe('fail');
+    expect(left.recovery).toMatchObject({ targetConfigs: 1, cannotReach: 6, refusedByGate: null });
+    const last = checkProperty(m, sm.id, recovery('state s70'));
+    expect(last.claim).toBe('pass');
   });
 
   it('bound: `--max-configs 2` on the trap probe is `inconclusive` under `verification/bound-exhausted`, with the machine answers null', async () => {

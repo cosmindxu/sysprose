@@ -27,11 +27,13 @@ import { Toolbar } from './panels/Toolbar';
 import { Explorer } from './panels/Explorer';
 import { CenterPanel } from './panels/CenterPanel';
 import { Breadcrumb } from './panels/Breadcrumb';
+import { SaveState } from './panels/SaveState';
 import { Palette, viewHasPalette } from './panels/Palette';
 import { Properties } from './panels/Properties';
 import { BottomPanel } from './panels/BottomPanel';
 import { LinkedModelBanner } from './panels/LinkedModelBanner';
 import { CollabInvite } from './panels/CollabInvite';
+import { RoomStrip } from './panels/RoomStrip';
 import { DriveLinkGate, DriveStrip, driveLinkHolds } from './panels/DriveStrip';
 import { modelFileName } from './linked-model';
 
@@ -221,6 +223,7 @@ export function App(): JSX.Element {
       <Toolbar />
       <LinkedModelBanner />
       <CollabInvite />
+      <RoomStrip />
       <DriveStrip />
       <div className="app-body">
         {explorerCollapsed ? (
@@ -267,7 +270,10 @@ export function App(): JSX.Element {
             </aside>
           )}
           <section className="app-canvas">
-            <Breadcrumb />
+            <div className="app-canvas-head">
+              <Breadcrumb />
+              <SaveState />
+            </div>
             <div className="app-canvas-content">
               <CenterPanel />
             </div>

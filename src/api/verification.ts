@@ -1759,14 +1759,16 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
           expression: r.expression,
           ...writtenBeside(model, r.clause.id, r.expression),
         },
-        claim: r.claim,
+        // A relation true of every model was shown and says nothing of this one: the run is exit 2, and a record read apart from
+        // the run must not say `pass` where the run did not.
+        claim: r.tautology ? ('inconclusive' as const) : r.claim,
         engine,
         bound: r.bound,
         ...(r.bindings.length > 0
           ? { witness: { kind: 'model-values' as const, values: r.bindings } }
           : {}),
-        ...(r.code !== null ? { code: r.code } : {}),
-        detail: r.detail,
+        ...(r.tautology ? { code: TAUTOLOGY_CODE } : r.code !== null ? { code: r.code } : {}),
+        detail: r.tautology ? `true of every model, so it discharges nothing about this one: ${r.detail}` : r.detail,
         // A ROW READ IN A CONTEXT OR INSTANCE IS A `…/2` RECORD, with the
         // requirement and the reading taken from the row itself rather than
         // left for attach to recover by splitting `<requirement> in <reading>`.
@@ -1790,6 +1792,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
         // sentences name the release alone, so the exact build lives here.
         // Absent when no solver loaded (the literal engine, or the tool absent).
         ...(load !== null && !load.absent ? { solver: load.fullVersion } : {}),
+        ...runtimeVersion(),
         ...(strictVacuity ? { strictVacuity } : {}),
         // WHICH CASE, when one was named. `--case` changes which obligations
         // the record set is about, so a record file that did not carry it
@@ -1809,6 +1812,9 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     ]),
   };
 }
+
+/** The version of Node the run was made with, which computes the values at the model's point; nothing in a page. */
+const runtimeVersion = (): { node?: string } => (typeof process !== 'undefined' && typeof process.versions?.node === 'string' ? { node: process.versions.node } : {});
 
 /** The digest of a requirement's words for its record, or nothing for a row no element of the model answers for. */
 function wordsOf(model: Model, requirementId: ElementId | undefined): { statementDigest?: string } {

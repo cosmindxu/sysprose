@@ -59,3 +59,20 @@ export function withTypedValue(attrs: Record<string, AttrValue>, unit?: string):
   if (typeof attrs.value !== 'string' || 'unit' in attrs || 'valueText' in attrs) return attrs;
   return { ...attrs, ...typedValueAttrs(attrs.value, unit) };
 }
+
+/**
+ * `text` as the condition of a constraint, as the parser reads it in the body of one: `constraint c { <text> }`. Null where
+ * it is not one expression there: a syntax error, a member, more than one thing.
+ */
+export function readConstraintBody(text: string): string | null {
+  let read: ParseResult;
+  try {
+    read = astToModel(`constraint __body {\n${text}\n}`);
+  } catch {
+    return null;
+  }
+  const [el, ...more] = read.model.all();
+  if (el === undefined || more.length > 0 || read.diagnostics.some((d) => d.severity === 'error')) return null;
+  if (Object.keys(el.attrs).some((key) => key !== 'expression')) return null;
+  return typeof el.attrs.expression === 'string' && el.attrs.expression !== '' ? el.attrs.expression : null;
+}

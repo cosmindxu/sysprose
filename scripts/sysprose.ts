@@ -109,6 +109,8 @@ import {
   detachEvidence,
   ELEMENT_REQUIRED_LEAD,
   evidenceStatus,
+  toolLabel,
+  toolVersion,
   faultTreeReport,
   impactClosure,
   isBehaviouralElement,
@@ -120,6 +122,7 @@ import {
   noMachineRefusal,
   obligationsReport,
   underTagSentence,
+  coveragePercent,
   orphanReport,
   modelReadings,
   type ModelReadings,
@@ -859,7 +862,7 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
     kind: kindFilter ?? null,
     rows: shown,
   };
-  const pct = sat.total === 0 ? 0 : Math.round(sat.coverage * 100);
+  const pct = coveragePercent(sat);
   const text = [
     // The ratio is a fact about the MODEL, so it is the same headline under
     // every filter. Only the listing narrows.
@@ -1245,7 +1248,9 @@ function reportWhereUsed(model: Model, name: string, args: ParsedArgs): Report {
         )),
     report.truncated
       ? `  truncated: one more hop has somewhere to go — raise --depth`
-      : '  complete: nothing further to reach',
+      : report.unresolvedNames > 0
+        ? `  not complete: ${report.unresolvedNames} text(s) hold a name of one of these where this tool finds nothing by it`
+        : '  complete: nothing further to reach',
     `  ${report.libraryExcluded} library element(s) dropped from the walk; ` +
       `${report.implicitExcluded} re-derived element(s) crossed but not reported; ` +
       `${report.unresolvedTypings} declared type(s) this walk cannot follow`,
@@ -2567,7 +2572,9 @@ async function reportConsistency(
   const maxCore = consistencyMaxCore(args);
   const withValues = flagGiven(args, 'with-values');
   const minimize = flagGiven(args, 'minimize');
+  const timeoutMs = verifyTimeout(args);
   const r = await consistencyReport(model, {
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(subject ? { subjectId: subject.id } : {}),
     ...(withValues ? { withValues: true } : {}),
     ...(minimize ? { minimize: true } : {}),
@@ -2729,10 +2736,10 @@ function refinementLines(group: RefinementGroup): string[] {
     ]),
     ...group.obligations
       .filter((o) => o.witness.length > 0)
-      .map(
-        (o) =>
-          `      witness: ${o.witness.map((w) => `${w.symbol} = ${witnessNumber(w)}`).join(', ')} (stored magnitudes)`,
-      ),
+      .flatMap((o) => [
+        `      witness: ${o.witness.map((w) => `${w.symbol} = ${witnessNumber(w)}`).join(', ')} (stored magnitudes)`,
+        ...(o.aside === undefined ? [] : [`        ${o.aside}`]),
+      ]),
     // The equalities γ actually asserted, so a reader can see WHICH statements
     // of their model joined the quantities the obligations turned on.
     ...(group.gamma.length > 0
@@ -2991,6 +2998,7 @@ async function reportBounds(
   const measure = boundsMeasure(args);
   const sense = boundsSense(args);
   const { free, freeAll } = boundsFree(args);
+  const timeoutMs = verifyTimeout(args);
   let r: Awaited<ReturnType<typeof boundsReport>>;
   try {
     r = await boundsReport(model, {
@@ -2998,6 +3006,7 @@ async function reportBounds(
       ...(sense !== undefined ? { sense } : {}),
       ...(free.length > 0 ? { free } : {}),
       ...(freeAll ? { freeAll: true } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       withRequirements: flagGiven(args, 'with-requirements'),
       sourceText: text,
     });
@@ -3443,6 +3452,7 @@ function refuseDegradedWrite(cmd: string, name: string, degraded: boolean): void
 
 function reportEvidenceStatus(model: Model, name: string): Report {
   const r: EvidenceStatusReport = evidenceStatus(model);
+  const asked = toolLabel(toolVersion());
   const text = [
     `${name}: ${r.stale} stale, ${r.current} current, ${r.unrecorded} unrecorded` +
       `${r.overstated > 0 ? `, ${r.overstated} overstated` : ''} — model ${r.graph}`,
@@ -3455,6 +3465,7 @@ function reportEvidenceStatus(model: Model, name: string): Report {
           (row) =>
             `  ${row.shortId !== '' ? `<${row.shortId}> ` : ''}${row.qualifiedName}  ${row.status}` +
             `${row.code !== undefined ? `  ${row.code}` : ''}\n      ${row.detail}` +
+            (row.recordedBy !== undefined && row.recordedBy !== asked ? `\n      made by another build (${row.recordedBy}) than this one (${asked}): run \`verify --record\` again to have its answer` : '') +
             (row.slice.length > 0 ? `\n      slice: ${row.slice.join(', ')}` : ''),
         )),
   ].join('\n');
@@ -3673,9 +3684,12 @@ function reportEvidenceAttach(
   for (const s of r.skipped) {
     process.stderr.write(visibleText(`sysprose evidence-attach: skipped ${s.clause} — ${s.reason}\n`));
   }
+  for (const s of r.stale) {
+    process.stderr.write(visibleText(`sysprose evidence-attach: ${s.clause} — ${s.reason}; the model has changed since, so run \`verify --record\` again\n`));
+  }
   process.stderr.write(
     `sysprose evidence-attach: ${r.attached} record(s) attached to ${r.elements.length} element(s), ` +
-      `${r.unchanged} already present, ${r.skipped.length} skipped; ` +
+      `${r.unchanged} already present, ${r.skipped.length} skipped, ${r.stale.length} of a model that has changed since; ` +
       `${r.verdicts.length} verdict facet(s) written\n`,
   );
   // AFTER the records are in, because the case verdict is a roll-up of the rows
@@ -4007,6 +4021,7 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
       // A budget that is not one is an answer about the command line, and
       // loading a model to say so costs a second of parsing and binding.
       consistencyMaxCore(args);
+      verifyTimeout(args);
       return;
     case 'refine':
       // A `--via` outside the four families is an answer about the command line,
@@ -4019,6 +4034,7 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
       // it had nothing to bound.
       boundsMeasure(args);
       boundsSense(args);
+      verifyTimeout(args);
       return;
     case 'fault-tree':
       // A bound that is not a bound is an answer about the command line, and

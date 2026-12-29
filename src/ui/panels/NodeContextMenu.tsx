@@ -107,6 +107,7 @@ export function NodeContextMenu(props: {
           <input
             className="node-ctx-rename-input"
             data-testid="node-ctx-rename-input"
+            aria-label="New name"
             autoFocus
             defaultValue={el.declaredName ?? ''}
             onMouseDown={(e) => e.stopPropagation()}

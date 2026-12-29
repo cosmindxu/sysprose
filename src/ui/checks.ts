@@ -45,6 +45,7 @@ import { isAnnotation, isControlNode, isRelationship, type Model } from '@core/i
 import type { ViewKind } from '@diagram/index';
 import {
   modelMetrics,
+  coveragePercent,
   orphanReport,
   boundsReport,
   consistencyReport,
@@ -375,7 +376,7 @@ export const CHECKS: readonly CheckSpec[] = [
       const open = r.requirements.filter((q) => !q.satisfied);
       const forms = requirementForms(ctx.model);
       return issues(
-        `${r.satisfied} of ${r.total} requirements have a satisfy link (${Math.round(r.coverage * 100)}%); ${forms.textOnly} text only, ${forms.withClause} with a clause` +
+        `${r.satisfied} of ${r.total} requirements have a satisfy link (${coveragePercent(r)}%); ${forms.textOnly} text only, ${forms.withClause} with a clause` +
           `${forms.empty > 0 ? `, ${forms.empty} with neither` : ''}; none decided here`,
         open.map((q) => ({ code: 'requirements/unsatisfied', message: `${q.requirement.declaredName ?? q.requirement.qualifiedName} has no satisfy link`, elementId: q.requirement.id, severity: 'warning' })),
       );
