@@ -11,6 +11,7 @@
  * Because every rule id is unique, diagnostic ids are unique model-wide.
  */
 
+import { ownUnitsPutIn, ownUnitWritten } from '@semantics/own-units';
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { said, withWritten } from '@semantics/written-text';
 import { drain, isStatementLabel, type Steps } from '@core/index';
@@ -81,6 +82,7 @@ import {
   inheritedNameConflict,
   assignmentToConstant,
   modifierNotRead,
+  constraintValueNotRead,
   settingNotRead,
   libraryNameNotImported,
   importVisibility,
@@ -103,6 +105,7 @@ import {
   unresolvedValueChain,
   valueMultiplicityMismatch,
 } from './rules-structure';
+import { nameLooksAlike } from './rules-names';
 import { connectionCompatibility, connectionDefinitionEnds, messageNonOccurrence, connectorTypingKind, flowDefinitionConformance, flowDefinitionUnread, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
 import { stateActionDuplicate, acceptPayloadUnresolved, guardNotBoolean } from './rules-state';
 import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from './rules-allocation';
@@ -128,6 +131,8 @@ import { collapsedText } from '../text/visible-text';
 import { satisfiedByStrangers } from '../semantics/asked-of';
 import type { Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
+import { answerOfConstraint } from '../semantics/answer';
+import { answerOfCheck, answerOfSelection, asAsked, countKinds, kindOfCheck, NOTHING_SAID, type ConstraintsSaid } from '../semantics/constraint-standing';
 import { impactClosure } from '../api/analytics';
 
 /* ───────────────────────────── small helpers ───────────────────────────── */
@@ -1697,8 +1702,9 @@ const redefinitionNotInherited: ValidationRule = {
  * What is said of a constraint the check could not evaluate: why, or the verdict `sysprose variability` gives a selection
  * constraint. A configuration that analysis finds VIOLATED is a violated constraint, decided exactly: a warning.
  */
-function unknownFinding(check: { expression: string; written?: string; message: string }, verdict: string | undefined): { message: string; severity: Severity } {
+function unknownFinding(check: { expression: string; written?: string; message: string; notAsked?: true }, verdict: string | undefined): { message: string; severity: Severity } {
   const written = check.expression ? ` ("${said(check)}")` : '';
+  if (check.notAsked === true) return { message: `Constraint not violated${written}: ${check.message}.`, severity: 'info' };
   return verdict === undefined
     ? { message: `Constraint could not be evaluated${written}: ${check.message}.`, severity: 'info' }
     : { message: `Constraint${written} is ${verdict}.`, severity: / VIOLATED\b/.test(verdict) ? 'warning' : 'info' };
@@ -1710,10 +1716,33 @@ function unknownFinding(check: { expression: string; written?: string; message: 
  */
 export function unevaluatedConstraintFinding(
   model: Model,
-  check: { id: string; expression: string; written?: string; message: string },
+  check: { id: string; expression: string; written?: string; message: string; notAsked?: true },
 ): { message: string; severity: Severity; code: string; decided: boolean } {
   const verdict = decidedSelectionConstraints(pathValuesNested(model)).get(check.id);
   return { ...unknownFinding(check, verdict), code: 'validation/constraint-violation', decided: verdict !== undefined };
+}
+
+/**
+ * `require g { subject t = p.tank; }`: a requirement taken in for another subject. Its clauses are judged where `g` is written
+ * and not for that subject, and nothing else says so.
+ */
+function requirementsNotTaken(model: Model): { clause: string; message: string }[] {
+  return model.ofKind('ConstraintUsage').flatMap((c) => {
+    if (c.attrs.refers !== true || (c.attrs.requirementRole !== 'require' && c.attrs.requirementRole !== 'assume')) return [];
+    if (isLibraryElement(c) || c.attrs.implicit === true || c.ownerId === null || isNonNormativeStatement(model, c.ownerId)) return [];
+    const subject = model.children(c.id).find((s) => s.attrs.requirementRole === 'subject' && typeof s.attrs.value === 'string');
+    if (subject === undefined) return [];
+    const name = c.declaredName ?? 'it';
+    return [{ clause: c.id, message: `Constraint could not be evaluated: \`${label(model, model.get(c.ownerId)!)}\` takes in \`${name}\` for a subject of its own, \`${String(subject.attrs.value)}\`, and this tool judges \`${name}\` where it is written alone.` }];
+  });
+}
+
+/** What the constraints of the model last swept came to, at the revision it was swept at. */
+const lastSaid = new WeakMap<Model, { rev: number; said: ConstraintsSaid }>();
+/** The same for a reader of the findings: what {@link constraintViolation} counted, and nothing where it did not run. */
+export function constraintsSaid(model: Model): ConstraintsSaid {
+  const hit = lastSaid.get(model);
+  return hit !== undefined && hit.rev === model.rev ? hit.said : { ...NOTHING_SAID };
 }
 
 const constraintViolation: ValidationRule = {
@@ -1728,6 +1757,7 @@ const constraintViolation: ValidationRule = {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
+    const kinds = new Map<string, NonNullable<ReturnType<typeof kindOfCheck>>[]>();
     yield;
     for (const check of yield* sweepConstraints(model)) {
       // A clash, a binding's conflict read in a context, or asserted equations that give one feature two values:
@@ -1737,13 +1767,25 @@ const constraintViolation: ValidationRule = {
       const el = model.get(inContext && check.ownerId != null ? check.ownerId : check.id);
       if (!el || isLibraryElement(el)) continue;
       if (isNonNormativeStatement(model, el.id)) continue;
+      const kind = kindOfCheck(model, check, check.result === 'unknown' ? decided.get(check.id) : undefined);
+      if (kind !== undefined && (el.attrs.implicit !== true || check.instances !== undefined)) kinds.set(el.id, [...(kinds.get(el.id) ?? []), kind]);
       if (check.result === 'violated') {
-        out.push(mk(check.message, el.id, 'warning'));
+        out.push({ ...mk(check.message, el.id, 'warning'), ...answerOfCheck(check) });
       } else if (check.result === 'unknown') {
-        const { message, severity } = unknownFinding(check, decided.get(check.id));
-        out.push(mk(message, el.id, severity));
+        const verdict = decided.get(check.id);
+        const { message, severity } = unknownFinding(check, verdict);
+        out.push({
+          ...mk(message, el.id, severity),
+          ...(check.notAsked === true ? { notAsked: true as const } : {}),
+          ...(verdict === undefined ? answerOfCheck(check) : answerOfSelection(verdict)),
+        });
       }
     }
+    for (const { clause, message } of requirementsNotTaken(model)) {
+      kinds.set(clause, ['notJudged']);
+      out.push({ ...mk(message, clause, 'info'), ...answerOfConstraint('unknown', message) });
+    }
+    lastSaid.set(asWritten, { rev: asWritten.rev, said: countKinds(kinds) });
     return atWritten(model, out);
   },
 };
@@ -1796,7 +1838,7 @@ const targetBySpecialisation: ValidationRule = {
       if (rows.length === 0) continue;
       if (rows.length <= TARGET_CONTEXT_FOLD) {
         for (const inst of rows) {
-          out.push({ ...mk(inst.message, anchorFor(model, check, inst), inst.result === 'violated' ? 'warning' : 'info'), relationId: el.id });
+          out.push({ ...mk(inst.message, anchorFor(model, check, inst), inst.result === 'violated' ? 'warning' : 'info'), relationId: el.id, ...answerOfCheck(inst) });
         }
       } else {
         out.push(...foldTargetRows(model, check, rows).map((d) => ({ ...d, relationId: el.id })));
@@ -1815,13 +1857,8 @@ function foldTargetRows(model: Model, check: ConstraintCheck, rows: readonly Spe
     const first = group.reduce((a, b) => ((order.get(a.featureId) ?? Infinity) <= (order.get(b.featureId) ?? Infinity) ? a : b));
     const listed = group.slice(0, 5).map((i) => quotePath(i.context));
     const more = group.length > 5 ? `, \u2026 and ${group.length - 5} more` : '';
-    out.push(
-      mk(
-        `${said(check)}: ${group.length} of ${rows.length} contexts ${foldVerdictWords(result, cause)} (${listed.join(', ')}${more})`,
-        anchorFor(model, check, first),
-        result === 'violated' ? 'warning' : 'info',
-      ),
-    );
+    const message = `${said(check)}: ${group.length} of ${rows.length} contexts ${foldVerdictWords(result, cause)} (${listed.join(', ')}${more})`;
+    out.push({ ...mk(message, anchorFor(model, check, first), result === 'violated' ? 'warning' : 'info'), ...answerOfCheck({ result, message }) });
   }
   return out;
 }
@@ -1868,6 +1905,7 @@ const constraintByInstance: ValidationRule = {
           ...(row.instance !== undefined ? { instance: row.instance } : {}),
           ...(row.relation !== undefined ? { relation: row.relation } : {}),
           relationId: el.id,
+          ...answerOfCheck(row),
         });
       }
     }
@@ -1895,7 +1933,7 @@ function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
 function* sweepConstraints(model: Model): Steps<Sweep> {
   const { rev } = model;
-  const checks = withWritten(model, yield* checkConstraintsSteps(model));
+  const checks = withWritten(model, asAsked(model, yield* checkConstraintsSteps(model)));
   // Of the revision it began at, not the one it ends at: a model that moved meanwhile is not given this sweep as its own.
   lastSweep.set(model, { rev, checks, left: 2 });
   return checks;
@@ -1907,7 +1945,7 @@ function* takeSweep(model: Model): Steps<Sweep> {
     if (hit.left <= 0) lastSweep.delete(model);
     return hit.checks;
   }
-  return withWritten(model, yield* checkConstraintsSteps(model));
+  return withWritten(model, asAsked(model, yield* checkConstraintsSteps(model)));
 }
 
 /**
@@ -1922,6 +1960,16 @@ function* takeSweep(model: Model): Steps<Sweep> {
  * registry holds no conversion for (`55.8 [Da]`, `35 [mi / gal]`). It is written right, and no value of it is worked out.
  */
 function namesElement(model: Model, el: ElementRecord, unit: string): Diagnostic | undefined {
+  const own = ownUnitWritten(unit);
+  if (own !== undefined) {
+    return {
+      id: `unknown-unit#${el.id} ${unit}`,
+      ruleId: 'unknown-unit',
+      severity: 'info',
+      message: `${label(model, el)}: \`[${own}]\` names a unit this model declares itself, and this tool holds another unit under that name. It does not read the model's own conversion, so the value is compared with no other unit.`,
+      elementId: el.id,
+    };
+  }
   const known = (n: string): boolean => resolveFullName(model, n, el.id) !== undefined || (model.hasLibrary && findLibraryType(model, n.replace(/'/g, '')) !== undefined);
   // A lone unit is held without the quotes it was written in (`5 ['%']`, `3 ['pound-force per square inch (psi)']`), so each
   // step gets them back; it is asked whole first, as its name may hold a `/`, then the factors of a product or a quotient.
@@ -1955,7 +2003,8 @@ const unknownUnit: ValidationRule = {
   id: 'unknown-unit',
   description: "A value, expression or guard carries a unit symbol the unit registry does not know.",
   severity: 'warning',
-  run(model) {
+  run(asWritten) {
+    const model = ownUnitsPutIn(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
@@ -2682,6 +2731,7 @@ export const RULES: ValidationRule[] = [
   inheritedNameConflict,
   assignmentToConstant,
   modifierNotRead,
+  constraintValueNotRead,
   settingNotRead,
   libraryNameNotImported,
   importVisibility,
@@ -2715,6 +2765,7 @@ export const RULES: ValidationRule[] = [
   timesliceSnapshotPlacement,
   referentialFeatures,
   requirementReworded,
+  nameLooksAlike,
   satisfySubjectType,
 ];
 

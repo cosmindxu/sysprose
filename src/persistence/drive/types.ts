@@ -53,6 +53,14 @@ export interface DriveFileMeta {
   lastModifiedBy?: string;
 }
 
+/** One version of a file's content, as Drive's history lists it. */
+export interface DriveRevision {
+  id: string;
+  modifiedTime: string;
+  md5Checksum?: string;
+  by?: string;
+}
+
 /** A signed-in session as the UI may see it. The access token is never in it. */
 export interface DriveSession {
   expiresAt: number;

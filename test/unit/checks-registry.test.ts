@@ -2106,9 +2106,8 @@ describe('the load, measured as a terminal measures it', () => {
   state def M {
     state s1;
     state s2;
-    state final;
     transition t1 first s1 then s2;
-    transition t2 first s2 then final;
+    transition t2 first s2 then done;
   }
   part def Pump { attribute rate : Real = 2; }
   constraint def Lim { in attribute lim : Real; lim <= 10 }
@@ -2244,7 +2243,7 @@ const idOf = (model: Model, qn: string): ElementId => {
 };
 
 /* The inline models the verdict table runs on. */
-const TERM = 'package Q { state def Term { state a; state b; state final; transition a then b; transition b then final; } }';
+const TERM = 'package Q { state def Term { state a; state b; transition a then b; transition b then done; } }';
 const ACCEPT_CYCLE = 'package Q { state def Cyc { state a; state b; transition a_then_b first a accept go then b; transition b_then_a first b accept back then a; } }';
 const COMPLETION_CYCLE = 'package Q { state def Cyc { state a; state b; transition a_then_b first a then b; transition b_then_a first b then a; } }';
 const SPURIOUS = 'package P { state def M { state a; state b; state c; state d; transition a_b first a then b; transition a_c first a accept e then c; transition a_d first a accept e then d; transition b_a first b accept e then a; } }';
@@ -2253,7 +2252,7 @@ const LONELY = 'package Q { state def Lonely { state a; state b; } state def M {
 const EXHIBIT_BODY = 'package Q { state def M { state x; state y; transition first x then y; transition first y then x; } part def Drone { exhibit state run : M { state extra; } } }';
 /** `LONELY`'s and `EXHIBIT_BODY`'s `M`, which never comes to rest, and one that does. */
 const RESTLESS_M = 'state x; state y; transition first x then y; transition first y then x;';
-const RESTING_M = 'state x; state final; transition first x then final;';
+const RESTING_M = 'state x; transition first x then done;';
 const TYPO_TRANS = 'package Q { state def M { state a; state b; transiton a then b; transiton b then a; } }';
 
 const carrier = (pattern: string, p: string): string =>

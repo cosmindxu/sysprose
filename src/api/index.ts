@@ -38,6 +38,7 @@ export {
   whereUsed,
   impactClosure,
   promptsFor,
+  coveragePercent,
   orphanReport,
   CONNECTION_KINDS,
   connectivityReport,
@@ -283,6 +284,7 @@ export {
   scopedStaleness,
   sha256Hex,
   toolVersion,
+  toolLabel,
   verdictFor,
   // The file half of the lane: what is written into a model, what is read back
   // out of it, and whether it still holds (plan §3.10).
@@ -625,3 +627,7 @@ export type {
   MergeResult,
   ElementRelationships,
 } from './versioning';
+
+// One answer for every result: yes, no or undecided, and how it was found
+export { QUESTIONS, answerCounts, withheldAnswers } from '../semantics/answer';
+export type { Answer, AnswerBy, AnswerCounts, Answered, AnsweredCommand } from '../semantics/answer';

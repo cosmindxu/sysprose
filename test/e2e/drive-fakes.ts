@@ -566,6 +566,7 @@ class FakeDrive {
       keyRequired: file.keyRequired ?? false,
       lastModifiedBy: file.by ?? FAKE_ACCOUNT.name,
     });
+    this.record(this.stored(id));
     return this.file(id);
   }
 
@@ -682,6 +683,13 @@ class FakeDrive {
       return reply(200, JSON.stringify(project(this.resource(this.stored(created.id)), selected)));
     }
 
+    const history = /^\/drive\/v3\/files\/([A-Za-z0-9_-]+)\/revisions$/.exec(path);
+    if (history !== null && method === 'GET') {
+      const of = this.store.get(history[1]);
+      if (of === undefined || !of.granted) return fail(404);
+      return reply(200, JSON.stringify({ kind: 'drive#revisionList', revisions: this.revisions.get(of.id) ?? [] }));
+    }
+
     const file = /^\/(upload\/)?drive\/v3\/files\/([A-Za-z0-9_-]+)$/.exec(path);
     if (file === null) return fail(400);
     const [, upload, id] = file;
@@ -749,6 +757,15 @@ class FakeDrive {
     file.md5Checksum = md5(body);
     file.modifiedTime = this.tick();
     file.lastModifiedBy = by;
+    this.record(file);
+  }
+
+  /** What `revisions.list` answers of a file: one entry for each content it had. */
+  private readonly revisions = new Map<string, Array<Record<string, unknown>>>();
+  private record(f: FakeDriveFile): void {
+    const { headRevisionId: id, md5Checksum, modifiedTime, lastModifiedBy } = f;
+    const entry = { kind: 'drive#revision', id, md5Checksum, modifiedTime, lastModifyingUser: { displayName: lastModifiedBy } };
+    this.revisions.set(f.id, [...(this.revisions.get(f.id) ?? []), entry]);
   }
 
   /** The clock as Drive's `modifiedTime`, strictly increasing so every write is ordered. */

@@ -83,6 +83,7 @@
  * See docs/DIAGNOSTIC-CODES.md for what a diagnostic `code` means.
  */
 
+import { answerOfCoverage, withheldAnswers, type AnswerCounts } from '../src/semantics/answer';
 import { interfacesLines, interfacesReport } from '../src/semantics/mc/interfaces';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
@@ -109,6 +110,8 @@ import {
   detachEvidence,
   ELEMENT_REQUIRED_LEAD,
   evidenceStatus,
+  toolLabel,
+  toolVersion,
   faultTreeReport,
   impactClosure,
   isBehaviouralElement,
@@ -120,6 +123,7 @@ import {
   noMachineRefusal,
   obligationsReport,
   underTagSentence,
+  coveragePercent,
   orphanReport,
   modelReadings,
   type ModelReadings,
@@ -196,6 +200,7 @@ import { isAsserted } from '../src/semantics/defining-equation';
 import {
   variabilityLines,
   variabilityReport,
+  type AnsweredVariabilityReport,
   type VariabilityReport,
   type VariabilityVerdictCounts,
 } from '../src/semantics/variability';
@@ -206,6 +211,7 @@ import {
   linkBudgetLines,
   linkBudgetReport,
   validateLinkBudgetOptions,
+  type AnsweredLinkBudgetReport,
   type LinkBudgetReport,
   type LinkBudgetVerdictCounts,
 } from '../src/semantics/link-budgets';
@@ -316,11 +322,11 @@ interface Report {
    */
   faultTree?: FaultTreeReport;
   /** The run of `variability`, which judges configurations and families (VARIABILITY_EXIT_CODES). */
-  variability?: VariabilityReport;
+  variability?: AnsweredVariabilityReport;
   /** The run of `icd`, which judges the interfaces (ICD_EXIT_CODES). */
   icd?: IcdReport;
   /** The run of `links --budget`, which judges physical capacity (LINK_BUDGET_EXIT_CODES). */
-  linkBudgets?: LinkBudgetReport;
+  linkBudgets?: AnsweredLinkBudgetReport;
   /** The run of `contracts --compose`: a refuted composition is the one decided negative that moves the exit (1). */
   compose?: ComposeVerdict;
 }
@@ -331,6 +337,7 @@ interface ComposeVerdict {
   refuted: number;
   open: number;
   undecided: number;
+  answers: AnswerCounts;
   exitCode: number;
 }
 
@@ -815,6 +822,8 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
         refinedBy: r.refs.refinedBy.map((x) => x.label),
         tracedTo: r.refs.tracedTo.map((x) => x.label),
         derivedFrom: r.refs.derivedFrom.map((x) => x.label),
+        // Of the link alone, and of a requirement alone: a statement tagged as prose is asked nothing.
+        ...(st ? answerOfCoverage(st) : {}),
       };
     });
   // Anything the ratio counts that the table did not emit. The two populations
@@ -837,6 +846,7 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
       refinedBy: [],
       tracedTo: [],
       derivedFrom: [],
+      ...answerOfCoverage(st),
     });
   }
   const forms = requirementForms(model);
@@ -856,9 +866,10 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
     // What was ASKED for, so a consumer reading a payload out of a file knows
     // whether `rows` is the whole listing or one kind of it.
     kind: kindFilter ?? null,
+    answers: sat.answers,
     rows: shown,
   };
-  const pct = sat.total === 0 ? 0 : Math.round(sat.coverage * 100);
+  const pct = coveragePercent(sat);
   const text = [
     // The ratio is a fact about the MODEL, so it is the same headline under
     // every filter. Only the listing narrows.
@@ -1244,7 +1255,9 @@ function reportWhereUsed(model: Model, name: string, args: ParsedArgs): Report {
         )),
     report.truncated
       ? `  truncated: one more hop has somewhere to go — raise --depth`
-      : '  complete: nothing further to reach',
+      : report.unresolvedNames > 0
+        ? `  not complete: ${report.unresolvedNames} text(s) hold a name of one of these where this tool finds nothing by it`
+        : '  complete: nothing further to reach',
     `  ${report.libraryExcluded} library element(s) dropped from the walk; ` +
       `${report.implicitExcluded} re-derived element(s) crossed but not reported; ` +
       `${report.unresolvedTypings} declared type(s) this walk cannot follow`,
@@ -1576,7 +1589,7 @@ async function reportContractsCompose(model: Model, name: string, args: ParsedAr
       );
     }
   }
-  const compose: ComposeVerdict = { discharged: c.discharged, refuted: c.refuted, open: c.open, undecided: c.undecided, exitCode: c.refuted > 0 ? 1 : 0 };
+  const compose: ComposeVerdict = { discharged: c.discharged, refuted: c.refuted, open: c.open, undecided: c.undecided, answers: c.answers, exitCode: c.refuted > 0 ? 1 : 0 };
   return { json: { ...(base.json as object), compose: c }, text: `${base.text}\n${lines.join('\n')}`, compose };
 }
 
@@ -2121,7 +2134,7 @@ function whyLines(v: ObligationVerdict): string[] {
     // its second half — an axiom NOT listed may still carry the claim — is the
     // whole of what a reader may conclude from a proof whose solver named no
     // core at all.
-    return v.claim === 'proved'
+    return v.claim === 'proved' || v.claim === 'holds-at-default'
       ? ['    why: no core: the solver named none for this check', `    ${CORE_SUFFICIENCY_NOTE}`]
       : [];
   }
@@ -2407,7 +2420,7 @@ async function reportVerify(
     // sentence names what it is about — a proof — and names the other two.
     // It is also gated on a run that HAS rows: a model stating no obligation
     // has nothing to say this about.
-    ...(why && r.results.length > 0 && r.results.every((v) => v.claim !== 'proved')
+    ...(why && r.results.length > 0 && r.results.every((v) => v.claim !== 'proved' && v.claim !== 'holds-at-default')
       ? [
           '  --why named nothing: no row here is `proved`, and the core this flag prints is a ' +
             'core about a proof. A core shown under `verification/inconsistent-axioms` is step ' +
@@ -2566,7 +2579,9 @@ async function reportConsistency(
   const maxCore = consistencyMaxCore(args);
   const withValues = flagGiven(args, 'with-values');
   const minimize = flagGiven(args, 'minimize');
+  const timeoutMs = verifyTimeout(args);
   const r = await consistencyReport(model, {
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(subject ? { subjectId: subject.id } : {}),
     ...(withValues ? { withValues: true } : {}),
     ...(minimize ? { minimize: true } : {}),
@@ -2728,10 +2743,10 @@ function refinementLines(group: RefinementGroup): string[] {
     ]),
     ...group.obligations
       .filter((o) => o.witness.length > 0)
-      .map(
-        (o) =>
-          `      witness: ${o.witness.map((w) => `${w.symbol} = ${witnessNumber(w)}`).join(', ')} (stored magnitudes)`,
-      ),
+      .flatMap((o) => [
+        `      witness: ${o.witness.map((w) => `${w.symbol} = ${witnessNumber(w)}`).join(', ')} (stored magnitudes)`,
+        ...(o.aside === undefined ? [] : [`        ${o.aside}`]),
+      ]),
     // The equalities γ actually asserted, so a reader can see WHICH statements
     // of their model joined the quantities the obligations turned on.
     ...(group.gamma.length > 0
@@ -2990,6 +3005,7 @@ async function reportBounds(
   const measure = boundsMeasure(args);
   const sense = boundsSense(args);
   const { free, freeAll } = boundsFree(args);
+  const timeoutMs = verifyTimeout(args);
   let r: Awaited<ReturnType<typeof boundsReport>>;
   try {
     r = await boundsReport(model, {
@@ -2997,6 +3013,7 @@ async function reportBounds(
       ...(sense !== undefined ? { sense } : {}),
       ...(free.length > 0 ? { free } : {}),
       ...(freeAll ? { freeAll: true } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       withRequirements: flagGiven(args, 'with-requirements'),
       sourceText: text,
     });
@@ -3442,6 +3459,7 @@ function refuseDegradedWrite(cmd: string, name: string, degraded: boolean): void
 
 function reportEvidenceStatus(model: Model, name: string): Report {
   const r: EvidenceStatusReport = evidenceStatus(model);
+  const asked = toolLabel(toolVersion());
   const text = [
     `${name}: ${r.stale} stale, ${r.current} current, ${r.unrecorded} unrecorded` +
       `${r.overstated > 0 ? `, ${r.overstated} overstated` : ''} — model ${r.graph}`,
@@ -3454,6 +3472,7 @@ function reportEvidenceStatus(model: Model, name: string): Report {
           (row) =>
             `  ${row.shortId !== '' ? `<${row.shortId}> ` : ''}${row.qualifiedName}  ${row.status}` +
             `${row.code !== undefined ? `  ${row.code}` : ''}\n      ${row.detail}` +
+            (row.recordedBy !== undefined && row.recordedBy !== asked ? `\n      made by another build (${row.recordedBy}) than this one (${asked}): run \`verify --record\` again to have its answer` : '') +
             (row.slice.length > 0 ? `\n      slice: ${row.slice.join(', ')}` : ''),
         )),
   ].join('\n');
@@ -3528,6 +3547,7 @@ function judgedFromRecords(
       claim: record.claim,
       discharged:
         record.claim === 'proved' ||
+        record.claim === 'holds-at-default' ||
         (record.engine === 'literal' && record.claim === 'holds-at-values'),
       code: record.code ?? null,
       detail: record.detail,
@@ -3672,9 +3692,12 @@ function reportEvidenceAttach(
   for (const s of r.skipped) {
     process.stderr.write(visibleText(`sysprose evidence-attach: skipped ${s.clause} — ${s.reason}\n`));
   }
+  for (const s of r.stale) {
+    process.stderr.write(visibleText(`sysprose evidence-attach: ${s.clause} — ${s.reason}; the model has changed since, so run \`verify --record\` again\n`));
+  }
   process.stderr.write(
     `sysprose evidence-attach: ${r.attached} record(s) attached to ${r.elements.length} element(s), ` +
-      `${r.unchanged} already present, ${r.skipped.length} skipped; ` +
+      `${r.unchanged} already present, ${r.skipped.length} skipped, ${r.stale.length} of a model that has changed since; ` +
       `${r.verdicts.length} verdict facet(s) written\n`,
   );
   // AFTER the records are in, because the case verdict is a roll-up of the rows
@@ -4006,6 +4029,7 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
       // A budget that is not one is an answer about the command line, and
       // loading a model to say so costs a second of parsing and binding.
       consistencyMaxCore(args);
+      verifyTimeout(args);
       return;
     case 'refine':
       // A `--via` outside the four families is an answer about the command line,
@@ -4018,6 +4042,7 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
       // it had nothing to bound.
       boundsMeasure(args);
       boundsSense(args);
+      verifyTimeout(args);
       return;
     case 'fault-tree':
       // A bound that is not a bound is an answer about the command line, and
@@ -4278,6 +4303,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
                   ? { ...built.compose, exitCode: degraded ? 2 : built.compose.exitCode }
                   : undefined;
 
+  // The same figures as yes, no and undecided, with the question they answer, for every judging command alike.
+  const answers = (built.verify ?? built.consistency ?? built.refinement ?? built.behaviour ?? built.bounds ?? built.faultTree ?? built.variability ?? built.icd ?? built.linkBudgets ?? built.compose)?.answers;
+  const cases = built.verify !== undefined && built.verify.cases.cases.length > 0 ? { caseAnswers: built.verify.cases.answers } : {};
+  // Over a file that did not load as it is written the exit code is 2, and nothing is answered.
+  const asLoaded = <T>(payload: T): T => (degraded ? withheldAnswers(payload, 'the file did not load as it is written, so what was read of it may not be the model it states') : payload);
+
   const body = flagGiven(parsed, 'json')
     ? JSON.stringify(
         {
@@ -4295,8 +4326,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
           // Top level, beside `ok` and `file`, for every judging subcommand: an
           // automation reads the verdict without knowing which payload key this
           // subcommand publishes under or how its report is shaped.
-          ...(verdict ? { verdict } : {}),
-          [cmd.payloadKey]: built.json,
+          ...(verdict ? { verdict: asLoaded({ ...verdict, answers, ...cases }) } : {}),
+          [cmd.payloadKey]: asLoaded(built.json),
         },
         null,
         2,

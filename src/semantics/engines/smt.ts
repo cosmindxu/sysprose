@@ -92,6 +92,7 @@ import {
 import { type ContractVariable, type Refusal, type VarSort } from '../contracts';
 import { idScopeFor, mergeMaps } from '../relations';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../inheritance';
+import { atTheStartSentence, onlyAtTheStart } from '../mc/outside';
 import { dimToString } from '../units';
 import { evaluateConstraintQuantityDetailed, type DerivationMemo } from '../units-eval';
 import {
@@ -1272,13 +1273,12 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
     checks += 1;
     // A VACUITY DUE ONLY TO THE GOAL'S OWN DEFINEDNESS is not a vacuity. Each
     // goal guard holds only on the path KerML evaluates its operand on (a5
-    // F4a), so a core of axioms and goal guards alone, with the axioms and
-    // premises satisfiable without those guards, says every model of the
-    // axioms evaluates the goal at a zero divisor: the goal is undefined
-    // wherever they hold, which is not-evaluable, never a vacuous pass. A
-    // core holding any premise, or the guard of an axiom or a premise, stays
-    // vacuous. The labels are read by position, not by name: a premise may
-    // carry its requirement's name.
+    // F4a), so where the axioms and the premises are satisfiable without those
+    // guards, every point they hold at evaluates the goal at a zero divisor:
+    // the goal is undefined wherever they hold, which is not-evaluable, never a
+    // vacuous pass. A premise in the core changes nothing of that: `assume d ==
+    // 0.0` beside `x / d <= 1.0` is satisfied at d = 0. The labels are read by
+    // position, not by name: a premise may carry its requirement's name.
     if (antecedent.status === 'unsat' && goalSides.length > 0) {
       // One label per assumed assertion, in order: the positional reading below stands on it. The script's TYPE
       // FLOORS are appended after the request's own assertions (a5 E1), so they are one more count, not one more
@@ -1288,18 +1288,16 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
         throw new Error('scriptOf: labels are no longer the request’s assertions plus its type floors');
       }
       const sideLabels = requestLabels.slice(assumed.length - goalSides.length);
-      const axiomLabels = new Set(requestLabels.slice(0, axiomAssertions.length).filter((l) => l.startsWith('axiom:')));
       const inCore = goal.sideConditions.filter((_, i) => antecedent.core.includes(sideLabels[i]!));
-      if (
-        inCore.length > 0 &&
-        antecedent.core.every((l) => axiomLabels.has(l) || sideLabels.includes(l))
-      ) {
+      if (inCore.length > 0) {
         const without = await input.backend.check(
           scriptOf(variables, [...axiomAssertions, ...premiseAssertions], context).text,
           { timeoutMs: input.timeoutMs, witness: false },
         );
         checks += 1;
         if (without.status === 'sat') {
+          const isAssumed = requestLabels.slice(axiomAssertions.length, axiomAssertions.length + premiseAssertions.length).some((l) => antecedent.core.includes(l));
+          const holders = isAssumed ? 'the axioms and the assumptions' : 'the axioms';
           const divisors = [...new Set(inCore.flatMap((s) => s.variables))];
           return {
             ...base,
@@ -1310,8 +1308,8 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
             logic,
             detail:
               `not evaluable at the model's values: the relation divides by \`${divisors.join('`, `')}\`, which ` +
-              `the axioms fix at 0 wherever they hold (core: ${coreSentence(antecedent.core)})`,
-            ...bound('none', 'the goal is undefined wherever the axioms hold, so nothing is claimed'),
+              `${holders} fix at 0 wherever they hold (core: ${coreSentence(antecedent.core)})`,
+            ...bound('none', `the goal is undefined wherever ${holders} hold, so nothing is claimed`),
           };
         }
       }
@@ -1393,6 +1391,23 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
           `which no surface reads (${(shadowedPremise.row.encodable as Refusal).detail}). Whether it holds at the ` +
           'model, and so whether this pass is vacuous, is undecided, and `--allow-inconclusive` does not forgive it',
         ...bound('none', 'an assumption no surface reads may make the pass vacuous, so nothing is claimed'),
+      };
+    }
+
+    // A VALUE THE FEATURE ONLY STARTS WITH, and that the model's own behaviour
+    // changes, was an axiom of this proof, which then says nothing of the
+    // values after it.
+    const start = onlyAtTheStart(model, contextReach(row, axioms, input.premises, reached).features);
+    if (start !== undefined) {
+      return {
+        ...base,
+        ...point,
+        outcome: 'not-evaluable',
+        axiomCensus: census(),
+        checks,
+        logic,
+        detail: `proof not claimed: A ∧ P ∧ ¬G is unsat with the values the model states, but ${atTheStartSentence(start)}`,
+        ...bound('none', 'the relation is shown for the start of the behaviour alone, so nothing is claimed'),
       };
     }
 

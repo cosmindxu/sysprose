@@ -53,14 +53,15 @@ describe('what a definition asserts of the features of a family is read in each 
     expect(report.exitCode).toBe(1);
   });
 
-  // A value of the family that is worked out from what is selected is read for the family, and not in a configuration of its own.
+  // A value of the family that is worked out from what is selected is read for the family, and in each configuration.
   it.each([
     ['a part, of an attribute around it', CAR('attribute g : Real = eng.o.d; part w { assert constraint low { g <= 3.0 } }')],
     ['the general of the family', `${TYPES} part def Base { attribute g : Real; assert constraint low { g <= 3.0 } } part def Car :> Base { ${ENG} attribute :>> g = eng.o.d; } ${PICKED()}`],
   ])('%s', async (_name, body) => {
     const { report, car, text } = await read(body);
     expect(car.evaluations.map((e) => [e.verdict, e.holds, e.violated])).toEqual([['violated', 1, 1]]);
-    expect(text).toContain("the family's values violate constraint low");
+    expect(text).toMatch(/VIOLATED {2}eng = eng::big — g = 5/);
+    expect(text).toMatch(/configuration P::carB: VIOLATED\n +VIOLATES constraint low/);
     expect(report.exitCode).toBe(1);
   });
 });
@@ -91,7 +92,8 @@ describe('what a configuration has of its own is read there', () => {
     ['of the family itself', CAR('assert constraint same { eng.o.d == q.d }', '', OWN)],
   ])('a value in place of a default: %s', async (_name, body) => {
     const { big, small, text } = await read(body);
-    expect([big, small]).toEqual(['holds-over-read-constraints', 'violated']);
+    // carB has d = 5 on both sides, by its own value.
+    expect([big, small]).toEqual(['holds', 'violated']);
     // It said "VIOLATES constraint same — eng.o.d = 5, q.d = 1 (its selection is valid; the configuration does not satisfy it)" of carB.
     expect(text.slice(text.indexOf('configuration P::carB'), text.indexOf('configuration P::carS'))).not.toMatch(/violate/i);
   });

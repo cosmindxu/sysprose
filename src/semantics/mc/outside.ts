@@ -28,9 +28,9 @@
 import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 import { itemFlowsOf } from '../connectors';
 import { exploreMachine, type StepActs } from './explore';
-import { effectiveNameOf, generalizationsOf, isParameter, redefinedBy, redefinedClosure } from '../inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isParameter, redefinedBy, redefinedClosure } from '../inheritance';
 import { isKindOf } from '../metaclasses';
-import { oneWith, startsFrom } from '../run-scope';
+import { oneWith, runScope, startsFrom } from '../run-scope';
 import {
   assignedPath,
   cascadeOf,
@@ -554,6 +554,32 @@ function writersOf(model: Model): Writer[] {
   cache.writers = writers;
   return writers;
 }
+
+/**
+ * A value among `read`, or one it is worked out from, that is only what the feature starts with (`:=`, SysML v2 §7.13.4) and that a
+ * behaviour of the model gives another while it runs. What holds with the value of the text is then no more than true at the start:
+ * `n <= 1` over `attribute n : Integer := 0;` was "proved" beside `do assign n := 5`.
+ */
+export function onlyAtTheStart(model: Model, read: Iterable<ElementId>): { value: string; by: string } | undefined {
+  const starts = (id: ElementId): boolean => [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)].map((g) => model.get(g)!).find((g) => g.attrs.value !== undefined)?.attrs.initialValue === true;
+  const writers = writersOf(model);
+  if (writers.length === 0) return undefined;
+  for (const id of read) {
+    const f = model.get(id);
+    if (f === undefined || f.ownerId === null) continue;
+    for (const on of new Set([id, ...runScope(model, f.ownerId).rests(f).on])) {
+      if (model.get(on) === undefined || !starts(on)) continue;
+      const name = effectiveNameOf(model, model.require(on)) ?? '';
+      // A path that leads to no feature found may lead to this one.
+      const w = writers.find((x) => x.ids.has(on)) ?? writers.find((x) => x.names.has('*') || x.names.has(name));
+      if (w !== undefined) return { value: effectiveQualifiedName(model, on) || on, by: w.label };
+    }
+  }
+  return undefined;
+}
+
+export const atTheStartSentence = (m: { value: string; by: string }): string =>
+  `\`${m.value}\` only starts with the value it is given (\`:=\`, §7.13.4), and ${m.by} gives it another while it runs, so what holds with that value is not shown of those after it`;
 
 /** The machine of a part that is written in a state runs only while that part is there: what a row about it says after its bounds. */
 export function onlyWhile(model: Model, machineId: ElementId): string {

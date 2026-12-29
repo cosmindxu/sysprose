@@ -16,7 +16,7 @@ const READERS = ['check', 'numeric', 'smt', 'literal'] as const;
 type Reader = (typeof READERS)[number];
 interface Said { reader: Reader; constraint: string; at: string | null; truth: 'true' | 'false' | 'open'; raw: string }
 
-const word = (raw: string): Said['truth'] => (/^(satisfied|holds|proved|holds-at-values)$/.test(raw) ? 'true' : /^(violated|refuted)$/.test(raw) ? 'false' : 'open');
+const word = (raw: string): Said['truth'] => (/^(satisfied|holds|proved|holds-at-values|holds-at-default)$/.test(raw) ? 'true' : /^(violated|refuted)$/.test(raw) ? 'false' : 'open');
 
 export async function ask(model: Model): Promise<Said[]> {
   const said: Said[] = [];

@@ -10,6 +10,7 @@
  * `require` or `assume`:
  *  - LEVELS. The usage and all it specialises ({@link ./constraint-generals}), where a level is nearer than what it specialises. The
  *    nearest that has a body gives it. One that is named through a feature, or is of something else, leaves the usage unread.
+ *    An `assert` that redefines a constraint nobody asserts says the body of that one beside its own.
  *  - SLOTS. Each named feature of the levels. Its value is what the nearest level states, by a value or by one binding. Only a
  *    `default` gives way to a nearer value, and nothing gives way to a second one. Two levels of which neither is nearer have to
  *    give one value.
@@ -112,6 +113,9 @@ class Bodies {
       const inPlaceOf = new Set(redefinedClosure(model, at.e).map((g) => g.id));
       if (second !== undefined || bodies.some((b) => b.level !== at && !inPlaceOf.has(b.level.e.id))) throw new No('it has two bodies, and both hold');
       for (const s of u.slots) this.replaced(u, s);
+      // An assertion says that the constraint is true, and so all that it is: of one it redefines too, which says nothing of its own.
+      const beside = el.attrs.requirementRole !== 'assert' ? [] : bodies.filter((b) => b.level !== at && b.level.e.attrs.requirementRole === undefined);
+      if (beside.length > 0) return [at, ...beside.map((b) => b.level)].map((level) => `(${this.putIn(u, level, needs)})`).join(' and ');
       return own ? undefined : this.putIn(u, at, needs);
     } catch (e) {
       if (e instanceof Unread || e instanceof No || e instanceof NotRead) throw this.refusal(u, generals.refused === undefined ? at : undefined, e);

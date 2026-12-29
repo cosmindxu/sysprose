@@ -118,37 +118,19 @@ function sort(report: CheckReport, only: ReadonlySet<Concern> | undefined, stric
   return { report: { ...report, diagnostics: kept.map(([d]) => d), summary, ok: summary.errors === 0 && !(strict && summary.warnings > 0) }, concerns: kept.map(([, c]) => c), left, errorsLeft: report.summary.errors - summary.errors, only };
 }
 
-/** The rules that say how a constraint fares: a warning where it is violated, an info where it holds or was not judged. */
-const JUDGES = new Set(['constraint-violation', 'constraint-by-instance', 'target-by-specialisation']);
-
-/** How `check` words what `variability` decides of a constraint over variants (`decidedSelectionConstraints`). */
-const SELECTION = /is a selection constraint over the variation points of /;
-type Finding = CheckReport['diagnostics'][number];
-
 /**
- * What the constraints of a report came to, for its summary line: `1 constraint violated, 2 not judged`, or nothing. Each counts once,
- * by the worst that is said of it: a finding is about one part that has it, or about several.
+ * What the constraints of a report came to, for its summary line: `1 constraint violated, 2 not judged`, or nothing. The counts are
+ * those of the `verdict` in the JSON; under `--only` the kinds that were not asked for are left out of the line, as their findings are.
  */
-function constraintsSaid(report: CheckReport): string {
-  // Whatever is not said to hold was not judged: a wording nobody thought of here must not read as OK.
-  const holds = (d: Finding): boolean =>
-    d.instances !== undefined
-      ? d.instances.unknown + d.instances.unread === 0
-      : SELECTION.test(d.message)
-        ? !/ (PARTIAL|NOT EVALUATED|INVALID selection|HOLDS over the constraints read)\b|no configuration is written/.test(d.message)
-        : / (meets?|holds?) |satisfied/.test(d.message) && !/could not/i.test(d.message);
-  // Of a definition that states no value, what it comes to stands in the rows of those that state one.
-  const words = ['violated', 'not judged', 'judged only where a value is given', 'holds'];
-  const comesTo = (d: Finding): number => (d.severity !== 'info' ? 0 : holds(d) ? 3 : / evaluated per specialisation: /.test(d.message) ? 2 : 1);
-  const worst = new Map<string, number>();
-  for (const d of report.diagnostics) {
-    if (!JUDGES.has(d.ruleId)) continue;
-    const constraint = d.relationId ?? d.elementId ?? d.id;
-    worst.set(constraint, Math.min(worst.get(constraint) ?? 3, comesTo(d)));
-  }
+function constraintsSaid({ verdict }: CheckReport, only: ReadonlySet<Concern> | undefined): string {
+  const asked = (...of: Concern[]): boolean => only === undefined || of.some((c) => only.has(c));
+  const words: [number, string][] = [
+    [asked('design') ? verdict.violated : 0, 'violated'],
+    [asked('design', 'tool') ? verdict.notJudged : 0, 'not judged'],
+    [asked('design') ? verdict.notAsked : 0, 'not asked for, as an assumption does not hold'],
+    [asked('design', 'tool') ? verdict.onlyWhereGiven : 0, 'judged only where a value is given'],
+  ];
   return words
-    .slice(0, 3)
-    .map((word, k) => [[...worst.values()].filter((w) => w === k).length, word] as const)
     .filter(([n]) => n > 0)
     .map(([n, word], k) => (k > 0 ? `${n} ${word}` : `${n} constraint${n === 1 ? '' : 's'} ${word}`))
     .join(', ');
@@ -174,7 +156,7 @@ function renderText({ report, concerns, left, errorsLeft, only }: Sorted): strin
     if (d.hint) lines.push(`    hint: ${d.hint}`);
   }
   const { errors, warnings, infos } = report.summary;
-  const said = constraintsSaid(report);
+  const said = constraintsSaid(report, only);
   const outcome = report.ok ? (said === '' ? 'OK' : `loads, but ${said}`) : `FAILED${said === '' ? '' : `, ${said}`}`;
   lines.push(
     `${name}: ${outcome}${only ? ` for ${[...only].join(', ')} alone` : ''} — ${errors} error(s), ${warnings} warning(s), ${infos} info(s); ` +

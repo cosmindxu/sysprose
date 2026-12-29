@@ -32,7 +32,7 @@ import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/i
 import { definedSideOf, hasStatedValue, sharedDefinitions, statedAgainstBoundSomewhere, statedValueOf, unreadTypedBodySentence } from './defining-equation';
 import { literalExponent, mapExpr, refKey, refText, type ExprNode } from './expr';
 import { isGivenNearer, isMeantElsewhere, resolveFullName } from './bind';
-import { redefinedClosure } from './inheritance';
+import { effectiveNameOf, redefinedClosure } from './inheritance';
 import {
   boundTo,
   declaredFacetsOf,
@@ -551,32 +551,51 @@ interface Stored {
   name: string;
 }
 
+/** The number zero as it is written: the same amount in every unit whose origin is that of the coherent one. */
+const ZERO = 'zero';
+
+/** Is a bare number beside this quantity the same whatever unit the quantity is written in? Only where it is in coherent SI. */
+const isCoherent = (q: Stored): boolean => sameFactor(q.factor, 1) && q.offset === 0;
+
 /**
- * GATE (g): does this relation body hold a bare number beside a quantity, and quantities written in two different units of
- * one dimension that meet? The sentence it is refused with, or `undefined`.
+ * GATE (g): does this relation body hold a bare number that says no one thing? The sentence it is refused with, or `undefined`.
  *
- * Gate (c) leaves a body with a bare number beside a quantity in raw magnitudes, for the number is in the quantity's unit. The
- * whole body then is, and magnitudes in two units do not add or compare: `m - c > 0.0` over 5000 [g] and 10 [kg] read 5000 - 10
- * and held, and `m > 1.0 and m < c` read 5000 < 10. Two units that never meet keep each its own (`m < 6000.0 and c < 12.0`),
- * and a body with no bare number beside a quantity is converted to SI and is not concerned; nor is one with a `[unit]` literal,
- * which is never read in raw magnitudes.
+ * ONE RULE FOR A BARE NUMBER BESIDE A QUANTITY, on every surface. The library gives no comparison and no sum of a quantity and a
+ * number, so what the number counts is this tool's reading. Read in the unit the quantity is written in, the answer followed the
+ * spelling: with `m = 5.0 [t]` the clause `m + 5.0 > 5004.0` was violated, and with `m = 5000.0 [kg]` it was proved. So the
+ * number is read beside a quantity in its coherent SI unit alone, where the unit written, the one the kind has by convention and
+ * the one a proof converts to are the same; beside any other the relation is undecided until the number says its unit. Zero is
+ * zero in each of them but the scales with an origin of their own (`t > 0.0` in °C is no statement in kelvin).
+ *
+ * Quantities in two units of one dimension that meet in such a body are refused too: the whole body is read in raw magnitudes
+ * (gate (c)), and `m - c > 0.0` over 5000 [g] and 10 [kg] read 5000 - 10 and held. A body with no bare number beside a quantity is
+ * converted to SI and is not concerned; nor is one with a `[unit]` literal, which is never read in raw magnitudes.
  *
  * `storedOf` gives the unit a name's magnitude is in; `undefined` for a plain number. `inMagnitudes`: the body is read in raw
  * magnitudes whether or not it holds a bare number (`m == c` of 5000 [g] and 5 [kg] is then 5000 == 5).
  */
 export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stored | undefined, inMagnitudes = false): string | undefined {
   let bare = false;
+  let beside: string | undefined;
   let apart: [string, string] | undefined;
-  const meet = (l: Stored | undefined, r: Stored | undefined): Stored | undefined => {
+  type Read = Stored | undefined | typeof ZERO;
+  const quantity = (r: Read): Stored | undefined => (r === ZERO ? undefined : r);
+  const meet = (left: Read, right: Read): Read => {
+    const [l, r] = [quantity(left), quantity(right)];
     if (l === undefined || r === undefined) {
-      if (l !== r) bare = true;
-      return l ?? r;
+      const q = l ?? r;
+      if (q === undefined) return left === ZERO ? right : left;
+      bare = true;
+      if (!isCoherent(q) && ((left !== ZERO && right !== ZERO) || q.offset !== 0)) beside ??= q.name;
+      return q;
     }
     if (dimEqual(l.dimension, r.dimension) && (l.offset !== r.offset || !sameFactor(l.factor, r.factor))) apart ??= [l.name, r.name];
     return l;
   };
-  const walk = (n: ExprNode): Stored | undefined => {
+  const walk = (n: ExprNode): Read => {
     switch (n.kind) {
+      case 'num':
+        return n.value === 0 ? ZERO : undefined;
       case 'ref':
         return storedOf(refText(n));
       case 'unary': {
@@ -587,10 +606,11 @@ export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stor
         walk(n.cond);
         return meet(walk(n.then), walk(n.else));
       case 'binary': {
-        const l = walk(n.left);
-        const r = walk(n.right);
-        if (n.op === '+' || n.op === '-' || n.op === '%') return meet(l, r);
-        if (DIMENSION_SENSITIVE.has(n.op)) meet(l, r);
+        const left = walk(n.left);
+        const right = walk(n.right);
+        if (n.op === '+' || n.op === '-' || n.op === '%') return meet(left, right);
+        if (DIMENSION_SENSITIVE.has(n.op)) meet(left, right);
+        const [l, r] = [quantity(left), quantity(right)];
         if (n.op === '^') {
           const k = literalExponent(n.right);
           return l === undefined || k === undefined ? undefined : amount(powDim(l.dimension, k), l.factor ** k, l.name);
@@ -609,9 +629,10 @@ export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stor
   };
   walk(node);
   if (apart !== undefined && !bare && inMagnitudes) return `\`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body cannot be read in their bare numbers`;
-  return bare && apart !== undefined
-    ? `a bare number stands beside a quantity, and \`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body has no one unit to be read in; give the number its unit`
-    : undefined;
+  if (bare && apart !== undefined) return `a bare number stands beside a quantity, and \`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body has no one unit to be read in; give the number its unit`;
+  return beside === undefined
+    ? undefined
+    : `a bare number stands beside \`${beside}\`, whose value is not in the SI unit of its kind, so the number would say another thing for each unit that value can be written in; give the number its unit`;
 }
 
 function amount(dimension: Dimension, factor: number, name: string): Stored | undefined {
@@ -638,9 +659,20 @@ export function plainReadingFault(node: ExprNode, quantities: ReadonlyMap<string
   }, true);
 }
 
-/** The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. */
+/**
+ * The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. A feature that declares neither unit nor kind
+ * and is bound to a quantity (`attribute x; bind x = m;`) holds what m holds, in the unit of m.
+ */
 export function storedAs(model: Model, id: ElementId | undefined, name: string, memo: DerivationMemo): Stored | undefined {
-  const s = id === undefined ? undefined : storageScaleOf(model, id, memo);
+  if (id === undefined) return undefined;
+  const facets = declaredFacetsOf(model, id);
+  if (facets.unit === undefined && facets.kindDimension === undefined) {
+    for (const partner of boundTo(model, id, memo)) {
+      const s = declaredFacetsOf(model, partner).unit === undefined ? undefined : storageScaleOf(model, partner, memo);
+      if (s !== undefined && isDimensioned(s) && !isCoherent({ ...s, name })) return { ...s, name };
+    }
+  }
+  const s = storageScaleOf(model, id, memo);
   return s === undefined || !isDimensioned(s) ? undefined : { ...s, name };
 }
 
@@ -868,6 +900,8 @@ function valueFaultUncached(model: Model, id: ElementId, memo: DerivationMemo): 
   if (reading?.derivation.reason !== 'dimension') return undefined;
   const value = valueBodyOf(model, id, reading.derivation);
   if (!value) return undefined;
+  const mixed = value.markers.size > 0 ? undefined : mixedUnitsFault(value.node, (n) => storedAs(model, value.nameToId.get(n), n, memo));
+  if (mixed !== undefined) return `in the value of \`${effectiveNameOf(model, model.require(id)) ?? id}\` ${mixed}`;
   const vars = relationVarsOf(value.node, value.nameToId);
   return derivedBareLiteral(model, value.node, vars, value.nameToId, value.markers, memo);
 }
@@ -1029,6 +1063,7 @@ function inOneUnit(model: Model, node: ExprNode, units: ReadonlyMap<string, stri
   let one: string | undefined;
   /** `num`: a bare number; 0: a pure one; 1: a quantity in the unit `one`; `undefined`: neither can be said. */
   type Degree = 'num' | 0 | 1 | undefined;
+  let bare = false;
   const degree = (n: ExprNode): Degree => {
     if (n.kind === 'num') return 'num';
     if (n.kind === 'unary') return degree(n.operand);
@@ -1046,9 +1081,12 @@ function inOneUnit(model: Model, node: ExprNode, units: ReadonlyMap<string, stri
     if (n.op === '*') return l === 1 && r === 1 ? undefined : l === 1 || r === 1 ? 1 : l === 0 || r === 0 ? 0 : 'num';
     if (n.op === '/') return r !== 1 ? l : l === 1 ? 0 : undefined;
     if (n.op === '^') return l === 1 || r === 1 ? undefined : l;
+    const number = l === 'num' ? n.left : r === 'num' ? n.right : undefined;
+    if ((l === 1 || r === 1) && number !== undefined && !(number.kind === 'num' && number.value === 0)) bare = true;
     return l === 'num' ? r : r === 'num' || l === r ? l : undefined;
   };
-  return degree(node) !== undefined;
+  // A bare number beside a quantity is read where that is in coherent SI ({@link mixedUnitsFault}).
+  return degree(node) !== undefined && !(bare && one !== undefined && !one.endsWith(' 1 0'));
 }
 
 export function namesReadIn(node: ExprNode): string[] {

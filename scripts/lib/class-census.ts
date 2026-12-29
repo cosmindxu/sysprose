@@ -671,7 +671,7 @@ function basisEstimate(
 ): Basis | '-' {
   if (!v) return '-';
   if (!e.encoded) return v.claim === 'refuted' ? 'point-evaluation' : 'none';
-  if (v.claim === 'proved') {
+  if (v.claim === 'proved' || v.claim === 'holds-at-default') {
     if (dropped === undefined) return 'solver';
     return dropped > 0 ? 'solver+numeric' : 'solver';
   }

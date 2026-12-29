@@ -13,10 +13,10 @@ const of = async (text: string): Promise<string[]> => {
 describe('what a finding is about', () => {
   it('each rule is of one kind, and the ones that are not of the language are listed here', () => {
     const by = Object.fromEntries(CONCERNS.map((c) => [c, RULES.filter((r) => concernOf({ ruleId: r.id, severity: r.severity }) === c).map((r) => r.id).sort()]));
-    expect(by.method).toEqual(['connection-compatibility', 'exchange-allocation', 'exchange-unallocated', 'function-port-allocation', 'requirement-subject', 'split-declaration', 'subset-type-conformance', 'variation-variant-not-specializing']);
+    expect(by.method).toEqual(['connection-compatibility', 'exchange-allocation', 'exchange-unallocated', 'function-port-allocation', 'name-looks-alike', 'requirement-subject', 'split-declaration', 'subset-type-conformance', 'variation-variant-not-specializing']);
     expect(by.design).toEqual(['constraint-by-instance', 'constraint-violation', 'requirement-reworded', 'stale-evidence', 'target-by-specialisation']);
-    expect(by.tool).toEqual(['flow-definition-unread', 'modifier-not-read', 'port-direction', 'setting-not-read', 'unwritable-note-body']);
-    expect(by.language).toHaveLength(RULES.length - 18);
+    expect(by.tool).toEqual(['constraint-value-not-read', 'flow-definition-unread', 'modifier-not-read', 'port-direction', 'setting-not-read', 'unwritable-note-body']);
+    expect(by.language).toHaveLength(RULES.length - 20);
   });
 
   it('a well-written model of a design that fails has no finding about the language', async () => {

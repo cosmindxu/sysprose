@@ -25,6 +25,7 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'function-port-allocation': 'method',
   'requirement-subject': 'method',
   'split-declaration': 'method',
+  'name-looks-alike': 'method',
   // Legal by the standard, and rarely meant: ports of unlike types joined, a value of two types neither of which knows the other.
   'connection-compatibility': 'method',
   'subset-type-conformance': 'method',
@@ -38,6 +39,7 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'flow-definition-unread': 'tool',
   'modifier-not-read': 'tool',
   'setting-not-read': 'tool',
+  'constraint-value-not-read': 'tool',
   'unwritable-note-body': 'tool',
 };
 
@@ -52,6 +54,7 @@ const APP_CONCERN: Readonly<Record<string, (d: Pick<Diagnostic, 'severity'>) => 
   solve: (d) => (d.severity === 'error' ? 'tool' : 'design'),
   simulate: (d) => (d.severity === 'error' ? 'tool' : 'design'),
   'fmi-import': () => 'tool',
+  'fmi-export': () => 'tool',
 };
 
 /** Codes of the load that say what this tool does not read, or how it reads it, of a text the language may well allow. */
@@ -63,7 +66,7 @@ const TOOL_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /** What one finding is about, by itself: see {@link concernsOf} for the findings of one text together. */
-export function concernOf(d: Pick<Diagnostic, 'ruleId' | 'severity'> & { code?: string; source?: string }): Concern {
+export function concernOf(d: Pick<Diagnostic, 'ruleId' | 'severity' | 'notAsked'> & { code?: string; source?: string }): Concern {
   const code = d.code ?? '';
   if (code.startsWith('verification/') || d.source === 'verification') return 'design';
   if (TOOL_CODES.has(code)) return 'tool';
@@ -72,7 +75,8 @@ export function concernOf(d: Pick<Diagnostic, 'ruleId' | 'severity'> & { code?: 
   if (code === '' && Object.hasOwn(APP_CONCERN, d.ruleId)) return APP_CONCERN[d.ruleId]!(d);
   const rule = code.startsWith('validation/') ? code.slice('validation/'.length) : d.ruleId;
   // Rules about the language that also say, as an info, what is legal and not judged.
-  if (d.severity === 'info' && (rule === 'constraint-violation' || rule === 'connector-endpoints' || rule === 'connection-compatibility')) return 'tool';
+  // A constraint that is false and not asked for was read: that is about the design.
+  if (d.severity === 'info' && d.notAsked !== true && (rule === 'constraint-violation' || rule === 'connector-endpoints' || rule === 'connection-compatibility')) return 'tool';
   // `[n]`, `[1..n]`: legal, and read by nothing; a malformed one is an error.
   if (rule === 'malformed-multiplicity' && d.severity !== 'error') return 'tool';
   // `[Da]`, `[frame]`: written right, and no conversion is held here.

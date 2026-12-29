@@ -426,3 +426,28 @@ describe('links --budget: a flow that subsets another is one of its values (KerM
     expect(await row(`part def Ctl { part a : A; part b : B; ${flow('h', 12)} ${sub('g', ':> h', 12)} } ${net('part c1 : Ctl; part c2 : Ctl; allocate c1.g to l; allocate c2.h to l;')} part n1 : Net;`)).toMatchObject({ verdict: 'refuted', sum: 24 });
   });
 });
+
+describe('links --budget: a number is the one written, though a double does not hold it', { timeout: 60_000 }, () => {
+  const MORE = '0.3000000000000000001';
+  const one = (cap: string, demand: string, inLink = '', inFlow = ''): string =>
+    `connection l connect a.p1 to b.p2 { ${inLink} ${C} { attribute capacity = ${cap}; attribute unit = "kbit/s"; } } flow f from a.p1 to b.p2 { ${inFlow} ${C} { attribute demand = ${demand}; } } allocate f to l;`;
+  const judged = async (text: string) => { const r = await row(text, 'P::l'); return [r.verdict, r.detail]; };
+  it.each([
+    ['both written there', one('0.3', MORE)],
+    ['a capacity read through a feature', one('bw', MORE, 'attribute bw = 0.3;')],
+    ['both read through one', one('bw', 'dd', 'attribute bw = 0.3;', `attribute dd = ${MORE};`)],
+  ])('a demand above the capacity by less than that is above it: %s', async (_name, text) =>
+    expect(await judged(text)).toEqual(['refuted', 'demand exceeds capacity, by less than the digits printed here show']));
+  it('the same number on both sides is within it, and so is the smaller one', async () => {
+    expect((await judged(one('bw', MORE, `attribute bw = ${MORE};`)))[0]).toBe('proved');
+    expect((await judged(one(MORE, '0.3')))[0]).toBe('proved');
+  });
+  it('in a formula it is not decided, and is said', async () => {
+    for (const text of [one('bw * 1.0', MORE, 'attribute bw = 0.3;'), one('bw * 1.0', 'dd * 1.0', 'attribute bw = 0.3;', `attribute dd = ${MORE};`)]) {
+      const [verdict, detail] = await judged(text);
+      expect(verdict).toBe('undecided');
+      expect(detail).toContain('more digits than are read in a formula');
+    }
+    expect((await judged(one('bw * 1.0', '0.29', 'attribute bw = 0.3;')))[0]).toBe('proved');
+  });
+});

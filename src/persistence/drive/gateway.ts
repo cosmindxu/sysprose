@@ -48,6 +48,7 @@ import {
   driveErrorMessage,
   type DriveFileMeta,
   type DriveFileRef,
+  type DriveRevision,
 } from './types';
 
 /** Who is signed in, as Drive's `about` reports it; either may be unknown. */
@@ -70,6 +71,8 @@ export interface DriveGateway {
   update(ref: DriveFileRef, text: string): Promise<DriveFileMeta>;
   /** The files this app can see, most recently modified first, untrashed, at most `limit`. */
   list(limit: number): Promise<DriveFileMeta[]>;
+  /** The versions of a file's content Drive's history holds, in no order it promises; null when the list is not whole. */
+  revisions(ref: DriveFileRef): Promise<DriveRevision[] | null>;
 }
 
 /** How long a metadata request or a download may go unanswered. */
@@ -158,6 +161,18 @@ function fileMetaFrom(json: unknown): DriveFileMeta | null {
   ];
   for (const [key, value] of optional) if (value !== undefined) meta[key] = value;
   return isDriveFileMeta(meta) ? meta : null;
+}
+
+/** One entry of Drive's revision list, or null when it does not read as one. */
+function revisionFrom(json: unknown): DriveRevision | null {
+  if (!isRecord(json) || typeof json.id !== 'string' || typeof json.modifiedTime !== 'string') return null;
+  const by = isRecord(json.lastModifyingUser) ? json.lastModifyingUser.displayName : undefined;
+  return {
+    id: json.id,
+    modifiedTime: json.modifiedTime,
+    ...(typeof json.md5Checksum === 'string' ? { md5Checksum: json.md5Checksum } : {}),
+    ...(typeof by === 'string' ? { by } : {}),
+  };
 }
 
 /**
@@ -566,6 +581,29 @@ export function createRestDriveGateway(opts: {
           });
         },
       ),
+
+    revisions: async (ref) => {
+      checkRef(ref);
+      return send(
+        {
+          method: 'GET',
+          path: `${filePath('/drive/v3/files', ref)}/revisions`,
+          params: {
+            pageSize: String(LIST_MAX),
+            fields: 'nextPageToken,revisions(id,modifiedTime,md5Checksum,lastModifyingUser(displayName))',
+          },
+          ref,
+          timeoutMs,
+        },
+        async (res) => {
+          const json = await readJson(res);
+          if (!isRecord(json) || !Array.isArray(json.revisions)) throw bad(res, 'bad-shape');
+          const all = json.revisions.map(revisionFrom);
+          if (all.some((rev) => rev === null)) throw bad(res, 'bad-shape');
+          return json.nextPageToken === undefined ? (all as DriveRevision[]) : null;
+        },
+      );
+    },
   };
 }
 
@@ -575,7 +613,7 @@ export type DriveGatewayOp = keyof DriveGateway;
 /** One call the in-memory gateway received — answered or refused. */
 export interface DriveGatewayCall {
   op: DriveGatewayOp;
-  /** The file id, for `get`/`download`/`update`. */
+  /** The file id, for `get`/`download`/`update`/`revisions`. */
   id?: string;
   /** The key the reference carried: what the REST gateway sends as `X-Goog-Drive-Resource-Keys`. */
   resourceKey?: string;
@@ -593,6 +631,7 @@ interface StoredFile {
   /** Whether a request must carry the file's resource key to reach it. */
   keyRequired: boolean;
   revision: number;
+  history: DriveRevision[];
 }
 
 /**
@@ -697,6 +736,11 @@ export class InMemoryDriveGateway implements DriveGateway {
       .map((f) => ({ ...f.meta }))
       .sort((a, b) => (a.modifiedTime < b.modifiedTime ? 1 : a.modifiedTime > b.modifiedTime ? -1 : 0))
       .slice(0, pageSize(limit));
+  }
+
+  async revisions(ref: DriveFileRef): Promise<DriveRevision[]> {
+    this.enter({ op: 'revisions', ...refCall(ref) }, ref);
+    return this.reachable(ref).history.map((rev) => ({ ...rev }));
   }
 
   /**
@@ -839,7 +883,9 @@ export class InMemoryDriveGateway implements DriveGateway {
       granted: file.granted,
       keyRequired: file.keyRequired ?? false,
       revision: 1,
+      history: [],
     };
+    this.record(stored);
     this.store.set(id, stored);
     return stored;
   }
@@ -854,6 +900,18 @@ export class InMemoryDriveGateway implements DriveGateway {
     if (this.withMd5) file.meta.md5Checksum = contentHash(text);
     if (by !== undefined) file.meta.lastModifiedBy = by;
     else delete file.meta.lastModifiedBy;
+    this.record(file);
+  }
+
+  /** The content as it stands goes into the file's history, under its revision's id whether the metadata shows one or not. */
+  private record(file: StoredFile): void {
+    const { modifiedTime, md5Checksum, lastModifiedBy } = file.meta;
+    file.history.push({
+      id: `r${file.revision}`,
+      modifiedTime,
+      ...(md5Checksum !== undefined ? { md5Checksum } : {}),
+      ...(lastModifiedBy !== undefined ? { by: lastModifiedBy } : {}),
+    });
   }
 
   /** The clock as Drive's `modifiedTime`, strictly increasing so every write is ordered. */

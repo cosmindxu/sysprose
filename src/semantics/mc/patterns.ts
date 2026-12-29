@@ -82,6 +82,7 @@
  * product-search conjunct it passes in.
  */
 
+import { answerOfProperty, withAnswers, type AnswerCounts, type Answered } from '../answer';
 import { pathValuesNested } from '../path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -164,6 +165,7 @@ import {
   type StateRef,
   type TransitionRef,
   type UnsupportedConstruct,
+  goesRound,
 } from './explore';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasNestedParallel, isParallelRoot, openConfigs, transitionsOf, type ParCandidates } from './parallel';
@@ -191,6 +193,7 @@ import {
   publishabilityOf,
   walkIsExact,
   type FailedClause,
+  EVENT_IN_A_CHASE,
 } from './publishable';
 // Component arithmetic over the retained relation, for the avoiding cycle.
 // `./scc` decides nothing about what may be published; `modalityOf` asks the
@@ -630,7 +633,8 @@ export interface BehaviourReport {
   machine: (StateRef & { eClass: string }) | null;
   /** Where the walk starts when the text names no start, which every verdict below rests on (`MachineReach.startNote`). */
   startNote?: string;
-  properties: readonly PropertyVerdict[];
+  properties: readonly (PropertyVerdict & Answered)[];
+  answers: AnswerCounts;
   /** The reading every verdict holds under (plan §3.8). */
   profile: readonly ProfileField[];
   counts: {
@@ -1296,6 +1300,8 @@ interface ProductNode {
   readonly macro?: { readonly ids: readonly string[]; readonly declaration: boolean };
   /** Some step to here, or the opening, takes the regions in another order than they are written in: no run of the interpreter. */
   readonly otherOrder: boolean;
+  /** Some step to here takes an event where the budget stopped a chase, or where one goes round: whether it is ever taken SysML does not say. */
+  readonly inAChase?: boolean;
   /** Which of the property's atoms hold here, for the trace. */
   readonly holds: readonly string[];
 }
@@ -1380,6 +1386,8 @@ function search(
   chaseKeyed: boolean,
   budgetEndsRun: boolean,
   live?: LiveGraph,
+  /** Offer the events as well wherever a chase goes round (`goesRound`, `./explore`). */
+  anyEvent = false,
 ): SearchResult {
   const stepMonitor = live === undefined ? monitorStep : liveStep;
   const COMPLETION: StepInput = { kind: 'completion' };
@@ -1455,6 +1463,7 @@ function search(
       ? `${hash}|${monitorKey(monitor)}#${run}`
       : `${hash}|${monitorKey(monitor)}`;
 
+  const round = goesRound(model, history, completionAt, bounds.maxConfigs);
   const seen = new Set<string>();
   const queue: ProductNode[] = [];
   for (const root of roots) {
@@ -1493,8 +1502,13 @@ function search(
     if (live !== undefined && stopped) {
       live.cut.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
     }
+    // An event at a configuration a chase goes round through: taken or not, SysML does not say (the note in `./explore`).
+    const inARound = due && triggers.length > 0 && (anyEvent || live !== undefined) && round(here.config, here.hash);
+    if (live !== undefined && inARound && triggers.some((t) => t.kind === 'trigger' && enabledAt(here, t).length > 0)) live.round.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
     const offeredInputs: StepInput[] = stopped
       ? triggers
+      : anyEvent && inARound
+      ? inputs
       : (due && !eventBeforeDone(model, completion.enabled)) || undecidedNow(completion.undetermined)
         ? [COMPLETION]
         : inputs;
@@ -1553,6 +1567,7 @@ function search(
                 input,
                 transition: choice.transition,
                 ...(choice.macro === undefined && choice.outcome === undefined ? {} : { macro: firesApplied(choice) }),
+                inAChase: here.inAChase === true || (input.kind === 'trigger' && (stopped || (anyEvent && inARound))),
                 otherOrder: here.otherOrder || (due && !stopped && input.kind === 'trigger') || (choice.macro === undefined && choice.outcome === undefined ? false : !firesApplied(choice).declaration),
                 holds: valued.holds,
               };
@@ -1614,6 +1629,7 @@ function search(
           input,
           transition: choice.transition,
           ...(choice.macro === undefined && choice.outcome === undefined ? {} : { macro: firesApplied(choice) }),
+          inAChase: here.inAChase === true || (input.kind === 'trigger' && (stopped || (anyEvent && inARound))),
           otherOrder: here.otherOrder || (due && !stopped && input.kind === 'trigger') || (choice.macro === undefined && choice.outcome === undefined ? false : !firesApplied(choice).declaration),
           holds: valued.holds,
         };
@@ -1710,6 +1726,8 @@ interface LiveGraph {
    * total ({@link monitorSaturated}).
    */
   readonly cut: Set<string>;
+  /** The states a chase goes round through where an event would be accepted: it may be taken there, or never. */
+  readonly round: Set<string>;
 }
 
 /**
@@ -2317,6 +2335,19 @@ export function checkProperty(
   return { ...verdict, defaults, detail: `${verdict.detail} ${lead} ${defaults.join(', ')}.` };
 }
 
+const leafNameOf = (model: Model, config: MachineConfig): string => {
+  const names = activeLeavesOf(config).map((id) => model.qualifiedName(id) || id);
+  return names.join('` and `');
+};
+
+/** The most steps without an event one after the other in a run. */
+function longestChaseOf(run: readonly TraceStep[]): number {
+  let most = 0;
+  let now = 0;
+  for (const step of run.slice(1)) most = Math.max(most, (now = step.event === '' ? now + 1 : 0));
+  return most;
+}
+
 function checkPropertyRow(
   model: Model,
   machineId: ElementId,
@@ -2328,7 +2359,7 @@ function checkPropertyRow(
     ...stateRef(model, machineId),
     eClass: machineEl?.eClass ?? '',
   };
-  const bounds: ExploreBounds = {
+  let bounds: ExploreBounds = {
     maxConfigs: Math.max(1, opts.maxConfigs ?? DEFAULT_MAX_CONFIGS),
     maxDepth: Math.max(0, opts.maxDepth ?? DEFAULT_MAX_DEPTH),
     maxCompletion: Math.max(0, opts.maxCompletion ?? MAX_COMPLETION),
@@ -2402,6 +2433,13 @@ function checkPropertyRow(
   if (!resolved.ok) return refusedRow(machine, text, resolved.refusal, bounds);
   const property = resolved.property;
   const sentence = readingFor(property.pattern, property.scope, property.atoms, property.count);
+
+  // The one authority on whether the graph was seen whole. It also owns the
+  // unsupported-construct refusal, which is why it is asked first: a machine
+  // this engine does not explore has no answer, not a partial one.
+  const walk = exploreMachine(model, machineId, opts);
+  // The walk's own: it follows a chase that comes to rest to its end, however long (`exploreMachine`).
+  bounds = walk.bounds;
   const row = {
     machine,
     property: text,
@@ -2411,11 +2449,6 @@ function checkPropertyRow(
     sentence,
     bounds,
   };
-
-  // The one authority on whether the graph was seen whole. It also owns the
-  // unsupported-construct refusal, which is why it is asked first: a machine
-  // this engine does not explore has no answer, not a partial one.
-  const walk = exploreMachine(model, machineId, opts);
   // LIVENESS, decided only over a graph the walk saw whole (docs/04 non-goal 4,
   // lifted for exactly that case). A bad-prefix search returns no bad prefix for
   // `existence` or `response` on ANY graph, so it never runs for them: the arm
@@ -2469,7 +2502,42 @@ function checkPropertyRow(
   // transition): the interpreter fires it on a clock advance after the chase
   // stopped, and the chase goes on from there. Read from the walk's own census.
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
-  const found = withinOrders(() => search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun));
+  let found = withinOrders(() => search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun));
+  // WHERE THE BUDGET STOPS A CHASE THE MACHINE GOES ON WITH, that search has seen the interpreter's runs alone. What it did not find
+  // is looked for on the runs that go on, each chase to its end, before an absence is told: a state the hundredth step of a loop
+  // comes to is reached though another chase of the machine goes round for ever.
+  //
+  // AND WHAT IT FOUND ONLY BY AN EVENT TAKEN IN SUCH A CHASE is neither claimed nor denied (`EVENT_IN_A_CHASE`), be that where the
+  // budget stopped it or anywhere on its way round.
+  let doubt: ProductNode | null = null;
+  if (walk.chaseCut && found.refusal === null && (found.violation === null || found.violation.inAChase === true)) {
+    const near = found;
+    const far = withinOrders(() => search(model, machineId, property, { ...bounds, maxCompletion: Infinity }, false, false));
+    if (far.violation !== null) {
+      bounds = { ...bounds, maxCompletion: Math.max(bounds.maxCompletion, longestChaseOf(traceOf(model, far.violation))) };
+      found = far;
+    } else {
+      found = {
+        ...far,
+        activated: near.activated || far.activated,
+        pSeen: near.pSeen || far.pSeen,
+        configs: Math.max(near.configs, far.configs),
+        boundHit: near.boundHit !== 'none' && near.boundHit !== 'completion' ? near.boundHit : far.boundHit,
+      };
+      doubt = near.violation;
+      if (doubt === null && far.refusal === null && bounds.alphabet.length > 0) {
+        const any = withinOrders(() => search(model, machineId, property, { ...bounds, maxCompletion: Infinity }, false, false, undefined, true));
+        doubt = any.violation;
+        found = {
+          ...found,
+          activated: found.activated || any.activated,
+          pSeen: found.pSeen || any.pSeen,
+          boundHit: found.boundHit !== 'none' ? found.boundHit : any.boundHit,
+          refusal: any.refusal,
+        };
+      }
+    }
+  }
   // ONE DEFINITION, in `./publishable`, and this is the reader that adds the
   // product-search conjunct: `found.boundHit === 'none'` becomes
   // `Publishability.searchComplete`, which is a field only a claim that ran a
@@ -2478,7 +2546,8 @@ function checkPropertyRow(
   // `unsupported` conjunct the predicate also carries is vacuous by the time
   // control reaches here: the early return above already refused the machine.
   const exhaustive = publishabilityOf(walk, found).decreasingOk;
-  const boundHit = found.boundHit !== 'none' ? found.boundHit : walk.boundHit;
+  // A chase that goes on for ever is what the walk itself stopped at.
+  const boundHit = found.boundHit !== 'none' && !(found.boundHit === 'completion' && walk.boundHit !== 'none') ? found.boundHit : walk.boundHit;
   const qualification = exhaustive
     ? `exhaustive under ${boundsSentence(bounds)}`
     : !guardsDecided
@@ -2496,6 +2565,7 @@ function checkPropertyRow(
   const isCover = property.pattern.name === 'cover';
   const base = {
     ...row,
+    bounds,
     configs: found.configs,
     machineConfigs: walk.configs,
     exhaustive,
@@ -2526,6 +2596,20 @@ function checkPropertyRow(
       // nothing must not publish `exhaustive`, for `refusedRow`'s reason.
       exhaustive: false,
       qualification: 'nothing was decided: an atom could not be evaluated where the walk offered it',
+      witness: [],
+    };
+  }
+
+  if (doubt !== null) {
+    return {
+      ...base,
+      claim: 'inconclusive',
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      detail:
+        `inconclusive: ${isCover ? 'the only runs that show it' : 'the only runs that break it'} come to \`${leafNameOf(model, doubt.config)}\` ` +
+        `${EVENT_IN_A_CHASE}. No flag decides it: put a trigger or a guard on a transition of the cycle, so that the machine rests there.`,
+      exhaustive: false,
+      qualification: 'nothing was decided: an event may be taken where steps without one go round for ever',
       witness: [],
     };
   }
@@ -2870,7 +2954,7 @@ function livenessRow(
   });
   if (unclocked) return refuse(`Timing is over-approximated here: ${DWELL_SENTENCE}`);
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
-  const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], cut: new Set() };
+  const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], cut: new Set(), round: new Set() };
   const found = withinOrders(() => search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun, graph));
   const exhaustive = publishabilityOf(walk, found).decreasingOk;
   // A cut-graph decided row names the fenced states in its qualification; a cut-free one is byte-identical
@@ -2948,6 +3032,20 @@ function livenessRow(
           'so the infinite run the specification reads and the run the interpreter takes can part, and neither verdict is claimed.',
       );
     }
+  }
+  // The same of an event taken on the way round a chase that never rests: the run that takes it is not in this graph.
+  for (const k of graph.round) {
+    const node = graph.nodes.get(k);
+    if (node === undefined || monitorSaturated(property, node.monitor)) continue;
+    return {
+      ...base,
+      claim: 'inconclusive',
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      detail: `inconclusive: at \`${leafNameOf(model, node.config)}\` the property is not settled, and another run goes on from there ${EVENT_IN_A_CHASE}. No flag decides it.`,
+      exhaustive: false,
+      qualification: 'nothing was decided: an event may be taken where steps without one go round for ever',
+      witness: [],
+    };
   }
   const sentence = row.sentence;
   const notReplayed = (witness: readonly TraceStep[], what: string, reason: string): PropertyVerdict => ({
@@ -4226,7 +4324,7 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
   return {
     machine,
     ...(machineEl !== undefined && machine !== null ? noEntryNote(model, machineEl) : {}),
-    properties: rows,
+    ...withAnswers('check-behaviour', 'properties', rows, answerOfProperty),
     profile: SEMANTIC_PROFILE,
     counts,
     strictVacuity,

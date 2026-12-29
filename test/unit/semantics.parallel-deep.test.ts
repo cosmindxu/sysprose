@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { loadModelText } from '@text/load';
 import { runStateMachine } from '../../src/semantics/execute';
 import { exploreMachine } from '../../src/semantics/mc/explore';
+import { showPlain } from '../../src/semantics/run-number';
 import { MAX_COMPLETION, activeLeavesOf, activeStatesOf, seedStore, type MachineConfig, type StepInput } from '../../src/semantics/mc/config';
 import { advanceConfig, candidatesOf, openConfig, parallelRefusal } from '../../src/semantics/mc/parallel';
 
@@ -25,8 +26,8 @@ const pre = `package P { item def e; item def f; item def g; item def h; attribu
 // Region r1 ends in the parallel state `pp` (regions x, y); r2 is a plain region. Digits record entry/exit order.
 const INNER =
   `state pp parallel { entry ${d(1)}; exit ${d(2)}; ` +
-  `state x { entry ${d(3)}; exit ${d(4)}; state x1; state x2; state final; transition tx first x1 accept g then x2; transition tf first x2 accept g then final; } ` +
-  `state y { entry ${d(5)}; exit ${d(6)}; state y1; state y2; state final; transition ty first y1 accept f then y2; transition tg first y2 accept g then final; } }`;
+  `state x { entry ${d(3)}; exit ${d(4)}; state x1; state x2; transition tx first x1 accept g then x2; transition tf first x2 accept g then done; } ` +
+  `state y { entry ${d(5)}; exit ${d(6)}; state y1; state y2; transition ty first y1 accept f then y2; transition tg first y2 accept g then done; } }`;
 const outer = (r1: string, tail = '', ppFirst = false): string =>
   pre +
   `state def M { entry; then p; state p parallel { ` +
@@ -96,7 +97,7 @@ function drive(model: any, machineId: string, events: string[]): { leaves: strin
     }
   }
   const q = (s: string): string => model.qualifiedName(s);
-  return { leaves: activeLeavesOf(cfg).map(q), states: activeStatesOf(cfg).map(q), store: Object.fromEntries(cfg.store) };
+  return { leaves: activeLeavesOf(cfg).map(q), states: activeStatesOf(cfg).map(q), store: Object.fromEntries(showPlain(new Map(cfg.store))) };
 }
 
 describe('a parallel state inside a parallel state: the explorer and the interpreter agree', () => {

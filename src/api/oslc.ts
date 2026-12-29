@@ -30,8 +30,10 @@
  */
 
 import type { ElementRecord, Model } from '@core/index';
+import { DIRECT_SUPERTYPES } from '@semantics/metaclasses';
 import { ModelApi } from './sdk';
-import { evaluateQuery, type Constraint, type PrimitiveConstraint, type Query } from './query';
+import { QueryRefused } from './linear-pattern';
+import { evaluateQuery, getProperty, type Constraint, type PrimitiveConstraint, type Query } from './query';
 
 /** HTTP-shaped response from {@link OslcServer.oslcFetch}. */
 export interface OslcResponse {
@@ -59,23 +61,41 @@ const DIALOG_BASE = '/oslc/dialogs/';
  * {@link SysmlApiServer}'s in-process `apiFetch` style with `oslcFetch`.
  */
 export class OslcServer {
-  private readonly api: ModelApi;
+  private read: ModelApi | undefined;
 
-  constructor(public readonly model: Model) {
-    this.api = new ModelApi(model);
+  /** `source`: the model, or what gives the one to answer from at each request, as a server whose head moves does. */
+  constructor(private readonly source: Model | (() => Model)) {}
+
+  get model(): Model {
+    return typeof this.source === 'function' ? this.source() : this.source;
+  }
+
+  private get api(): ModelApi {
+    const model = this.model;
+    if (this.read?.model !== model) this.read = new ModelApi(model);
+    return this.read!;
   }
 
   /** Route an OSLC request. `path` may carry an `oslc.*` query string. */
   oslcFetch(method: string, path: string): OslcResponse {
     if (method.toUpperCase() !== 'GET') return methodNotAllowed();
-    const [rawPath, rawQuery] = path.split('?');
+    // A second `?` belongs to a value.
+    const cut = path.indexOf('?');
+    const [rawPath, rawQuery] = cut < 0 ? [path, undefined] : [path.slice(0, cut), path.slice(cut + 1)];
     const seg = rawPath.split('/').filter(Boolean);
 
     if (seg[0] !== 'oslc') return notFound(`Unknown OSLC route: /${seg.join('/')}`);
 
     if (seg[1] === 'catalog' && seg.length === 2) return ok(this.catalog());
     if (seg[1] === 'services' && seg.length === 2) return ok(this.serviceProvider());
-    if (seg[1] === 'query' && seg.length === 2) return ok(this.query(parseQueryString(rawQuery)));
+    if (seg[1] === 'query' && seg.length === 2) {
+      try {
+        return ok(this.query(parseQueryString(rawQuery)));
+      } catch (e) {
+        if (e instanceof QueryRefused) return { status: 400, body: { error: e.message } };
+        throw e;
+      }
+    }
     if (seg[1] === 'shapes' && seg.length === 3) return this.resourceShape(seg[2]);
     if (seg[1] === 'dialogs' && seg.length === 3) return this.dialog(seg[2]);
     if (seg[1] === 'elements' && seg.length === 3) {
@@ -273,21 +293,34 @@ export class OslcServer {
   /* ───────────────────────────── Query capability ───────────────────────── */
 
   private query(params: Record<string, string>): Record<string, unknown> {
+    // Each of these would give another answer; without a word, the one given would pass for it.
+    for (const p of ['oslc.searchTerms', 'oslc.orderBy']) {
+      if (params[p] !== undefined) throw new QueryRefused(`${p} is not read here: ask with oslc.where, and without it`);
+    }
+    const model = this.model;
     const query: Query = {};
     const where = params['oslc.where'];
     if (where) {
       const constraint = parseOslcWhere(where);
-      if (constraint) query.constraint = constraint;
+      if (constraint) {
+        query.constraint = constraint;
+        for (const c of 'constraint' in constraint ? (constraint.constraint as PrimitiveConstraint[]) : [constraint as PrimitiveConstraint]) {
+          if (!ALWAYS_THERE.has(c.property) && !model.all().some((el) => getProperty(model, el, c.property) !== undefined)) {
+            throw new QueryRefused(`oslc.where: no element here has a property ${c.property}`);
+          }
+        }
+      }
     }
     // `oslc.select` projects JSON-LD property keys (e.g. `dcterms:title`) directly.
     const select = params['oslc.select'];
     const selectKeys = select ? select.split(',').map((s) => s.trim()).filter(Boolean) : [];
 
-    const result = evaluateQuery(this.model, query);
     // `query` never carries a `select` here (projection happens on the JSON-LD
     // output below), so every element is a full record (finding M14).
-    const members = result.elements.map((el) => {
-      const full = this.elementJsonLd((el as ElementRecord).id);
+    const found = (evaluateQuery(model, query).elements as ElementRecord[]).filter((el) => el.attrs.isLibrary !== true);
+    const api = this.api;
+    const members = found.map((el) => {
+      const full = this.elementJsonLd(el.id, api);
       if (selectKeys.length === 0) return full;
       const projected: Record<string, unknown> = { '@id': full['@id'] };
       for (const k of selectKeys) if (full[k] !== undefined) projected[k] = full[k];
@@ -297,7 +330,8 @@ export class OslcServer {
     return {
       '@context': OSLC_CONTEXT,
       '@type': 'oslc:ResponseInfo',
-      'oslc:totalCount': result.total,
+      'dcterms:description': 'The elements of the standard library are left out.',
+      'oslc:totalCount': found.length,
       'rdfs:member': members,
     };
   }
@@ -310,8 +344,8 @@ export class OslcServer {
   }
 
   /** JSON-LD representation of one element (used standalone and as a member). */
-  private elementJsonLd(id: string): Record<string, unknown> {
-    const json = this.api.toElementJSON(id)!;
+  private elementJsonLd(id: string, api = this.api): Record<string, unknown> {
+    const json = api.toElementJSON(id)!;
     const doc: Record<string, unknown> = {
       '@context': OSLC_CONTEXT,
       '@id': `${ELEMENT_BASE}${id}`,
@@ -361,32 +395,47 @@ function shapeProperty(
 
 /* ───────────────────────────── oslc.where parser ────────────────────────── */
 
+/** The properties every kind of element has or may have: a model without one of them answers "none", and rightly. */
+const ALWAYS_THERE: ReadonlySet<string> = new Set(['name', 'declaredName', 'shortName', 'declaredShortName', 'qualifiedName', '@id', '@type', 'owner', 'ownerId', 'source', 'target']);
+
+const METACLASSES: ReadonlySet<string> = new Set(['Element', ...Object.keys(DIRECT_SUPERTYPES)]);
+
 /**
- * Minimal `oslc.where` parser: a conjunction of comparison terms joined by
- * ` and ` (case-insensitive) or commas, each `property <op> value`, with
- * `op ∈ {=,!=,<,>,<=,>=}`. String values are double-quoted; bare tokens parse
- * as number/boolean when possible. Property names map through
- * {@link oslcPropertyToPath}. Returns a single primitive, an `and` composite,
- * or `null` when nothing parses.
+ * `oslc.where`: terms joined by ` and ` or a comma, each `property <op> value` with `op ∈ {=,!=,<,>,<=,>=}` and a value in
+ * quotes, an IRI in angle brackets, or a bare word or number. Property names map through {@link oslcPropertyToPath}. Returns
+ * a single primitive, an `and` composite, or `undefined` for an empty clause; one that is not understood is refused
+ * ({@link QueryRefused}), for a term left out would be answered as if it had not been asked.
  */
 export function parseOslcWhere(where: string): Constraint | undefined {
-  const terms = where
-    .split(/\s+and\s+|,/i)
-    .map((t) => t.trim())
-    .filter(Boolean);
-
   const primitives: PrimitiveConstraint[] = [];
-  for (const term of terms) {
-    const m = term.match(/^([\w:.@]+)\s*(<=|>=|!=|=|<|>)\s*(.+)$/);
-    if (!m) continue;
-    const property = oslcPropertyToPath(m[1]);
-    if (!property) continue;
-    primitives.push({ property, operator: m[2] as PrimitiveConstraint['operator'], value: parseValue(m[3]) });
+  let rest = where.trim();
+  while (rest !== '') {
+    const m = /^([\w:.@]+)\s*(<=|>=|!=|=|<|>)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|<[^<>\s]*>|[^\s,"'<>=!{}[\]]+)\s*(?:(,|and\s)\s*(?=\S)|$)/i.exec(rest);
+    if (m === null) throw new QueryRefused(`oslc.where is not understood from ${JSON.stringify(rest)} on: terms of the form property="value", joined by " and "`);
+    const property = oslcPropertyToPath(m[1]!);
+    primitives.push({ property, operator: m[2] as PrimitiveConstraint['operator'], value: valueOf(property, m[3]!) });
+    rest = rest.slice(m[0].length);
   }
 
   if (primitives.length === 0) return undefined;
   if (primitives.length === 1) return primitives[0];
   return { operator: 'and', constraint: primitives };
+}
+
+/** The value of a term. A kind and an element are read in every form this server writes them: `sysml:X`, its IRI, the address. */
+function valueOf(property: string, raw: string): string | number | boolean {
+  const read = /^<.*>$/.test(raw) ? raw.slice(1, -1) : parseValue(raw);
+  const given = typeof read === 'string' ? read : raw;
+  if (property === '@type') {
+    const type = given.startsWith(OSLC_CONTEXT.sysml) ? given.slice(OSLC_CONTEXT.sysml.length) : given.replace(/^sysml:/, '');
+    if (!METACLASSES.has(type)) throw new QueryRefused(`oslc.where: there is no kind of element ${given}`);
+    return type;
+  }
+  if (property === '@id' || property === 'owner' || property === 'ownerId') {
+    const at = given.lastIndexOf(ELEMENT_BASE);
+    return at < 0 ? given : given.slice(at + ELEMENT_BASE.length);
+  }
+  return read;
 }
 
 /** Map an OSLC property term (possibly prefixed) to an internal property path. */
@@ -414,7 +463,7 @@ export function oslcPropertyToPath(term: string): string {
 function parseValue(raw: string): string | number | boolean {
   const t = raw.trim();
   if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
+    return t.slice(1, -1).replace(/\\(.)/g, '$1');
   }
   if (t === 'true') return true;
   if (t === 'false') return false;

@@ -682,9 +682,32 @@ body {
     var(--bg);
 }
 
+/* The line above the center view: the breadcrumb, and whether the model is saved. */
+.app-canvas-head {
+  flex: 0 0 auto;
+  display: flex;
+}
+.save-state {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.save-state[data-state='unsaved'] {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* Breadcrumb — the selection's containment path above the center view. */
 .breadcrumb {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
@@ -1252,6 +1275,10 @@ textarea:focus-visible,
   border-bottom: 1px solid var(--bg-muted);
 }
 
+.problem-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .problem-row:hover {
   background: var(--hover);
 }

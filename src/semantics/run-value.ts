@@ -1,4 +1,5 @@
 /** How a report writes a value: as it is, or in words where it is no number JSON can carry. */
+import { plainOf } from './run-number';
 
 /** What a report writes for a number that is infinite: `1e400` in the text is one, for this tool holds no number that large. */
 export const PAST_LARGEST = 'infinite, or past the largest number this tool holds';
@@ -9,7 +10,8 @@ export const NOT_A_NUMBER = 'not a number';
  * `v` as a report writes it. JSON has no infinity and writes `null` for one, which reads as "no value"; the words say what
  * it is, and no number is written that the run does not have.
  */
-export function reportedValue(v: unknown): unknown {
+export function reportedValue(held: unknown): unknown {
+  const v = plainOf(held);
   if (Array.isArray(v)) return v.map(reportedValue);
   if (typeof v !== 'number' || Number.isFinite(v)) return v;
   return Number.isNaN(v) ? NOT_A_NUMBER : v > 0 ? PAST_LARGEST : PAST_LOWEST;

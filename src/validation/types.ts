@@ -15,6 +15,7 @@
 
 import type { Model, Steps } from '@core/index';
 import type { InstanceCounts } from '@semantics/evaluate-model';
+import type { Answered } from '@semantics/answer';
 
 /** Diagnostic severities, ordered most→least severe for sorting. */
 export type Severity = 'error' | 'warning' | 'info';
@@ -115,6 +116,17 @@ export interface Diagnostic {
   relation?: string;
   /** The element of that relation, where the finding points at what gives an instance its value: two with no name share theirs. */
   relationId?: string;
+
+  /* ── a finding that says how a constraint fares (see `semantics/answer.ts`) ── */
+
+  /** Does the constraint hold at the values the model gives? */
+  answer?: Answered['answer'];
+  /** How that was found, `null` where it was not. */
+  by?: Answered['by'];
+  /** Present where the answer is `undecided`. */
+  whyUndecided?: Answered['whyUndecided'];
+  /** The relation is false, and the model does not ask for it there: nothing is violated. */
+  notAsked?: true;
 }
 
 /**

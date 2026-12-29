@@ -70,6 +70,21 @@ export function asSelected(model: Model, u: ElementRecord, kept: ReadonlySet<str
 }
 
 /**
+ * The variant that the redefinition `f` of a variation says it is (`part :>> eng = eng::big;`), where the configuration selects that
+ * one and the text says no more of it: one that states something of its own there is not the variant as it is declared.
+ */
+function selectedByValue(model: Model, f: ElementRecord, kept: ReadonlySet<string>): ElementRecord | undefined {
+  if (kept.size === 0 || typeof f.attrs.value !== 'string' || f.attrs.defaultValue === true || f.attrs.initialValue === true) return undefined;
+  const line = [f, ...redefinedClosure(model, f)];
+  const itself = line.findIndex((g) => g.attrs.isVariation === true);
+  const at = itself >= 0 ? itself : line.length - 1;
+  if (at < 1 || line.slice(0, at).some((g) => ownFeatures(model, g.id).length > 0)) return undefined;
+  const variant = asSelected(model, line[at]!, kept);
+  const named = f.attrs.value.split('::').pop()!.trim();
+  return variant !== undefined && variant.id !== line[at]!.id && (variant.declaredName ?? named) === named ? variant : undefined;
+}
+
+/**
  * A value read, with the unit its number is in when it is a quantity. A derivation over quantities whose dimension
  * no operand's unit carries is given in SI with its `dim` and no `unit`; a derivation over plain numbers has neither.
  * So is a number stated without a unit on a feature of a quantity kind (`mass : MassValue = 5` is 5 kg).
@@ -127,7 +142,7 @@ export function readPath(model: Model, inst: ElementRecord, segs: readonly strin
   for (let i = 0; i < segs.length; i++) {
     const f = featureIn(model, cur, segs[i]!);
     if (f === undefined) return undefined;
-    const g = asSelected(model, f, kept);
+    const g = selectedByValue(model, f, kept) ?? asSelected(model, f, kept);
     if (g === undefined) return undefined;
     if (i === segs.length - 1) return valueOf(model, g, cur, unit, kept, depth);
     // What a feature has that is said to be another one is what that one has, which is not looked for here.

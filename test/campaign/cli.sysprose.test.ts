@@ -2877,6 +2877,7 @@ package P {
         violated: 0,
         inconclusive: 0,
         designAdmitted: 0,
+        answers: { question: 'Does the requirement hold for what the row names, as the model states it?', yes: 2, no: 0, undecided: 0 },
         exitCode: 0,
       });
       expect(body.verdict.exitCode, 'the payload and the process must agree').toBe(r.code);
@@ -3168,6 +3169,7 @@ package P {
       consistent: 1,
       inconsistent: 0,
       inconclusive: 0,
+      answers: { question: 'Can the requirements on this subject hold together?', yes: 1, no: 0, undecided: 0 },
       exitCode: 0,
     });
     expect(body.verdict.exitCode, 'the payload and the process must agree').toBe(r.code);
@@ -3253,6 +3255,7 @@ package P {
       notRefined: 1,
       vacuous: 0,
       inconclusive: 0,
+      answers: { question: 'Do the contracts of the parts give what the contract of the whole promises?', yes: 0, no: 1, undecided: 0 },
       exitCode: 1,
     });
     expect(body.verdict.exitCode, 'the payload and the process must agree').toBe(r.code);
@@ -3471,7 +3474,7 @@ package P {
       bounds: { bounds: Array<{ sense: string; outcome: string; value: number }> };
     }>(json);
     expect(keys).toEqual(['bounds', 'file', 'ok', 'verdict']);
-    expect(body.verdict).toEqual({ decided: 2, undecided: 0, exitCode: 0 });
+    expect(body.verdict).toEqual({ decided: 2, undecided: 0, answers: { question: 'Is the bound decided?', yes: 2, no: 0, undecided: 0 }, exitCode: 0 });
     expect(body.verdict.exitCode, 'the payload and the process must agree').toBe(json.code);
     expect(body.bounds.bounds.map((b) => [b.sense, b.outcome, b.value])).toEqual([
       ['min', 'optimum', 2],
@@ -3821,6 +3824,7 @@ package P {
       // cut set and left an order-1 check unanswered is `withCutSets: 1,
       // inconclusive: 0` — and exit 2.
       undecidedChecks: 0,
+      answers: { question: 'Is it shown that no single failure breaks the top requirement?', yes: 0, no: 1, undecided: 0 },
       exitCode: 1,
     });
     expect(body.verdict.exitCode, 'the payload and the process must agree').toBe(r.code);

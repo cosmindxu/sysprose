@@ -5,6 +5,7 @@ import {
   exportFmu,
   parseModelDescription,
   importFmiXml,
+  notImported,
   readModelDescriptionFromFmu,
 } from '@interop/index';
 
@@ -151,7 +152,7 @@ describe('importFmiXml — FMI → SysML block', () => {
     );
     const kids = Object.fromEntries(m.children(id).map((c) => [c.declaredName, c]));
     expect(kids.e.attrs.value).toBeUndefined(); // empty start ≠ 0
-    expect(kids.inf.attrs.value).toBe('INF'); // xs:double special kept exact
+    expect(kids.inf.attrs.value).toBeUndefined(); // `INF` as a value would be the name of a feature
     expect(kids.big.attrs.value).toBe('9223372036854775807'); // exact large int as string
   });
 
@@ -160,5 +161,43 @@ describe('importFmiXml — FMI → SysML block', () => {
     const fmu = exportFmu(src.m, src.blockId);
     const xml = readModelDescriptionFromFmu(fmu.data);
     expect(parseModelDescription(xml).modelName).toBe('Vehicle');
+  });
+
+  const doc = (variables: string, version = '3.0') => `<fmiModelDescription fmiVersion="${version}" modelName="M"><ModelVariables>${variables}</ModelVariables></fmiModelDescription>`;
+
+  it('makes a text of a text start value, in both places it may stand, and never a name', () => {
+    const m = new Model();
+    const id = importFmiXml(
+      m,
+      doc('<String name="mode" valueReference="0" causality="parameter"><Start value="eco &quot;b&quot; \\ &#65;"/></String><String name="eco" valueReference="1" causality="parameter" start="x"/>'),
+    );
+    const kids = Object.fromEntries(m.children(id).map((c) => [c.declaredName, c]));
+    expect(kids.mode.attrs.value).toBe('"eco \\"b\\" \\\\ A"');
+    expect(kids.eco.attrs.value).toBe('"x"');
+  });
+
+  it('gives no value for a start its description calls a default of the type', () => {
+    const src = new Model();
+    const pkg = src.create('Package', { declaredName: 'P' });
+    const block = src.create('PartDefinition', { ownerId: pkg.id, declaredName: 'B' });
+    src.create('AttributeUsage', { ownerId: block.id, declaredName: 'open', attrs: { type: 'Real' } });
+    src.create('AttributeUsage', { ownerId: block.id, declaredName: 'set', attrs: { type: 'Real', value: 0 } });
+    const { xml } = fmiModelDescription(src, block.id);
+    expect(xml).toMatch(/name="open"[^>]*start="0"/);
+    const m = new Model();
+    const kids = Object.fromEntries(m.children(importFmiXml(m, xml)).map((c) => [c.declaredName, c]));
+    expect([kids.open.attrs.value, kids.set.attrs.value]).toEqual([undefined, 0]);
+  });
+
+  it('names what it leaves out, and refuses another version of FMI', () => {
+    const parsed = parseModelDescription(
+      doc('<Float64 name="a" valueReference="0"><Dimension start="3"/></Float64><Binary name="b" valueReference="1"/><Float64 name="c" valueReference="2" start="INF"/><Float64 name="d" valueReference="3"/>'),
+    );
+    expect(parsed.variables.map((v) => v.name)).toEqual(['c', 'd']);
+    expect(parsed.notRead.map((n) => n.name)).toEqual(['a', 'b', 'c']);
+    const old = doc('<ScalarVariable name="h" valueReference="0"><Real start="1"/></ScalarVariable>', '2.0');
+    expect(notImported(parseModelDescription(old))).toMatch(/FMI 2\.0/);
+    expect(() => importFmiXml(new Model(), old)).toThrow(/FMI 2\.0/);
+    expect(notImported(parsed)).toBeUndefined();
   });
 });

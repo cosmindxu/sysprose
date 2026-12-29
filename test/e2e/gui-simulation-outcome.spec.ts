@@ -28,12 +28,11 @@ async function loadText(page: Page, text: string): Promise<void> {
     .toBeGreaterThan(0);
 }
 
-/* `isFinalState` treats a state named `final` as terminal. */
+/* `then done` ends the machine (SysML v2 §7.18.3). */
 const TERMINATING = `package Demo {
   state def Run {
     state working;
-    state final;
-    transition working accept stop -> final;
+    transition working accept stop -> done;
   }
 }
 `;
@@ -54,7 +53,7 @@ test('reaching a final state flags the sample complete', async ({ page }) => {
   // ── Drive it into the final state ──
   await page.getByTestId('sim-event').selectOption('stop');
   await page.getByTestId('sim-inject').click();
-  await expect(page.getByTestId('sim-active')).toContainText('final');
+  await expect(page.getByTestId('sim-active')).toContainText('done');
   await expect(page.getByTestId('sim-complete')).toBeVisible();
   await expect(page.getByTestId('sim-complete')).toHaveText('complete');
   await shot(page, 'sim-outcome-b-complete');

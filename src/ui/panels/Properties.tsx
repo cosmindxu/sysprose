@@ -49,6 +49,7 @@ import {
 import { DIMENSIONLESS, dimEqual, dimToString } from '@semantics/units';
 import { dimensionalFacets } from '@semantics/units-eval';
 import { evidenceRowAt, inLibrary, proveInTerminalHint, useAppStore } from '../store';
+import { readConstraintBody } from '@text/index';
 import { scheduleParserWarmUp } from '../parser-warmup';
 import { ImpactGraph } from './ImpactGraph';
 
@@ -131,6 +132,7 @@ const MAX_DESCENDANTS = 2000;
  * `#Hazard #Accepted`). Escape puts back what the model has.
  */
 function CommitField(props: {
+  id: string;
   value: string;
   testid: string;
   placeholder?: string;
@@ -145,6 +147,7 @@ function CommitField(props: {
   };
   return (
     <input
+      id={props.id}
       data-testid={props.testid}
       value={draft}
       placeholder={props.placeholder}
@@ -158,6 +161,56 @@ function CommitField(props: {
         else if (e.key === 'Escape') setDraft(props.value);
       }}
     />
+  );
+}
+
+/**
+ * The condition of a constraint, which the checks read: applied as a whole on Enter or on leaving the box, and only where it
+ * reads as one expression. What does not stays in the box, not applied, and the reason stands under it.
+ */
+function FormulaField(props: { value: string; onCommit: (expression: string | undefined) => void }): JSX.Element {
+  const [draft, setDraft] = useState(props.value);
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    setDraft(props.value);
+    setRefused(false);
+  }, [props.value]);
+  const commit = (): void => {
+    const text = draft.trim();
+    const read = text === '' ? undefined : readConstraintBody(text);
+    setRefused(read === null);
+    if (read !== null && (read ?? '') !== props.value) props.onCommit(read);
+  };
+  return (
+    <div className="field">
+      <label htmlFor="properties-formula">Formula</label>
+      <input
+        id="properties-formula"
+        data-testid="prop-formula"
+        value={draft}
+        placeholder="e.g. mass <= 1200 [kg]"
+        title="What must hold. Enter applies"
+        aria-describedby={refused ? 'properties-formula-refused' : undefined}
+        aria-invalid={refused}
+        onFocus={() => scheduleParserWarmUp()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== props.value) commit();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
+          else if (e.key === 'Escape') {
+            setDraft(props.value);
+            setRefused(false);
+          }
+        }}
+      />
+      {refused && (
+        <div className="field-refusal" id="properties-formula-refused" data-testid="prop-formula-refusal" role="alert">
+          Not applied: this does not read as one expression.
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -335,6 +388,11 @@ export function Properties(): JSX.Element {
   const isPort = isUsage(eClass) && eClass.includes('Port');
   const isTransition = eClass.includes('Transition');
   const usage = isUsage(eClass);
+  // An actor and a stakeholder are read as constraints of that role, and have no condition.
+  const isConstraint =
+    (eClass === 'ConstraintUsage' || eClass === 'ConstraintDefinition') &&
+    el.attrs.requirementRole !== 'actor' &&
+    el.attrs.requirementRole !== 'stakeholder';
 
   // The statement kind is offered wherever the notation has somewhere to write
   // the keyword — which is most declarations, not only requirements. That is
@@ -463,13 +521,18 @@ export function Properties(): JSX.Element {
       <div className="panel-title">Properties</div>
       <div className="properties-form">
         <div className="field">
-          <label>Qualified name</label>
-          <input value={model.qualifiedName(id)} readOnly />
+          <label htmlFor="properties-qualified-name">Qualified name</label>
+          <input
+            id="properties-qualified-name"
+            value={model.qualifiedName(id)}
+            readOnly
+          />
         </div>
 
         <div className="field">
-          <label>Metaclass</label>
+          <label htmlFor="properties-metaclass">Metaclass</label>
           <input
+            id="properties-metaclass"
             data-testid="prop-eclass"
             value={`${eClass}  («${TEXTUAL_KEYWORD[eClass] ?? eClass}»)`}
             readOnly
@@ -477,10 +540,11 @@ export function Properties(): JSX.Element {
         </div>
 
         <div className="field">
-          <label>Name</label>
+          <label htmlFor="properties-name">Name</label>
           {/* Applied on Enter or on leaving the box, as a whole: each key was an edit, and a prefix another
               feature of the owner bears (`M2` on the way to `M2x`) moved a `:>> M` to the base feature for good. */}
           <CommitField
+            id="properties-name"
             testid="prop-name"
             value={el.declaredName ?? ''}
             onCommit={(v) => {
@@ -499,8 +563,9 @@ export function Properties(): JSX.Element {
             edit. It is not offered where the other one is. */}
         {!isRequirement(eClass) && (
           <div className="field">
-            <label>Short name</label>
+            <label htmlFor="properties-short-name">Short name</label>
             <CommitField
+              id="properties-short-name"
               testid="prop-shortName"
               value={el.declaredShortName ?? ''}
               onCommit={(v) => {
@@ -515,8 +580,9 @@ export function Properties(): JSX.Element {
 
         {isPort && (
           <div className="field">
-            <label>Direction</label>
+            <label htmlFor="properties-direction">Direction</label>
             <select
+              id="properties-direction"
               data-testid="prop-direction"
               value={attrString(el, 'direction') || 'in'}
               onChange={(e) => setAttrOrClear('direction', e.target.value)}
@@ -532,8 +598,9 @@ export function Properties(): JSX.Element {
 
         {usage && (
           <div className="field">
-            <label>Type</label>
+            <label htmlFor="properties-type">Type</label>
             <input
+              id="properties-type"
               data-testid="prop-type"
               placeholder="type name reference"
               // Shows the element's real type when it has one and no typed text.
@@ -549,29 +616,49 @@ export function Properties(): JSX.Element {
           </div>
         )}
 
-        {usage && (
+        {isConstraint && (
+          <FormulaField
+            key={`formula-${id}`}
+            value={attrString(el, 'expression')}
+            onCommit={(v) => setAttr(id, 'expression', v as AttrValue)}
+          />
+        )}
+
+        {/* A constraint's value is read by no check, so the box is there only to show one the text wrote, or take it off. */}
+        {usage && (!isConstraint || attrString(el, 'value') !== '' || typing !== null) && (
           <div className="field">
-            <label>Value</label>
+            <label htmlFor="properties-value">Value</label>
             <input
+              id="properties-value"
               data-testid="prop-value"
               value={typing?.text ?? attrString(el, 'value')}
               // Read by the parser at each key: built while the page is idle, if it is not yet.
               onFocus={() => scheduleParserWarmUp()}
               onChange={(e) => commitValue(e.target.value)}
             />
+            {isConstraint && attrString(el, 'value') !== '' && (
+              <div className="field-refusal" data-testid="prop-value-unread">
+                No check reads the value of a constraint. Write the condition under Formula, and empty this box.
+              </div>
+            )}
           </div>
         )}
 
         {unreadQuantity && (
           <div className="field" data-testid="prop-quantity-unread">
-            <label>Dimension</label>
-            <input value="no value can be worked out" readOnly />
+            <label htmlFor="properties-dimension">Dimension</label>
+            <input
+              id="properties-dimension"
+              value="no value can be worked out"
+              readOnly
+            />
           </div>
         )}
         {showQuantity && quantity && (
           <div className="field" data-testid="prop-quantity">
-            <label>Dimension</label>
+            <label htmlFor="properties-dimension">Dimension</label>
             <input
+              id="properties-dimension"
               data-testid="prop-dimension"
               value={dimToString(quantity.dimension)}
               readOnly
@@ -580,6 +667,7 @@ export function Properties(): JSX.Element {
               <div className="unit-convert">
                 <select
                   data-testid="prop-unit-convert"
+                  aria-label="Show the value in"
                   value={targetUnit}
                   onChange={(e) => setTargetUnit(e.target.value)}
                 >
@@ -589,7 +677,7 @@ export function Properties(): JSX.Element {
                     </option>
                   ))}
                 </select>
-                <input data-testid="prop-converted-value" value={convertedValue} readOnly />
+                <input data-testid="prop-converted-value" aria-label="Converted value" value={convertedValue} readOnly />
               </div>
             )}
           </div>
@@ -597,8 +685,9 @@ export function Properties(): JSX.Element {
 
         {usage && (
           <div className="field">
-            <label>Multiplicity</label>
+            <label htmlFor="properties-multiplicity">Multiplicity</label>
             <input
+              id="properties-multiplicity"
               data-testid="prop-multiplicity"
               placeholder="e.g. 1, 0..1, 1..*"
               value={attrString(el, 'multiplicity')}
@@ -609,7 +698,7 @@ export function Properties(): JSX.Element {
 
         {isRequirement(eClass) && (
           <div className="field">
-            <label>Requirement id</label>
+            <label htmlFor="properties-requirement-id">Requirement id</label>
             {/* The slot the FILE keeps — the `<R1>` short name — read and
                 written through the same pair every other consumer uses. This
                 box used to write the legacy `attrs.reqId`, which the serializer
@@ -618,6 +707,7 @@ export function Properties(): JSX.Element {
                 where the facet controls are: the writer refuses an id that
                 would not reach the file. */}
             <input
+              id="properties-requirement-id"
               data-testid="prop-reqId"
               value={requirementShortId(model, id)}
               disabled={!facetsWritable}
@@ -629,8 +719,9 @@ export function Properties(): JSX.Element {
 
         {isRequirement(eClass) && (
           <div className="field">
-            <label>Requirement text</label>
+            <label htmlFor="properties-requirement-text">Requirement text</label>
             <textarea
+              id="properties-requirement-text"
               data-testid="prop-text"
               value={attrString(el, 'text')}
               onChange={(e) => commitText(e.target.value)}
@@ -641,8 +732,9 @@ export function Properties(): JSX.Element {
 
         {isRequirement(eClass) && (
           <div className="field">
-            <label>Subject</label>
+            <label htmlFor="properties-subject">Subject</label>
             <CommitField
+              id="properties-subject"
               key={`subject-${id}`}
               testid="prop-subject"
               value={subjectText}
@@ -655,8 +747,9 @@ export function Properties(): JSX.Element {
 
         {canCarryKind && (
           <div className="field">
-            <label>Kind</label>
+            <label htmlFor="properties-kind">Kind</label>
             <select
+              id="properties-kind"
               data-testid="prop-statement-kind"
               value={writtenKind ?? ''}
               title="What this statement is for. Only a requirement counts towards coverage."
@@ -684,8 +777,9 @@ export function Properties(): JSX.Element {
 
         {canCarryKind && (
           <div className="field">
-            <label>Tags</label>
+            <label htmlFor="properties-tags">Tags</label>
             <CommitField
+              id="properties-tags"
               key={`tags-${id}`}
               testid="prop-tags"
               value={tagsText}
@@ -705,9 +799,10 @@ export function Properties(): JSX.Element {
               const value = requirementFacets[key] ?? '';
               return (
                 <div className="field" key={key}>
-                  <label>{facetLabel(key)}</label>
+                  <label htmlFor={`properties-rm-${key}`}>{facetLabel(key)}</label>
                   {values ? (
                     <select
+                      id={`properties-rm-${key}`}
                       data-testid={`prop-rm-${key}`}
                       value={value}
                       disabled={!facetsWritable}
@@ -723,6 +818,7 @@ export function Properties(): JSX.Element {
                     </select>
                   ) : (
                     <input
+                      id={`properties-rm-${key}`}
                       data-testid={`prop-rm-${key}`}
                       // Committed on blur, not on every keystroke: each write is
                       // one undo step, and a step per character would bury the
@@ -746,24 +842,27 @@ export function Properties(): JSX.Element {
         {isTransition && (
           <>
             <div className="field">
-              <label>Trigger</label>
+              <label htmlFor="properties-trigger">Trigger</label>
               <input
+                id="properties-trigger"
                 data-testid="prop-trigger"
                 value={attrString(el, 'trigger')}
                 onChange={(e) => setAttrOrClear('trigger', e.target.value)}
               />
             </div>
             <div className="field">
-              <label>Guard</label>
+              <label htmlFor="properties-guard">Guard</label>
               <input
+                id="properties-guard"
                 data-testid="prop-guard"
                 value={attrString(el, 'guard')}
                 onChange={(e) => setAttrOrClear('guard', e.target.value)}
               />
             </div>
             <div className="field">
-              <label>Effect</label>
+              <label htmlFor="properties-effect">Effect</label>
               <input
+                id="properties-effect"
                 data-testid="prop-effect"
                 value={attrString(el, 'effect')}
                 onChange={(e) => setAttrOrClear('effect', e.target.value)}
@@ -773,8 +872,9 @@ export function Properties(): JSX.Element {
         )}
 
         <div className="field">
-          <label>Documentation</label>
+          <label htmlFor="properties-documentation">Documentation</label>
           <textarea
+            id="properties-documentation"
             data-testid="prop-doc"
             value={docBody}
             readOnly={docReadOnly}

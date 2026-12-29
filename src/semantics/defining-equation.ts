@@ -914,6 +914,19 @@ export class DefiningEquations {
   }
 
   /**
+   * {@link aliasesOf} within `ownerId`, less the names another feature there is declared with: beside `attribute yy :>> y = 1.0;` an
+   * `attribute y = 5.0;` is the y, and the inherited one is not a member any more (KerML 7.3.4.5). One that redefines what `f`
+   * redefines is no other: which of the two the name means is settled by the redefinitions.
+   */
+  private aliasesWithin(ownerId: ElementId, f: ElementRecord): readonly string[] {
+    const aliases = this.aliasesOf(f);
+    if (aliases.length === 0) return aliases;
+    const line = new Set([f, ...redefinedClosure(this.model, f)].map((g) => g.id));
+    const others = this.features(ownerId).filter((g) => g !== f && g.attrs.implicit !== true && aliases.includes(g.declaredName ?? '') && ![g, ...redefinedClosure(this.model, g)].some((x) => line.has(x.id)));
+    return others.length === 0 ? aliases : aliases.filter((n) => !others.some((g) => g.declaredName === n));
+  }
+
+  /**
    * The names two of `ownerId`'s effective features both answer to only as
    * an alias ({@link aliasesOf}): `p` in `part q : Q { part pp :>> p; part e
    * :>> p; }`. Neither is p (H3), and the first was read as it — `q.p.x` read
@@ -1215,13 +1228,13 @@ export class DefiningEquations {
       // `a.b` stays the path `a` then `b`, and an expression reads the dot-named feature by quoting it (PA5).
       const registered = keySegment(name);
       const joined = this.seedJoinedToUnread(feat);
-      if (joined !== undefined) return { feat, name, registered, joined, names: [registered, ...this.aliasesOf(feat).map(keySegment)] };
+      if (joined !== undefined) return { feat, name, registered, joined, names: [registered, ...this.aliasesWithin(ownerId, feat).map(keySegment)] };
       const shared = this.sharedAfterOne(ownerId, one);
       return {
         feat,
         name,
         registered,
-        names: [registered, ...this.aliasesOf(feat)],
+        names: [registered, ...this.aliasesWithin(ownerId, feat)],
         // An alias two features share stays claimed, and answers neither ({@link sharedAliases}).
         silent: shared.size > 0 ? shared : undefined,
         feature: one.get(feat.id) ?? feat,
