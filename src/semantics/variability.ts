@@ -2016,8 +2016,9 @@ function promisedOf(model: Model, at: ElementRecord, f: Formula): Promised[] {
     });
     const part = there?.place ?? [];
     const selected = (path: readonly string[]): boolean => readsSelected(model, at, path, points);
+    // One that is not read is of the part it is asked of, whatever name that has in it.
     const isAsked = ({ said, subject }: Promised['clauses'][number]): boolean =>
-      tokensOf(said.refused === undefined ? said.text : String(said.clause.attrs.expression ?? '')).some((t) => {
+      (said.refused !== undefined && selected(part)) || tokensOf(said.refused === undefined ? said.text : String(said.clause.attrs.expression ?? '')).some((t) => {
         if (t.is !== 'name' || WORDS.has(t.text)) return false;
         const [first, ...rest] = partsOf(t.text).map((n) => unquoteName(n)!);
         return (first === subject && selected([...part, ...rest])) || (said.refused !== undefined && [first!, ...rest].some((n) => pointNames.has(n)));

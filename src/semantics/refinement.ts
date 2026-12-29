@@ -1382,7 +1382,7 @@ function gammaAround(model: Model, prepared: Prepared, stated: Stated, except?: 
  *    for one, it would make the promise the model lacks look unneeded. So where it alone excludes every counterexample, nothing is said,
  *    and it is named.
  *  - A DESIGN POINT, and not read at all: a number a part states for a feature of its own, by `=` or by `default`, written out or
- *    worked out from numbers of that part alone (`y = k * 1.0` with `k = 3.0`), unless it is a parameter: one that a formula beside it reads and no promise, wiring or what is owed speaks of. The question is about every part that keeps its promises, and not about the one the file holds:
+ *    worked out from numbers with `=` of that part alone (`y = k * 1.0` with `k = 3.0`), unless it is a parameter: one that a formula beside it reads and no promise, wiring or what is owed speaks of. The question is about every part that keeps its promises, and not about the one the file holds:
  *    one that promises `y <= 3` may have 3, whatever stands there today. So it neither proves nor stands against a counterexample.
  *  - What is UNREAD may exclude a counterexample as well, and is named.
  *
@@ -1629,7 +1629,14 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // the formula.
   const partOf = (f: Fact): string => f.part ?? f.place;
   const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
-  const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && isPlain(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
+  // Worked out from numbers that stand: what reads a `default` is a formula of what another part may give anew.
+  const mayDiffer = new Set(read.facts.filter((f) => f.soft && f.of !== undefined).map((f) => f.of!));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const f of read.facts) if (f.of !== undefined && !mayDiffer.has(f.of) && f.vars.some((v) => v.qualifiedName !== f.of && mayDiffer.has(v.qualifiedName))) grew = mayDiffer.add(f.of) !== undefined;
+  }
+  const isNumber = (f: Fact): boolean => prepared.facts.isPlain(f) || (isPlain(f) && !f.vars.some((v) => v.qualifiedName !== f.of && mayDiffer.has(v.qualifiedName)));
+  const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && isNumber(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
   const symbols = [...new Set([...readNames([...clausesOf(read.contracts), ...read.gamma.map((g) => g.row)]).map((n) => n.name), ...read.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName))])];
   const within = (names: readonly string[]): string[] => symbols.filter((x) => names.some((n) => x === n || x.startsWith(`${n}::`)));
   const { isSystem } = of;

@@ -112,9 +112,10 @@ describe('save keeps which part a `satisfy` names', () => {
   // S has redefined c away, so `S::c` names none; `S0::c` is every S0's. And `s::d` is of s alone.
   const T = 'part def C; part def S0 { part c : C; part d : C; } part def S :> S0 { part c2 :>> c; } part s : S; requirement r;';
   it.each(['S::c', 'S0::c', 's::d', 's.d'])('%s', async (by) => {
-    const saved = serializeModel(await load(`${T} satisfy r by ${by};`));
+    // Without the library, which the text of a save would have in it.
+    const own = async (text: string) => (await loadModelText(text, { library: 'none' })).model!;
+    const saved = serializeModel(await own(`package P { ${T} satisfy r by ${by}; }`));
     expect(saved).toContain(`satisfy r by ${by};`);
-    const again = (await loadModelText(saved)).model!;
-    expect(requirementLinks(again, 'Satisfy').length).toBe(by === 'S::c' ? 0 : 1);
+    expect(requirementLinks(await own(saved), 'Satisfy').length).toBe(by === 'S::c' ? 0 : 1);
   });
 });

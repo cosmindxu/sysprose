@@ -28,7 +28,7 @@ describe('a satisfy of a part of a configuration is asked of that configuration'
     ['by the configuration itself', `${fam()} ${picked()} requirement r { subject s : Fam; require constraint { s.eng.mass <= 100.0 } } satisfy r by fhi; satisfy r by flo;`],
     ['by the family', `${fam('satisfy requirement a : Max by eng;')} ${picked()}`],
     ['by a value worked out from it', `${fam('attribute twice : Real = eng.mass * 2.0;')} ${picked()} requirement r { subject s : Fam; require constraint { s.twice <= 100.0 } } satisfy r by fhi; satisfy r by flo;`],
-    ['in a requirement in the requirement', `${fam()} ${picked()} requirement r { subject c : Comp; requirement inner { subject c : Comp; require constraint { c.mass <= 100.0 } } } satisfy r by fhi.eng; satisfy r by flo.eng;`],
+    ['in a requirement in the requirement', `${fam()} ${picked()} requirement r { subject c : Comp; requirement inner { require constraint { c.mass <= 100.0 } } } satisfy r by fhi.eng; satisfy r by flo.eng;`],
     ['in another part', `${fam()} ${picked()} part other { satisfy requirement a : Max by fhi.eng; satisfy requirement b : Max by flo.eng; }`],
   ])('%s', async (_name, body) => {
     const { hi, lo, report, text } = await read(body);
@@ -44,9 +44,18 @@ describe('a satisfy of a part of a configuration is asked of that configuration'
     expect([hi, lo]).toEqual(['holds', 'holds']);
   });
   it('what the body of a satisfy says is not read, and is said', async () => {
-    const { hi, text } = await read(`${fam()} ${picked()} requirement def Lim { subject c : Comp; attribute most : Real default 200.0; require constraint { c.mass <= most } } satisfy requirement a : Lim by fhi.eng { attribute :>> most = 100.0; }`);
+    const { hi, text } = await read(`${fam()} ${picked()} requirement def Lim { subject c : Comp; attribute most : Real default 200.0; require constraint { c.mass <= most } } requirement a : Lim; satisfy a by fhi.eng { attribute :>> most = 100.0; }`);
     expect(hi).not.toBe('holds');
     expect(text).toContain('what the body of its `satisfy` says is not read');
+  });
+  it('but `satisfy requirement a : Lim { … }` declares a, and its body is that of a', async () => {
+    const { hi, lo } = await read(`${fam()} ${picked()} requirement def Lim { subject c : Comp; attribute most : Real default 200.0; require constraint { c.mass <= most } } satisfy requirement a : Lim by fhi.eng { attribute :>> most = 100.0; }`);
+    expect([hi, lo]).toEqual(['violated', 'holds']);
+  });
+  it('a requirement in it with a subject of its own that is given nothing is not decided, and is said', async () => {
+    const { hi, text } = await read(`${fam()} ${picked()} requirement r { subject c : Comp; requirement inner { subject c : Comp; require constraint { c.mass <= 100.0 } } } satisfy r by fhi.eng;`);
+    expect(hi).not.toBe('holds');
+    expect(text).toContain('declares a subject of its own');
   });
   it('a requirement nobody is said to satisfy restricts nothing', async () => {
     const { hi, lo, report } = await read(`${fam()} ${picked()} requirement r { subject s : Fam; require constraint { s.eng.mass <= 1.0 } }`);
@@ -82,7 +91,7 @@ describe('the limits of a family are read with the values of each configuration'
     const good = await read(`${two} part a : Car { part :>> engine = engine::e6; } part b : Truck { part :>> engine = engine::d12; }`);
     expect([good.status('a'), good.status('b'), good.report.exitCode]).toEqual(['holds', 'holds', 0]);
     const bad = await read(`${two} part a : Car { part :>> engine = engine::e4; } part b : Truck { part :>> engine = engine::d12; }`);
-    expect([bad.status('a'), bad.status('b')]).toEqual(['invalid', 'holds']);
+    expect([bad.status('a'), bad.status('b')]).toEqual(['violated', 'holds']);
   });
 });
 

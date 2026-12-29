@@ -913,12 +913,16 @@ export class DefiningEquations {
   }
 
   /**
-   * {@link aliasesOf} within `ownerId`, less the names another feature there has itself: beside `attribute yy :>> y = 1.0;` an
-   * `attribute y = 5.0;` is the y, and the inherited one is not a member any more (KerML 7.3.4.5).
+   * {@link aliasesOf} within `ownerId`, less the names another feature there is declared with: beside `attribute yy :>> y = 1.0;` an
+   * `attribute y = 5.0;` is the y, and the inherited one is not a member any more (KerML 7.3.4.5). One that redefines what `f`
+   * redefines is no other: which of the two the name means is settled by the redefinitions.
    */
   private aliasesWithin(ownerId: ElementId, f: ElementRecord): readonly string[] {
     const aliases = this.aliasesOf(f);
-    return aliases.length === 0 ? aliases : aliases.filter((n) => !this.features(ownerId).some((g) => g !== f && this.nameOf(g) === n));
+    if (aliases.length === 0) return aliases;
+    const line = new Set([f, ...redefinedClosure(this.model, f)].map((g) => g.id));
+    const others = this.features(ownerId).filter((g) => g !== f && g.attrs.implicit !== true && aliases.includes(g.declaredName ?? '') && ![g, ...redefinedClosure(this.model, g)].some((x) => line.has(x.id)));
+    return others.length === 0 ? aliases : aliases.filter((n) => !others.some((g) => g.declaredName === n));
   }
 
   /**
