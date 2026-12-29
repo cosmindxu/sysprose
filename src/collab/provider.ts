@@ -40,6 +40,8 @@ export interface CollabConnection {
   provider: WebsocketProvider;
   awareness: Awareness;
   persistence: IndexeddbPersistence | null;
+  /** Settles once this browser's own copy of the room, if it keeps one, is in the document — or after a while, where the browser does not give it. */
+  offlineCopyRead?: Promise<void>;
   /** Tear down the transport (and awareness/persistence). */
   disconnect(): void;
 }
@@ -92,6 +94,8 @@ export function connect(doc: Y.Doc, opts: ConnectOptions): CollabConnection {
   const provider = new WebsocketProvider(opts.url, opts.room, doc, {
     awareness,
     connect: true,
+    // The relay answers each, which is how the page knows that it is there ({@link watchRelay}).
+    resyncInterval: RELAY_ASK_MS,
     ...(opts.token ? { params: { token: opts.token } } : {}),
   });
 
@@ -103,10 +107,12 @@ export function connect(doc: Y.Doc, opts: ConnectOptions): CollabConnection {
     persistence = new IndexeddbPersistence(offlineName(opts.url, opts.room), doc);
   }
 
+  const waited = new Promise<void>((done) => setTimeout(done, 3_000));
   return {
     provider,
     awareness,
     persistence,
+    offlineCopyRead: persistence === null ? Promise.resolve() : Promise.race([persistence.whenSynced.then(() => undefined), waited]),
     disconnect() {
       try {
         provider.disconnect();
@@ -137,13 +143,59 @@ export function readPeers(awareness: Awareness): Peer[] {
   const localId = awareness.clientID;
   for (const [clientId, state] of awareness.getStates().entries()) {
     if (clientId === localId) continue;
-    const user = (state?.user ?? {}) as { name?: string; color?: string };
+    // Any program in the room writes this: what is not a name, a colour or an id is not passed on to the page.
+    const user = (state?.user ?? {}) as { name?: unknown; color?: unknown };
+    const selection: unknown = state?.selection;
     peers.push({
       clientId,
-      name: user.name ?? `user-${clientId}`,
-      color: user.color ?? colorForClient(clientId),
-      selection: (state?.selection ?? null) as ElementId | null,
+      name: typeof user.name === 'string' && user.name.trim() !== '' ? user.name.slice(0, 60) : `user-${clientId}`,
+      color: typeof user.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(user.color) ? user.color : colorForClient(clientId),
+      selection: typeof selection === 'string' ? selection : null,
     });
   }
   return peers.sort((a, b) => a.clientId - b.clientId);
+}
+
+/** How often the page asks the relay for what it lacks, how often it looks for an answer, and how long it waits for one. */
+const RELAY_ASK_MS = 4_000;
+const RELAY_LOOK_MS = 1_000;
+const RELAY_SILENCE_MS = 10_000;
+
+/**
+ * Tell `onAnswers` when the relay stops answering, and when it does again. The transport itself closes a silent connection
+ * after 30 seconds and calls it open until then. The page asks for what it lacks every few seconds ({@link connect}), and
+ * every relay answers that: one from which nothing comes for longer is out of reach.
+ * The browser's own word that it is offline counts at once, but for a relay on this computer, which needs no network.
+ */
+export function watchRelay(conn: Pick<CollabConnection, 'provider'>, onAnswers: (answers: boolean) => void): () => void {
+  const { provider } = conn;
+  const local = /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(`${provider.url ?? ''}/`);
+  let answers = true;
+  let silent = 0;
+  const say = (now: boolean): void => {
+    if (now === answers) return;
+    answers = now;
+    onAnswers(now);
+  };
+  const look = (): void => {
+    if (!local && typeof navigator !== 'undefined' && navigator.onLine === false) return say(false);
+    if (provider.wsconnected !== true) return; // the transport says so itself, and tries again
+    if (Date.now() - provider.wsLastMessageReceived <= RELAY_SILENCE_MS) {
+      silent = 0;
+      say(true);
+      return;
+    }
+    // Not at the first look: after a long piece of work the page may not have read an answer that is here.
+    silent += 1;
+    if (silent > 1) say(false);
+  };
+  const timer = setInterval(look, RELAY_LOOK_MS);
+  const net = typeof window === 'undefined' ? null : window;
+  net?.addEventListener('offline', look);
+  net?.addEventListener('online', look);
+  return () => {
+    clearInterval(timer);
+    net?.removeEventListener('offline', look);
+    net?.removeEventListener('online', look);
+  };
 }

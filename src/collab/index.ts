@@ -6,13 +6,14 @@
  * The Node-only relay lives in `scripts/collab-server.ts`.
  */
 
-export { bindModelToDoc, ORIGIN_LOCAL } from './model-doc';
-export type { ModelDocBinding } from './model-doc';
+export { bindModelToDoc, docHoldsModel, ORIGIN_LOCAL } from './model-doc';
+export type { BindOptions, ModelDocBinding } from './model-doc';
 
 export {
   connect,
   setLocalSelection,
   readPeers,
+  watchRelay,
   colorForClient,
 } from './provider';
 export type {

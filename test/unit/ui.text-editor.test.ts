@@ -90,8 +90,7 @@ describe('TextEditor — a model that cannot be written as text', () => {
 describe('TextEditor — focusing it', () => {
   /**
    * An edit made a moment ago shows before the first key, so typing begins over
-   * the model's text as it stands — but not over text typed and standing,
-   * which that edit's recompute replaces and a key typed first still keeps.
+   * the model's text as it stands — but not over text typed and standing.
    */
   it('runs a waiting edit’s refresh first, unless text typed there stands', () => {
     const view = render(React.createElement(TextEditor));
@@ -103,13 +102,13 @@ describe('TextEditor — focusing it', () => {
     expect(forcedRecomputePending()).toBe(false);
     expect(st().textBuffer).toContain('part def Kite;');
 
-    st().setTextBuffer('package Typed;');
+    // Text with a syntax error stands over an edit; one without goes into the model before it.
+    st().setTextBuffer('package Typed {');
     st().createElement('PartDefinition', null, 'Kite2');
-    expect(forcedRecomputePending()).toBe(true);
     fireEvent.focus(editor());
-    expect(forcedRecomputePending()).toBe(true);
-    expect(st().textBuffer).toBe('package Typed;');
+    expect(st().textBuffer).toBe('package Typed {');
     flushRecompute();
+    expect(st().textBuffer).toBe('package Typed {');
     view.unmount();
   });
 });

@@ -81,6 +81,7 @@ import {
   inheritedNameConflict,
   assignmentToConstant,
   modifierNotRead,
+  constraintValueNotRead,
   settingNotRead,
   libraryNameNotImported,
   importVisibility,
@@ -103,6 +104,7 @@ import {
   unresolvedValueChain,
   valueMultiplicityMismatch,
 } from './rules-structure';
+import { nameLooksAlike } from './rules-names';
 import { connectionCompatibility, connectionDefinitionEnds, messageNonOccurrence, connectorTypingKind, flowDefinitionConformance, flowDefinitionUnread, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
 import { stateActionDuplicate, acceptPayloadUnresolved, guardNotBoolean } from './rules-state';
 import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from './rules-allocation';
@@ -2669,6 +2671,7 @@ export const RULES: ValidationRule[] = [
   inheritedNameConflict,
   assignmentToConstant,
   modifierNotRead,
+  constraintValueNotRead,
   settingNotRead,
   libraryNameNotImported,
   importVisibility,
@@ -2702,6 +2705,7 @@ export const RULES: ValidationRule[] = [
   timesliceSnapshotPlacement,
   referentialFeatures,
   requirementReworded,
+  nameLooksAlike,
 ];
 
 /** Rule lookup by id. */

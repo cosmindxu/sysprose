@@ -21,7 +21,9 @@ vi.mock('../../src/collab/provider', async (importOriginal) => {
     connect: (doc: ConstructorParameters<typeof Awareness>[0]) => {
       relay.doc = doc;
       const awareness = new Awareness(doc);
-      return { provider: { on: () => {}, off: () => {} }, awareness, persistence: null, disconnect: () => awareness.destroy() };
+      // The relay answers at once: the room is empty.
+      const on = (event: string, listener: (is: boolean) => void) => { if (event === 'sync') listener(true); };
+      return { provider: { on, off: () => {} }, awareness, persistence: null, disconnect: () => awareness.destroy() };
     },
   };
 });

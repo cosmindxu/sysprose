@@ -44,13 +44,16 @@ export function Collaborate(): JSX.Element {
     return () => window.removeEventListener('mousedown', onDown);
   }, [open]);
 
-  // Joining lets the room's model change this one — or replace it, when the
-  // room has one already: with work no save holds — or unsaved changes to an
+  // Joining lets the room's model change this one — or opens it in its place,
+  // when the room has one already: with work no save holds — or unsaved changes to an
   // attached Google Drive file — the strip under the toolbar asks first.
   const onConnect = useCallback(() => {
     const target = room.trim() || 'room-1';
     driveGuard('Join room', 'dirty', () => (secret.trim() ? connectCollab(target, undefined, secret) : connectCollab(target)));
   }, [connectCollab, driveGuard, room, secret]);
+
+  // In the room, or on the way in: what Disconnect leaves, also while the relay is out of reach.
+  const inside = collab.phase !== undefined && collab.refused !== true;
 
   // Total participants = self + remote peers (drives the "N present" badge).
   const participants = collab.peers.length + 1;
@@ -83,10 +86,10 @@ export function Collaborate(): JSX.Element {
               className="collab-room-input"
               value={room}
               placeholder="room name"
-              disabled={collab.connected}
+              disabled={inside}
               onChange={(e) => setRoom(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !collab.connected) onConnect();
+                if (e.key === 'Enter' && !inside) onConnect();
               }}
             />
           </label>
@@ -100,10 +103,10 @@ export function Collaborate(): JSX.Element {
               autoComplete="off"
               value={secret}
               placeholder="only if the relay has one"
-              disabled={collab.connected}
+              disabled={inside}
               onChange={(e) => setSecret(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !collab.connected) onConnect();
+                if (e.key === 'Enter' && !inside) onConnect();
               }}
             />
           </label>
@@ -117,7 +120,7 @@ export function Collaborate(): JSX.Element {
             <button
               data-testid="collab-connect"
               onClick={onConnect}
-              disabled={collab.connected}
+              disabled={inside}
               title="Join the room"
             >
               Connect
@@ -125,7 +128,7 @@ export function Collaborate(): JSX.Element {
             <button
               data-testid="collab-disconnect"
               onClick={() => disconnectCollab()}
-              disabled={!collab.connected}
+              disabled={collab.phase === undefined}
               title="Leave the room"
             >
               Disconnect
@@ -138,7 +141,15 @@ export function Collaborate(): JSX.Element {
             data-connected={collab.connected}
             data-room={collab.connected ? collab.room : ''}
           >
-            {collab.connected ? `Connected to "${roomName(collab.room)}"` : collab.refused === true ? 'The relay refused: its secret is missing or wrong' : 'Disconnected'}
+            {collab.connected
+              ? `Connected to "${roomName(collab.room)}"`
+              : collab.refused === true
+                ? 'The relay refused: its secret is missing or wrong'
+                : collab.phase === 'joining'
+                  ? 'Waiting for the relay. Your model is not shared yet'
+                  : collab.phase === 'in'
+                    ? `No connection to "${roomName(collab.room)}"`
+                    : 'Disconnected'}
           </div>
 
           <div className="collab-presence">

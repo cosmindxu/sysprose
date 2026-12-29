@@ -16,9 +16,9 @@ export function CollabInvite(): JSX.Element | null {
   return (
     <div className="drive-strip" data-testid="collab-invite" role="alert">
       <span className="drive-strip-text">
-        This link asks to join the collaboration room <strong>{roomName(room)}</strong> on <strong>{relayOf(url)}</strong>. Everyone
-        in the room will see and can change the model you have open here, and so can the relay
-        {secret !== undefined ? ', which also gets the secret you typed' : ''}. Join only if you know who sent it.
+        This link asks to join the collaboration room <strong>{roomName(room)}</strong> on <strong>{relayOf(url)}</strong>. If
+        the room holds a model, it opens here in place of yours. If it is empty, everyone in the room will see and can change the model
+        you have open here. The relay sees what the room holds{secret !== undefined ? ', and gets the secret you typed' : ''}. Join only if you know who sent it.
       </span>
       <span className="drive-strip-actions">
         <button data-testid="collab-invite-join" onClick={() => driveGuard('Join room', 'dirty', () => connectCollab(room, url, secret))}>

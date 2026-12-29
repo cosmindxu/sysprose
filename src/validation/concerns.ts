@@ -25,6 +25,7 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'function-port-allocation': 'method',
   'requirement-subject': 'method',
   'split-declaration': 'method',
+  'name-looks-alike': 'method',
   // Legal by the standard, and rarely meant: ports of unlike types joined, a value of two types neither of which knows the other.
   'connection-compatibility': 'method',
   'subset-type-conformance': 'method',
@@ -38,6 +39,7 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'flow-definition-unread': 'tool',
   'modifier-not-read': 'tool',
   'setting-not-read': 'tool',
+  'constraint-value-not-read': 'tool',
   'unwritable-note-body': 'tool',
 };
 
