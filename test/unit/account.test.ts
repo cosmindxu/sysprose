@@ -110,6 +110,26 @@ describe('a statement no row says, or whose row says nothing of this (A1)', () =
   }, 60_000);
 });
 
+describe('a number that is said twice', () => {
+  // y.v is one thing: x is 2 by its type and by A1. A row that reads either has read both.
+  const v = `part def V { attribute x : Real default = 2.0; } part def A { part v : V; } part def A1 :> A { part :>> v { attribute :>> x = 2.0; } } part def A2 :> A { part :>> v { attribute :>> x = 2.0; } } part def Y :> A2, A1; part y : Y; constraint c { y.v.x <= 2.5 }`;
+  const lims = (x: string): string => `part def E { attribute a : Real = 1.0; } attribute def Lims { attribute top : Real default = 5.0; } requirement r { subject e : E; attribute l : Lims { attribute :>> top = ${x}; } require constraint { e.a <= l.top } }`;
+  it('is read by a row that reads it once', async () => {
+    expect(await flagged(v)).toEqual([]);
+    expect(await flagged(lims('5.0'))).toEqual([]);
+  }, 60_000);
+  it('and another number in its place is not', async () => {
+    const isOf = (n: string): Without => (r) => r.source === 'feature-value' && r.expression.includes(n);
+    expect(await flagged(lims('6.0'))).toEqual([]);
+    expect(await flagged(lims('6.0'), isOf('6'))).not.toEqual([]);
+    expect(await flagged(lims('5.0'), isOf('5'))).not.toEqual([]);
+  }, 60_000);
+  it('asks no second time in a place that gives the number of the default', async () => {
+    const boat = 'part def Boat { attribute a : Real default = 12.0; attribute b : Real; assert constraint { b >= a } constraint lit { b >= 12.0 } }';
+    expect(await flagged(`${boat} part same : Boat { attribute :>> a = 12.0; }`, isIn('same'))).toEqual([]);
+  }, 60_000);
+});
+
 describe('a requirement taken out of a set (A4)', () => {
   const tank = 'part def Tank { attribute level : Real; } requirement def G { subject t : Tank; require constraint { t.level <= 4.0 } } requirement r { subject t : Tank; require constraint { t.level >= 6.0 } }';
   const left = async (body: string, out: string): Promise<string[]> => {

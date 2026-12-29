@@ -48,6 +48,8 @@ const NOTHING_SAID = new Set(['Package', 'LibraryPackage', 'NamespaceImport', 'M
 const isValue = (e: ElementRecord): boolean => e.attrs.value !== undefined && e.attrs.value !== null;
 const isAsserted = (e: ElementRecord): boolean => e.attrs.requirementRole === 'assert';
 const isRelation = (e: ElementRecord): boolean => e.eClass === 'ConstraintUsage' && e.attrs.requirementRole !== 'objective';
+/** A value that is a number and names nothing. */
+const isPlainNumber = (e: ElementRecord): boolean => isValue(e) && /^\s*[-+]?[\d.]+(?:[eE][-+]?\d+)?\s*(?:\[[^\]]*\])?\s*$/.test(String(e.attrs.value));
 const bodyOf = (e: ElementRecord): string | undefined => (typeof e.attrs.expression === 'string' && e.attrs.expression.trim() !== '' ? e.attrs.expression : undefined);
 const isOfUser = (e: ElementRecord): boolean => e.attrs.isLibrary !== true;
 /** A usage, a definition, or an edge that is a thing itself: a flow, an allocation and a `satisfy` have features. */
@@ -734,11 +736,13 @@ function withoutNames(model: Model, names: readonly string[], said: Map<string, 
   for (const [key, all] of mates) if (![...all].some((k) => said.get(k)?.some((s) => s.id !== ''))) said.set(key, []);
 }
 
+/** The number the value `v` is, with its unit. */
+const numberOf = (v: ElementRecord): string => `${String(v.attrs.valueText ?? v.attrs.value)} ${String(v.attrs.unit ?? '')}`;
+
 /** A statement, or, where all it says is a number, that number: `m = 5.0` and another `m = 5.0` in its place say the same. */
-function asSaid(s: Said): string {
+function asSaid(s: Said, isEither: boolean): string {
   const { value } = s;
-  if (value === undefined || s.to.length !== 1) return s.id;
-  return `${value.attrs.defaultValue === true ? 'default ' : ''}${String(value.attrs.valueText ?? value.attrs.value)} ${String(value.attrs.unit ?? '')}`;
+  return value === undefined || s.to.length !== 1 ? s.id : `${isEither ? 'default ' : ''}${numberOf(value)}`;
 }
 
 /** What is said in a place, with no name of a thing in it: two places of one form read the same statements of the same things. */
@@ -747,7 +751,7 @@ function formOf(b: Bearing): string {
   const order: string[] = [];
   const no = (key: string): number => { let n = at.get(key); if (n === undefined) { at.set(key, (n = order.length)); order.push(key); } return n; };
   const out: string[] = [b.names.map(no).join(' '), [...b.past].sort().join(' ')];
-  for (let i = 0; i < order.length; i++) out.push((b.said.get(order[i]!) ?? []).map((s) => [asSaid(s), s] as const).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([x, s]) => `${x}:${s.to.map(no).join(',')}`).join(' '));
+  for (let i = 0; i < order.length; i++) out.push((b.said.get(order[i]!) ?? []).map((s) => [asSaid(s, b.either.has(s.id)), s] as const).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([x, s]) => `${x}:${s.to.map(no).join(',')}`).join(' '));
   return out.join('|');
 }
 
@@ -978,6 +982,10 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
       if (r.instance?.through !== undefined) for (const p of a.bearing.premises) read.add(p);
       for (const id of a.bearing.past) if (!named.has(id)) say('A3', a.place, id, 'replaces', `the row reads through ${name(id)}, which is given as no name`);
       read.add(goal);
+      // The same number of the same feature, said once more: a row that reads either has read both.
+      const told = new Set([...read].flatMap((id) => { const v = model.get(id); return v !== undefined && isPlainNumber(v) && (a.bearing.facts.has(id) || a.bearing.givenWay.has(id)) ? [`${things.lineOf(id)} ${numberOf(v)}`] : []; }));
+      const isTold = (id: ElementId): boolean => { const v = model.get(id); return v !== undefined && isPlainNumber(v) && told.has(`${things.lineOf(id)} ${numberOf(v)}`); };
+      for (const id of a.bearing.facts) if (isTold(id)) read.add(id);
       for (const id of notReached(a.bearing, read, named, new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
         const stands = [...a.bearing.givenWay].find(([, by]) => by === id);
         if (!filed.has(id)) say('A1', a.place, id, 'adds', `${name(id)} has no row`);
@@ -987,6 +995,7 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
       for (const id of read) {
         if (a.bearing.facts.has(id) || a.bearing.via.has(id) || id === goal || !model.has(id)) continue;
         const nearer = a.bearing.givenWay.get(id);
+        if (nearer !== undefined && isTold(nearer) && isTold(id) && numberOf(model.require(nearer)) === numberOf(model.require(id))) continue;
         if (nearer !== undefined) { if (rests.has(id) && (!a.bearing.facts.has(nearer) || read.has(nearer))) say('A3', a.place, id, 'replaces', `the row reads ${name(id)}, in whose place ${name(nearer)} stands`); continue; }
         const its = model.require(id);
         const by = its.ownerId === null ? undefined : model.get(its.ownerId);
