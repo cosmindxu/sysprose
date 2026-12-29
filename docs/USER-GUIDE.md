@@ -2828,7 +2828,9 @@ package Brake {
 
 Such a constraint is read as the definition's relation with your values in it. Every check, proof and report treats it like the
 same relation written there by hand: as a plain `constraint`, as an `assert`, or as the `require` or `assume` of a requirement. A
-parameter gets its value from `in inner = …`, from a `bind`, or from a `default` in the definition. The file keeps the constraint
+parameter gets its value from `in inner = …`, from a `bind`, or from a `default` in the definition; `in cap = P::cap` gives the
+parameter `cap` the `cap` of the package. The other way to write it, a call in a body (`constraint c { Fits(a, b) }`), is not read:
+such a constraint stays undecided. The file keeps the constraint
 as you wrote it; a report shows the relation beside it:
 
 ```
@@ -2930,7 +2932,14 @@ types of its ends state, and stays undecided where they state none, as here.
 This is read of interfaces, connections, flows, allocations, and of bindings and successions with a definition; ends may be given by
 place or by name (`connect supply ::> battery.out1 to load ::> pump.in1`), or in the body (`end :>> supply ::> battery.out1;`). What
 an inherited interface asserts holds of the special's own ports too: with `part def Fast :> Boat`, `verify`, `bounds` and `consistency`
-read what an interface in `Boat` asserts over the ports that a `Fast` has.
+read what an interface in `Boat` asserts over the ports that a `Fast` has. So is what the interface works out of its ends
+(`attribute gap = supply.voltage - load.voltage;`), and what an inherited part says of a reference given by a name
+(`ref part :>> x = o;`): it is about the ports, and the `o`, of the special. A reference given by any other text is not followed.
+
+Where `connect ba.o to la.i` meets a list, `part la : La[2]`, it joins one of the two and leaves open which: a number stated for all
+of them is read, anything else the interface says of that end is undecided. Write one part for each connection, or the value in the
+definition of the parts. Undecided too is what is said of `ba` where `part b1 :> ba { … }`
+says that `b1` is that part as well and gives it a value of its own.
 
 `check` reads an end once, where the interface is written, and so does everything that shows or uses a value. So where a usage or a
 special changes what an end is connected to, that end has no value and a relation over it is undecided, in the definition and in all that
@@ -2975,6 +2984,9 @@ read over what parsed, and none of them is a verdict on the model.
 `evidence-status` judges nothing, but its stale/current/overstated lines read the
 same way, so over a degraded load it opens with a `degraded` line of its own
 (its exit stays 1, the reporting contract's).
+
+What is proved of a `part def` is asked again of each special and each part that gives another value to something the proof rests on,
+however deep it stands. It has a row of its own, `Boat::lit in slow`: what was proved of `Boat` is no answer for it.
 
 The summary line leads with the **inconclusive** count, on purpose: it is the
 figure that decides the exit code, and a line that opened with the green number
@@ -6315,7 +6327,8 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 The summary line of `npm run check` begins with **OK** only where no constraint is violated and none was left unjudged. Otherwise it says
 what came of them: `loads, but 2 constraints violated, 1 not judged`. A constraint of a definition that states no value is
 `judged only where a value is given`: look at the rows of the parts, and give the others one. A violated constraint is a warning, so the exit code is still 0;
-with `--strict` it is 1, and the line begins with `FAILED`.
+with `--strict` it is 1, and the line begins with `FAILED`. Each constraint counts once there, however many parts it is read in, by
+the worst it comes to.
 
 Two questions that a list of errors and warnings runs together. A state no transition leaves is legal SysML and may be a
 fault of the design; a part typed by a name nothing declares is a fault of the text, whatever the design. Each finding is
