@@ -96,6 +96,7 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
+import { askedByName, type AskedByName } from './asked-of';
 import { askedReading, assertsOfSubject, factsOf, isThing, onNamed, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
 import { isType, namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
@@ -752,10 +753,13 @@ export function prepareBounds(
   // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
   const onEvery = onTypes(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
   const bound = onNamed(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
+  const asks = new Set(contracts.filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id)).map((c) => c.id));
+  const byName = askedByName(model);
+  const named: Pick<AskedByName, 'of'> = { of: (root) => { const { at, open } = byName.of(root); return { at: at.filter((x) => asks.has(x.requirement)), open: open.filter((x) => asks.has(x.requirement)) }; } };
   const others: ElementId[] = [];
   let numbersOf: ElementId[] = [];
   for (;;) {
-    const asked: AskedReading = place === undefined ? { model, roots: [], read: new Set(), asked: new Map(), askedOf: new Set(), onEvery: new Set() } : askedReading(model, place.root, others, numbersOf, onEvery, bound);
+    const asked: AskedReading = place === undefined ? { model, roots: [], read: new Set(), asked: new Map(), askedOf: new Set(), onEvery: new Set(), open: [] } : askedReading(model, place.root, others, numbersOf, onEvery, bound, named);
     const whole = asked.roots.filter((id) => isThing(asked.model.require(id)));
     const worklist = { whole, measured: opts.measureId };
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });

@@ -290,13 +290,15 @@ interface PathValue {
 function read(model: Model): Model {
   const paths = pathValuesOf(model);
   const held = satisfiesHeld(model);
+  const byType = satisfiesByType(model);
   const renamed = subjectsRenamed(model);
   const absent = [...model.all()].filter(isAbsent);
-  if (paths.length === 0 && held.length === 0 && renamed.length === 0 && absent.length === 0) return model;
+  if (paths.length === 0 && held.length + byType.length === 0 && renamed.length === 0 && absent.length === 0) return model;
   const copy = model.clone();
   for (const [own, general] of renamed) copy.create('Redefinition', { id: `${own}::subject::${general}`, ownerId: own, source: [own], target: [general] });
   for (const s of held) copy.update(s.id, { source: [s.ownerId!] });
   for (const s of held) satisfyByHolder(copy, s.id, s.ownerId!);
+  for (const s of byType) satisfyByUsages(copy, s.id, s.source![0]!);
   const nested: { p: PathValue; owner: ElementId; at: ElementId }[] = [];
   // One that finds no way yet is tried again after the others: `:>> e.w` past an e whose definition still has its own `:>> f.w`,
   // and with it two features w.
@@ -346,6 +348,14 @@ function satisfiesHeld(model: Model): ElementRecord[] {
     .filter((s) => holdsFeatures(s.ownerId === null ? undefined : model.get(s.ownerId)));
 }
 
+/** Each `satisfy r by D;` of a definition D that a usage is of: said of each of its own, as `satisfy r;` in it is. */
+function satisfiesByType(model: Model): ElementRecord[] {
+  const types = model.ofKind('Satisfy').filter((s) => s.attrs.isLibrary !== true && (s.target ?? []).length > 0 && s.source?.length === 1 && !isUsage(model.get(s.source[0]!)?.eClass ?? 'Usage') && holdsFeatures(model.get(s.source[0]!)));
+  if (types.length === 0) return [];
+  const used = new Set(model.all().flatMap((u) => (isUsage(u.eClass) && u.attrs.isLibrary !== true ? generalizationsOf(model, u.id).map((g) => g.id) : [])));
+  return types.filter((s) => used.has(s.source![0]!));
+}
+
 const holdsFeatures = (e: ElementRecord | undefined): boolean => e !== undefined && (isUsage(e.eClass) || (isDefinition(e.eClass) && !e.eClass.endsWith('Package')));
 
 /**
@@ -354,9 +364,15 @@ const holdsFeatures = (e: ElementRecord | undefined): boolean => e !== undefined
  * usage of it satisfies r at its own values.
  */
 function satisfyByHolder(m: Model, id: ElementId, holderId: ElementId): void {
-  const { target, attrs } = m.require(id);
   const holder = m.require(holderId);
   if (isUsage(holder.eClass) && holder.ownerId !== null) m.reparent(id, holder.ownerId);
+  satisfyByUsages(m, id, holderId);
+}
+
+/** What the satisfaction `id` says of `holderId`, said of each usage of it, at its own values. */
+function satisfyByUsages(m: Model, id: ElementId, holderId: ElementId): void {
+  const { target, attrs: { sourceSpelled: _spelled, sourceChain: _chain, ...attrs } } = m.require(id);
+  const holder = m.require(holderId);
   const said = new Set(m.relationshipsTo(target![0]!).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
   for (const u of [...m.all()]) {
     if (!isUsage(u.eClass) || u.attrs.isLibrary === true || u.ownerId === null || said.has(u.id) || isParameterOfBody(m, u)) continue;

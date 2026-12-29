@@ -166,6 +166,7 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
+import { askedRows } from '../semantics/asked-of';
 import { placeNamed, valueNamed } from '../semantics/asked-thing';
 import {
   METHOD_NOT_PERFORMED_CODE,
@@ -606,11 +607,11 @@ export function obligationsReport(model: Model, opts: ObligationOptions = {}): O
 function obligationsRead(model: Model, given: ObligationOptions = {}): ObligationReport {
   const opts = { places: true, ...given };
   const scoped = inScope(model, opts.scopeId);
-  const obligations = sayingTheTag(model, obligationsOf(model, opts));
+  const obligations = sayingTheTag(model, worklistOf(model, opts));
   // The histogram is over the WHOLE worklist in scope, never over the narrowed
   // listing: a `--missing` run that reported "2 of 2 missing" would be true of
   // its own filter and false of the model.
-  const all = opts.missing ? obligationsOf(model, { ...opts, missing: false }) : obligations;
+  const all = opts.missing ? worklistOf(model, { ...opts, missing: false }) : obligations;
   const byStatus: Record<ObligationStatus, number> = {
     open: 0,
     discharged: 0,
@@ -697,6 +698,24 @@ export function underTagSentence(t: ClausesUnderTag): string {
  * nothing is encoded, and the run is as undecided as before. The rows are changed in place, because what reuses a
  * worklist knows it by its identity.
  */
+/** The worklist of `model`, each requirement asked of who it is asked of ({@link askedRows}). */
+function worklistOf(model: Model, opts: ObligationOptions): Obligation[] {
+  const rows = obligationsOf(model, opts);
+  if (opts.scopeId === undefined && opts.missing !== true) return [...askedRows(model, rows)];
+  // Who is asked is told by the whole of it: what satisfies a requirement may be written elsewhere.
+  const all = obligationsOf(model, { ...opts, scopeId: undefined, missing: false });
+  const asked = askedRows(model, all);
+  if (asked === all) return rows;
+  const has = new Set(asked);
+  const listed = new Set(rows.map((r) => r.element.id));
+  const filed = new Set(all.map((r) => r.element.id));
+  const gone = new Set(all.filter((r) => !has.has(r) && listed.has(r.element.id)).map((r) => r.element.id));
+  const scoped = inScope(model, opts.scopeId);
+  // One that is asked elsewhere alone is listed as it is asked there, and so is one that is not told.
+  const isInstead = ({ instance, element }: Obligation): boolean => instance !== undefined && (gone.has(instance.baseId) || (!filed.has(element.id) && scoped(instance.baseId)));
+  return asked.filter((r) => listed.has(r.element.id) || (isInstead(r) && (opts.missing !== true || r.encodable !== true)));
+}
+
 function sayingTheTag(model: Model, rows: Obligation[]): Obligation[] {
   if (!rows.some((r) => r.status === 'no-formal-clause')) return rows;
   const left = clausesUnderTag(model);
@@ -1576,7 +1595,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   }
 
   const scope = { places: true, ...(opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {}) };
-  const stated = sayingTheTag(model, obligationsOf(model, scope));
+  const stated = sayingTheTag(model, worklistOf(model, scope));
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const strictVacuity = opts.strictVacuity === true;
@@ -1629,7 +1648,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // What is asked over the values released, over the names each instance has then ({@link releasedRows}); a clause keeps the
   // digest it has as the file states it, which is what a record of it is found by.
   const run = releasedRows(model, stated, freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
-  const rows = run.rows === stated ? stated : sayingTheTag(model, [...run.rows]);
+  const rows = run.rows === stated ? stated : sayingTheTag(model, [...askedRows(run.model, run.rows)]);
   const asStated = new Map(stated.map((r) => [r.element.id, r] as const));
 
   const judged: ObligationVerdict[] = (
@@ -1650,7 +1669,8 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   const equal = judged.some((r) => r.claim !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
   if (equal !== undefined) {
     const over = async (reading: Model): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']> }> => {
-      const { rows: its, free } = releasedRows(reading, obligationsOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+      const { model: released, rows: filed, free } = releasedRows(reading, worklistOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+      const its = released === reading ? filed : askedRows(released, filed);
       const words = await judge({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
       return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])) };
     };
