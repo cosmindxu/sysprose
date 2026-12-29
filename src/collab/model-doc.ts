@@ -81,6 +81,13 @@
  *                         guard so the model's own emitted events are NOT
  *                         written back to the doc (prevents echo loops).
  *
+ * What the room says is checked. An element is read when it has a kind, its names, owner and ends are texts, and its
+ * attributes plain data ({@link readableIn}); one that is not is no element, for every peer alike, and the page is told.
+ *
+ * A feature's value is several attributes, the number and its unit among them ({@link VALUE_KEYS}). They are written
+ * together, all of them whenever one changes: of two peers who change one value at once, the room keeps the whole value
+ * of one, and not the number of one with the unit of the other.
+ *
  * This file is BROWSER-SAFE: it imports only `yjs`. It never touches `ws` or
  * any y-websocket server code.
  */
@@ -91,6 +98,14 @@ import type { AttrValue, ElementId, ElementRecord } from '../core/metamodel';
 
 /** Transaction origin tag marking doc writes that originate from the local model. */
 export const ORIGIN_LOCAL = Symbol('sysml-collab-local');
+
+/** What a page is told of a room whose document it cannot take in as it stands. */
+export interface BindOptions {
+  /** The elements of the room this page cannot read, and leaves out of its model: told when they change, `[]` once there are none. */
+  onUnread?: (ids: ElementId[]) => void;
+  /** A change of the room's failed to go into the model. The page's own edits still go out. */
+  onError?: (err: unknown) => void;
+}
 
 /** The handle returned by {@link bindModelToDoc}. */
 export interface ModelDocBinding {
@@ -135,9 +150,9 @@ function libraryOwnersPlaced(model: Model, elements: Y.Map<ElementYMap>): Set<El
   const kept = new Set<ElementId>();
   const ownerOf = new Map<ElementId, ElementId | null>();
   for (const [id, ym] of elements.entries()) {
-    const ownerId = (ym.get('ownerId') as ElementId | null | undefined) ?? null;
+    const ownerId = ym instanceof Y.Map ? ((ym.get('ownerId') as ElementId | null | undefined) ?? null) : null;
     ownerOf.set(id, ownerId);
-    if (ownerId !== null && typeof ym.get(PLACE_KEY) === 'number') kept.add(ownerId);
+    if (ownerId !== null && placeOf(elements, id) !== undefined) kept.add(ownerId);
   }
   for (const owner of model.all()) {
     if (owner.attrs.isLibrary !== true || kept.has(owner.id) || isLibraryId(owner.id)) continue;
@@ -181,18 +196,53 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
+/** The attributes that say one value together: written as one ({@link writeRecordInto}). */
+const VALUE_KEYS = ['value', 'valueText', 'unit', 'defaultValue', 'initialValue'] as const;
+
+/** Whether `v` is plain data: what an attribute holds. */
+function isPlain(v: unknown): boolean {
+  if (v === null || v === undefined || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return true;
+  if (Array.isArray(v)) return v.every(isPlain);
+  return typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every(isPlain);
+}
+
+/** Whether the room's entry reads as an element: a kind, texts where an element has texts, plain attributes. */
+function isReadable(ym: unknown): ym is ElementYMap {
+  if (!(ym instanceof Y.Map)) return false;
+  const eClass = ym.get('eClass');
+  if (typeof eClass !== 'string' || eClass === '') return false;
+  const text = (v: unknown): boolean => v === undefined || v === null || typeof v === 'string';
+  if (!['declaredName', 'declaredShortName', 'ownerId'].every((key) => text(ym.get(key)))) return false;
+  const ends = (v: unknown): boolean => v === undefined || v === null || (Array.isArray(v) && v.every((id) => typeof id === 'string'));
+  if (!ends(ym.get('source')) || !ends(ym.get('target'))) return false;
+  const attrs = ym.get('attrs');
+  return attrs === undefined || (attrs instanceof Y.Map && [...attrs.values()].every(isPlain));
+}
+
+/** The room's elements a page reads, in the doc's order, and the ids of the entries that are none. The bundled library's are neither. */
+function readableIn(elements: Y.Map<ElementYMap>): { read: Map<ElementId, ElementYMap>; unread: ElementId[] } {
+  const read = new Map<ElementId, ElementYMap>();
+  const unread: ElementId[] = [];
+  for (const [id, ym] of elements.entries()) {
+    if (isLibraryId(id)) continue;
+    if (isReadable(ym)) read.set(id, ym);
+    else unread.push(id);
+  }
+  return { read, unread };
+}
+
 /** Read a per-element Y.Map into a plain {@link ElementRecord}. */
 function readRecord(id: ElementId, ym: ElementYMap): ElementRecord {
   const attrsY = ym.get('attrs');
   const attrs: Record<string, AttrValue> = {};
   if (attrsY instanceof Y.Map) {
-    for (const [k, v] of attrsY.entries()) attrs[k] = v as AttrValue;
+    for (const [k, v] of attrsY.entries()) if (v !== undefined) attrs[k] = v as AttrValue;
   }
   const rec: ElementRecord = {
     id,
     eClass: (ym.get('eClass') as string) ?? '',
-    declaredName: ym.get('declaredName') as string | undefined,
-    declaredShortName: ym.get('declaredShortName') as string | undefined,
+    declaredName: (ym.get('declaredName') as string | null | undefined) ?? undefined,
+    declaredShortName: (ym.get('declaredShortName') as string | null | undefined) ?? undefined,
     ownerId: (ym.get('ownerId') as ElementId | null) ?? null,
     attrs,
   };
@@ -216,17 +266,23 @@ function writeRecordInto(ym: ElementYMap, el: ElementRecord): void {
 
   // attrs → nested Y.Map with per-key writes (field-level merge).
   let attrsY = ym.get('attrs');
+  const fresh = !(attrsY instanceof Y.Map);
   if (!(attrsY instanceof Y.Map)) {
     attrsY = new Y.Map();
     ym.set('attrs', attrsY);
   }
   const attrsMap = attrsY as Y.Map<unknown>;
   const nextAttrs = el.attrs ?? {};
+  // The value whole, what it does not have as `undefined`: a key removed would give way to a peer's at once.
+  const ofValue: ReadonlySet<string> = new Set(VALUE_KEYS);
+  if (VALUE_KEYS.some((k) => !sameValue(attrsMap.get(k), nextAttrs[k]))) {
+    for (const k of VALUE_KEYS) if (nextAttrs[k] !== undefined || !fresh) attrsMap.set(k, nextAttrs[k]);
+  }
   for (const [k, v] of Object.entries(nextAttrs)) {
-    if (!sameValue(attrsMap.get(k), v)) attrsMap.set(k, v as unknown);
+    if (!ofValue.has(k) && !sameValue(attrsMap.get(k), v)) attrsMap.set(k, v as unknown);
   }
   for (const k of [...attrsMap.keys()]) {
-    if (!(k in nextAttrs)) attrsMap.delete(k);
+    if (!ofValue.has(k) && !(k in nextAttrs)) attrsMap.delete(k);
   }
 
   // source / target as whole JSON arrays (whole-array replace semantics).
@@ -242,15 +298,27 @@ function writeRecordInto(ym: ElementYMap, el: ElementRecord): void {
   }
 }
 
-export function bindModelToDoc(model: Model, doc: Y.Doc): ModelDocBinding {
+/** Whether the document holds a model: an element a page reads. */
+export function docHoldsModel(doc: Y.Doc): boolean {
+  return readableIn(doc.getMap<ElementYMap>(ELEMENTS_KEY)).read.size > 0;
+}
+
+export function bindModelToDoc(model: Model, doc: Y.Doc, opts: BindOptions = {}): ModelDocBinding {
   const elements = doc.getMap<ElementYMap>(ELEMENTS_KEY);
+  let toldUnread = 0;
+  const tellUnread = (unread: ElementId[]): void => {
+    if (unread.length === 0 && toldUnread === 0) return;
+    toldUnread = unread.length;
+    opts.onUnread?.(unread);
+  };
 
   /** Guard: while true, model-emitted events are NOT mirrored back to the doc. */
   let applyingRemote = false;
 
   /* ───────────────────────── Initial synchronisation ──────────────────── */
 
-  if (elements.size === 0 && model.size > 0) {
+  const atJoin = readableIn(elements);
+  if (atJoin.read.size === 0 && model.size > 0) {
     // Doc is empty → seed it from the model. A child whose owner the model no longer has (an SDK
     // `delete(id, { cascade: false })` before joining) is read at the top level by every joiner: so is it here.
     const dangling = [...orphanedBy(model, [{ type: 'reset' }]), ...underLibrary(model, model.all().map((e) => e.id))];
@@ -258,13 +326,13 @@ export function bindModelToDoc(model: Model, doc: Y.Doc): ModelDocBinding {
     doc.transact(() => {
       seedDocFromModel(model, elements);
     }, ORIGIN_LOCAL);
-  } else if (elements.size > 0) {
+  } else if (atJoin.read.size > 0) {
     // Doc already has content → load the model from the doc.
+    const { owner, broken } = docOwners(atJoin.read);
     applyingRemote = true;
-    const { owner, broken } = docOwners(elements);
     try {
       // Its own copy of the standard library stays: the doc holds none.
-      model.resetPreserving(serializeFromDoc(elements, owner), (el) => isLibraryId(el.id));
+      model.resetPreserving(serializeFromDoc(elements, atJoin.read, owner), (el) => isLibraryId(el.id));
       // A library element it kept under an owner the doc lacks stands at the top level, as on every other peer.
       for (const id of orphanedBy(model, [{ type: 'reset' }])) model.reparent(id, null);
       // The doc lists the elements in the order they reached it, not the order
@@ -276,6 +344,7 @@ export function bindModelToDoc(model: Model, doc: Y.Doc): ModelDocBinding {
     }
     breakCycles(doc, elements, broken);
   }
+  tellUnread(atJoin.unread);
 
   /* ─────────────────────── Local model → Y.Doc (write) ─────────────────── */
 
@@ -298,15 +367,19 @@ export function bindModelToDoc(model: Model, doc: Y.Doc): ModelDocBinding {
 
   const observer = (events: Y.YEvent<any>[], txn: Y.Transaction) => {
     if (txn.origin === ORIGIN_LOCAL) return; // our own write — ignore
-    const placed = placedBy(events, elements);
-    applyingRemote = true;
     // The reading of the owners changes only with an owner or the set of elements
     // (a cycle can arise in no other transaction): a rename or an attribute edit,
     // the common remote edit, reads each owner as the doc holds it, without the scan.
-    const { owner, broken } = ownersTouched(events, elements) ? docOwners(elements) : { owner: undefined, broken: [] };
+    let broken: ElementId[] = [];
     try {
+      const { read, unread } = readableIn(elements);
+      const placed = placedBy(events, elements);
+      const owners = ownersTouched(events, elements) ? docOwners(read) : undefined;
+      const owner = owners?.owner;
+      broken = owners?.broken ?? [];
+      applyingRemote = true;
       model.transaction(() => {
-        for (const id of reconcileModelFromDoc(model, elements, owner)) placed.add(id);
+        for (const id of reconcileModelFromDoc(model, read, owner)) placed.add(id);
         // A library element this peer holds under an owner a peer removed (the doc holds no library, so step 3
         // does not re-home it) stands at the top level, as on every other peer.
         if (owner !== undefined) for (const id of orphanedBy(model, [{ type: 'reset' }])) model.reparent(id, null);
@@ -320,6 +393,12 @@ export function bindModelToDoc(model: Model, doc: Y.Doc): ModelDocBinding {
         // added and moved nothing.
         model.adoptSerialOrder();
       });
+      applyingRemote = false;
+      tellUnread(unread);
+    } catch (err) {
+      if (opts.onError === undefined) throw err;
+      opts.onError(err);
+      return;
     } finally {
       applyingRemote = false;
     }
@@ -461,12 +540,11 @@ function placeIn(
  * to a doc that holds them: no peer's own refusal decides which. `broken` lists
  * those members: {@link breakCycles} writes the reading into the doc.
  */
-function docOwners(elements: Y.Map<ElementYMap>): { owner: Map<ElementId, ElementId | null>; broken: ElementId[] } {
+function docOwners(read: ReadonlyMap<ElementId, ElementYMap>): { owner: Map<ElementId, ElementId | null>; broken: ElementId[] } {
   const owner = new Map<ElementId, ElementId | null>();
-  for (const [id, ym] of elements.entries()) {
-    if (isLibraryId(id)) continue;
+  for (const [id, ym] of read) {
     const ownerId = (ym.get('ownerId') as ElementId | null | undefined) ?? null;
-    owner.set(id, ownerId !== null && (isLibraryId(ownerId) || !elements.has(ownerId)) ? null : ownerId);
+    owner.set(id, ownerId !== null && !read.has(ownerId) ? null : ownerId);
   }
   const broken: ElementId[] = [];
   const onPath = new Set<ElementId>();
@@ -536,12 +614,11 @@ function breakCycles(doc: Y.Doc, elements: Y.Map<ElementYMap>, broken: readonly 
   }, ORIGIN_LOCAL);
 }
 
-function serializeFromDoc(elements: Y.Map<ElementYMap>, owners: ReadonlyMap<ElementId, ElementId | null>) {
+function serializeFromDoc(elements: Y.Map<ElementYMap>, read: ReadonlyMap<ElementId, ElementYMap>, owners: ReadonlyMap<ElementId, ElementId | null>) {
   const records: ElementRecord[] = [];
   // Where in `records` each owner's children are (the top level's under `null`), in the doc's order.
   const at = new Map<ElementId | null, number[]>();
-  for (const [id, ym] of elements.entries()) {
-    if (isLibraryId(id)) continue;
+  for (const [id, ym] of read) {
     const rec = readRecord(id, ym);
     // An owner the doc lacks, or one of two elements it holds in each other: at the top level, as a peer present holds it.
     rec.ownerId = owners.get(id) ?? null;
@@ -658,14 +735,14 @@ function holdPlaces(model: Model, elements: Y.Map<ElementYMap>, placed: Readonly
 }
 
 /**
- * Reconcile the model to match the doc's element set. Idempotent & deterministic:
+ * Reconcile the model to match the doc's elements, as {@link readableIn} reads them. Idempotent & deterministic:
  * removes elements gone from the doc, creates missing ones (owners first), and
  * patches changed fields / ownership on the rest. Returns the elements it
  * created or moved: the owners they stand in may now hold their children in
  * another order.
  */
-function reconcileModelFromDoc(model: Model, elements: Y.Map<ElementYMap>, owners?: ReadonlyMap<ElementId, ElementId | null>): Set<ElementId> {
-  const docIds = new Set<ElementId>([...elements.keys()].filter((id) => !isLibraryId(id)));
+function reconcileModelFromDoc(model: Model, elements: ReadonlyMap<ElementId, ElementYMap>, owners?: ReadonlyMap<ElementId, ElementId | null>): Set<ElementId> {
+  const docIds = new Set<ElementId>(elements.keys());
   const moved = new Set<ElementId>();
   // An element whose owner the doc lacks — one peer removed the owner while
   // another added to it or moved an element into it — stands at the top level,
@@ -775,7 +852,7 @@ function reconcileModelFromDoc(model: Model, elements: Y.Map<ElementYMap>, owner
     const still: ElementId[] = [];
     for (const id of refused) {
       const ym = elements.get(id);
-      if (!(ym instanceof Y.Map)) continue;
+      if (ym === undefined) continue;
       try {
         model.reparent(id, ownerIn(readRecord(id, ym)));
         moved.add(id);
