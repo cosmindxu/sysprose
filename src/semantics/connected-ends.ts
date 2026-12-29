@@ -16,7 +16,7 @@
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage } from '@core/index';
 import { typeOf } from './calculation-kinds';
-import { referenceRefusal } from './defining-equation';
+import { referenceRefusal, valuesNobodyGives } from './defining-equation';
 import { isKindOf } from './metaclasses';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
 import { featureNamed, land, leaveUnread, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
@@ -125,6 +125,9 @@ export function endUnreadBecause(model: Model, u: UsageWithEnds, name: string, w
 
 /** What the reading leaves the end `f` unread for, where it is a reference put there; `undefined` for any other feature. */
 export const endUnread = (f: ElementRecord): string | undefined => (typeof f.attrs.endUnread === 'string' ? f.attrs.endUnread : undefined);
+
+/** The values below an end that is taken back that nobody gives, by their names there ({@link takeEndBack}). */
+export const endValuesToGive = (f: ElementRecord): readonly string[] => (Array.isArray(f.attrs.endValuesToGive) ? (f.attrs.endValuesToGive as string[]) : []);
 
 /** Is `f` an end the reading gives the feature it is connected to? What that is stands in place of what a general connects it to. */
 export const isConnectedEnd = (f: ElementRecord): boolean => typeof f.attrs.connectedEnd === 'string';
@@ -1016,6 +1019,13 @@ function withholdValues(m: Model, at: ElementId, name: string, why: string): voi
   if (redefinedClosure(m, end).some((g) => g.attrs.value !== undefined)) leaveUnread(m, at, `the end ${name}: ${why}`);
 }
 
+/** An end that is taken back, why, and the values below it that nobody gives: only the author can add those, so they are named first. */
+interface EndTakenBack {
+  end: ElementRecord;
+  why: string;
+  toGive: string[];
+}
+
 /**
  * The ends of `reading` that are not the same, with the same values, in all that has the connection; each with why.
  *
@@ -1025,17 +1035,17 @@ function withholdValues(m: Model, at: ElementId, name: string, why: string): voi
  * usage's. So that question is put to every end before anyone reads it, and there is no second list of the ways to give a port another
  * value. An end that a relation only ties to such a one (`supply.voltage >= load.voltage`) is what it is everywhere, and stays read.
  */
-export function endsReadOtherwise(reading: Model): { end: ElementRecord; why: string }[] {
+export function endsReadOtherwise(reading: Model): EndTakenBack[] {
   return [...reading.all()].filter(isConnectedEnd).flatMap((end) => {
     const refusal = referenceRefusal(reading, end);
     // Its last clause says what follows for a relation (`…, so no relation that reads through it is read`).
-    return refusal === undefined ? [] : [{ end, why: refusal.replace(/, so no relation (?!.*, so no relation ).*$/s, '') }];
+    return refusal === undefined ? [] : [{ end, why: refusal.replace(/, so no relation (?!.*, so no relation ).*$/s, ''), toGive: valuesNobodyGives(reading, end) }];
   });
 }
 
 /** Take back, in the reading `m`, which feature the end `end` is: it is unread for the reason `why`, as one is whose path is not followed. */
-export function takeEndBack(m: Model, end: ElementRecord, why: string): void {
-  m.setAttrs(end.id, { value: undefined, defaultValue: undefined, connectedEnd: undefined, isRef: true, endUnread: why });
+export function takeEndBack(m: Model, { end, why, toGive }: EndTakenBack): void {
+  m.setAttrs(end.id, { value: undefined, defaultValue: undefined, connectedEnd: undefined, isRef: true, endUnread: why, ...(toGive.length === 0 ? {} : { endValuesToGive: toGive }) });
   withholdValues(m, end.id, effectiveNameOf(m, end) ?? '', why);
 }
 

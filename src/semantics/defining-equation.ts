@@ -47,7 +47,7 @@ import {
 import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
 import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
-import { endIsRead, endUnread, endUnreadBecause, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
+import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { isKindOf } from './metaclasses';
@@ -5253,6 +5253,65 @@ export class DefiningEquations {
   }
 
   /**
+   * Does anything give `name`, read in `contextId`, a value: is it stated or worked out, or bound or in an asserted equation, there or in what a
+   * step of the name is (`in1.voltage == 24` in the lamp, for `lamp.in1.voltage`)? Whether the value can be read is not asked. An equation
+   * between two names gives neither where nobody gives the other: `asked` are the names that are being asked for. After {@link MAX_ASKED}
+   * questions the answer is yes: nothing is then said to be missing.
+   */
+  gives(contextId: ElementId, name: string, asked: readonly string[] = [], questions = { left: MAX_ASKED }): boolean {
+    if (questions.left-- <= 0) return true;
+    const names = name.split('.');
+    const at = endOn(this.model, contextId, name);
+    if (at !== undefined) {
+      // Of an end that is taken back, what was found while it was connected: what stands below it since only says why it is not read.
+      if (endUnread(at.end) !== undefined) return !endValuesToGive(at.end).includes(at.rest);
+      // A connected end is asked for as what it is in this same thing: `battery.out1` of `hot`, for `w.supply` of `hot`. The first `above`
+      // names of `name` lead to what has the connection, where the end's path begins.
+      const path = valuePathOf(String(at.end.attrs.value)) ?? '';
+      const from = featuresAlongValue(this.model, at.end.ownerId!, path)?.scope;
+      const above = names.length - at.rest.split('.').length - 1 - [at.end.ownerId, ...this.model.ancestors(at.end.ownerId!).map((a) => a.id)].findIndex((x) => x === from);
+      if (from !== undefined && above >= 0 && this.gives(contextId, [...names.slice(0, above), path, at.rest].join('.'), [...asked, name], questions)) return true;
+    }
+    const denoted = this.denote(contextId);
+    const d = denoted.get(name);
+    if (d === undefined || this.valueRef(d) !== undefined) return d !== undefined;
+    const { ends, userBindings } = bindingEnds(this.model);
+    const isBound = (f: ElementRecord | undefined): boolean => f !== undefined && [f, ...redefinedClosure(this.model, f)].some((g) => ends.has(g.id));
+    return names.some((_, i) => {
+      const holder = i === 0 ? this.model.get(contextId) : denoted.get(names.slice(0, i).join('.'))?.feature;
+      const rest = names.slice(i).join('.');
+      const isGiven = (n: string): boolean => !denoted.has(n) || (n !== name && !asked.includes(n) && this.gives(contextId, n, [...asked, name], questions));
+      const defines = (e: DefiningEquation): boolean => refsIn(e.definition, e.literals).every((n) => isGiven([...names.slice(0, i), n].join('.')));
+      const all = holder === undefined ? [] : [holder, ...generalizationsOf(this.model, holder.id).filter((g) => g.attrs.isLibrary !== true)];
+      return all.some((x) => this.of(x.id, rest).some(defines) || (userBindings > 0 && isBound(this.denote(x.id).get(rest)?.feature)));
+    });
+  }
+
+  /** {@link valuesNobodyGives} of the feature `f`, if it is a connected end; as it was found while it was one, if it is taken back. */
+  valuesToGive(f: ElementRecord): readonly string[] {
+    if (!isConnectedEnd(f)) return endValuesToGive(f);
+    let names = this.toGive.get(f.id);
+    if (names === undefined) this.toGive.set(f.id, (names = valuesNobodyGives(this.model, f)));
+    return names;
+  }
+  private readonly toGive = new Map<ElementId, readonly string[]>();
+
+  /** The parts and ports whose value names the feature `id`: `ref port plug = lamp.in1 { … }` says of that port what it says of itself. No end of a connection. */
+  referencesTo(id: ElementId): readonly ElementRecord[] {
+    if (this.references === undefined) {
+      this.references = new Map();
+      for (const e of this.model.all()) {
+        if (typeof e.attrs.value !== 'string' || e.attrs.isLibrary === true || e.eClass === 'AttributeUsage' || !isUsage(e.eClass) || isConnectedEnd(e)) continue;
+        const path = valuePathOf(e.attrs.value);
+        const named = path === undefined ? undefined : featuresAlongValue(this.model, e.ownerId!, path)?.links.at(-1);
+        for (const g of named === undefined ? [] : [named, ...redefinedClosure(this.model, named)]) this.references.set(g.id, [...(this.references.get(g.id) ?? []), e]);
+      }
+    }
+    return this.references.get(id) ?? [];
+  }
+  private references?: Map<ElementId, ElementRecord[]>;
+
+  /**
    * Is `id`, or a type it specialises, a scope the page leaves unread: an owner of a binding the editor set aside because
    * an end of it is a copy a member of its owner takes the name of (`attrs.partedEnd`, the serializer's
    * markStaleBindings)? The reopened file binds that member, which the page cannot follow: no name of that scope (the
@@ -6235,6 +6294,9 @@ const MAX_WEB_STEPS = 2;
  * {@link LANDS_CAP}, and the context is listed.
  */
 const MAX_LANDS_DEPTH = 16;
+
+/** How many names are asked for in one question whether anything gives a value ({@link DefiningEquations.gives}). */
+const MAX_ASKED = 50;
 
 /** The mark a reading followed past {@link MAX_LANDS_DEPTH} ends in, and the answer it lists a context with. */
 const LANDS_CAP = '…';
@@ -8079,7 +8141,7 @@ function satisfierRefusal(
   const answer = satisfierAnswer(model, relationId, expression, at, exempt);
   if (answer === undefined) return undefined;
   // A value the author has yet to write is the first thing to say, and only they can add it.
-  const missing = at === undefined ? [] : valuelessThroughEnds(model, at.contextId, expression);
+  const missing = valuelessThroughEnds(model, at?.contextId ?? model.get(relationId)?.ownerId ?? relationId, expression);
   const first = missing.length === 0 ? '' : `${missing.map((n) => `\`${n}\``).join(' and ')} ${missing.length === 1 ? 'has' : 'have'} no value here; besides, `;
   return `${first}${satisfierSentence(model, answer)}`;
 }
@@ -8093,15 +8155,36 @@ export function connectionRefusal(model: Model, relationId: ElementId, expressio
   return kind === 'end' || kind === 'held-back' ? equatedPartsRefusal(model, relationId, expression, at) : undefined;
 }
 
-/** The names of `expression`, read in the usage `contextId`, that go through one of its ends to a feature nothing gives a value. */
+/**
+ * The names by which `expression`, read in `contextId`, reads a value that nobody gives through an end of a connection ({@link
+ * valuesNobodyGives}), itself or by the formula of a value that it reads.
+ */
 function valuelessThroughEnds(model: Model, contextId: ElementId, expression: string): string[] {
   const defs = sharedDefinitions(model);
-  const denoted = defs.denote(contextId);
-  return relationNamesOf(expression).filter((n) => {
-    const end = n.includes('.') ? denoted.get(n.split('.')[0]!)?.feature : undefined;
-    const d = denoted.get(n);
-    return end !== undefined && isConnectedEnd(end) && d !== undefined && defs.valueRef(d) === undefined && model.children(d.feature.id).every((c) => !isUsage(c.eClass));
-  });
+  const around = [contextId, ...model.ancestors(contextId).map((a) => a.id)];
+  const missing: string[] = [];
+  // It grows as it is read: what a formula reads is asked for as well.
+  const names = new Set(relationNamesOf(expression));
+  for (const n of names) {
+    const at = endOn(model, contextId, n);
+    if (at !== undefined && defs.valuesToGive(at.end).includes(at.rest)) missing.push(n);
+    const d = at === undefined ? around.map((x) => defs.denote(x).get(n)).find((x) => x !== undefined) : undefined;
+    const value = d && defs.valueRef(d)?.target.attrs.value;
+    for (const m of typeof value === 'string' ? namesOfValue(value) : []) names.add([...n.split('.').slice(0, -1), m].join('.'));
+  }
+  return missing;
+}
+
+/** The first end of a connection that `name`, read in `contextId` or outward, goes through, and the rest of the name; `undefined` where there is none. */
+export function endOn(model: Model, contextId: ElementId, name: string): { end: ElementRecord; rest: string } | undefined {
+  const defs = sharedDefinitions(model);
+  const names = name.split('.');
+  const scope = [contextId, ...model.ancestors(contextId).map((a) => a.id)].find((x) => defs.denote(x).has(names[0]!));
+  for (let i = 1; scope !== undefined && i < names.length; i++) {
+    const f = defs.denote(scope).get(names.slice(0, i).join('.'))?.feature;
+    if (f !== undefined && (isConnectedEnd(f) || endUnread(f) !== undefined)) return { end: f, rest: names.slice(i).join('.') };
+  }
+  return undefined;
 }
 
 /**
@@ -8157,6 +8240,84 @@ export function referenceRefusal(model: Model, r: ElementRecord): string | undef
   const answer = every.why.get(source?.id ?? '') ?? steps.map((step) => saidByAnother(model, every, step)).find((x) => x !== undefined);
   if (answer !== undefined) return satisfierSentence(model, answer);
   return source === undefined ? undefined : `${equatedSentence(model, source)}, so no relation that may read a value it carries is read`;
+}
+
+/**
+ * The values below what the end `r` of a connection is connected to that nobody gives, by their names there. Only the author can add one, so a
+ * relation that reads it says that first ({@link satisfierRefusal}). One is given ({@link DefiningEquations.gives}) by the definition that has
+ * the connection, by a usage or special that has this same one and none of its own for it, or by another usage that is one on the way.
+ */
+export function valuesNobodyGives(model: Model, r: ElementRecord): string[] {
+  const defs = sharedDefinitions(model);
+  const written = { from: r.ownerId!, path: valuePathOf(String(r.attrs.value)) ?? '' };
+  const named = pastReferences(model, written.from, written.path);
+  // One that is said to be another by a binding (`bind lamp.in1 = cmd;`) may have it from there, and which of the two gives it is not read.
+  const equated = equatedThemselves(model);
+  if (named === undefined || stepsOf(model, r).some(({ f }) => equated.has(f.id))) return [];
+  const isGivenAt = ({ from, path }: { from: ElementId; path: string }, rest: string): boolean => {
+    const way = featuresAlongValue(model, from, `${path}.${rest}`);
+    if (way === undefined) return true;
+    const end = bindingEndPath(model, r.id, way.scope);
+    const things = havingConnection(model, r.ownerId!, way.scope);
+    return isGivenIn(model, things, way.links) || (end !== undefined && things.some((x) => defs.gives(x, `${end}.${rest}`)));
+  };
+  const isValue = (f: ElementRecord): boolean =>
+    f.attrs.isLibrary !== true && !isKindOf(f.eClass, 'OccurrenceUsage') && effectiveFeatures(model, f.id).every((x) => x.attrs.isLibrary === true);
+  return [...defs.denote(named.from)]
+    .flatMap(([k, { feature }]) => (k.startsWith(`${named.path}.`) && isValue(feature) ? [k.slice(named.path.length + 1)] : []))
+    .filter((rest) => ![written, named].some((at) => isGivenAt(at, rest)) && !defs.gives(r.ownerId!, `${effectiveNameOf(model, r)}.${rest}`));
+}
+
+/** Where `path`, read from `from` outward, starts, and what it is past the references on it: `lamp.in1` for `near.in1`, where `ref part near = lamp`. */
+function pastReferences(model: Model, from: ElementId, path: string, passed: readonly ElementId[] = []): { from: ElementId; path: string } | undefined {
+  const way = featuresAlongValue(model, from, path);
+  const i = way?.links.findIndex((f) => typeof f.attrs.value === 'string' && valuePathOf(f.attrs.value) !== undefined && !passed.includes(f.id)) ?? -1;
+  if (way === undefined || i < 0) return way && { from: way.scope, path };
+  const f = way.links[i]!;
+  return pastReferences(model, f.ownerId!, [valuePathOf(String(f.attrs.value)), ...path.split('.').slice(i + 1)].join('.'), [...passed, f.id]);
+}
+
+/** `scope`, which has the connection `w`, and its usages and specials that have that same one, and none of their own for it or as one of it. */
+function havingConnection(model: Model, w: ElementId, scope: ElementId): ElementId[] {
+  const defs = sharedDefinitions(model);
+  const instances = defs.specialisersOf(scope);
+  const ids = new Set([scope, ...instances.map((x) => x.id)]);
+  const withOwn = new Set(defs.specialisersOf(w).map((y) => model.ancestors(y.id).find((a) => ids.has(a.id))?.id));
+  return [scope, ...instances.filter((x) => ![x, ...generalizationsOf(model, x.id)].some((g) => g.id !== scope && withOwn.has(g.id))).map((x) => x.id)];
+}
+
+/** Is the value at the end of `way`, a feature below the one before, given in one of `things`, or by another usage that is one on the way? */
+function isGivenIn(model: Model, things: readonly ElementId[], way: readonly ElementRecord[]): boolean {
+  const defs = sharedDefinitions(model);
+  // By what each redefines and not by its name: `port plug :>> in1` in a usage's lamp is the port `in1` of it.
+  const line = (f: ElementRecord): ElementId[] => [f.id, ...redefinedClosure(model, f).map((g) => g.id)];
+  const namesIn = (at: ElementId, [first, ...rest]: readonly ElementRecord[]): string[] => {
+    const same = defs.features(at).filter((x) => line(x).some((id) => first !== undefined && line(first).includes(id)));
+    return same.flatMap((x) => (rest.length === 0 ? [''] : namesIn(x.id, rest).map((n) => `.${n}`)).map((n) => `${defs.nameOf(x)}${n}`));
+  };
+  const givenIn = (at: ElementId, below: readonly ElementRecord[]): boolean => {
+    const names = namesIn(at, below);
+    return names.length === 0 || names.some((n) => defs.gives(at, n));
+  };
+  if (things.some((x) => givenIn(x, way))) return true;
+  // By its name in what holds it too, which may assert it (`plug.voltage == 24`).
+  const givenBy = (y: ElementRecord, below: readonly ElementRecord[]): boolean => {
+    const name = defs.nameOf(y);
+    return givenIn(y.id, below) || (name !== undefined && namesIn(y.id, below).some((n) => defs.gives(y.ownerId!, `${name}.${n}`)));
+  };
+  // Another usage that is `f`, or that is what `f` redefines (`port plug :> lamp.in1` is the port of the definition of a lamp); but no one that
+  // an unrelated definition has: what a raft has for the port of its own lamp is none of a boat's.
+  const around = new Set([...things, ...way.map((f) => f.id)].flatMap((x) => [x, ...generalizationsOf(model, x).map((g) => g.id)]));
+  const isOfThese = (y: ElementRecord): boolean => {
+    const holders = model.ancestors(y.id).filter((a) => isUsage(a.eClass) || isDefinition(a.eClass));
+    return holders.length === 0 || holders.some((a) => around.has(a.id));
+  };
+  const others = (f: ElementRecord): ElementRecord[] => line(f).flatMap((id) => defs.othersOf(model.require(id))).filter(isOfThese);
+  const references = (f: ElementRecord): ElementRecord[] => line(f).flatMap((id) => defs.referencesTo(id).flatMap((y) => [y, ...defs.specialisersOf(y.id)])).filter(isOfThese);
+  return (
+    others(way.at(-1)!).some((y) => hasStatedValue(model, y)) ||
+    way.slice(0, -1).some((f, i) => [...others(f), ...references(f)].some((y) => givenBy(y, way.slice(i + 1))))
+  );
 }
 
 /** A usage that the value of a reference goes through, what has it, and the path from it to what the reference names: none there, nor below. */
