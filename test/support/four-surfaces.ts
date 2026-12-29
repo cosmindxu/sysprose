@@ -36,7 +36,7 @@ export interface SurfaceRow {
 export const SURFACES = ['check', 'literal', 'numeric', 'smt'] as const;
 const POINT: Record<string, Letter> = { satisfied: 'T', violated: 'F', unknown: '?' };
 const engineLetter = (r: ObligationVerdict): Letter =>
-  r.claim === 'proved' || r.claim === 'holds-at-values'
+  r.claim === 'proved' || r.claim === 'holds-at-values' || r.claim === 'holds-at-default'
     ? 'T'
     : r.claim === 'refuted'
       ? 'F'

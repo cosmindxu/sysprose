@@ -37,6 +37,9 @@
  * answer the same kind of question.
  */
 
+import { falseAtAbstractDefault } from '../semantics/constraint-standing';
+import { checkConstraints } from '../semantics/evaluate-model';
+import { atDefaultSentence, DefaultsRestedOn, valueRowOf, type AtDefault } from '../semantics/at-default';
 import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -90,6 +93,21 @@ import {
   type SmtOutcome,
 } from '../semantics/engines/smt';
 import { sharedDefinitions, WITHHELD_CAUSE_PHRASE } from '../semantics/defining-equation';
+import {
+  answerCounts,
+  answered,
+  answerOfAssumption,
+  answerOfBound,
+  answerOfCase,
+  answerOfClaim,
+  answerOfConsistency,
+  answerOfFaultTree,
+  answerOfRefinement,
+  answerOfRefinementStep,
+  withAnswers,
+  type AnswerCounts,
+  type Answered,
+} from '../semantics/answer';
 import { DEFAULT_TIMEOUT_MS, loadZ3, type Z3Load } from '../semantics/smt/z3-bridge';
 import type { WitnessValue } from '../semantics/smt/z3-bridge';
 import {
@@ -105,6 +123,7 @@ import { BEHAVIOUR_CODES, BEHAVIOUR_WARNING_CODES } from '../semantics/mc/explor
 import { COVER_REQUIRED_CODE, SPECIALISATION_CODE, PROPERTY_PATTERN_CODES } from '../semantics/mc/patterns';
 import {
   checkRefinement,
+  type RefinementObligation,
   checkCompose,
   type ComposeResult,
   type ComposeRow,
@@ -1042,6 +1061,8 @@ export interface ObligationVerdict {
   /** The canonical identity of the relation — never an element id. */
   obligationDigest: string;
   claim: EvidenceClaim;
+  /** On `holds-at-default`: each default the row rests on, and who has another value. */
+  atDefault?: AtDefault[];
   /** The FACET: `pass` only for `proved`, `fail` only for `refuted`. */
   verdict: EvidenceVerdict;
   /**
@@ -1116,7 +1137,9 @@ export interface VerifyReport {
   engine: VerifyEngine;
   /** True when the resolved engine could not run at all — every row is `tool-absent`. */
   toolAbsent: boolean;
-  results: ObligationVerdict[];
+  results: (ObligationVerdict & Answered)[];
+  /** How many {@link results} say yes, no and undecided. */
+  answers: AnswerCounts;
   /** Discharged non-vacuously by the engine that was asked for, {@link tautologies} left out. */
   discharged: number;
   /**
@@ -1167,15 +1190,15 @@ export interface VerifyReport {
    * cleanly every obligation under it was discharged, because a verdict was
    * never given for it.
    */
-  cases: VerificationCaseReport;
+  cases: Omit<VerificationCaseReport, 'cases'> & { cases: (VerificationCaseVerdict & Answered)[]; answers: AnswerCounts };
   diagnostics: Diagnostic[];
 }
 
 /** The claim each engine accepts as a discharge. Nothing else counts. */
 const DISCHARGES: Record<VerifyEngine, ReadonlySet<EvidenceClaim>> = {
   // A point evaluation is green only because the reader named it.
-  literal: new Set<EvidenceClaim>(['holds-at-values']),
-  smt: new Set<EvidenceClaim>(['proved']),
+  literal: new Set<EvidenceClaim>(['holds-at-values', 'holds-at-default']),
+  smt: new Set<EvidenceClaim>(['proved', 'holds-at-default']),
 };
 
 /** What the literal engine's outcome is called, and under which code. */
@@ -1610,7 +1633,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   const asStated = new Map(stated.map((r) => [r.element.id, r] as const));
 
   const judged: ObligationVerdict[] = (
-    await judge({
+    await judgeOverDefaults({
       model,
       rows,
       engine,
@@ -1717,7 +1740,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     engineAsked,
     engine,
     toolAbsent,
-    results,
+    ...withAnswers('verify', 'results', results, (r) => answerOfClaim(r, engine)),
     discharged,
     tautologies,
     violated,
@@ -1762,6 +1785,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
         // A relation true of every model was shown and says nothing of this one: the run is exit 2, and a record read apart from
         // the run must not say `pass` where the run did not.
         claim: r.tautology ? ('inconclusive' as const) : r.claim,
+        ...(r.atDefault !== undefined ? { atDefault: r.atDefault } : {}),
         engine,
         bound: r.bound,
         ...(r.bindings.length > 0
@@ -1803,7 +1827,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
         ...(opts.caseId !== undefined ? { case: model.qualifiedName(opts.caseId) } : {}),
       },
     }),
-    cases,
+    cases: { ...cases, ...withAnswers('verification cases', 'cases', cases.cases, (c) => answerOfCase(c, engine)) },
     diagnostics: numbered([
       ...results.filter((r) => r.code !== null).map(verdictFinding),
       ...results.filter((r) => r.tautology).map(tautologyFinding),
@@ -1915,6 +1939,47 @@ function caseFindings(c: VerificationCaseVerdict): Finding[] {
     });
   }
   return out;
+}
+
+/**
+ * {@link judge}, and the word for a relation of a type that rests on a default another place gives another value
+ * (../semantics/at-default): `holds-at-default`, in both engines. A proof is asked once more without those defaults:
+ * where it still stands it does not rest on them, and keeps its word.
+ */
+async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<ObligationVerdict[]> {
+  const judged = await judge(input);
+  const rests = new DefaultsRestedOn(input.model, input.rows, input.free);
+  const rowOf = new Map(input.rows.map((r) => [r.element.id, r] as const));
+  const resting = new Map<ElementId, readonly AtDefault[]>();
+  const asked = new Map<string, { without: ReadonlySet<ElementId>; rows: Set<ElementId> }>();
+  for (const r of judged) {
+    const row = rowOf.get(r.clause.id);
+    const varied = r.discharged && !r.tautology && row !== undefined ? rests.of(row) : [];
+    if (varied.length === 0) continue;
+    resting.set(r.clause.id, varied.map((v) => v.said));
+    const without = varied.map((v) => v.feature).sort();
+    const key = without.join(' ');
+    const group = asked.get(key) ?? { without: new Set(without), rows: new Set<ElementId>() };
+    asked.set(key, group);
+    group.rows.add(r.clause.id);
+  }
+  if (input.engine === 'smt') {
+    for (const { without, rows } of asked.values()) {
+      const open = input.rows.filter((r) => (r.role === 'obligation' ? rows.has(r.element.id) : !(r.source === 'feature-value' && without.has(valueRowOf(r)))));
+      for (const r of await judge({ ...input, rows: open })) if (r.claim === 'proved') resting.delete(r.clause.id);
+    }
+  }
+  // Of nothing that exists: the default of an abstract definition which every special replaces ({@link falseAtAbstractDefault}).
+  const refuted = judged.some((r) => r.claim === 'refuted' && rowOf.get(r.clause.id)?.instance === undefined);
+  const checks = refuted ? new Map(checkConstraints(input.model).map((c) => [c.id, c] as const)) : undefined;
+  return judged.map((r) => {
+    const check = r.claim === 'refuted' ? checks?.get(r.clause.id) : undefined;
+    const ofNothing = check === undefined ? undefined : falseAtAbstractDefault(input.model, check);
+    if (ofNothing !== undefined) return { ...r, claim: 'inconclusive', verdict: verdictFor('inconclusive'), code: 'verification/not-evaluable', detail: ofNothing, witness: [], core: [] };
+    const atDefault = resting.get(r.clause.id);
+    if (atDefault === undefined) return r;
+    return { ...r, claim: 'holds-at-default', verdict: verdictFor('holds-at-default'), detail: `${atDefaultSentence(atDefault)}; ${r.detail}`, atDefault: [...atDefault] };
+  });
 }
 
 /**
@@ -2330,7 +2395,8 @@ export interface ConsistencyReport {
   maxCore: number;
   /** The feature values released because they are literals. Empty under `--with-values`. */
   released: string[];
-  groups: ConsistencyReportGroup[];
+  groups: (ConsistencyReportGroup & Answered)[];
+  answers: AnswerCounts;
   /** Requirement sets shown satisfiable, with the refused count on each row. */
   consistent: number;
   /** Requirement sets nothing can satisfy. Each names a conflicting subset. */
@@ -2410,7 +2476,7 @@ async function consistencyRead(model: Model, opts: ConsistencyReportOptions = {}
       minimize,
       maxCore,
       released: census.released,
-      groups: reportGroups(model, census.groups),
+      ...withAnswers('consistency', 'groups', reportGroups(model, census.groups), answerOfConsistency),
       consistent: 0,
       inconsistent: 0,
       inconclusive: census.groups.length,
@@ -2466,7 +2532,7 @@ async function consistencyRead(model: Model, opts: ConsistencyReportOptions = {}
     minimize,
     maxCore,
     released: result.released,
-    groups,
+    ...withAnswers('consistency', 'groups', groups, answerOfConsistency),
     consistent,
     inconsistent,
     inconclusive,
@@ -2660,13 +2726,20 @@ export interface RefinementReportOptions {
 }
 
 /** What a refinement run came to, with the arithmetic behind its exit code. */
+/** A decomposition with its answer, and one on each obligation of it. */
+export type AnsweredRefinementGroup = Omit<RefinementGroup, 'obligations'> & { obligations: (RefinementObligation & Answered)[] } & Answered;
+
+const refinementAnswers = (groups: readonly RefinementGroup[]): { groups: AnsweredRefinementGroup[]; answers: AnswerCounts } =>
+  withAnswers('refine', 'groups', groups.map((g) => ({ ...g, obligations: answered(g.obligations, answerOfRefinementStep) })), answerOfRefinement);
+
 export interface RefinementReport {
   /** True when no solver loaded: every group is `verification/tool-absent`. */
   toolAbsent: boolean;
   via: RefinementVia;
   /** Was the OCRA reading of a bare `connect` opted into? */
   connectionsAsEqualities: boolean;
-  groups: RefinementGroup[];
+  groups: AnsweredRefinementGroup[];
+  answers: AnswerCounts;
   /** Decompositions whose obligations were all discharged non-vacuously. */
   refined: number;
   /** Decompositions with at least one refuted obligation. Each names a witness. */
@@ -2757,7 +2830,7 @@ async function refinementRead(model: Model, opts: RefinementReportOptions = {}):
       toolAbsent: true,
       via,
       connectionsAsEqualities,
-      groups: census.groups,
+      ...refinementAnswers(census.groups),
       refined: 0,
       notRefined: 0,
       vacuous: 0,
@@ -2812,7 +2885,7 @@ async function refinementRead(model: Model, opts: RefinementReportOptions = {}):
     toolAbsent: false,
     via,
     connectionsAsEqualities,
-    groups: result.groups,
+    ...refinementAnswers(result.groups),
     refined,
     notRefined,
     vacuous,
@@ -3003,7 +3076,8 @@ export interface BoundsReport {
   measure: MeasureRef | null;
   /** The measure as asked (`w.p2.load`), set only on a run refused for a value an instance may read otherwise. */
   asked?: string;
-  bounds: Bound[];
+  bounds: (Bound & Answered)[];
+  answers: AnswerCounts;
   withRequirements: boolean;
   /** The feature values released, sorted. */
   released: string[];
@@ -3155,17 +3229,22 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
     return {
       toolAbsent: true,
       measure: prepared.measure,
-      bounds: senses.map((s) => ({
-        sense: s,
-        outcome: 'inconclusive' as const,
-        code: 'verification/tool-absent',
-        detail,
-        value: null,
-        siValue: null,
-        term: '',
-        witness: [],
-        checks: 0,
-      })),
+      ...withAnswers(
+        'bounds',
+        'bounds',
+        senses.map((s): Bound => ({
+          sense: s,
+          outcome: 'inconclusive',
+          code: 'verification/tool-absent',
+          detail,
+          value: null,
+          siValue: null,
+          term: '',
+          witness: [],
+          checks: 0,
+        })),
+        answerOfBound,
+      ),
       withRequirements,
       released: prepared.released,
       requirements: prepared.requirements,
@@ -3208,7 +3287,7 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
     toolAbsent: false,
     measure: result.measure,
     ...(result.asked !== undefined ? { asked: result.asked } : {}),
-    bounds: result.bounds,
+    ...withAnswers('bounds', 'bounds', result.bounds, answerOfBound),
     withRequirements: result.withRequirements,
     released: result.released,
     requirements: result.requirements,
@@ -3358,7 +3437,8 @@ export interface FaultTreeReport {
    * tree for one to be absent from, and the answer is a count.
    */
   toolAbsent: boolean;
-  groups: FaultTreeGroup[];
+  groups: (FaultTreeGroup & Answered)[];
+  answers: AnswerCounts;
   /**
    * The measured answer when `--element` named a state machine; `null` on
    * every contract-level run. When it is set, `groups` is empty BY DESIGN and
@@ -3448,7 +3528,7 @@ async function faultTreeRead(model: Model, opts: FaultTreeReportOptions = {}): P
     const census = faultInjectionTargets(model, { elementId: opts.machineId });
     return {
       toolAbsent: false,
-      groups: [],
+      ...withAnswers('fault-tree', 'groups', [] as FaultTreeGroup[], answerOfFaultTree),
       machine: machineAnswer(model, opts.machineId),
       behaviouralLane,
       withCutSets: 0,
@@ -3498,7 +3578,7 @@ async function faultTreeRead(model: Model, opts: FaultTreeReportOptions = {}): P
     );
     return {
       toolAbsent: true,
-      groups: census.groups,
+      ...withAnswers('fault-tree', 'groups', census.groups, answerOfFaultTree),
       machine: null,
       behaviouralLane,
       withCutSets: 0,
@@ -3538,7 +3618,7 @@ async function faultTreeRead(model: Model, opts: FaultTreeReportOptions = {}): P
 
   return {
     toolAbsent: false,
-    groups: result.groups,
+    ...withAnswers('fault-tree', 'groups', result.groups, answerOfFaultTree),
     machine: null,
     behaviouralLane,
     ...faultTreeVerdict(result),
@@ -3818,7 +3898,8 @@ export interface ComposeReportOptions {
 export interface ComposeReport {
   toolAbsent: boolean;
   /** Present when a solver ran. */
-  result: ComposeResult | null;
+  result: (Omit<ComposeResult, 'rows'> & { rows: (ComposeRow & Answered)[] }) | null;
+  answers: AnswerCounts;
   discharged: number;
   refuted: number;
   open: number;
@@ -3834,17 +3915,19 @@ export async function composeReport(model: Model, opts: ComposeReportOptions = {
 async function composeRead(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
   const load = await loadZ3();
   if (load.absent) {
-    return { toolAbsent: true, result: null, discharged: 0, refuted: 0, open: 0, undecided: 0, reason: load.reason };
+    return { toolAbsent: true, result: null, answers: answerCounts('contracts --compose', []), discharged: 0, refuted: 0, open: 0, undecided: 0, reason: load.reason };
   }
   const result = await checkCompose(model, {
     backend: load,
     ...(opts.elementId !== undefined ? { elementId: opts.elementId } : {}),
     timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   });
+  const { rows, answers } = withAnswers('contracts --compose', 'rows', result.rows, answerOfAssumption);
   const n = (o: ComposeRow['outcome']): number => result.rows.filter((r) => r.outcome === o).length;
   return {
     toolAbsent: false,
-    result,
+    result: { ...result, rows },
+    answers,
     discharged: n('discharged'),
     refuted: n('refuted'),
     open: n('open'),
