@@ -779,3 +779,12 @@ describe('one thing beside another that cannot be', () => {
   ])('nor where the constant has no value: %s', (_title, k) =>
     holds(`${k} attribute top : Real; assert constraint { top >= 0.0 and top <= 2.0 } part s { attribute n : Real; assert constraint { n >= 0.0 and n <= top } }`, ['s.n', ['open', 'open']]), 60_000);
 });
+
+describe('a value named by its type, which an equation in the type makes one number', () => {
+  const D = 'part def D { attribute u : Real; }';
+  const E = (more = ''): string => `part def E { attribute x : Real; assert constraint { x == 3.5 }${more} } part p : E; part p2 : E;`;
+  // There are two of E, and each has 3.5: it is no matter which is meant. The equation was left out, and u had no end.
+  it('of one more of the type it is bound to', () => holds(`${D} ${E()} bind D::u = E::x;`, ['P::D::u', [3.5, 3.5]]), 60_000);
+  it('of the one there is', () => holds(`${D} part w : D; ${E()} bind D::u = E::x;`, ['w.u', [3.5, 3.5]], ['P::D::u', [3.5, 3.5]]), 60_000);
+  it('and with another limit it cannot keep there is none', () => holds(`${D} ${E(' assert constraint { x >= 5.0 }')} bind D::u = E::x;`, ['P::D::u', ['vacuous', 'vacuous']]), 60_000);
+});

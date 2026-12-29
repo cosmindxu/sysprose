@@ -61,6 +61,8 @@ interface Told {
   unread?: true;
   /** Of another who reads the number too: whether that one can be is its own matter. */
   byReader?: true;
+  /** What a value of the package is worked out as. It limits nothing it is worked out from: only who reads that value has to do with it. */
+  worksOut?: string;
 }
 
 /**
@@ -126,7 +128,7 @@ function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
     }
   }
   const read = d.of(['g.w', 'g.w', 'c', 'y', 'q.w', 'q.w']);
-  if (read === 'y') { lines.push('attribute y : Real = g.w * 2.0 + c;'); say(['y', 'g.w', 'c'], { y: 1 }, '==', { 'g.w': 2, c: 1 }); }
+  if (read === 'y') { lines.push('attribute y : Real = g.w * 2.0 + c;'); say(['y', 'g.w', 'c'], { y: 1 }, '==', { 'g.w': 2, c: 1 }, { worksOut: 'y' }); }
   const op = d.of(OPS);
   const byRequirement = d.chance(0.3);
   if (byRequirement) lines.push(`requirement rh { subject s : H; require constraint { s.v ${op} ${read} } }`);
@@ -138,7 +140,7 @@ function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
     for (let grew = true; grew; ) {
       grew = false;
       for (const t of told) {
-        if (held.has(t) || (t.required && !requirements) || (t.byReader && !loose) || !t.of.some((name) => reached.has(name))) continue;
+        if (held.has(t) || (t.required && !requirements) || (t.byReader && !loose) || (t.worksOut !== undefined && !loose && !reached.has(t.worksOut)) || !t.of.some((name) => reached.has(name))) continue;
         held.add(t);
         for (const name of t.of) reached.add(name);
         grew = true;

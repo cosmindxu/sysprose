@@ -164,6 +164,8 @@ class World {
     if (this.made.has(name)) return this.made.get(name)!.is!.every(([, n]) => this.isNumber(n, free));
     const part = this.parts.get(head!);
     if (part === undefined || rest.length !== 1) return false;
+    // `a == 7.5` says the one number `a = 7.5` gives, and is asserted whatever is released.
+    if ([...part.said, ...this.line(part.of).flatMap((k) => k.said)].some((s) => s.op === '==' && !s.unread && s.of.length === 1 && s.of[0]![1] === rest[0])) return true;
     return this.given(this.line(part.of), rest[0]!, part.values.get(rest[0]!)).some((v) => (v.n !== undefined ? !free : v.is!.every(([, n]) => this.isNumber(this.meant(head!, part.of, n), free))));
   }
 

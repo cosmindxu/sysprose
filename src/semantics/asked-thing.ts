@@ -476,9 +476,12 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
    * The things whose value `D::u` in `st` is, by the symbol all things of the type share: the one the model has. Asked of one more of the
    * type it is that one's, and of several with one number it is no matter whose; that the others can be is then not said.
    */
+  /** Values several of a type have alike by an equation the type asserts, read by the type's name: what the type says of these alone is said of the one read. */
+  const alike = new Set<string>();
   const joinNamed = (st: Statement, type: ElementRecord): boolean => {
     if (!isMade) return join(effectiveQualifiedName(model, type.id), true);
     const holders = holdersOf(type);
+    if (holders.length > 1) for (const s of symbolsIn(st.rows)) if (tops.of(s)?.id === type.id) alike.add(s);
     if (isAskedOf(type) || holders.length > 1) { if (isOneValue(st.rows[0]!)) for (const el of holders) alongside.add(el.id); return false; }
     return join(effectiveQualifiedName(model, (holders[0] ?? type).id), true);
   };
@@ -601,7 +604,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       if (isOfAnother(st)) return false;
       // What is asked of every one of a type is asked of these by name.
       if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
-    } else if (isOfThing(place) || isAsked(context)) return true;
+    } else if (isOfThing(place) || isAsked(context) || (isOfType(place) && reads.length > 0 && reads.every((s) => alike.has(s)))) return true;
     // A value counts as what limits it would, said of what it is worked out from.
     const of = definedBy(rows[0]!);
     if (of !== undefined && (symbols.has(of) || isTwoNumbers(rows[0]!) || !isLimited(rows[0]!))) return symbols.has(of) || isTwoNumbers(rows[0]!);
