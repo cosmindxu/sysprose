@@ -1789,7 +1789,8 @@ function instanceStandingDefaultEquation(
   read: ElementRecord | undefined,
 ): Equation | undefined {
   const isHere = read !== undefined && [feature, read, ...redefinedClosure(model, feature)].every((g) => !defaultGivesWayIn(model, g, reading.symbol));
-  const source = defaultStandsIn(model, reading.symbol) ?? (isHere && (read.id === feature.id || read.attrs.unit === undefined) ? read : undefined);
+  const joined = defaultStandsIn(model, reading.symbol);
+  const source = joined ?? (isHere && (read.id === feature.id || read.attrs.unit === undefined) ? read : undefined);
   if (!source) return undefined;
   const raw = source.attrs.value;
   if (typeof raw !== 'number') return undefined;
@@ -1807,7 +1808,8 @@ function instanceStandingDefaultEquation(
   };
   eq.states = key;
   eq.defines = [key];
-  eq.stands = raw;
+  // Not one a binding joins to another feature here: an assert may give that one a value, and the two then meet in the solve.
+  if (joined === undefined) eq.stands = raw;
   return eq;
 }
 
