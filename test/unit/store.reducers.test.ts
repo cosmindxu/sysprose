@@ -33,6 +33,9 @@ vi.mock('../../src/library/standard-library', () => ({
 // can sync a peer's document with it, as the relay would.
 const relay = vi.hoisted(() => ({
   status: null as ((e: { status: string }) => void) | null,
+  sync: null as ((is: boolean) => void) | null,
+  /** Whether the relay answers a page that joins at once. */
+  answers: true,
   doc: null as import('yjs').Doc | null,
   awareness: null as import('y-protocols/awareness').Awareness | null,
 }));
@@ -47,8 +50,11 @@ vi.mock('../../src/collab/provider', async (importOriginal) => {
       relay.awareness = awareness;
       return {
         provider: {
-          on: (event: string, listener: (e: { status: string }) => void) => {
-            if (event === 'status') relay.status = listener;
+          on: (event: string, listener: (e: never) => void) => {
+            if (event === 'status') relay.status = listener as typeof relay.status;
+            // The relay's first answer: what the room holds is in the document. Held back where a test plays the relay.
+            if (event === 'sync') relay.sync = listener as unknown as typeof relay.sync;
+            if (event === 'sync' && relay.answers) relay.sync!(true);
           },
           off: () => {},
         },
@@ -166,6 +172,8 @@ function reset(): void {
 }
 
 const st = () => useAppStore.getState();
+// A browser that holds no project: one a test before stored under the same name would have Save ask first.
+beforeEach(() => localStorage.clear());
 /**
  * Validate, Check or Solve with all of its work in this task, as on a small model over a machine at rest: here the first
  * model solved, or a loaded machine, takes longer than the page gives one task, and the rows then come in a later one.
@@ -4341,8 +4349,9 @@ describe('google drive — the boot, and opening a file’s text', () => {
   });
 
   it('flushRecompute runs the recompute an edit is waiting on, now, with its force flag', () => {
-    useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
     st().createElement('PartDefinition', null, 'Flushed');
+    // Set past the Text view, whose keystrokes take the flag off.
+    useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
     expect(recomputePending()).toBe(true);
     expect(st().textBuffer).toBe('typed, not applied');
     flushRecompute();
@@ -4474,8 +4483,8 @@ describe('google drive — the boot, and opening a file’s text', () => {
     });
 
     it('is finished by flushRecompute in the task that calls it, with the force flag the edit gave it', () => {
-      useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
       st().createElement('PartDefinition', null, 'Flushed');
+      useAppStore.setState({ textBuffer: 'typed, not applied', textDirty: true });
       vi.advanceTimersToNextTimer();
       expect(recomputePending()).toBe(true);
       expect(forcedRecomputePending(), 'a local edit forced it').toBe(true);
@@ -7515,7 +7524,7 @@ describe('google drive', () => {
      * apply the older text over the edit: the edit goes first, as in a Drive
      * save's upload.
      */
-    it('Save right after an edit in the app holds the edit: the edit’s recompute goes before the typed text', async () => {
+    it('Save right after an edit in the app over typed text holds both: the text was applied before the edit', async () => {
       const { saved, restore } = recordingSave();
       try {
         await model();
@@ -7524,7 +7533,7 @@ describe('google drive', () => {
         st().createElement('PartDefinition', st().model.roots().find((r) => r.attrs.isLibrary !== true)!.id, 'Edited');
         expect(forcedRecomputePending()).toBe(true);
         await commandById('tb-save')!.run();
-        expect(saved).toEqual([['Drone', 'Edited']]);
+        expect(saved).toEqual([['Typed', 'Edited']]);
         expect(st().textDirty).toBe(false);
         expect(st().textBuffer).toContain('part def Edited;');
       } finally {
@@ -8250,7 +8259,8 @@ describe('unsaved work — what a command that replaces the model asks about', (
       expect(st().textBuffer, 'laid out afresh').toBe('package Swarm {\n    part def Drone;\n}');
       expect(unsaved(), 'saved as of the click').toBe(false);
       refuse();
-      await expect(saving).rejects.toThrow();
+      await saving;
+      expect(st().drive.notice?.message, 'said, not thrown into the console').toContain('Not saved');
       expect(unsaved(), 'nothing was stored').toBe(true);
       const run = vi.fn();
       st().driveGuard('New', 'dirty', run);
@@ -9317,13 +9327,15 @@ describe('a field’s change over text typed in the Text view and not applied', 
       expect(named('Later'), 'applied').toBe(true);
       expect(note(), 'the earlier change was made over the text applied since').toBeNull();
 
-      // ...or replaced by the model's own text: an edit in the app forces the recompute.
+      // ...or replaced by the model's own text, which the Text view's own button does.
       relay = await relayModel();
       st().setTextBuffer(OTHER(st().textBuffer));
       st().updateElement(relay, { declaredName: 'Kite' });
       st().createElement('PartDefinition', rootId(), 'Edited');
       flushRecompute();
-      expect(st().textDirty, 'the edit replaced the typed text').toBe(false);
+      expect(st().textDirty, 'the edit left the typed text').toBe(true);
+      st().regenerateText();
+      expect(st().textDirty, 'replaced').toBe(false);
       st().setTextBuffer(st().textBuffer.replace('part def Edited;', 'part def Edited;\n    part def Later;'));
       await runSave();
       expect(named('Later'), 'applied').toBe(true);

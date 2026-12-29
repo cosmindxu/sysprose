@@ -27,7 +27,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { flushRecompute, forcedRecomputePending, useAppStore } from '../store';
+import { applyTypedText, flushRecompute, forcedRecomputePending, useAppStore } from '../store';
 import { scheduleParserWarmUp } from '../parser-warmup';
 import type { Diagnostic } from '@validation/index';
 import './panels.css';
@@ -38,7 +38,6 @@ export function TextEditor(): JSX.Element {
   const serializeError = useAppStore((s) => s.serializeError);
   const diagnostics = useAppStore((s) => s.diagnostics);
   const setTextBuffer = useAppStore((s) => s.setTextBuffer);
-  const applyText = useAppStore((s) => s.applyText);
   const regenerateText = useAppStore((s) => s.regenerateText);
 
   // The buffer is not the model AND nobody has typed into it: applying it would
@@ -72,7 +71,7 @@ export function TextEditor(): JSX.Element {
       <div className="text-editor-toolbar">
         <button
           data-testid="text-apply"
-          onClick={() => applyText()}
+          onClick={() => applyTypedText()}
           disabled={applyRefused}
           title={
             applyRefused
