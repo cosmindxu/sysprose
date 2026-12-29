@@ -148,6 +148,53 @@ describe('two things of one name', () => {
   ]);
 });
 
+describe('what is known of one name, where another is not', () => {
+  const LAMP = 'part def Lamp { attribute v : Real default = 23.0; }';
+  const T = 'part def T0 { attribute load : Real default = 1.0; } part def T1 { attribute L : Real default = 1.0; part a : T0; bind a.load = L; } part t50 : T1 { attribute :>> L = 50.0; }';
+  each([
+    // The 5 of the lamp is stated; only what g has in place of its default is not worked out.
+    ['the lamp is 5 where a binding gives g its number', `${LAMP} part def Boat { attribute g : Real default = 9.0; part lamp : Lamp { attribute :>> v = 5.0; } ref part r0 : Lamp = lamp; bind r0.v = g; } part b1 : Boat;`,
+      { 'b1.lamp.v': 5, 'b1.r0.v': 5, 'b1.g': open }],
+    // It was said that the model states two values for the two sides.
+    ['two references that a binding joins, one of them to a default', `${LAMP} part w : Lamp; part u : Lamp { attribute :>> v = 5.0; } ref part r : Lamp = w; ref part q : Lamp = u; bind r.v = q.v;`,
+      { 'w.v': open, 'r.v': open, 'u.v': 5, 'q.v': 5 }],
+    ['a reference written again with no value', `${LAMP} part def W { part x : Lamp { attribute :>> v = 50.0; } ref part r : Lamp = x; } part w : W { ref part :>> r; }`, { 'w.r.v': open, 'w.x.v': 50 }],
+    ['a part of the package that is given another one', `${LAMP} part one : Lamp { attribute :>> v = 50.0; } part pp : Lamp = one;`, { 'pp.v': 50, 'one.v': 50 }],
+    ['a part that is one of another, in a special', `${LAMP} part def W { part p1 : Lamp; part p2 :> p1; } part def W2 :> W { part :>> p1 { attribute :>> v = 50.0; } } part w : W2; part u : W;`, { 'w.p2.v': 50, 'w.p1.v': 50, 'u.p2.v': 23 }],
+    // Both may be the lamp: then two numbers are stated of it.
+    ['two references that may be one lamp', `${LAMP} part def Boat { attribute a : Real default = 1.0; part lamp : Lamp; part two : Lamp; ref part r0 : Lamp = if a > 0.0 ? lamp else two { attribute :>> v = 43.0; } ref part r1 : Lamp = if a > 0.0 ? lamp else two { attribute :>> v = 44.0; } } part b : Boat;`,
+      { 'b.r0.v': open, 'b.r1.v': open, 'b.lamp.v': open }],
+    ['one that may be the lamp, which another special joins to a second', `${LAMP} part def Boat { attribute a : Real default = 2.0; part lamp : Lamp { attribute :>> v = 2.0 * a; } part two : Lamp { attribute :>> v = 14.0; } ref part r0 : Lamp = lamp; ref part r1 : Lamp = (lamp) { attribute :>> v = 40.0; } } part b1 : Boat; part b2 : Boat { bind r0 = two; }`,
+      { 'b1.r1.v': open, 'b1.lamp.v': open }],
+  ]);
+
+  // Which of the two it is, is known where the number asked about is: the other one is what its type says.
+  const TWO = 'part lamp : Lamp; part two : Lamp; ref part r : Lamp = if a > 0.0 ? lamp else two { attribute :>> v = 7.0; }';
+  each([
+    ['one of two by a number that is stated', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} } part b : Boat;`, { 'b.two.v': 23, 'b.lamp.v': open }],
+    ['by one of the package', `${LAMP} attribute a : Real = -1.0; part def Boat { ${TWO} } part b : Boat;`, { 'b.lamp.v': 23, 'b.two.v': open }],
+    ['by one that the part gives otherwise', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} } part b : Boat { attribute :>> a = -1.0; } part c : Boat;`, { 'b.two.v': open, 'c.two.v': 23 }],
+    ['by one that a feature which subsets it gives', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} } part b : Boat { attribute c :> a = -1.0; }`, { 'b.two.v': open }],
+    ['by one that a binding gives', `${LAMP} part def Boat { attribute a : Real default = 1.0; attribute g : Real = -1.0; ${TWO} bind a = g; } part b : Boat;`, { 'b.two.v': open }],
+    ['by one that an asserted equation gives', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} assert constraint { a == -1.0 } } part b : Boat;`, { 'b.two.v': open }],
+    ['by one that a constraint gives which is asserted elsewhere', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} constraint k0 { a == -1.0 } assert k0; } part b : Boat;`, { 'b.two.v': open }],
+    ['by one that a constraint of a definition gives', `${LAMP} constraint def K { in x : Real; x == -1.0 } part def Boat { attribute a : Real default = 1.0; ${TWO} assert constraint k1 : K { in x = a; } } part b : Boat;`, { 'b.two.v': open }],
+    ['by one that is asserted of what subsets it', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} attribute c :> a; assert constraint { c == -1.0 } } part b : Boat;`, { 'b.two.v': open }],
+    ['by one that a requirement gives', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} } part b : Boat; requirement q { subject s : Boat = b; require constraint { s.a == -1.0 } } satisfy q by b;`, { 'b.two.v': open }],
+    ['by one that is assigned', `${LAMP} part def Boat { attribute a : Real default = 1.0; ${TWO} action x { assign a := -1.0; } } part b : Boat;`, { 'b.two.v': open }],
+    ['by one that only starts there', `${LAMP} part def Boat { attribute a : Real := 1.0; ${TWO} action x { assign a := -1.0; } } part b : Boat;`, { 'b.two.v': open }],
+  ]);
+
+  // Read as the load of any a, it was 1.
+  it.each([
+    ['through a reference of a reference', `${T} part w { ref part top : T1 = t50; ref part pp : T0 = top.a; attribute m : Real; bind m = pp.load; constraint k { m >= 40.0 } }`],
+    ['through one that a special gives', `${T} part def W { ref part top : T1; ref part pp : T0 = top.a; attribute m : Real; } part w : W { ref part :>> top = t50; bind m = pp.load; constraint k { m >= 40.0 } }`],
+  ])('a binding has the number of the one thing it is given %s', async (_name, body) => {
+    const model = await load(`package M { private import ScalarValues::*; ${body} }`);
+    expect(checkConstraintsNumeric(model).filter((r) => model.qualifiedName(r.id) === 'M::w::k').map((r) => r.result)).toEqual(['satisfied']);
+  }, 60_000);
+});
+
 describe('a sound model', () => {
   it('does not contradict itself where a special reads its own value through a reference', async () => {
     const O = 'part def O { attribute v : Real; } part def W { ref part x : O; } part def Boat { part o : O { attribute :>> v default = 12.0; } part w : W { ref part :>> x = o; } }';

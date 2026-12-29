@@ -7484,6 +7484,8 @@ interface ReadLink {
   on: boolean;
   /** Read by a relation that names the feature asked of ({@link linksSaidOf}), or one `below` it; `undefined`: by its value. */
   by?: 'name' | 'below';
+  /** That relation is a binding. */
+  bound?: boolean;
 }
 
 /** An entry of a taint a reading reaches, with the features and the elements on the way there. */
@@ -7532,6 +7534,8 @@ function saidOver(model: Model, taint: ScopedTaint, frames: readonly ElementId[]
       const entry =
         taintEntryAt(model, taint, link.feature, undefined, undefined, link.on) ??
         link.inside.map((id) => taintEntryAt(model, taint, model.get(id), undefined, undefined, true)).find((x) => x !== undefined);
+      // As in {@link spreadOtherwise}: what the other side of a binding is held back for is no doubt of this one.
+      if (link.bound === true && entry?.source.attrs.heldAlone === true) continue;
       if (entry !== undefined && entry.within === undefined) return answer([{ entry, walk }]);
       if (entry !== undefined) found.push({ entry, walk });
       const key = keyOf(link);
@@ -7681,7 +7685,7 @@ function linksSaidOf(model: Model, frames: readonly ElementId[], feature: Elemen
       for (const n of names) {
         const inside = placedIn(model, at, relation.path, n);
         const links = inside !== undefined ? linksIn(model, around, inside) : linksOf(model, around, model.get(general)?.ownerId ?? null, n);
-        out.push(...links.map((link) => ({ ...link, by })));
+        out.push(...links.map((link) => ({ ...link, by, bound: relation.binding })));
       }
     }
   });
@@ -7990,7 +7994,8 @@ function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrow
       const ends = endsOf(b);
       const hit = ends
         .map((e) => taintedAt(model, taint, e) ?? readsTainted(model, taint, [b.ownerId!], bindingEndPath(model, e.id, b.ownerId!)))
-        .find((x) => x !== undefined);
+        // Each side of a binding is held back, or not, by itself, where the names of one thing are put together (./one-thing).
+        .find((x) => x !== undefined && x.attrs.heldAlone !== true);
       if (hit) for (const e of ends) join(e, hit);
     }
     // An asserted equation that reads through one gives what else it names that value (decision 14): W's `assert
@@ -18806,7 +18811,7 @@ export function carriedEnd(model: Model, id: ElementId | undefined, holder: Elem
 }
 
 /** Does a feature between `f` and `holder` have its value from another one, itself or by what it redefines? */
-function givenAbove(model: Model, f: ElementRecord, holder: ElementId): boolean {
+export function givenAbove(model: Model, f: ElementRecord, holder: ElementId): boolean {
   for (const a of model.ancestors(f.id)) {
     if (a.id === holder) return false;
     if ([a, ...redefinedClosure(model, a)].some((g) => typeof g.attrs.value === 'string')) return true;

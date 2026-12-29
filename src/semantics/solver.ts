@@ -92,6 +92,7 @@ import {
 } from './evaluate-model';
 import {
   carriedEnd,
+  givenAbove,
   assertConjuncts,
   baseIdOf,
   conjunctOf,
@@ -839,6 +840,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
   // (3) BindingConnector / bind / equality connectors — each end read as the
   // feature whose value it is ({@link carriedEnd}).
   const bound: Array<[ElementId, ElementId]> = [];
+  const read: InstanceVariable[] = [];
   const withheld = withheldBindings(model).edges;
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true) continue;
@@ -858,29 +860,34 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
       }
       continue;
     }
-    eqs.push(bindingEquation(model, el.id, s, t, memo));
-    bound.push([s, t]);
+    const own = [endBelowReference(model, el, el.source?.[0], s), endBelowReference(model, el, el.target?.[0], t)] as const;
+    read.push(...own.flatMap((v) => v ?? []));
+    eqs.push(bindingEquation(model, el.id, s, t, memo, own));
+    bound.push([s, t], [own[0]?.key ?? s, own[1]?.key ?? t]);
   }
   for (const id of joinedToUnknown(model)) if (inScope(model.require(id))) unreadable.add(id);
   // A feature bound to one whose value cannot be read has that value, and so
   // none this lane reads either — never a free variable at the solve's
   // starting point (`bind w = q.len` to a copy whose `(k * 2.0) [km]` read in
   // q is refused made w 1, and `w >= 5999.0 [m]` violated).
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const [a, b] of bound) {
-      for (const [from, to] of [
-        [a, b],
-        [b, a],
-      ] as const) {
-        if (!unreadable.has(from) || unreadable.has(to)) continue;
-        const f = model.get(to);
-        if (f && hasStatedValue(model, f)) continue;
-        unreadable.add(to);
-        grew = true;
+  const joinUnread = (): void => {
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [a, b] of bound) {
+        for (const [from, to] of [
+          [a, b],
+          [b, a],
+        ] as const) {
+          if (!unreadable.has(from) || unreadable.has(to)) continue;
+          const f = model.get(to);
+          if (f && hasStatedValue(model, f)) continue;
+          unreadable.add(to);
+          grew = true;
+        }
       }
     }
-  }
+  };
+  joinUnread();
 
   // (4) What every instance read through a variable of its own holds — FIRST:
   // each is a fact of the model (a value, an assert, a binding of the
@@ -892,6 +899,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
   const instances = instanceSystem(model, scopeId);
   yield;
   for (const id of instances.unreadable) unreadable.add(id);
+  if (read.some((v) => unreadable.has(v.key))) joinUnread();
   for (const [v, by] of instances.held) for (const id of by) holdVar(held, v, id);
   const all = [...instances.eqs, ...eqs];
   // An instance's variable of a feature an assert typed by an equation's
@@ -1464,6 +1472,7 @@ function bindingEquation(
   a: ElementId,
   b: ElementId,
   memo: DerivationMemo,
+  own: readonly (InstanceVariable | undefined)[] = [],
 ): Equation {
   const nameToId = new Map<string, ElementId>([
     ['__l', a],
@@ -1484,7 +1493,28 @@ function bindingEquation(
   if (scale) eq.scale = scale;
   const defines = boundEnds(model, vars);
   if (defines.length > 0) eq.defines = defines;
-  return eq;
+  const instances = own.flatMap((v) => v ?? []);
+  if (instances.length === 0) return eq;
+  const keyed = new Map<string, ElementId>([
+    ['__l', own[0]?.key ?? a],
+    ['__r', own[1]?.key ?? b],
+  ]);
+  const keyOf = (id: ElementId): ElementId => keyed.get(id === a ? '__l' : '__r')!;
+  const scaled = rekeyed(eq.scale, nameToId, keyed);
+  INSTANCES.set(eq, instances);
+  return Object.assign(eq, { vars: [...new Set(keyed.values())], nameToId: keyed }, scaled ? { scale: scaled } : {}, eq.defines ? { defines: eq.defines.map(keyOf) } : {});
+}
+
+/**
+ * The variable of the end `id` of the binding `edge`, below a reference (`bind m = pp.load;` over `ref part pp : T0 = top.a;`), where
+ * what the reference names has the value by itself: t50's a has the 50 of t50, and `load` of any a the 1 of its definition.
+ */
+function endBelowReference(model: Model, edge: ElementRecord, id: ElementId | undefined, carried: ElementId): InstanceVariable | undefined {
+  const end = id === undefined ? undefined : model.get(id);
+  if (end === undefined || end.id === carried || edge.ownerId === null || end.ownerId === edge.ownerId || !givenAbove(model, end, edge.ownerId)) return undefined;
+  const path = pathBelow(model, end.id, edge.ownerId);
+  const reading = path === undefined ? undefined : sharedDefinitions(model).instanceReadings(edge, [path]).get(path);
+  return reading?.feature.id === carried ? { key: `${carried}@${reading.symbol}`, reading } : undefined;
 }
 
 /**
@@ -1858,6 +1888,10 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       if (isNonNormativeStatement(model, el.id)) continue;
       const raw = el.attrs.expression;
       if (typeof raw === 'string' && raw.trim() !== '') seed(el, raw);
+      continue;
+    }
+    if (isBindingEdge(el)) {
+      for (const id of [el.source?.[0], el.target?.[0]]) pending.push(...[endBelowReference(model, el, id, carriedEnd(model, id, el.ownerId) ?? '')].flatMap((v) => v ?? []));
       continue;
     }
     if (!isUsage(el.eClass)) continue;

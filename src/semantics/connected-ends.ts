@@ -18,6 +18,7 @@ import { isDefinition, isSpecialization, isUsage, refSegments } from '@core/inde
 import { isGivenNearer, resolveFullName } from './bind';
 import { typeOf } from './calculation-kinds';
 import { referenceRefusal, valuesNobodyGives } from './defining-equation';
+import { evaluate, parseExpr } from './expr';
 import { isKindOf } from './metaclasses';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
 import { featureNamed, land, leaveUnread, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
@@ -380,7 +381,7 @@ interface Below { from: ElementId; path: readonly string[] }
 interface SaidOfEnd { path: readonly string[]; by: ElementRecord; other?: Below; value?: ElementRecord }
 
 /** A value that is not read, as a connection says another or a further one of it. */
-export interface Held extends Below { usage: ElementRecord; because: string; /** The features on the way to it. */ route?: readonly (ElementId | undefined)[]; /** Is it read as no value at all? By itself a default is, which gives way. */ isUnread?: boolean }
+export interface Held extends Below { usage: ElementRecord; because: string; /** The features on the way to it. */ route?: readonly (ElementId | undefined)[]; /** Is it read as no value at all? By itself a default is, which gives way. */ isUnread?: boolean; /** Is each other name of the thing looked at by itself? */ isAlone?: boolean }
 
 /** The features a usage connects to one of its ends, by what stands for the end there, the most specific first. */
 interface ConnectedAt { ends: ElementRecord[]; ports: Below[] }
@@ -391,7 +392,21 @@ const featureAt = (model: Model, { from, path }: Below): ElementRecord | undefin
 /** What states the value of `f`: itself, or the nearest it redefines. */
 export const statedBy = (model: Model, f: ElementRecord): ElementRecord | undefined => [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined);
 
-export const sameNumber = (a: ElementRecord, b: ElementRecord): boolean => a === b || (typeof a.attrs.value !== 'string' && a.attrs.value === b.attrs.value && a.attrs.unit === b.attrs.unit);
+/** The value `f` states, worked out where it is a calculation with numbers alone (`1000.0 / 2.0`). */
+function plainValue(f: ElementRecord): AttrValue | undefined {
+  const { value } = f.attrs;
+  if (typeof value !== 'string') return value;
+  if (!/^[\d\s.()*/+-]*\d[\d\s.()*/+-]*$/.test(value)) return undefined;
+  try {
+    const of = evaluate(parseExpr(value), () => undefined);
+    return 'value' in of && typeof of.value === 'number' ? of.value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Do both state one number, as far as that is told without the model? */
+export const sameNumber = (a: ElementRecord, b: ElementRecord): boolean => a === b || (plainValue(a) !== undefined && plainValue(a) === plainValue(b) && a.attrs.unit === b.attrs.unit);
 
 /** The path to `f` itself and to each feature below it that has a value. */
 function valuedBelow(model: Model, f: ElementRecord, path: readonly string[] = [], on: readonly ElementId[] = []): string[][] {
@@ -670,7 +685,7 @@ export const firstNamed = (model: Model, scope: ElementId, name: string): Elemen
 };
 
 /** Give the feature `held` names an element of its own that says why its value is not read. */
-export function holdBack(m: Model, { from, path, usage, because, isUnread }: Held): void {
+export function holdBack(m: Model, { from, path, usage, because, isUnread, isAlone }: Held): void {
   let at = from;
   for (const name of path) {
     const f = featureNamed(m, at, name) ?? firstNamed(m, at, name);
@@ -701,7 +716,7 @@ export function holdBack(m: Model, { from, path, usage, because, isUnread }: Hel
     leaveUnread(m, at, because);
     m.setAttrs(at, written);
   }
-  m.setAttrs(at, { heldBack: because });
+  m.setAttrs(at, { heldBack: because, ...(isAlone === true ? { heldAlone: true } : {}) });
 }
 
 /** What the reading says of the end at one place of a usage: the path it is connected to, or why it is not read. */

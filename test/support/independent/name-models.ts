@@ -2,7 +2,8 @@
  * Things with more than one name, drawn from a seed, and the number each name leads to in each boat that has them.
  *
  * A boat has a lamp, and the package has another one of the same name. The boat's own parts, and a part inside it, name one of the two by
- * references, by a value that is no plain name, by a part that is one of another, by a binding of two attributes or of two whole ports.
+ * references, by a value that is no plain name, by a part that is one of another or is given one, by a binding of two attributes or of
+ * two whole ports. A part of the package may be given the lamp of a boat, and one lamp of it have its number by a binding.
  * One boat says more of its lamp than the others. What a name leads to is worked out here from the text alone:
  *
  *  - a name is looked up where it is written, the nearest first (KerML 8.2.3.5), so `lamp` in a boat is the boat's; of a boat b it is b's;
@@ -21,7 +22,7 @@ export interface NameAsk {
   path: string;
   /** The one number the text gives there; absent where it gives none, or several. */
   is?: number;
-  through: 'a name of its own' | 'a reference' | 'a reference in a part' | 'a part that is another one' | 'a value that is no name';
+  through: 'a name of its own' | 'a reference' | 'a reference in a part' | 'a part that is another one' | 'a part given another one' | 'a value that is no name';
 }
 export interface NameModel {
   text: string;
@@ -124,8 +125,10 @@ export function drawNames(seed: number): NameModel | undefined {
   lines.push(`part two : Lamp ${body(second.n, second.soft)}`);
 
   /** A name of the boat for a lamp or a port, and what it is: one of the names before it, or the package's lamp. */
-  interface Name { name: string; is: 'lamp' | 'two' | 'the package'; through: NameAsk['through']; says: Says; isWhole: boolean }
+  interface Name { name: string; is: 'lamp' | 'two' | 'the package'; through: NameAsk['through']; says: Says; isWhole: boolean; above?: number }
   const names: Name[] = [];
+  // What came later is drawn apart: the rest of a seed's model stays as it was.
+  const later = new Draw(seed * 7919 + 5);
   const target = (): { is: Name['is']; text: string } => d.of([{ is: 'lamp', text: 'lamp' }, { is: 'lamp', text: 'lamp' }, { is: 'two', text: 'two' }, { is: 'the package', text: `P${seed}::lamp` }] as const);
   /** The first is another thing in the one boat. */
   const isTurned = d.chance(0.15);
@@ -136,18 +139,22 @@ export function drawNames(seed: number): NameModel | undefined {
     const mayTurn = i === 0 && isTurned;
     const form = mayTurn ? 'plain' : d.of(['plain', 'plain', 'plain', 'in brackets', 'as its type', 'one of two', 'or another'] as const);
     const type = isWhole ? 'Lamp' : 'Socket';
-    const value = form === 'plain' ? written : form === 'in brackets' ? `(${written})` : form === 'as its type' ? `${written} as ${type}` : form === 'one of two' ? `if amp > 0.0 ? ${written} else ${isWhole ? 'two' : 'two.in1'}` : `${written} ?? ${isWhole ? 'two' : 'two.in1'}`;
+    // The one boat may have an amp above it, and the other not: then it is another thing in each.
+    const above = form !== 'one of two' ? undefined : later.chance(0.5) ? 0 : 1 + later.upTo(6);
+    const value = form === 'plain' ? written : form === 'in brackets' ? `(${written})` : form === 'as its type' ? `${written} as ${type}` : form === 'one of two' ? `if amp > ${above!.toFixed(1)} ? ${written} else ${isWhole ? 'two' : 'two.in1'}` : `${written} ?? ${isWhole ? 'two' : 'two.in1'}`;
     const says = isWhole ? base : socket;
     const own = !mayTurn && d.chance(0.2) ? { n: number(), soft: false } : undefined;
     const said = own === undefined ? ';' : isWhole ? ` ${body(own.n, false)}` : ` { attribute :>> voltage ${shown(own.n, false)}; }`;
     lines.push(`ref ${isWhole ? 'part' : 'port'} r${i} : ${type} ${mayTurn ? 'default ' : ''}= ${value}${said}`);
-    names.push({ name: `r${i}`, is: to.is, through: form === 'plain' ? 'a reference' : 'a value that is no name', says: own === undefined ? says : instead(says, `r${i}`, own.n, false), isWhole });
+    names.push({ name: `r${i}`, is: to.is, through: form === 'plain' ? 'a reference' : 'a value that is no name', says: own === undefined ? says : instead(says, `r${i}`, own.n, false), isWhole, ...(above === undefined ? {} : { above }) });
   }
   // A part inside the boat, which may have a lamp of its own: the nearest of the name is the one that is meant.
   const inner = d.chance(0.7) ? { hasOwn: d.chance(0.3), n: number(), of: d.of(['lamp', 'two'] as const) } : undefined;
   if (inner) lines.push(`part inner { ${inner.hasOwn ? `part lamp : Lamp ${body(inner.n, false)} ` : ''}ref port z : Socket = ${inner.of}.in1; }`);
   const spare = d.chance(0.35) ? { is: d.of(['lamp', 'two'] as const), n: number(), says: d.chance(0.6) } : undefined;
   if (spare) { const said = spare.says ? ` ${body(spare.n, false)}` : ';'; lines.push(`part spare :> ${spare.is}${said}`); }
+  const given = later.chance(0.3) ? later.of(['lamp', 'two'] as const) : undefined;
+  if (given) lines.push(`part given : Lamp = ${given};`);
   /** What holds in one boat alone, or in each. */
   const binding = d.of(['none', 'none', 'none', 'to g', 'to g, over the reference', 'the two', 'the whole ports'] as const);
   const first = names[0]!;
@@ -169,15 +176,15 @@ export function drawNames(seed: number): NameModel | undefined {
   const build = (isOne: boolean): Boat => {
     const b = new Boat();
     let mine = isOfTwo ? ofBoth : base;
-    const lampHere = isOne && more.amp !== undefined ? more.amp : amp;
-    if (lamp.how !== 'nothing') mine = instead(mine, 'the lamp', lamp.how === 'by the boat' ? 2 * lampHere : lamp.n, lamp.how === 'default');
+    const ampHere = isOne && more.amp !== undefined ? more.amp : amp;
+    if (lamp.how !== 'nothing') mine = instead(mine, 'the lamp', lamp.how === 'by the boat' ? 2 * ampHere : lamp.n, lamp.how === 'default');
     if (isOne && more.lamp !== undefined) mine = instead(mine, 'the one lamp', more.lamp, false);
     const two = instead(base, 'two', second.n, second.soft);
     b.have('lamp', mine);
     b.have('two', two);
     b.have('the package', ofPackage);
     b.have('g', isOne && more.g !== undefined ? [{ n: more.g, soft: false, at: 'the one g', over: ['g'] }] : [{ ...g, at: 'g', over: [] }]);
-    for (const n of names) { b.have(n.name, n.says); b.one(n.name, isOne && isTurned && n === first ? 'two' : n.is); }
+    for (const n of names) { b.have(n.name, n.says); b.one(n.name, (isOne && isTurned && n === first) || (n.above !== undefined && ampHere <= n.above) ? 'two' : n.is); }
     if (inner) {
       if (inner.hasOwn) b.have('inner.lamp', instead(base, 'inner', inner.n, false));
       b.have('inner.z', socket);
@@ -188,6 +195,7 @@ export function drawNames(seed: number): NameModel | undefined {
       b.have('spare', spare.says ? instead(it, 'spare', spare.n, false) : it);
       b.one('spare', spare.is);
     }
+    if (given) { b.have('given', base); b.one('given', given); }
     if (bound && (isEverywhere || isOne)) {
       if (binding === 'to g') b.bind('lamp', 'g', false);
       else if (binding === 'to g, over the reference') b.bind('r0', 'g', false);
@@ -211,6 +219,7 @@ export function drawNames(seed: number): NameModel | undefined {
     ...names.map((n) => ({ name: n.name, path: `${n.name}${n.isWhole ? '.in1' : ''}.voltage`, through: n.through })),
     ...(inner ? [{ name: 'inner.z', path: 'inner.z.voltage', through: 'a reference in a part' as const }] : []),
     ...(spare ? [{ name: 'spare', path: 'spare.in1.voltage', through: 'a part that is another one' as const }] : []),
+    ...(given ? [{ name: 'given', path: 'given.in1.voltage', through: 'a part given another one' as const }] : []),
   ];
   for (const [boat, name] of [[plain, 'b1'], [one, 'b2']] as const) {
     for (const a of all) {
@@ -229,5 +238,18 @@ export function drawNames(seed: number): NameModel | undefined {
   out.push(`part def Boat { ${lines.join(' ')} }`);
   const boats = ['part b1 : Boat;', `part b2 : Boat { ${[...own, ...checks].join(' ')} }`].join(' ');
   out.push(isInFleet ? `part f { ${boats} }` : boats);
+
+  // Parts of the package that are given another one: the lamp of a boat, or one that has its number by a binding.
+  const outside = later.chance(0.4) ? { boat: later.of(['b1', 'b2'] as const), of: later.of(['lamp', 'two'] as const) } : undefined;
+  if (outside) {
+    out.push(`part fore : Lamp = ${at}${outside.boat}.${outside.of};`);
+    const is = (outside.boat === 'b1' ? plain : one).numberOf(outside.of);
+    if (is !== 'doubt') asks.push({ path: 'fore.in1.voltage', through: 'a part given another one', ...(is === undefined ? {} : { is }) });
+  }
+  if (later.chance(0.3)) {
+    const k = number();
+    out.push(`attribute k : Real = ${k.toFixed(1)}; part own : Lamp; bind own.in1.voltage = k; part pp : Lamp = own; ref part far : Lamp = pp;`);
+    for (const [name, through] of [['own', 'a name of its own'], ['pp', 'a part given another one'], ['far', 'a reference']] as const) asks.push({ path: `${name}.in1.voltage`, through, is: k });
+  }
   return asks.length === 0 ? undefined : { text: out.join('\n'), asks, inside };
 }

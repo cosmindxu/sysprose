@@ -17,10 +17,11 @@
  * stated in place of a default (7.4.11). Where neither settles it the thing has no one value.
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
-import { isDefinition, isUsage, refSegments } from '@core/index';
+import { isDefinition, isRelationship, isUsage, refSegments } from '@core/index';
 import { resolveFullName } from './bind';
 import { firstNamed, holdBack, isConnectedEnd, isPackage, namesOf, quote, sameNumber, startOf, statedBy, usagesDownTo, writtenIn, type Held } from './connected-ends';
 import { contradictedBindingOf, effectiveMultiplicityOf, sharedDefinitions } from './defining-equation';
+import { evaluate, mapExpr, parseExpr, refText, type EvalResult, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, isParameter, redefinedBy, redefinedClosure } from './inheritance';
 import { asWritten, featureNamed, land, readingFrom, STEP_KINDS, unreadHere, withholdBelow } from './path-values';
 
@@ -45,6 +46,7 @@ function bare(text: string): string {
 }
 
 const SEGMENT = String.raw`(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)`;
+const NAMES = new RegExp(SEGMENT, 'g');
 const CAST = new RegExp(String.raw`^(.*\S)\s+as\s+(${SEGMENT}(?:\s*::\s*${SEGMENT})*)$`, 's');
 const ELSE = new RegExp(String.raw`^(${SEGMENT}(?:\s*(?:::|\.)\s*${SEGMENT})*)\s*\?\?`);
 const QUALIFIED = new RegExp(String.raw`^(${SEGMENT}(?:\s*::\s*${SEGMENT})+)((?:\s*\.\s*${SEGMENT})*)$`);
@@ -92,6 +94,23 @@ function named(model: Model, r: ElementRecord, path: string): ElementRecord[] | 
     steps.push(next);
   }
   return steps;
+}
+
+/** Is `name`, as `r` has it, the full name of a variant: one of a variation by its name (`eng::big`), or of a definition? */
+function selectsVariant(model: Model, r: ElementRecord, name: string): boolean {
+  if (resolveFullName(model, name.replace(/\s/g, ''), r.ownerId)?.attrs.isVariant === true) return true;
+  const [of, variant, ...more] = refSegments(name);
+  const variation = more.length > 0 ? undefined : named(model, r, of!)?.at(-1);
+  return variation !== undefined && [variation, ...generalizationsOf(model, variation.id)].some((g) => model.children(g.id).some((v) => v.attrs.isVariant === true && effectiveNameOf(model, v) === variant));
+}
+
+/** `text` as an expression; `undefined` for one that this tool does not read. */
+function parsed(text: string): ExprNode | undefined {
+  try {
+    return parseExpr(text);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The things that are named in the value `text` of `r` and that `r` may be, each by the features on the way to it where `r` is written. */
@@ -182,7 +201,7 @@ class Names {
   /** Those of them that a binding of another package joins: that one of two values it joins is stated there is read by nobody. */
   private readonly abroad = new Set<string>();
   /** Two things that may be one, and the places all of which is looked at for it. */
-  private readonly maybe: { link: Link; one: Thing; other: Thing }[] = [];
+  private readonly maybe: { link: Link; at: Place; one: Thing; other: Thing }[] = [];
   private readonly whole = new Set<string>();
 
   constructor(private readonly model: Model) {}
@@ -223,6 +242,9 @@ class Names {
       if (isPlain ? r.attrs.defaultValue === true || !this.line(r).some((g) => bound.has(g.id)) : r.eClass !== 'AttributeUsage' && !isNamed(r)) continue;
       const path = namesOf(r.attrs.value.trim());
       const right = path === undefined ? undefined : named(model, r, r.attrs.value);
+      // One that names a variant selects it: who reads configurations reads that (./variability).
+      const full = QUALIFIED.exec(bare(r.attrs.value));
+      if (right?.at(-1)!.attrs.isVariant === true || (full !== null && full[2] === '' && selectsVariant(model, r, full[1]!))) continue;
       if (right !== undefined && right.at(-1) !== r) this.links.push({ kind: 'is', by: r, left: [r], right });
       else if (!isPlain) {
         for (const one of namedIn(model, r, r.attrs.value)) this.links.push({ kind: 'may be', by: r, left: [r], right: one });
@@ -359,7 +381,7 @@ class Names {
         // What another value is stated for in its place is another thing.
         if ((link.kind === 'is' || link.kind === 'may be') && statedBy(model, f) !== link.by) continue;
         if (link.kind === 'may be') {
-          this.maybe.push({ link, one: this.thingAt(left), other: this.thingAt(right) });
+          this.maybe.push({ link, at, one: this.thingAt(left), other: this.thingAt(right) });
           for (const p of [left, right]) this.whole.add(this.keyOf(p));
           continue;
         }
@@ -387,10 +409,21 @@ class Names {
 
   /** Is what the reference at `place` names another feature than where the text writes it, or one of which something is held back there? */
   private isAnother({ place, names, link }: { place: Place; names: Place; link: Link }): boolean {
-    if (this.isCopy(place.way.at(-1)) || link.right.some((f, i) => names.way.at(i - link.right.length) !== f)) return true;
+    const steps = link.right.map((f, i) => ({ f, here: names.way.at(i - link.right.length) }));
+    if (this.isCopy(place.way.at(-1)) || steps.at(-1)!.here !== steps.at(-1)!.f || steps.some(({ f, here }) => here === undefined || this.saysOther(here, f))) return true;
     const path = this.namesTo(names);
     const generals = new Set([names.root.id, ...generalizationsOf(this.model, names.root.id).map((g) => g.id)]);
     return this.held.some((h) => generals.has(h.from) && path.every((n, i) => i >= h.path.length || h.path[i] === n));
+  }
+
+  /** Does `f`, or what stands between it and the `general` it redefines, say anything that what the general has may be read by? A feature it adds is no such thing. */
+  private saysOther(f: ElementRecord, general: ElementRecord): boolean {
+    if (f === general) return false;
+    const { model } = this;
+    const isAdded = (c: ElementRecord): boolean => isFeature(c) && (c.eClass === 'AttributeUsage' || STEP_KINDS.has(c.eClass)) && !model.relationshipsFrom(c.id).some((r) => r.eClass !== 'FeatureTyping');
+    const over = redefinedClosure(model, f);
+    return !over.includes(general) || [f, ...over.filter((g) => redefinedClosure(model, g).includes(general))].some((g) =>
+      g.attrs.value !== undefined || model.relationshipsFrom(g.id).some((r) => r.eClass !== 'Redefinition') || model.children(g.id).some((c) => !isRelationship(c.eClass) && !isAdded(c) && !isEmptyCopy(model, c)));
   }
 
   /** Is `f` the empty copy of a reference that names something? */
@@ -507,14 +540,15 @@ class Names {
 
   private compareAll(): void {
     const queue = [...new Set([...this.things.values()].map((t) => this.find(t)))];
-    // A thing that another place is found of is looked at again.
-    const seen = new Map<Thing, number>();
+    // A thing that another place is found of is looked at again, and so is one all of which is to be looked at after all.
+    const seen = new Map<Thing, string>();
     for (const t of queue) {
       const thing = this.find(t);
-      const { size } = thing.places;
-      if (seen.get(thing) === size) continue;
-      seen.set(thing, size);
-      if (size > 1 || this.isWhole(thing)) queue.push(...this.featuresToCompare(thing));
+      const isWhole = this.isWhole(thing);
+      const known = `${thing.places.size} ${isWhole}`;
+      if (seen.get(thing) === known) continue;
+      seen.set(thing, known);
+      if (thing.places.size > 1 || isWhole) queue.push(...this.featuresToCompare(thing));
     }
     // What is said in a general holds for its specials, so it is held back there first.
     const depth = (p: Place): number => generalizationsOf(this.model, p.root.id).length;
@@ -522,15 +556,93 @@ class Names {
     for (const { stated, holds, thing } of found.sort((a, b) => depth(a.stated.place) - depth(b.stated.place))) {
       this.hold(stated.place.root, this.namesTo(stated.place), stated.by, this.because(thing, stated, holds[0]!));
     }
-    for (const { link, one, other } of this.maybe) this.compareTwo(link, one, other, []);
+    for (const { link, one, other, name } of this.mayBeOne()) this.compareTwo(link, name, one, other, []);
   }
 
   private isWhole(t: Thing): boolean {
     return [...t.places.keys()].some((k) => this.whole.has(k));
   }
 
+  /** What the value of `by` may give in what is at `at`: where it is one of two by a condition over numbers that are stated there, the things in the one it chooses. */
+  private chosenAt(at: Place, by: ElementRecord): ElementRecord[][] | undefined {
+    let node = parsed(String(by.attrs.value));
+    if (node?.kind !== 'if') return undefined;
+    while (node.kind === 'if') {
+      const is: EvalResult = evaluate(node.cond, (name) => this.numberAt(at, by, name));
+      if (!('value' in is) || typeof is.value !== 'boolean') return undefined;
+      node = is.value ? node.then : node.else;
+    }
+    const names: string[] = [];
+    mapExpr(node, (ref) => (names.push(refText(ref)), ref));
+    return names.flatMap((n) => namedIn(this.model, by, n));
+  }
+
+  /**
+   * The number that `name`, written in `by`, has in what is at `at`: one the text states there, and that nothing else may give another:
+   * no link, and for a `default`, which gives way (KerML 7.4.11), nothing that is asserted, required or assigned by that name. One that
+   * something only starts with (`:=`) is not known.
+   */
+  private numberAt(at: Place, by: ElementRecord, name: string): number | undefined {
+    const steps = named(this.model, by, name);
+    const place = steps && this.placeOf(at, steps);
+    const f = place && (place.way.at(-1) ?? place.root);
+    if (f === undefined || f.eClass !== 'AttributeUsage' || this.line(f).some((g) => this.touched.has(g.id) || g.attrs.isVariation === true)) return undefined;
+    const states = statedBy(this.model, f);
+    if (states === undefined || states.attrs.initialValue === true || states.attrs.unit !== undefined || unreadHere(states) !== undefined) return undefined;
+    if (states.attrs.defaultValue === true && this.givingWay().has(effectiveNameOf(this.model, f) ?? '')) return undefined;
+    return typeof states.attrs.value === 'number' ? states.attrs.value : undefined;
+  }
+
+  private givingWayTo: Set<string> | undefined;
+  /** The names that anything asserted, required or assigned reads, and those that something else subsets. */
+  private givingWay(): ReadonlySet<string> {
+    if (this.givingWayTo !== undefined) return this.givingWayTo;
+    const { model } = this;
+    const out = (this.givingWayTo = new Set<string>());
+    const all = model.ofKind('ConstraintUsage').filter((c) => c.attrs.isLibrary !== true);
+    const isSaid = (c: ElementRecord): boolean => c.attrs.requirementRole !== undefined;
+    // `assert k0;` says what the constraint k0 is.
+    const called = new Set(all.filter((c) => isSaid(c) && c.attrs.refers === true).map((c) => effectiveNameOf(model, c)));
+    const said = all.filter((c) => isSaid(c) || called.has(effectiveNameOf(model, c)));
+    for (const e of [...said, ...said.flatMap((c) => [...model.descendants(c.id)])]) {
+      for (const text of [e.attrs.expression, e.attrs.value]) if (typeof text === 'string') for (const [n] of text.matchAll(NAMES)) out.add(n.replace(/^'|'$/g, ''));
+    }
+    for (const a of model.ofKind('AssignmentActionUsage')) for (const [n] of (a.declaredName ?? '').matchAll(NAMES)) out.add(n.replace(/^'|'$/g, ''));
+    for (const kind of ['Subsetting', 'ReferenceSubsetting']) {
+      for (const r of model.ofKind(kind)) for (const t of r.target ?? []) if (r.attrs.isLibrary !== true) out.add(effectiveNameOf(model, model.require(t)) ?? '');
+    }
+    return out;
+  }
+
+  /** Each two that may be one: a reference and what it may be, or what that may be in turn, and two references that may be one and the same. */
+  private mayBeOne(): { link: Link; name: string; one: Thing; other: Thing }[] {
+    const to = new Map<Thing, { link: Link; other: Thing }[]>();
+    const isGiven = ({ link, at }: { link: Link; at: Place }): boolean => this.chosenAt(at, link.by)?.some((way) => way.length === link.right.length && way.every((f, i) => f === link.right[i])) ?? true;
+    for (const { link, one, other } of this.maybe.filter(isGiven)) to.set(this.find(one), [...(to.get(this.find(one)) ?? []), { link, other: this.find(other) }]);
+    const nameOf = (t: Thing): string => this.namesTo([...t.places.values()][0]!).map(quote).join('.');
+    const those = new Map<Thing, { link: Link; one: Thing }[]>();
+    const out: { link: Link; name: string; one: Thing; other: Thing }[] = [];
+    for (const [one, first] of to) {
+      const reached = new Set([one]);
+      for (const t of reached) {
+        for (const { link, other } of to.get(t) ?? []) {
+          if (reached.has(other)) continue;
+          reached.add(other);
+          const mine = first.find((x) => x.other === other)?.link ?? first[0]!.link;
+          out.push({ link: mine, one, other, name: mine === link ? link.right.map((f) => quote(effectiveNameOf(this.model, f) ?? '')).join('.') : nameOf(other) });
+          // One of which nothing is said beside what it may be is read as neither.
+          if (![...one.places.values()].some((p) => this.model.children((p.way.at(-1) ?? p.root).id).some((c) => isUsage(c.eClass)))) continue;
+          const beside = those.get(other) ?? [];
+          for (const x of beside) out.push({ link: mine, one, other: x.one, name: nameOf(x.one) });
+          those.set(other, [...beside, { link: mine, one }]);
+        }
+      }
+    }
+    return out;
+  }
+
   /** Hold back what is stated of one of two things that may be one, where the other has another value, and so all that they have. */
-  private compareTwo(link: Link, a: Thing, b: Thing, on: readonly Thing[]): void {
+  private compareTwo(link: Link, called: string, a: Thing, b: Thing, on: readonly Thing[]): void {
     const [one, other] = [this.find(a), this.find(b)];
     if (one === other || on.includes(one) || on.length > DEEPEST) return;
     const [mine, its] = [this.standing(one), this.standing(other)];
@@ -542,13 +654,13 @@ class Names {
         if (against === undefined || (s.place.way.includes(link.by) && s.by.attrs.defaultValue === true) || this.isElsewhere(s.place) || unreadHere(s.by) !== undefined) continue;
         const name = quote(effectiveNameOf(this.model, link.by) ?? 'it');
         const path = this.namesTo(s.place).map(quote).join('.');
-        const what = `\`${name}\` is what \`${String(link.by.attrs.value).trim()}\` gives, which may be \`${link.right.map((f) => quote(effectiveNameOf(this.model, f) ?? '')).join('.')}\``;
+        const what = `\`${name}\` is what \`${String(link.by.attrs.value).trim()}\` gives, which may be \`${called}\``;
         this.hold(s.place.root, this.namesTo(s.place), s.by, `${what}, and the two do not say the same of \`${path}\``);
       }
     }
     for (const [k, t] of one.features) {
       const u = other.features.get(k);
-      if (u !== undefined) this.compareTwo(link, t, u, [...on, one]);
+      if (u !== undefined) this.compareTwo(link, called, t, u, [...on, one]);
     }
   }
 
@@ -633,14 +745,25 @@ class Names {
     });
   }
 
-  /** Is `p` below a reference that is read as what it names? That is another place of the same thing. */
+  /** Is `p` below a reference, or a part that stands for another one, that is read as what it names? That is another place of the same thing. */
   private isElsewhere(p: Place): boolean {
-    return p.way.some((_, i) => i < p.way.length - 1 && this.isFollowed({ root: p.root, way: p.way.slice(0, i + 1) }));
+    if (p.way.some((_, i) => i < p.way.length - 1 && this.isFollowed({ root: p.root, way: p.way.slice(0, i + 1) }))) return true;
+    const holder = [p.root, ...p.way].at(-2);
+    const read = holder && this.denoted(p);
+    return read !== undefined && read.reader !== holder!.id;
   }
 
-  /** What states the value that is read at `p`: a part that stands for another one is read as that. */
+  /** How `p` is read, by its name in the package where it is in a part of one. */
+  private denoted(p: Place): { reader: ElementId; feature: ElementRecord } | undefined {
+    const owner = p.root.ownerId;
+    const isOwn = owner === null || !isUsage(p.root.eClass) || !isPackage(this.model.require(owner));
+    const names = [...(isOwn ? [] : [effectiveNameOf(this.model, p.root) ?? '']), ...this.namesTo(p)];
+    return sharedDefinitions(this.model).denote(isOwn ? p.root.id : owner).get(names.map((n) => (/^[^.:]+$/.test(n) ? n : quote(n))).join('.'));
+  }
+
+  /** What states the value that is read at `p`. */
   private readAt(p: Place): ElementRecord | undefined {
-    const f = sharedDefinitions(this.model).denote(p.root.id).get(this.namesTo(p).map((n) => (/^[^.:]+$/.test(n) ? n : quote(n))).join('.'))?.feature;
+    const f = this.denoted(p)?.feature;
     return f && statedBy(this.model, f);
   }
 
@@ -671,7 +794,7 @@ class Names {
     const ids = path.map((_, k) => path.slice(0, k + 1).reduce<ElementRecord | undefined>((f, n) => (f === undefined ? f : featureNamed(this.model, f.id, n)), root)?.id);
     // One that has it all from what it is one of is held back with that.
     const isHeld = this.held.some((h) => h.path.length === path.length && h.path.every((n, i) => n === path[i]) && (h.from === root.id || (generalizationsOf(this.model, root.id).some((g) => g.id === h.from) && JSON.stringify(h.route) === JSON.stringify(ids))));
-    if (!isHeld) this.held.push({ usage, from: root.id, path: [...path], because, route: ids, isUnread: true });
+    if (!isHeld) this.held.push({ usage, from: root.id, path: [...path], because, route: ids, isUnread: true, isAlone: true });
   }
 }
 
@@ -728,7 +851,7 @@ function writeAgain(m: Model, { root, way }: Place): void {
       continue;
     }
     const id = `${at}::again::${f.id}`;
-    m.create(f.eClass, { id, ownerId: at, attrs: { implicit: true, addedForEnds: root.id, ...(f.attrs.isRef === true ? { isRef: true } : {}), ...said } });
+    m.create(f.eClass, { id, ownerId: at, attrs: { ...(f.attrs.isRef === true ? { isRef: true } : {}), ...said } });
     m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [f.id], attrs: { addedForEnds: root.id } });
     land(m, id, f.id, at);
     at = id;
