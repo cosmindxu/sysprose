@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../../scripts/sysprose';
-import { constraintReport } from '../../src/api/analytics';
+import { analysisReport, constraintReport } from '../../src/api/analytics';
 import { SysmlApiServer } from '../../src/api/rest';
 import { loadModelText } from '../../src/text/load';
 
@@ -208,6 +208,15 @@ describe('`check` says what the constraints came to', () => {
     expect((await verdictOf(tank(''))).verdict).toMatchObject({ violated: 0, answers: { yes: 0, no: 0 } });
     // In one part alone the assumption holds, and there it is broken.
     expect((await verdictOf(`${tank('default 1.0')} part warm : Tank { attribute :>> hot = 6.0; } satisfy r by warm;`)).verdict).toMatchObject({ violated: 1 });
+  }, 60_000);
+
+  it('and the analysis calls no design infeasible for one', async () => {
+    const BASE = 'abstract part def Base { attribute m : Real default 0.0; constraint pos { m >= 1.0 } } part def A :> Base { attribute :>> m = 5.0; }';
+    const of = async (body: string) => analysisReport((await loadModelText(P(body))).model!);
+    const sound = await of(BASE);
+    expect([sound.feasible, sound.violations.map((v) => v.answer)]).toEqual([true, ['undecided']]);
+    const broken = await of(`${BASE} part def B :> Base;`);
+    expect([broken.feasible, broken.violations.some((v) => v.answer === 'no')]).toEqual([false, true]);
   }, 60_000);
 
   it('what is not read at all is not judged', async () => {

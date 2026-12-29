@@ -2705,7 +2705,7 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
   // reported through `unknowns`, never folded into this flag. A value the
   // model states twice, decided to differ, is as infeasible as a broken bound.
   const feasible = !numeric.some(
-    (c) => (c.kind === 'inequality' || c.conflict !== undefined) && c.result === 'violated',
+    (c) => (c.kind === 'inequality' || c.conflict !== undefined) && c.result === 'violated' && !notAsked.has(c.id),
   );
 
   // A design freedom is reported as one: its value was withheld above — an
