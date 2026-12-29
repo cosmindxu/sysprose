@@ -339,6 +339,8 @@ interface WalkResult {
   steps: ExecutionStep[];
   edgesFired: ElementId[];
   complete: boolean;
+  /** Set where a step of it was not gone on from, so that it did not end: nothing that comes after the whole of it is performed. */
+  stopped?: true;
 }
 
 /**
@@ -476,6 +478,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   const steps: ExecutionStep[] = [];
   const edgesFired: ElementId[] = [];
   let doneReached = false;
+  let stopped = false;
   const firstStep = ctx.stepCount;
   const before = ctx.unread.length;
 
@@ -654,6 +657,8 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     if (eff.note !== undefined) step.note = eff.note;
     steps.push(step);
 
+    /** Did a step inside it stop the run there? */
+    let inner = false;
     // COMPOSITE / CALL action: recurse into the sub-behavior (depth-bounded,
     // cycle-safe), wrapping its steps in enter/exit markers.
     if (subId !== undefined && depth < ctx.maxDepth && !ctx.visited.has(subId)) {
@@ -677,6 +682,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
       for (const x of [subEl, ...providersOf(model, subEl)]) seedStoreById(model, x, valueById);
       const leave = enterBehavior(ctx, scope, el, subEl);
       const sub = walkActionFlow(ctx, subId, depth + 1);
+      inner = sub.stopped === true;
       ctx.visited.delete(subId);
       steps.push(...sub.steps);
       const produced = resultParamValues(model, subId, valueStore, valueById);
@@ -722,15 +728,19 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     // Determine which outgoing edges fire.
     const outs = outgoing.get(id) ?? [];
     let firing: ElementRecord[];
-    const here = `${el.declaredName ?? `the unnamed ${el.eClass}`}`;
+    const here = el.declaredName ?? (runsItsBody(el) ? stepLabel(el) : `the unnamed ${el.eClass}`);
     const open = outs.filter((e) => hasGuard(e) && guardVerdictStore(e, valueStore, scope) === 'undetermined');
     const waits = outs.find((e) => strAttr(e, 'trigger') !== undefined || strAttr(e, 'timeTrigger') !== undefined || strAttr(e, 'effect') !== undefined);
     /** The run stops here, and what the steps after it may change has not the value it stopped with. */
     const stops = (why: string): void => {
+      stopped = true;
       const names = record.maybe(leadsTo([id]), through, true);
       ctx.unread.push(`${here}: ${why}, so nothing after it was run${names.length === 0 ? '' : `, and what ${named(names)} from there on is not told`}`);
     };
-    if (waits !== undefined) {
+    if (eff.waits !== undefined || inner) {
+      stops(eff.waits ?? 'a step in it was not gone on from');
+      firing = [];
+    } else if (waits !== undefined) {
       stops('a step after it waits for a trigger or has an effect, which an action is not run with');
       firing = [];
     } else if (open.length > 0) {
@@ -799,7 +809,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   }
   const spent = `the run was still going at the step budget (${ctx.budget}), so where it ends was not reached`;
   if (!complete && !ctx.unread.includes(spent)) ctx.unread.push(spent);
-  return { steps, edgesFired, complete };
+  return { steps, edgesFired, complete, ...(stopped ? { stopped } : {}) };
 }
 
 /* ─────────────────────── action-flow node effects ────────────────────── */
@@ -837,12 +847,16 @@ interface Passes {
   readonly brought: ReadonlyMap<ElementId, boolean>;
   /** See {@link WalkContext.halted}. */
   halted?: boolean;
+  /** See {@link WalkContext.given}. */
+  readonly given: ReadonlySet<string>;
+  /** What a step in the body waits for, where nothing says that it comes: neither the body nor what it is of ends. */
+  waits?: string;
 }
 
 /** What is left of the step budget of the walk, for the loops of the step it stands at. */
 function passesOf(ctx: WalkContext): Passes {
   const of = Math.max(0, Math.min(ctx.budget - ctx.stepCount, 100000));
-  return { left: of, of, said: new Set(), lost: ctx.lost, fed: ctx.fed, brought: ctx.brought };
+  return { left: of, of, said: new Set(), lost: ctx.lost, fed: ctx.fed, brought: ctx.brought, given: ctx.given };
 }
 
 /** A statement of `el` that was refused when the text was read is no step of it here, so a run of it is not the one written. */
@@ -874,7 +888,7 @@ function performNode(ctx: WalkContext, el: ElementRecord, scope: Scope, has: Rea
     if (!ctx.unread.includes(said)) ctx.unread.push(said);
   }
   if (passes.halted === true) ctx.halted = true;
-  return eff;
+  return passes.waits === undefined || eff.waits !== undefined ? eff : { ...eff, waits: 'a step in it was not gone on from' };
 }
 
 /**
@@ -954,6 +968,8 @@ interface NodeEffect {
   note?: string;
   /** The form was not run, and why. */
   unread?: string;
+  /** What it waits for, where nothing says that it comes: the step does not end. */
+  waits?: string;
 }
 
 /**
@@ -991,17 +1007,18 @@ function executeNode(
     }
     case 'AcceptActionUsage': {
       const waits = strAttr(el, 'waitsFor');
+      // A time comes; a change may not, and what is after it is then never performed.
+      if (waits?.startsWith('when') === true) return { iterations: 0, note: `accept ${waits}`, waits: (budget.waits = `it waits for a change, \`${waits}\`, which this run does not look for (SysML v2 §7.17.8)`) };
       if (waits !== undefined) return { iterations: 0, unread: `\`accept ${waits}\` waits for a time or a change (SysML v2 §7.17.8), and this run has no clock` };
       const what = strAttr(el, 'payload') ?? strAttr(el, 'message') ?? el.declaredName ?? '';
-      // Optionally bind the accepted payload into the store when a value given.
-      // The parser stores a literal value as a number or boolean, not a string,
-      // so read the attribute raw: `evalStr` passes non-strings through.
-      const val = el.attrs.value ?? undefined;
-      if (what && val !== undefined) {
-        const v = evalStr(val, store, scope);
-        if (v !== undefined) store.set(what, v);
+      const note = `accept ${what}`.trim();
+      // It waits for a transfer that comes to it (§7.17.8), and a run of the action alone has only what its caller gives: nothing
+      // says that another comes, and where one that it sends itself goes is not read. It went on, and called itself complete.
+      if (!budget.given.has(what)) {
+        budget.waits = `it waits for ${what === '' ? 'something to come' : `\`${what}\``}, and whether that comes is not known to a run of this action alone (SysML v2 §7.17.8)`;
+        return { iterations: 0, note, waits: budget.waits };
       }
-      return { iterations: 0, note: `accept ${what}`.trim() };
+      return { iterations: 0, note };
     }
     case 'SendActionUsage': {
       const what = strAttr(el, 'payload') ?? strAttr(el, 'message') ?? el.declaredName ?? '';
@@ -1266,6 +1283,7 @@ function runBody(
     if (!isFlowNode(stmt)) continue;
     const done = executeNode(model, stmt, store, scope, budget);
     if (done.unread !== undefined) return done.unread;
+    if (done.waits !== undefined) return `${here}: ${done.waits.replace(/^it /, `${stepLabel(stmt)} `)}, so nothing after it was run`;
     if (isTerminate(stmt)) {
       const [before, after] = [reaching(order, stmt.id, 'source'), reaching(order, stmt.id, 'target')];
       const others = body.filter((c) => c.id !== stmt.id && isActionNode(c));
