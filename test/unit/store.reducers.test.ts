@@ -2613,10 +2613,10 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
         await pageIsFile('retype Z then to Q');
       });
 
-      // The two readings that stay WEAKER or different than the file's, pinned with their reasons (docs/USER-GUIDE.md,
-      // 'Four more cases are not followed'): neither is a satisfied or refuted verdict the file does not give.
+      // A reading that agrees with the file's, and one that stays different, pinned with its reason (docs/USER-GUIDE.md,
+      // 'Four more cases are not followed'): it is no satisfied or refuted verdict the file does not give.
       it('the readings that differ from the file stay abstentions, not verdicts', async () => {
-        // A binding with a stale end is set aside: the numeric lane abstains where the file decides.
+        // A binding with a stale end is set aside: the default it would replace stands, and the page decides as the file does.
         load(`package DB {
   part def P { attribute load default = 11.0; }
   part def Q { attribute L; part p : P; }
@@ -2628,7 +2628,7 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
         st().deleteElement(st().model.children(byName('Q').id).find((c) => c.declaredName === 'L')!.id);
         const page = await surfaces(st().model);
         const file = await surfaces(reopened(st().model));
-        expect(page['DB::c1'], 'page: the numeric lane abstains (?)').toBe('F/F/?/F');
+        expect(page['DB::c1'], 'page').toBe('F/F/F/F');
         expect(file['DB::c1'], 'file: decided').toBe('F/F/F/F');
         // A name the stale copy still bears resolves on the page: the numeric lane reads the equation as imposed (t),
         // where the file's unresolved name decides nothing. No satisfied or refuted cell on any surface of either.

@@ -1,10 +1,7 @@
 /**
  * What the library itself says each of its units is, worked out from its own definitions (`= J/(kg*K)`, or a conversion of a
- * reference unit) down to the base units. Nothing here is shared with the tool's own table of units.
+ * reference unit) down to the base units. Nothing in this folder may import from `src/`: it shares no table with the tool.
  */
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
 
 interface Raw {
   pkg: string;
@@ -15,9 +12,6 @@ interface Raw {
   reference?: string;
   by?: string;
 }
-
-/** Where the library's own text is, as the test of the corpus has it. */
-export const LIBRARY_UNITS = resolve(process.env.SYSML_CORPUS_ROOT ?? resolve(homedir(), '.stdlib-src/sysml.library'), 'Domain Libraries/Quantities and Units');
 
 /** Powers of the seven base units, in the order m kg s A K mol cd, and how many coherent units one of it is. */
 export interface Said {
@@ -44,9 +38,9 @@ const PREFIX: Record<string, number> = {
 const times = (a: Said, b: Said, sign: 1 | -1): Said => ({ powers: a.powers.map((p, i) => p + sign * b.powers[i]!), factor: a.factor * b.factor ** sign });
 
 /** Each `attribute <short> 'long' : AUnit …` of a library file. */
-function unitsOf(pkg: string): Raw[] {
+function unitsOf(pkg: string, text: string): Raw[] {
   const out: Raw[] = [];
-  for (const line of readFileSync(resolve(LIBRARY_UNITS, `${pkg}.sysml`), 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     const m = /^\s*attribute\s+(?:<('[^']*'|[^>]+)>\s*)?('[^']*'|[^\s:]+)?\s*:\s*(.*)$/u.exec(line);
     if (m === null || (m[1] ?? m[2]) === undefined) continue;
     const plain = (n: string): string => n.replace(/^'|'$/g, '');
@@ -63,9 +57,9 @@ function unitsOf(pkg: string): Raw[] {
   return out;
 }
 
-/** Every unit of SI and of the US customary units that its definition leads to base units. */
-export function libraryUnits(): LibraryUnit[] {
-  const members = ['SI', 'USCustomaryUnits'].flatMap(unitsOf);
+/** Every unit of the packages, given as name and text, that its definition leads to base units. */
+export function libraryUnits(packages: Record<string, string>): LibraryUnit[] {
+  const members = Object.entries(packages).flatMap(([pkg, text]) => unitsOf(pkg, text));
   const named = new Map<string, Raw>();
   for (const e of members) for (const n of [e.short, e.name]) if (n !== undefined && !named.has(n)) named.set(n, e);
 

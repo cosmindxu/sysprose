@@ -2,7 +2,9 @@
  * Units are what the library and the model say they are: every name of a unit in the library's own files against its definition
  * there, and a unit the model declares itself under a name this tool has another unit by.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '@api/index';
 import { verifyModel } from '@api/verification';
@@ -10,7 +12,10 @@ import { checkConstraintsNumeric } from '@semantics/solver';
 import { resolveUnit } from '@semantics/units';
 import { loadModelText } from '@text/load';
 import { validate } from '@validation/index';
-import { LIBRARY_UNITS, libraryUnits } from '../support/independent/library-units';
+import { libraryUnits } from '../support/independent/library-units';
+
+/** Where the library's own text is, as the test of the corpus has it. */
+const LIBRARY_UNITS = resolve(process.env.SYSML_CORPUS_ROOT ?? resolve(homedir(), '.stdlib-src/sysml.library'), 'Domain Libraries/Quantities and Units');
 
 const powers = (name: string): number[] | undefined => {
   const d = resolveUnit(name)?.dimension;
@@ -33,7 +38,7 @@ const gallon = 'VolumeUnit { :>> unitConversion : ConversionByConvention { :>> r
 
 describe('the names of units in the library', () => {
   it('each name read has the dimension its definition gives', { skip: !existsSync(LIBRARY_UNITS) }, () => {
-    const units = libraryUnits();
+    const units = libraryUnits(Object.fromEntries(['SI', 'USCustomaryUnits'].map((pkg) => [pkg, readFileSync(resolve(LIBRARY_UNITS, `${pkg}.sysml`), 'utf8')])));
     const names = units.flatMap((u) => [u.name, u.short].filter((n): n is string => n !== undefined).map((n) => ({ n, said: u.said.powers })));
     const read = names.filter(({ n }) => powers(n) !== undefined);
     expect(read.length).toBeGreaterThan(350);

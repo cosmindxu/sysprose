@@ -60,7 +60,9 @@ const WAYS: Way[] = [
   { name: 'a default a binding replaces', holds: 'attribute v : Real = 2.0; attribute x : Real default = 7.0; bind x = v;', relation: 'x < 3.0', truth: 'T' },
   { name: 'a difference of two units', holds: 'attribute m : MassValue = 5000 [g]; attribute c : MassValue = 10 [kg];', relation: 'm - c > 0.0', truth: '-' },
   { name: 'a bare number added to one of two units', holds: 'attribute m : MassValue = 5000 [g]; attribute c : MassValue = 10 [kg];', relation: 'm + 5.0 < c', truth: '-' },
-  { name: 'bare bounds, each beside one unit', holds: 'attribute m : MassValue = 5000 [g]; attribute c : MassValue = 10 [kg];', relation: 'm < 6000 and c < 12', truth: 'T' },
+  // A bare number is read beside the coherent SI unit alone: beside grams it says no one mass.
+  { name: 'bare bounds, one beside grams', holds: 'attribute m : MassValue = 5000 [g]; attribute c : MassValue = 10 [kg];', relation: 'm < 6000 and c < 12', truth: '-' },
+  { name: 'bare bounds beside kilograms', holds: 'attribute m : MassValue = 5 [kg]; attribute c : MassValue = 10 [kg];', relation: 'm < 6 and c < 12', truth: 'T' },
   { name: 'a ratio of two units', holds: 'attribute m : MassValue = 5000 [g]; attribute c : MassValue = 10 [kg];', relation: 'm / c > 0.4', truth: 'T' },
   { name: 'a sum of two units', holds: 'attribute m : MassValue = 5000 [g]; attribute c : MassValue = 10 [kg];', relation: 'm + c < 16 [kg]', truth: 'T' },
   { name: 'products of units', holds: 'attribute p : PowerValue = 2 [kW]; attribute t : DurationValue = 3 [h]; attribute e : EnergyValue = 5 [kW*h];', relation: 'p * t - e > 0 [J]', truth: 'T' },
@@ -140,14 +142,15 @@ const FAMILIES: { name: string; body: string; family: Truth; broken: string[]; w
 const DESIGNS: { name: string; system: string; component: string; owes: string; promises: string; truth: Truth; composed?: Truth }[] = [
   { name: 'under, in another unit', system: 'attribute t : MassValue;', component: 'attribute y : MassValue;', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4000 [g]', truth: 'T' },
   { name: 'over, in another unit', system: 'attribute t : MassValue;', component: 'attribute y : MassValue;', owes: 's.t <= 5 [kg]', promises: 'c.y <= 6000 [g]', truth: 'F' },
-  { name: 'a bare bound, in the unit the feature declares', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4999', truth: 'T' },
+  { name: 'a bare bound beside grams', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4999', truth: '-' },
+  { name: 'a bound in the unit of the value', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4999 [g]', truth: 'T' },
   // The component's own 4500 [g] would do; what it promises would not, and that is what is asked.
-  { name: 'a value that would do under a promise that does not', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 5001', truth: 'F' },
+  { name: 'a value that would do under a promise that does not', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 5001 [g]', truth: 'F' },
   // The 20 is the system's own where it is asked of the system, and nothing is refuted beside it. In a composition it is a part's.
-  { name: 'temperatures, over', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 30', promises: 'c.y <= 304', truth: '-', composed: 'F' },
-  { name: 'temperatures, under', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 31', promises: 'c.y <= 304', truth: 'T' },
+  { name: 'temperatures, over', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 303.15 [K]', promises: 'c.y <= 304 [K]', truth: '-', composed: 'F' },
+  { name: 'temperatures, under', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 304.15 [K]', promises: 'c.y <= 304 [K]', truth: 'T' },
   // The two are bound to one another, so the model states two values for one feature: nothing follows from it.
-  { name: 'temperatures that contradict each other', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293 [K];', owes: 's.t <= 31', promises: 'c.y <= 304', truth: '-' },
+  { name: 'temperatures that contradict each other', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293 [K];', owes: 's.t <= 304.15 [K]', promises: 'c.y <= 304 [K]', truth: '-' },
   { name: 'masses that contradict each other', system: 'attribute t : MassValue = 5 [kg];', component: 'attribute y : MassValue = 6000 [g];', owes: 's.t <= 7 [kg]', promises: 'c.y <= 6500 [g]', truth: '-' },
 ];
 
