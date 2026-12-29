@@ -113,8 +113,8 @@ describe('a name in a text that is used elsewhere is what it is where it is writ
     const of = (w: string): string => `part lamp : Lamp { attribute :>> w = 9.0; } package Q { part lamp : Lamp { attribute :>> w = 24.0; } requirement def R { subject s : Lamp; require constraint { s.w <= lamp.w } } }
       part big : Lamp { attribute :>> w = ${w}; } requirement r4 : Q::R { subject s = big; }`;
     // Of R by itself, whose lamp has 5 by default, and of r4.
-    expect(await claimsOf(of('12.0'))).toEqual(['proved', 'proved']);
-    expect(await claimsOf(of('30.0'))).toEqual(['proved', 'refuted']);
+    expect(await claimsOf(of('12.0'))).toEqual(['holds-at-default', 'proved']);
+    expect(await claimsOf(of('30.0'))).toEqual(['holds-at-default', 'refuted']);
   });
   const last = async (text: string, name: string): Promise<{ at: string | undefined; run: string }> => {
     const { model } = await loadModelText(text);

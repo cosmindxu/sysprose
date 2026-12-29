@@ -1491,6 +1491,8 @@ const MOVED_BY_THE_CENSUS = {
    * examples, and `totals` gained `traps: 0`.
    */
   trapsField: 'traps',
+  /** The answer of a machine in the words every command has, beside its own: `test/campaign/answers.test.ts` holds it to them. */
+  answerFields: ['answer', 'by', 'whyUndecided'],
   /**
    * The event-completeness reading (sm-par S4): one new machine field, `eventCompleteness`, `null` on all three shipped
    * machines (each names no trigger, so there is no alphabet to read) — no row, count or finding moves.
@@ -1541,7 +1543,7 @@ function withoutLivelocks(report: { machines: unknown; totals: unknown; diagnost
   const machines = (report.machines as Record<string, unknown>[]).map((m) =>
     Object.fromEntries(
       Object.entries(m).filter(
-        ([k]) => !(machineFields as readonly string[]).includes(k) && k !== MOVED_BY_THE_CENSUS.eventsField &&
+        ([k]) => !(machineFields as readonly string[]).includes(k) && !(MOVED_BY_THE_CENSUS.answerFields as readonly string[]).includes(k) && k !== MOVED_BY_THE_CENSUS.eventsField &&
           k !== MOVED_BY_THE_CENSUS.startNoteField,
       ),
     ),

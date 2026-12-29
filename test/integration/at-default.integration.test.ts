@@ -73,6 +73,29 @@ describe('a default that another place gives another value', () => {
     expect(await both(`${ASKED.replace('b.v >= 9.0', 'b.k >= 2.0')} ${SLOW}`)).toEqual(['lit proved']);
   }, 120_000);
 
+  it('so does one written in a type, or with a number of its own that another says anew, or read in a part of a type', async () => {
+    expect(await both('part def T { attribute m : Real = 4.0; } part t : T; requirement def L { subject s : T; attribute max : Real default 5.0; require constraint { s.m <= max } } requirement l2 : L { attribute :>> max = 7.0; } satisfy l2 by t;'))
+      .toEqual([`L ${DEFAULT} L::max=5.0 not l2=7.0`, 'L in l2 proved']);
+    const sys = await load('part def Boat { attribute b : Real; } part def Sys { attribute k : Real default 12.0; part b : Boat; assert constraint { b.b >= k } requirement r { subject s : Boat = b; require constraint { s.b >= 12.0 } } } part s : Sys { attribute :>> k = 5.0; }');
+    expect(told(await verifyModel(sys, { engine: 'smt' }))).toEqual([`Sys::r ${DEFAULT} Sys::k=12.0 not s=5.0`, 'Sys::r in s inconclusive']);
+    const inPart = await load('part def P1 { attribute load : Real default 1.0; constraint c { load <= 10.0 } } part def Q { attribute L : Real default 1.0; part p : P1; bind p.load = L; } part q : Q { attribute :>> L = 50.0; }');
+    expect((await verifyModel(inPart, { engine: 'smt' })).results.map((r) => r.claim)).toEqual([DEFAULT, DEFAULT, 'refuted']);
+  }, 60_000);
+
+  it('names no variation, but its variants', async () => {
+    const body = `${BOAT} variation part def Kind :> Boat { variant part slow : Boat { attribute :>> v = 10.0; } variant part fine : Boat; } part def Fleet { part one : Kind; } part fleet : Fleet;`;
+    expect(told(await verifyModel(await load(body), { engine: 'smt' }))[0]).toBe(`Boat::lit ${DEFAULT} Boat::v=12.0 not Kind::slow=10.0`);
+  }, 60_000);
+
+  it('of two parts of one type, the relation about the changed one alone', async () => {
+    const two = 'part def Ba { attribute v : Real default 12.0; } part def Boat { part b1 : Ba; part b2 : Ba; constraint one { b1.v >= 9.0 } constraint two { b2.v >= 9.0 } }';
+    const first = 'part left : Boat { part :>> b1 { attribute :>> v = 10.0; } }';
+    expect(await both(`${two} ${first}`)).toEqual([`Boat::one ${DEFAULT} Ba::v=12.0 not left=10.0`, 'Boat::one in left proved', 'Boat::two proved']);
+    expect(await both(`${two} ${first} part right : Boat { part :>> b2 { attribute :>> v = 11.0; } }`)).toEqual([
+      `Boat::one ${DEFAULT} Ba::v=12.0 not left=10.0`, 'Boat::one in left proved', `Boat::two ${DEFAULT} Ba::v=12.0 not right=11.0`, 'Boat::two in right proved',
+    ]);
+  }, 60_000);
+
   it('the place that breaks it says so in its own row, and the exit code is 1', async () => {
     const model = await load(`${ASKED.replace('9.0', '11.0')} ${SLOW} satisfy lit by slow;`);
     for (const engine of ['smt', 'literal'] as const) {
@@ -80,7 +103,7 @@ describe('a default that another place gives another value', () => {
       expect(told(r)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not slow=10.0`, 'lit in slow refuted']);
       expect([r.exitCode, r.discharged, r.violated]).toEqual([1, 1, 1]);
       expect(r.results.map((x) => [x.answer, x.by])).toEqual([['yes', 'default'], ['no', engine === 'smt' ? 'proof' : 'calculation']]);
-      expect(r.results[0]!.detail).toContain('holds at the default of P::Boat::v = 12.0, which is not the value in P::slow (10.0); ');
+      expect(r.results[0]!.detail).toContain('holds at the default P::Boat::v = 12.0, where P::slow has 10.0; ');
     }
     // Named by no `satisfy`, it is said not to have been asked.
     const alone = await verifyModel(await load(`${ASKED.replace('9.0', '11.0')} ${SLOW}`), { engine: 'smt' });

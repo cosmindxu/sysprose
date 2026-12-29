@@ -216,7 +216,7 @@ describe('a statement that is not read leaves open what it is about, and nothing
     it('leaves what is said of every such part as it is', async () => {
       const of = async (r: string): Promise<string[]> => (await verifyModel(await modelOf(`part def T0 { attribute load : Real default = 1.0; } part p50 : T0 { attribute :>> load = 50.0; } requirement def RF { subject s : T0; require constraint { s.load <= 5.0 } } part def W { ref part r : T0${r}; requirement rr : RF { subject s = r; } } part w : W { ref part :>> r = p50; }`), { engine: 'smt' })).results.map((x) => x.claim);
       // The second row is what rr asks of a r, which another W may give another part.
-      expect([await of(''), await of(' default = p50')]).toEqual([['proved', 'inconclusive'], ['proved', 'inconclusive']]);
+      expect([await of(''), await of(' default = p50')]).toEqual([['holds-at-default', 'inconclusive'], ['holds-at-default', 'inconclusive']]);
     }, 60_000);
     it('is read where something reads the part through it', async () => {
       const w = 'part def W { ref part r : T0; } part w : W { ref part :>> r = p; assert constraint { r.load <= 4.0 } }';
