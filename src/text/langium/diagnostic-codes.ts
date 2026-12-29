@@ -558,7 +558,7 @@ const CODES = [
     code: 'validation/modifier-not-read',
     source: 'validation',
     severity: 'info',
-    when: 'A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Said so that no verdict is read as having taken it into account.',
+    when: 'A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Or a usage has a definition written `abstract`, and a check reads one of its values at the default given there, which a special may replace. Said so that no verdict is read as having taken it into account.',
     hint: 'Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.',
   },
   {

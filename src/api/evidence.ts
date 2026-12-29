@@ -1594,7 +1594,7 @@ export const EVIDENCE_RECORD_ATTR = 'record';
 export const EVIDENCE_SUMMARY_ATTRS = ['claim', 'verdict', 'engine', 'tool', 'modelGraph'] as const;
 
 /** `sysprose 0.4.0` — or with the commit, when the record names one. */
-function toolLabel(tool: ToolVersion): string {
+export function toolLabel(tool: ToolVersion): string {
   return `${tool.name} ${tool.version}${tool.git !== undefined ? ` (${tool.git})` : ''}`;
 }
 
@@ -1964,6 +1964,11 @@ export interface AttachReport {
   verdicts: Array<{ element: string; verdict: EvidenceVerdict; claim: EvidenceClaim }>;
   /** Every verdict this attach moved — printed, never swallowed. */
   changes: VerdictChange[];
+  /**
+   * Records taken over a model that has changed since in what they stand on, as `evidence-status` will say of them. They are
+   * attached, since the file keeps what was shown and when; what they say is not said of the model as it is now.
+   */
+  stale: EvidenceSkip[];
 }
 
 /**
@@ -2034,6 +2039,7 @@ export function attachEvidence(
     elements: [],
     verdicts: [],
     changes: [],
+    stale: [],
   };
 
   // PASS ONE — resolve every target and raise every refusal, writing nothing.
@@ -2083,6 +2089,15 @@ export function attachEvidence(
   // than no remedy at all, so an `unchanged` record still repairs the facet.
   const facetTargets = new Set<ElementId>();
   const gained = new Set<ElementId>();
+
+  if (targets.length > 0) {
+    const { graph } = modelVersionOf(model);
+    for (const [record] of targets) {
+      if (record.modelVersion?.graph === graph) continue;
+      const s = scopedStaleness(record, model, { rows: readings.rows(), graph });
+      if (s.stale) report.stale.push({ clause: record.obligation.clause, reason: s.sentence || `stale — recorded at ${record.modelVersion?.graph ?? 'no digest'}, the model is now ${graph}` });
+    }
+  }
 
   // PASS TWO — write.
   // Of several records of one obligation in this call, only the last has to end up as the last in the file.
@@ -2550,6 +2565,8 @@ export interface EvidenceStatusRow {
   claim?: EvidenceClaim;
   /** The most recent record's verdict. */
   verdict?: EvidenceVerdict;
+  /** The build that made the most recent record, as {@link toolLabel} writes it. */
+  recordedBy?: string;
   /** The digest the record was taken against. */
   recordedGraph?: string;
   /** Records attached here. */
@@ -2651,6 +2668,7 @@ export function evidenceStatus(model: Model): EvidenceStatusReport {
         ? {
             claim: summary.claim,
             verdict: summary.verdict,
+            recordedBy: toolLabel(summary.record.tool),
             // The digest a reader has to act on: the stale one when there is
             // one, because that is the record that no longer stands.
             recordedGraph: (staleRecord ?? summary.record).modelVersion.graph,

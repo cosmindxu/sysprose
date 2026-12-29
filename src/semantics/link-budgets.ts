@@ -50,7 +50,7 @@ import {
 import { familyConfigurations, variantGuard } from './variability';
 import { linkInstances, TooManyInstances, valuesOf, type Allocated, type Carrying, type LinkInstance, type LinkInstances, type Maybe } from './link-instances';
 import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
-import { generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
+import { effectiveFeatures, generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import {
   addRationals,
   compareRationals,
@@ -144,6 +144,8 @@ export interface LinkBudgetReport {
   rows: LinkBudgetRow[];
   solver: LinkBudgetSolver;
   verdict: LinkBudgetVerdictCounts;
+  /** The links the element asked for has by its type: they are written there, and are not among the rows. */
+  inherited?: string[];
 }
 
 export interface LinkBudgetOptions {
@@ -415,6 +417,23 @@ function within(model: Model, el: ElementRecord, owner: ElementId): boolean {
     cur = model.get(cur)?.ownerId;
   }
   return false;
+}
+
+/** The links `owner`, or a part in it, has by its type and not in its own text. */
+function inheritedLinks(model: Model, owner: ElementId): string[] {
+  const out = new Set<string>();
+  const seen = new Set<ElementId>();
+  const visit = (id: ElementId): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    for (const f of effectiveFeatures(model, id)) {
+      if (f.attrs.isLibrary === true) continue;
+      if (!LINK_KINDS.has(f.eClass)) visit(f.id);
+      else if (f.attrs.implicit !== true && !within(model, f, owner)) out.add(q(model, f.id));
+    }
+  };
+  visit(owner);
+  return [...out].sort();
 }
 
 function q(model: Model, id: ElementId | undefined): string {
@@ -1622,6 +1641,12 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
     const first = out.length;
     const carriers = carriersOn(model, link.id, isLinkBudgetCarrier);
     if (carriers.length === 0) {
+      // `connection :>> l { … }` has the budget of the link it redefines, and the row of that one reads every instance.
+      const budgeted = [...redefinedClosure(model, link)].find((g) => g.id !== link.id && LINK_KINDS.has(g.eClass) && carriersOn(model, g.id, isLinkBudgetCarrier).length > 0);
+      if (budgeted !== undefined) {
+        if (!links.includes(budgeted)) out.push({ row: undecided(base, CODE_UNSUPPORTED, `the budget of this link is stated at ${q(model, budgeted.id)}, which it redefines, and is read there: ask for that link, or for the whole model`) });
+        continue;
+      }
       out.push({
         row: {
           ...base,
@@ -1833,11 +1858,13 @@ async function reportOf(model: Model, opts: LinkBudgetOptions): Promise<LinkBudg
   prepared.forEach((p, i) => {
     if (p.noPass !== undefined && rows[i]!.verdict === 'proved') rows[i] = { ...rows[i]!, verdict: 'undecided', code: CODE_UNSUPPORTED, detail: p.noPass };
   });
+  const inherited = opts.element === undefined ? [] : inheritedLinks(model, opts.element);
   const folded = foldUncertain(prepared, rows);
   const collapsed = collapseGroups(folded.prepared, folded.rows).map((r) =>
     r.readAs === undefined ? r : { ...r, detail: `${r.detail}; ${r.readAs.map((x) => `\`${x.written}\` read as \`${x.read}\``).join(', ')}` });
   return {
     ...(opts.element !== undefined ? { element: q(model, opts.element) } : {}),
+    ...(inherited.length > 0 ? { inherited } : {}),
     rows: collapsed,
     solver,
     verdict: verdictOf(collapsed, opts.allowInconclusive === true),
@@ -1847,11 +1874,12 @@ async function reportOf(model: Model, opts: LinkBudgetOptions): Promise<LinkBudg
 export function linkBudgetLines(r: LinkBudgetReport, name: string): string[] {
   const solver = r.solver.available
     ? `solver z3 ${r.solver.version}`
-    : `solver absent${r.solver.reason ? ` (${r.solver.reason})` : ''}`;
+    : r.solver.reason ? `solver absent (${r.solver.reason})` : 'no solver was needed';
   const out = [
     `${name}: ${r.rows.length} link(s) — ${r.verdict.proved} proved, ${r.verdict.refuted} refuted, ` +
       `${r.verdict.undecided} undecided, ${r.verdict.noBudget} no-budget; ${solver}`,
     '  link-to-link `carries` allocations are reported by `icd` and are not summed here',
+    ...(r.inherited === undefined ? [] : [`  not judged here: ${r.element} also has ${r.inherited.join(', ')} by its type; ask for that link, or for the whole model`]),
   ];
   for (const row of r.rows) {
     const money =
