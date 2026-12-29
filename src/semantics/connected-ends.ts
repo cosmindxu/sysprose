@@ -219,9 +219,15 @@ function placesOf(model: Model, owner: ElementRecord, named: readonly ElementRec
 /** A path from the owner of a usage to the feature an end is connected to. */
 interface Connected { path: string; to: ElementId; }
 
+/** `lamp.i` for the `P::Fast::lamp.i` of a connection in P::Fast: Save writes a path so where a general has a feature of the first name too. */
+function fromHere(model: Model, u: ElementRecord, chain: string): string {
+  const around = model.ancestors(u.id).map((a) => `${effectiveQualifiedName(model, a.id)}::`).find((name) => chain.startsWith(name));
+  return around === undefined ? chain : chain.slice(around.length);
+}
+
 /** What `u` itself connects to the end at each place; an empty list where it connects nothing there. */
 function connectedBy(model: Model, u: ElementRecord, places: readonly Place[]): { at: Connected[][] } | { why: string } {
-  const spelled = (to: ElementId, chain: unknown): Connected => ({ to, path: typeof chain === 'string' && chain.includes('.') ? chain : pathDown(model, u, to) });
+  const spelled = (to: ElementId, chain: unknown): Connected => ({ to, path: typeof chain === 'string' && chain.includes('.') ? fromHere(model, u, chain) : pathDown(model, u, to) });
   if (u.attrs.sourceRef !== undefined || u.attrs.targetRef !== undefined) return { why: `the model has nothing under the name \`${String(u.attrs.sourceRef ?? u.attrs.targetRef)}\`` };
   const at: Connected[][] = places.map(() => []);
   const own = ownEnds(model, u.id);
@@ -930,6 +936,8 @@ function valueAt(model: Model, { usage, generals }: UsageWithEnds, place: Place,
   const [c] = own.at;
   const steps = stepsTo(model, usage, c!, follow);
   if (steps === undefined) return { why: `this tool does not follow the path \`${c!.path}\` it is connected by` };
+  // `interface w : Plug connect w.sup to b.i;`: the end is itself, or something the connection has.
+  if (steps.some((s) => s.id === usage.id || model.ancestors(s.id).some((a) => a.id === usage.id))) return { why: `it is connected to \`${c!.path}\`, which is in the connection itself` };
   if ([usage, ...above.map(({ g }) => g), ...model.ancestors(usage.id), ...steps].some(isVaried)) return { why: DECIDED_BY_VARIATION };
   const to = steps[steps.length - 1]!;
   const more = saysMore(model, place, to);

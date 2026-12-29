@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { connectedAtPlaces } from '../../src/semantics/connected-ends';
 import { effectiveNameOf } from '../../src/semantics/inheritance';
 import { loadModelText } from '../../src/text/load';
+import { parseModel, serializeModel } from '../../src/text/index';
+import { verifyModel } from '../../src/api/verification';
 import { EVERY, read, type Truth } from '../support/four-readers';
 
 const DEF = (kind: string, more = ''): string => `${kind} def F { end a : NP; end b : NP; ${more}constraint low { a.dia <= 5.0 } }`;
@@ -39,6 +41,13 @@ describe('an end no reader follows is no value', () => {
     for (const [row, said] of inUse) expect(`${row}: ${said}`).not.toMatch(/T/);
     // The definition's own row says so where no row of the usage does.
     if (inUse.length === 0) expect(rows.get('F::low')).toBe('----');
+  });
+
+  it.each(['connect i.a to i.b', 'connect i.a to s', 'connect n to i.b'])('an end connected to one of the interface itself: %s', async (ends) => {
+    // A slip of the pen; the file was not loaded at all.
+    const { rows } = await read(`${DEF('interface')} part assy { ${PORTS} interface i : F ${ends}; }`);
+    for (const [row, said] of [...rows].filter(([r]) => r !== 'F::low')) expect(said, row).not.toMatch(ends.startsWith('connect n') ? /T/ : /[TF]/);
+    expect(rows.has('F::low')).toBe(true);
   });
 
   it('a definition nothing uses is read with what its ends have by their types', async () => {
@@ -160,5 +169,19 @@ describe('what a connection connects at each end, for a report that lists what i
     ['the same written in the body', `${DC} connection x : DC { end d ::> r2; end o ::> r1; }`, 'the ends are written in another order than DC has them'],
   ])('%s', async (_name, body, want) => {
     expect(await at(body)).toBe(want);
+  });
+});
+
+describe('an interface written again in a special', () => {
+  it('is read as before once the model is saved and loaded again', async () => {
+    // Save writes `P::Fast::x.p`, and the end was then not followed.
+    const text = `package P { private import ScalarValues::*; port def NP { attribute dia : Real; } part def B { port p : NP; } interface def F { end a : NP; end b : NP; } part def Boat { part x : B; part y : B; interface i : F connect x.p to y.p; } part def Fast :> Boat { part :>> x { port :>> p { attribute :>> dia = 6.0; } } interface :>> i : F connect x.p to y.p; } part f : Fast; constraint own { f.i.a.dia <= 5.0 } }`;
+    const said = async (t: string): Promise<(string | null)[]> => (await verifyModel((await loadModelText(t)).model!, {})).results.map((r) => r.code);
+    // Of the file alone: loaded with the libraries, all of these would be written too.
+    const saved = serializeModel(parseModel(text).model);
+    expect(saved).toContain('P::Fast::x.p');
+    const [before, after] = [await said(text), await said(saved)];
+    expect(before).toEqual(['verification/refuted']);
+    expect(after).toEqual(before);
   });
 });
