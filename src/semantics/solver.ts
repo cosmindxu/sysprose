@@ -1893,7 +1893,8 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
     if (read && typeof text === 'string' && el.ownerId != null) seed({ ...read.target, id: el.id, ownerId: el.ownerId }, text);
   }
   if ((globalThis as any).PA4DBG) console.log('PA4DBG bis pending', pending.map((p) => p.key));
-  if (pending.length === 0) return system;
+  const redefined = plainRedefinitions(model, inScope);
+  if (pending.length === 0 && redefined.length === 0) return system;
   let budget = MAX_INSTANCE_RELATIONS;
   const enqueue = (rel: Equation | Inequality | undefined): void => {
     if (!rel) return;
@@ -1959,6 +1960,16 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       }
     }
   };
+  // What the types of an instance state of a feature it redefines, whose variable is the feature itself.
+  for (const { feature, owner } of redefined) {
+    if (budget <= 0) {
+      system.unreadable.add(feature);
+      continue;
+    }
+    const instance = definitions.instanceNameOf(owner);
+    for (const e of definitions.framesAbove(instance) ?? []) hold(e.instance, e.reader);
+    hold(instance, owner);
+  }
   while (pending.length > 0 && budget > 0) {
     const { key, reading } = pending.shift()!;
     const reader = model.get(reading.reader);
@@ -2025,6 +2036,33 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
   // Past the budget, an instance variable left unread is solved from nothing.
   for (const { key } of pending) system.unreadable.add(key);
   return system;
+}
+
+/**
+ * The features with no value of their own that redefine one of the user's, each with its owner: `r` of `part a : E` where `bind
+ * a.r = b.r;` stands beside a, or where a writes `attribute :>> r;`. Such a feature is read by its own name, not by one of an
+ * instance ({@link DefiningEquations.symbolOf}), so no path leads to what E states of it: E's `bind r = g` was left out, and an
+ * assert that says another value of `a.r` than g has was met alone.
+ */
+function plainRedefinitions(model: Model, inScope: (el: ElementRecord) => boolean): Array<{ feature: ElementId; owner: ElementId }> {
+  const says = new Map<ElementId, boolean>();
+  // Whether a type of the element, or of one it is in, states an assert or a binding: asked first, as most do not.
+  const typesSay = (id: ElementId): boolean => {
+    const known = says.get(id);
+    if (known !== undefined) return known;
+    const isSaid = (g: ElementRecord): boolean =>
+      g.attrs.isLibrary !== true && (model.children(g.id).some((c) => isAsserted(c) || isBindingEdge(c)) || outsideBindingsOf(model, g.id).length > 0);
+    const up = model.get(id)?.ownerId;
+    const answer = generalizationsOf(model, id).some(isSaid) || (up != null && typesSay(up));
+    says.set(id, answer);
+    return answer;
+  };
+  const out: Array<{ feature: ElementId; owner: ElementId }> = [];
+  for (const el of model.all()) {
+    if (el.attrs.isLibrary === true || el.ownerId == null || !isUsage(el.eClass) || !inScope(el) || hasStatedValue(model, el)) continue;
+    if (redefinedClosure(model, el).some((g) => g.attrs.isLibrary !== true) && typesSay(el.ownerId)) out.push({ feature: el.id, owner: el.ownerId });
+  }
+  return out;
 }
 
 /**
