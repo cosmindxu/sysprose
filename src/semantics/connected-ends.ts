@@ -19,7 +19,7 @@ import { isGivenNearer, resolveFullName } from './bind';
 import { typeOf } from './calculation-kinds';
 import { referenceRefusal, valuesNobodyGives } from './defining-equation';
 import { isKindOf } from './metaclasses';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
 import { featureNamed, land, leaveUnread, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
 import { resolveName } from './resolve-names';
 
@@ -34,6 +34,7 @@ export interface UsageWithEnds {
   kept?: true;
 }
 
+export const isPackage = (e: ElementRecord): boolean => e.eClass.endsWith('Package');
 const isEnd = (e: ElementRecord): boolean => e.attrs.isEnd === true && e.attrs.isLibrary !== true;
 
 /** The ends the element `owner` declares itself, in order. */
@@ -146,7 +147,7 @@ export const isEndOfAttribute = (model: Model, f: ElementRecord): boolean =>
 const BINDING = 'BindingConnectorAsUsage';
 
 /** The usages from the outermost one around the feature `id` down to it. */
-function usagesDownTo(model: Model, id: ElementId): ElementRecord[] {
+export function usagesDownTo(model: Model, id: ElementId): ElementRecord[] {
   const out: ElementRecord[] = [];
   for (let f = model.get(id); f !== undefined && isUsage(f.eClass); f = f.ownerId === null ? undefined : model.get(f.ownerId)) out.unshift(f);
   return out;
@@ -303,13 +304,13 @@ function pathDown(model: Model, u: ElementRecord, to: ElementId): Omit<Connected
   return { path: names.join('.'), head };
 }
 
-const quote = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`);
+export const quote = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`);
 
 /** What an end of a usage is connected to, where the walk of a path comes to one. */
 type FollowEnd = (usage: ElementId, end: ElementRecord) => ElementRecord | undefined;
 
 /** The names of a path, one or more. */
-const namesOf = (path: string): string[] | undefined => segmentsOf(path) ?? (/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)$/.test(path) ? [path.replace(/^'|'$/g, '').replace(/\\(.)/g, '$1')] : undefined);
+export const namesOf = (path: string): string[] | undefined => segmentsOf(path) ?? (/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)$/.test(path) ? [path.replace(/^'|'$/g, '').replace(/\\(.)/g, '$1')] : undefined);
 
 /**
  * The features on the way from where `u` is written to what the path names, the last of them that; `undefined` where it leads
@@ -379,7 +380,7 @@ interface Below { from: ElementId; path: readonly string[] }
 interface SaidOfEnd { path: readonly string[]; by: ElementRecord; other?: Below; value?: ElementRecord }
 
 /** A value that is not read, as a connection says another or a further one of it. */
-interface Held extends Below { usage: ElementRecord; because: string }
+export interface Held extends Below { usage: ElementRecord; because: string; /** The features on the way to it. */ route?: readonly (ElementId | undefined)[]; /** Is it read as no value at all? By itself a default is, which gives way. */ isUnread?: boolean }
 
 /** The features a usage connects to one of its ends, by what stands for the end there, the most specific first. */
 interface ConnectedAt { ends: ElementRecord[]; ports: Below[] }
@@ -388,9 +389,9 @@ const featureAt = (model: Model, { from, path }: Below): ElementRecord | undefin
   path.reduce<ElementRecord | undefined>((f, name) => (f === undefined ? f : featureNamed(model, f.id, name)), model.get(from));
 
 /** What states the value of `f`: itself, or the nearest it redefines. */
-const statedBy = (model: Model, f: ElementRecord): ElementRecord | undefined => [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined);
+export const statedBy = (model: Model, f: ElementRecord): ElementRecord | undefined => [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined);
 
-const sameNumber = (a: ElementRecord, b: ElementRecord): boolean => a === b || (typeof a.attrs.value !== 'string' && a.attrs.value === b.attrs.value && a.attrs.unit === b.attrs.unit);
+export const sameNumber = (a: ElementRecord, b: ElementRecord): boolean => a === b || (typeof a.attrs.value !== 'string' && a.attrs.value === b.attrs.value && a.attrs.unit === b.attrs.unit);
 
 /** The path to `f` itself and to each feature below it that has a value. */
 function valuedBelow(model: Model, f: ElementRecord, path: readonly string[] = [], on: readonly ElementId[] = []): string[][] {
@@ -401,7 +402,7 @@ function valuedBelow(model: Model, f: ElementRecord, path: readonly string[] = [
 }
 
 /** Where `names`, written in `owner`, lead: from the feature of the first name, in `owner` or around it. */
-function startOf(model: Model, owner: ElementId | null, names: readonly string[] | undefined): Below | undefined {
+export function startOf(model: Model, owner: ElementId | null, names: readonly string[] | undefined): Below | undefined {
   for (let scope = owner; names !== undefined && scope !== null; scope = model.get(scope)?.ownerId ?? null) {
     const head = featureNamed(model, scope, names[0]!);
     if (head !== undefined && !isGivenNearer(model, owner!, names[0]!, scope, head.id)) return { from: head.id, path: names.slice(1) };
@@ -595,185 +596,12 @@ function specialisedBy(model: Model, id: ElementId): readonly ElementRecord[] {
   return hit.by.get(id) ?? [];
 }
 
-/** Of every usage and type, the elements that are one of it. */
-function specialsOf(model: Model): ReadonlyMap<ElementId, readonly ElementRecord[]> {
-  let hit = SPECIALS.get(model);
-  if (hit === undefined || hit.rev !== model.rev) {
-    const by = new Map<ElementId, ElementRecord[]>();
-    for (const e of model.all()) if (e.attrs.isLibrary !== true && (isUsage(e.eClass) || isDefinition(e.eClass))) for (const g of generalizationsOf(model, e.id)) if (g.attrs.isLibrary !== true) by.set(g.id, [...(by.get(g.id) ?? []), e]);
-    SPECIALS.set(model, (hit = { rev: model.rev, by }));
-  }
-  return hit.by;
-}
-const SPECIALS = new WeakMap<Model, { rev: number; by: Map<ElementId, ElementRecord[]> }>();
-
-/** An element that has a feature, by the names from it down to where that is had: the s of t is `{ from: t, path: [s] }`. */
-type Within = Below;
-
-/** The feature `b`, by its place in what `at` is: one of an element on the way there, or of what that is one of; else `b` itself. */
-function hadIn(model: Model, at: Within, b: Below): Below {
-  const f = model.require(b.from);
-  if (f.ownerId === null) return b;
-  const has = (e: ElementRecord | undefined): boolean => e !== undefined && (e.id === f.ownerId || generalizationsOf(model, e.id).some((g) => g.id === f.ownerId));
-  const path = [effectiveNameOf(model, f) ?? '', ...b.path];
-  for (let k = at.path.length; k >= 0; k -= 1) {
-    const way = at.path.slice(0, k);
-    if (has(featureAt(model, { from: at.from, path: way }))) return { from: at.from, path: [...way, ...path] };
-  }
-  const around = model.ancestors(at.from).find((a) => !isPackage(a) && has(a));
-  return around === undefined ? b : { from: around.id, path };
-}
-const isPackage = (e: ElementRecord): boolean => e.eClass.endsWith('Package');
-
-/**
- * The elements that have what is written in `owner` about the feature `path` below it, and each element around one that has it so.
- * One that is written with nothing of its own has it all from what it is one of, and is left out. A part of a type that has parts
- * of that type again is gone up through once.
- */
-function placesWith(model: Model, owner: ElementId, path: readonly string[]): Within[] {
-  if (isPackage(model.require(owner))) return [{ from: owner, path }];
-  const out = new Map<string, { at: Within; through: readonly ElementId[] }>();
-  const isPlain = (e: ElementRecord): boolean => e.ownerId !== null && isPackage(model.require(e.ownerId)) && !model.children(e.id).some((c) => isUsage(c.eClass) || c.eClass === BINDING);
-  const add = (from: ElementId, way: readonly string[], through: readonly ElementId[]): void => {
-    for (const e of [model.require(from), ...(specialsOf(model).get(from) ?? [])]) {
-      const key = JSON.stringify([e.id, way]);
-      if (!out.has(key) && out.size < MOST_PLACES && (e.id === from || !isPlain(e))) out.set(key, { at: { from: e.id, path: way }, through });
-    }
-  };
-  add(owner, path, []);
-  for (const { at, through } of out.values()) {
-    // The one around it, and what is one of that: `part t : T;` has the s of T, and all that is said in it.
-    const e = model.require(at.from);
-    const name = effectiveNameOf(model, e);
-    if (isDefinition(e.eClass) || e.ownerId === null || name === undefined || through.includes(e.id)) continue;
-    if (!isPackage(model.require(e.ownerId))) add(e.ownerId, [name, ...at.path], [...through, e.id]);
-  }
-  return [...out.values()].map((x) => x.at);
-}
-const MOST_PLACES = 1000;
-
 /** The steps to an end of the binding `b` from what `b` is written in: without the usages around it, up to one that is `last`. */
-function writtenIn(model: Model, b: ElementRecord, steps: ElementRecord[], last?: (f: ElementRecord) => boolean): ElementRecord[] {
+export function writtenIn(model: Model, b: ElementRecord, steps: ElementRecord[], last?: (f: ElementRecord) => boolean): ElementRecord[] {
   const around = new Set(model.ancestors(b.id).map((a) => a.id));
   let k = 0;
   while (k < steps.length - 1 && around.has(steps[k]!.id) && last?.(steps[k]!) !== true) k += 1;
   return steps.slice(k);
-}
-
-/** The scope a side of the binding `b` begins in: the one around it that has the feature `first`. */
-function scopeOf(model: Model, b: ElementRecord, first: ElementRecord): ElementId {
-  const has = (id: ElementId): boolean => id === first.ownerId || generalizationsOf(model, id).some((g) => g.id === first.ownerId);
-  return [b.ownerId!, ...model.ancestors(b.ownerId!).map((a) => a.id)].find(has) ?? first.ownerId ?? b.ownerId!;
-}
-
-/**
- * The values that something said over a reference says more of. `ref part r = w;` is w itself, so what is said of r is said of w,
- * as if it were written there, and a default gives way to it: a binding (`bind r.dia = g;`), or a value that r states itself, by
- * its type or by what it redefines (`ref part r = w { :>> dia = 5.0; }`). Read by the name of w, or through r, that is not seen, so
- * where the two values are not one the value is not read there. The same where only a special says what r is
- * (`ref part :>> r = w;`), and where only a special gives g its value; and only in what has both: a binding in one part of a type
- * says nothing of another.
- */
-function saidThroughReferences(model: Model): Held[] {
-  const held: Held[] = [];
-  const given = new Map<string, Within[]>();
-  const line = (f: ElementRecord): ElementRecord[] => [f, ...redefinedClosure(model, f)];
-  const references = model.all().filter((r) => r.attrs.isLibrary !== true && isUsage(r.eClass) && (r.attrs.isRef === true || r.eClass === 'AttributeUsage') && !isEnd(r) && typeof r.attrs.value === 'string' && r.ownerId !== null);
-  const bindings = references.length === 0 ? [] : model.ofKind(BINDING).filter((b) => b.attrs.isLibrary !== true && b.ownerId !== null);
-  // What a reference inside a part names around that part is read as the type around has it, so there it is held back in the type.
-  const wheres = (at: Within, port: Below): Below[] => {
-    const where = hadIn(model, at, port);
-    return where.from !== port.from && where.path.length - port.path.length <= at.path.length ? [where, port] : [where];
-  };
-  const names = (steps: readonly ElementRecord[]): string[] => steps.map((f) => effectiveNameOf(model, f) ?? '');
-  /** `at` has a value of its own at `where` that another than it is told; `why` ends the reason. */
-  const hold = (at: Within, where: Below, r: ElementRecord, name: string, path: string[], isDefault: boolean, by: string, end: string): void => {
-    const full = { from: where.from, path: [...where.path, ...path] };
-    const route: string[] = [];
-    for (let k = 0; k <= full.path.length; k += 1) route.push(k === 0 ? '' : (featureAt(model, { from: full.from, path: full.path.slice(0, k) })?.id ?? ''));
-    // One that has it all from what it is one of is held back with that.
-    const key = JSON.stringify([full.path, route]);
-    const before = given.get(key) ?? [];
-    if (before.some((x) => x.from === full.from || generalizationsOf(model, full.from).some((g) => g.id === x.from))) return;
-    given.set(key, [...before, { from: full.from, path: [] }]);
-    const from = where.path.length > at.path.length && where.from === at.from ? where.path.slice(at.path.length) : where.path;
-    const spelled = [...(where.path.length === 0 || (from === where.path && isPackage(model.require(where.from))) ? [effectiveNameOf(model, model.require(where.from)) ?? ''] : []), ...from].map(quote).join('.');
-    const its = path.length === 0 ? 'it' : `its \`${path.map(quote).join('.')}\``;
-    held.push({ usage: r, ...full, because: `\`${name}\` is \`${spelled}\`, and ${by} ${its} a value ${end}${isDefault ? 'in place of the default it has' : 'beside the one it states'}, which this tool does not carry to \`${spelled}\`` });
-  };
-  for (const r of references) {
-    const to = startOf(model, r.ownerId, namesOf(String(r.attrs.value)));
-    if (to === undefined || featureAt(model, to) === undefined) continue;
-    const name = effectiveNameOf(model, r) ?? '';
-    const ports = alsoOf(model, to);
-    const isPlain = r.attrs.isRef !== true;
-    const stated = valuedBelow(model, r).filter((q) => q.length > 0);
-    for (const at of stated.length === 0 ? [] : placesWith(model, r.ownerId!, [])) {
-      const mine = featureAt(model, { from: at.from, path: [...at.path, name] });
-      if (mine === undefined || !line(mine).includes(r)) continue;
-      for (const where of ports.flatMap((port) => wheres(at, port))) {
-        for (const q of valuedBelow(model, mine)) {
-          if (q.length === 0) continue;
-          const said = statedBy(model, featureAt(model, { from: mine.id, path: q })!)!;
-          const f = featureAt(model, { from: where.from, path: [...where.path, ...q] });
-          const value = f && statedBy(model, f);
-          if (value === undefined || value === said || sameNumber(value, said) || redefinedClosure(model, value).includes(said)) continue;
-          if (said.attrs.defaultValue === true && value.attrs.defaultValue !== true) continue;
-          hold(at, where, r, name, q, value.attrs.defaultValue === true, `\`${name}\` gives`, 'of its own ');
-        }
-      }
-    }
-    const about = new Set(line(r).map((f) => f.id));
-    for (const b of bindings) {
-      const sides = [b.source?.[0], b.target?.[0]].map((id) => (id === undefined ? [] : usagesDownTo(model, id)));
-      for (const [i, side] of sides.entries()) {
-        const steps = writtenIn(model, b, side, (f) => line(f).some((g) => about.has(g.id)));
-        const n = steps.findIndex((f) => line(f).some((g) => about.has(g.id)));
-        const others = writtenIn(model, b, sides[1 - i]!);
-        if (n < 0 || others.length === 0) continue;
-        const below = names(steps.slice(n + 1));
-        for (const at of placesWith(model, scopeOf(model, b, steps[0]!), names(steps.slice(0, n)))) {
-          // Is it this reference that is had there?
-          const has = isPackage(model.require(at.from)) && at.path.length === 0 ? steps[n] : featureAt(model, { from: at.from, path: [...at.path, name] });
-          if (has === undefined || !line(has).includes(r) || line(has).some((x) => x !== r && x.attrs.value !== undefined && redefinedClosure(model, x).includes(r))) continue;
-          const g = featureAt(model, hadIn(model, at, { from: others[0]!.id, path: names(others.slice(1)) }));
-          if (g === undefined) continue;
-          for (const where of ports.flatMap((port) => wheres(at, port))) {
-            const f = featureAt(model, { from: where.from, path: [...where.path, ...below] });
-            if (f === undefined) continue;
-            for (const q of valuedBelow(model, f)) {
-              const value = statedBy(model, featureAt(model, { from: f.id, path: q })!)!;
-              const isDefault = value.attrs.defaultValue === true;
-              const all = valuesJoined(model, at, g, b).flatMap((x) => featureAt(model, { from: x.id, path: q }) ?? []).flatMap((x) => statedBy(model, x) ?? []);
-              if ((isPlain && !isDefault) || !all.some((v) => !sameNumber(v, value) && (isDefault || v.attrs.defaultValue !== true))) continue;
-              const of = model.require(b.ownerId!);
-              hold(at, where, r, name, [...below, ...q], isDefault, `a binding of ${effectiveQualifiedName(model, of.id)} gives`, '');
-            }
-          }
-        }
-      }
-    }
-  }
-  return held;
-}
-
-/** `f`, and what other bindings than `but` make one with it, as what is at `at` has them. */
-function valuesJoined(model: Model, at: Within, f: ElementRecord, but: ElementRecord): ElementRecord[] {
-  const out = [f];
-  const seen = new Set([but.id]);
-  for (const g of out) {
-    for (const x of [g, ...redefinedClosure(model, g)]) for (const b of model.edgesOf(x.id)) {
-      if (b.eClass !== BINDING || seen.has(b.id) || out.length > 32) continue;
-      seen.add(b.id);
-      for (const id of [...(b.source ?? []), ...(b.target ?? [])]) {
-        if (id === x.id) continue;
-        const [first, ...rest] = writtenIn(model, b, usagesDownTo(model, id));
-        const other = first && featureAt(model, hadIn(model, at, { from: first.id, path: rest.map((s) => effectiveNameOf(model, s) ?? '') }));
-        if (other !== undefined && !out.includes(other)) out.push(other);
-      }
-    }
-  }
-  return out;
 }
 
 /**
@@ -809,13 +637,15 @@ function saidByTwoGenerals(model: Model): Held[] {
         const isOwn = mine !== undefined && model.ancestors(mine.id).some((a) => a.id === id);
         const other = last.find((f) => {
           const v = at(f);
-          return v !== undefined && v !== mine && !(mine !== undefined && redefinedClosure(model, mine).includes(v)) && !(mine !== undefined && sameNumber(v, mine));
+          // A default gives way to what the first states.
+          const isLess = v?.attrs.defaultValue === true && mine !== undefined && mine.attrs.defaultValue !== true;
+          return v !== undefined && v !== mine && !isLess && !(mine !== undefined && redefinedClosure(model, mine).includes(v)) && !(mine !== undefined && sameNumber(v, mine));
         });
         if (isOwn || other === undefined) continue;
         const from = (f: ElementRecord): string => effectiveNameOf(model, model.require(f.ownerId!)) ?? 'a general';
         const its = [name, ...path].map(quote).join('.');
         const names = last.map((f) => `\`${from(f)}\``);
-        held.push({ usage: model.require(id), from: id, path: [name, ...path], because: `\`${effectiveNameOf(model, model.require(id)) ?? 'the feature'}\` has \`${quote(name)}\` from ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}, which do not say the same of \`${its}\`, and this tool does not read what they say together` });
+        held.push({ usage: model.require(id), from: id, path: [name, ...path], because: `\`${effectiveNameOf(model, model.require(id)) ?? 'the feature'}\` has \`${quote(name)}\` from ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}, which do not say the same of \`${its}\`, and this tool does not read what they say together`, isUnread: true });
       }
     }
   }
@@ -834,13 +664,13 @@ function twoGenerals(model: Model): Map<ElementId, readonly ElementRecord[]> {
 }
 
 /** The feature of `scope` that is read under a name two of its generals each give a feature. */
-const firstNamed = (model: Model, scope: ElementId, name: string): ElementRecord | undefined => {
+export const firstNamed = (model: Model, scope: ElementId, name: string): ElementRecord | undefined => {
   const all = effectiveFeatures(model, scope).filter((f) => f.attrs.isLibrary !== true && effectiveNameOf(model, f) === name);
   return all.find((f) => f.ownerId === scope) ?? all[0];
 };
 
 /** Give the feature `held` names an element of its own that says why its value is not read. */
-function holdBack(m: Model, { from, path, usage, because }: Held): void {
+export function holdBack(m: Model, { from, path, usage, because, isUnread }: Held): void {
   let at = from;
   for (const name of path) {
     const f = featureNamed(m, at, name) ?? firstNamed(m, at, name);
@@ -848,15 +678,29 @@ function holdBack(m: Model, { from, path, usage, because }: Held): void {
     if (f.ownerId !== at) {
       const id = `${at}::held::${f.id}`;
       m.create(f.eClass, { id, ownerId: at, attrs: { implicit: true, addedForEnds: usage.id, ...(f.attrs.isRef === true ? { isRef: true } : {}) } });
-      m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [f.id], attrs: { addedForEnds: usage.id } });
-      land(m, id, f.id, at);
+      // Of two generals that each have one of the name it is both, so that what is said below it is said against both.
+      const all = [f, ...(inheritedNameClashes(m, at).get(name) ?? []).filter((g) => g !== f)];
+      for (const [i, g] of all.entries()) {
+        m.create('Redefinition', { id: `${id}::r${i || ''}`, ownerId: id, source: [id], target: [g.id], attrs: { addedForEnds: usage.id } });
+        land(m, id, g.id, at);
+      }
       at = id;
-    } else at = f.id;
+    } else {
+      // The part that a binding has of its own there, on the way to its end, says something now.
+      if (f.attrs.implicit === true && f.attrs.addedForEnds === undefined) m.setAttrs(f.id, { implicit: undefined });
+      at = f.id;
+    }
   }
   const f = m.require(at);
   if (f.attrs.heldBack !== undefined) return;
   // A default that gives way is no value here. One that is stated stays one of two, which the binding's own row is about.
-  if (statedBy(m, f)?.attrs.defaultValue === true) leaveUnread(m, at, because);
+  if (isUnread ?? statedBy(m, f)?.attrs.defaultValue === true) {
+    // One that is stated is none that gives way: what else is said against it is a second value.
+    const stated = [f, ...redefinedClosure(m, f)].find((g) => g.attrs.value !== undefined && g.attrs.defaultValue !== true && g.attrs.isLibrary !== true);
+    const written = stated === undefined ? {} : { writtenValue: stated.attrs.value, writtenText: stated.attrs.valueText, writtenUnit: stated.attrs.unit, defaultValue: undefined };
+    leaveUnread(m, at, because);
+    m.setAttrs(at, written);
+  }
   m.setAttrs(at, { heldBack: because });
 }
 
@@ -987,7 +831,7 @@ function valueAt(model: Model, { usage, generals }: UsageWithEnds, place: Place,
 /** `model` with, in each usage of a connection whose ends are read, what each end is; `model` itself where there is none. */
 export function connectedEndsPutIn(model: Model): Model {
   const { usages: planned, follow } = plan(model);
-  const said = [...saidThroughEnds(model, follow), ...saidThroughReferences(model), ...saidByTwoGenerals(model)];
+  const said = [...saidThroughEnds(model, follow), ...saidByTwoGenerals(model)];
   if (planned.length === 0 && said.length === 0) return model;
   const copy = model.clone();
   for (const x of said) holdBack(copy, x);

@@ -53,7 +53,7 @@ import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { callsSomething } from './expression-tokens';
 import { isKindOf } from './metaclasses';
-import { isAbsentValue, isReleasedIn, unreadHere } from './path-values';
+import { asWritten, isAbsentValue, isReleasedIn, unreadHere } from './path-values';
 import { decimalRational, scaleRational, type Rational } from './smt/encode';
 import { isNonNormativeStatement } from './statement-kind';
 import { NO_MARKERS, parseRelationBody, substituteLiterals, type MarkerDimensions } from './unit-literals';
@@ -8892,7 +8892,7 @@ const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', ...VA
  *    which no caller wants guessed ({@link singleValued} reads an `undefined` as one, {@link unionSubsetting} as not
  *    exactly `[1..1]`).
  */
-function effectiveMultiplicityOf(model: Model, el: ElementRecord): readonly [string, string] | undefined {
+export function effectiveMultiplicityOf(model: Model, el: ElementRecord): readonly [string, string] | undefined {
   const m = el.attrs.multiplicity;
   if (m !== undefined) {
     if (typeof m !== 'string') return undefined;
@@ -8901,7 +8901,7 @@ function effectiveMultiplicityOf(model: Model, el: ElementRecord): readonly [str
   }
   if (!IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId == null) return undefined;
   const owner = model.get(el.ownerId);
-  if (!owner || (!isDefinition(owner.eClass) && !isUsage(owner.eClass))) return undefined;
+  if (!owner || owner.eClass.endsWith('Package') || (!isDefinition(owner.eClass) && !isUsage(owner.eClass))) return undefined;
   if (model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition')) return undefined;
   return ['1', '1'];
 }
@@ -16170,7 +16170,7 @@ function writtenPairOf(model: Model, a: ElementRecord, b: ElementRecord): Writte
   const y = valueSourceOf(model, b);
   if (x === undefined || y === undefined || x === y) return undefined;
   if (x.attrs.defaultValue === true || y.attrs.defaultValue === true) return undefined;
-  return compareWrittenValues(x, y);
+  return compareWrittenValues(asWritten(x), asWritten(y));
 }
 
 /**
@@ -18006,7 +18006,7 @@ export function contradictedBindingOf(model: Model, f: ElementRecord): BindingCo
   const v = f.attrs.value;
   // What a reading says of a value it leaves out (`setNoOne` in ./path-values) is no second value of the file.
   if (v === undefined || v === null || f.attrs.noOne === true) return undefined;
-  for (const g of overriddenBy(model, f)) {
+  for (const g of overriddenBy(model, f).map(asWritten)) {
     const w = g.attrs.value;
     // The standard library's own values are its modelling, not a design's
     // bindings: a redefinition of one is read as the library means it.

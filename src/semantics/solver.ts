@@ -56,7 +56,8 @@
  * implementation (no third-party solver was copied).
  */
 
-import { pathValuesNested } from './path-values';
+import { heldBack, statedBy } from './connected-ends';
+import { asWritten, pathValuesNested } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
@@ -2299,7 +2300,9 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
       const read = computed || boundTo(model, id, memo).length > 0 ? valueDerivation(model, id, memo) : undefined;
       const own = computed && read?.q !== undefined ? quantityIn(read.q, declaredFacetsOf(model, id).unit)?.magnitude : undefined;
       const other = own !== undefined && Math.abs(own - values.get(id)!) > 1e-6 * Math.max(1, Math.abs(own));
-      if (apart || contradicted || other || read?.reason === 'contradiction' || (computed && own === undefined && readsTwoValues(model, f))) withheld.add(id);
+      // A value left unread is stated all the same, and what a binding gives is one of two.
+      const isOneOfTwo = heldBack(statedBy(model, f) ?? f) !== undefined && [f, ...redefinedClosure(model, f)].map(asWritten).some((g) => g.attrs.value !== undefined && g.attrs.defaultValue !== true);
+      if (apart || contradicted || other || isOneOfTwo || read?.reason === 'contradiction' || (computed && own === undefined && readsTwoValues(model, f))) withheld.add(id);
     }
     // And with each, what is computed from it: the solve moved the one to a number nothing states.
     for (let grown = withheld.size > 0; grown; ) {
@@ -7673,15 +7676,20 @@ function* numericRowsSteps(
   }
   // A relation over a name that two defaults a binding joins leave valueless (GA6's Q's `L == 5.0`): the row is as
   // unknown as it was, but says what the validation surface says — the binding, and that its defaults differ —
-  // where "L has no value in scope" named neither.
+  // where "L has no value in scope" named neither. So is one the solve made hold: it is not free to choose there, for
+  // the model gives a value, and two of them.
   for (const r of out) {
     yield;
-    if (
-      r.conflict !== undefined || r.result !== 'unknown' || r.cause !== undefined || r.context !== undefined ||
-      !isUnresolvedSentence(r.reason ?? '')
-    ) continue;
+    const isUnresolved = r.result === 'unknown' && r.cause === undefined && isUnresolvedSentence(r.reason ?? '');
+    if (r.conflict !== undefined || r.context !== undefined || !(isUnresolved || r.imposed === true)) continue;
     const said = checkVerdictOf(r.id)?.result === 'unknown' ? checkSentence(r.id) : undefined;
-    if (said !== undefined && said.includes(' joins defaults that differ or are not constants ')) r.reason = said;
+    if (said === undefined || !said.includes(' joins defaults that differ or are not constants ')) continue;
+    r.reason = said;
+    if (r.imposed !== true) continue;
+    r.result = 'unknown';
+    r.slack = null;
+    r.amount = 0;
+    delete r.imposed;
   }
   // A feature with no value that two asserted equations give two values (contradictedDefinitionRefusal): no
   // decided row that may read it, or a value tied to it, is judged, as the validation surface judges none — the

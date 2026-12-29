@@ -34,6 +34,7 @@ import { compareDesigns } from '../test/support/compared/linear-answers';
 import { compareLinks } from '../test/support/compared/link-answers';
 import { compareForms } from '../test/support/compared/form-answers';
 import { compareEnds } from '../test/support/compared/end-answers';
+import { compareNames } from '../test/support/compared/name-answers';
 import { comparePorts } from '../test/support/compared/port-answers';
 import { compareRefinement } from '../test/support/compared/promise-answers';
 import { compareValues } from '../test/support/compared/requirement-answers';
@@ -47,7 +48,7 @@ const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   values: compareValues, proofs: compareProofs, bounds: compareBounds, refinement: compareRefinement,
   actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
   'fault trees': compareFaults, 'promises further down': compareDeep, coverage: compareCoverage, 'nested ports': comparePorts, 'ends of a definition': compareEnds, 'open designs': compareDesigns,
-  'ends of one thing': compareAskedThings, 'ends said from elsewhere': compareSaidFromElsewhere, 'ends of parts in doubt': comparePartsInDoubt,
+  'ends of one thing': compareAskedThings, 'ends said from elsewhere': compareSaidFromElsewhere, 'ends of parts in doubt': comparePartsInDoubt, 'names of one thing': compareNames,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────
