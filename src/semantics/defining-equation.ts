@@ -2250,19 +2250,45 @@ export class DefiningEquations {
 
   /**
    * {@link referenceOtherwise} by what the names below the path read alone, as a subsetting usage itself is asked of ({@link
-   * subsettingsBeingListed}): `part hot :> boat { attribute n = 1; }` says something of its own, and nothing of the lamp.
+   * subsettingsBeingListed}): `part hot :> boat { attribute n = 1; }` says something of its own, and nothing of the lamp. Nor does a
+   * boat with another port that is bound (`bind boat.cmd = cmd;`, {@link equatedThemselves}).
    */
   namesOtherwise(f: ElementRecord): ReadOtherwise | undefined {
     const path = typeof f.attrs.value === 'string' ? valuePathOf(f.attrs.value) : undefined;
-    if (path === undefined) return undefined;
+    return path === undefined ? undefined : this.askedByNames(() => this.pathOtherwise(f, path, 'reference', f));
+  }
+
+  /** The usages that are `u` as well and do not stand for it: `spare` in `part spare :> lamp`, and what stands for `spare`. */
+  othersOf(u: ElementRecord): readonly ElementRecord[] {
+    const hit = this.others.get(u.id);
+    if (hit) return hit;
+    const others = this.specialisersOf(u.id).filter((x) => isUsage(x.eClass) && !redefinedClosure(this.model, x).some((y) => y.id === u.id));
+    this.others.set(u.id, others);
+    return others;
+  }
+  private readonly others = new Map<ElementId, readonly ElementRecord[]>();
+
+  /**
+   * Does `x`, which is one of the usage `u`, give `rest` or anything below it another value than `u` has there: `part spare :> lamp { port
+   * :>> in1 { … } }` for `in1`? Without a `rest` it is asked of `u` itself, and a value that `x` states counts.
+   */
+  saysOtherwise(x: ElementRecord, u: ElementRecord, rest: string): boolean {
+    const names = [...this.denote(u.id).keys()].filter((k) => rest === '' || k === rest || k.startsWith(`${rest}.`));
+    return (rest === '' && hasStatedValue(this.model, x)) || this.askedByNames(() => this.contextsOf({ id: `${u.id} another`, ownerId: u.id }, names)).apart.has(x.id);
+  }
+
+  private askedByNames<T>(ask: () => T): T {
     const listing = subsettingsBeingListed(this.model);
     SUBSETTINGS_LISTING.add(this.model);
+    this.byNames = true;
     try {
-      return this.pathOtherwise(f, path, 'reference', f);
+      return ask();
     } finally {
+      this.byNames = false;
       if (!listing) SUBSETTINGS_LISTING.delete(this.model);
     }
   }
+  private byNames = false;
 
   /**
    * {@link referenceOtherwise} for the subject of a requirement usage a value
@@ -4205,7 +4231,7 @@ export class DefiningEquations {
     // The walk asks of `el` only whether it is a relation of the model: a question about a scope's names, asked for each of a
     // hundred usages that subset one feature, is one question.
     const asker = this.model.has(el.id) ? el.id : '~';
-    const key = `${asker} ${el.ownerId ?? ''} ${names.join(' ')}${subsettingsBeingListed(this.model) ? ' ~listing' : openBeingListed(this.model) ? ' ~open' : ''}`;
+    const key = `${asker} ${el.ownerId ?? ''} ${names.join(' ')}${this.byNames ? ' ~names' : subsettingsBeingListed(this.model) ? ' ~listing' : openBeingListed(this.model) ? ' ~open' : ''}`;
     const hit = this.changing.get(key);
     if (hit) return hit;
     const answer = this.contextsUncached(el, names);
@@ -4272,7 +4298,7 @@ export class DefiningEquations {
     // in the i of A that connects a to n — none asked while those are listed.
     // Not one read through a subject the context has itself: what R reads through
     // it is asked by {@link satisfierOtherwise}, which knows the names R reads.
-    const unread = equatedParts(this.model).unread.length > 0 ? equatedTaint(this.model) : undefined;
+    const unread = equatedParts(this.model).unread.length === 0 ? undefined : this.byNames ? equatedThemselves(this.model) : equatedTaint(this.model);
     const open = openBeingListed(this.model) ? undefined : satisfierTaint(this.model).taint;
     const taintsOf = (x?: ElementId): ScopedTaint[] => [unread, open && x !== undefined ? besideSubjectsOf(this.model, open, x) : open].filter((t) => t !== undefined && t.size > 0) as ScopedTaint[];
     const taints = taintsOf();
@@ -8199,27 +8225,141 @@ function satisfierAnswer(
 /**
  * Why the reference `r` is not the same, with the same values, in all that has it: {@link equatedPartsRefusal} without what is so of a
  * relation only. A binding or an asserted relation that ties a feature to one an instance has otherwise (`supply.voltage >= load.voltage`)
- * says of the two that they hold together, and no less of the one that is what it is everywhere.
+ * says of the two that they hold together, and no less of the one that is what it is everywhere. Nor is a part another one because a port
+ * of it is bound (`bind engine.cmd = cmd`), or because a usage that is this one says something of it (`part spare :> lamp { … }`), where
+ * `r` reads nothing of that. What counts is what `r` goes through, what it names, and all below that.
  */
 export function referenceRefusal(model: Model, r: ElementRecord): string | undefined {
   const every = satisfierTaint(model);
-  if (every.failed !== undefined) return every.failed;
-  const markedBy = (f: ElementRecord): ReadOtherwise | undefined => every.why.get(every.taint.get(f.id)?.source.id ?? '');
-  // On the way to what `r` names, a usage that another one is one of counts, whatever that other one says.
-  const onTheWay = featuresAlongValue(model, r.ownerId!, valuePathOf(String(r.attrs.value)) ?? '')?.links.map(markedBy);
-  const answer = every.why.get(referencesOtherwise(model, every).get(r.id)?.source.id ?? '') ?? onTheWay?.find((x) => x?.kind === 'subsetting');
-  return answer === undefined ? unreadRefusal(model, r.ownerId!, String(r.attrs.value)) : satisfierSentence(model, answer);
+  const failed = every.failed ?? equatedParts(model).failed;
+  if (failed !== undefined) return failed;
+  const equated = equatedThemselves(model);
+  const steps = equated.size + every.taint.size > 0 ? stepsOf(model, r) : [];
+  const source = referencesOtherwise(model, every).get(r.id)?.source ?? steps.map(({ f, rest }) => (rest === '' ? equated.get(f.id)?.source : undefined)).find((x) => x !== undefined);
+  const answer = every.why.get(source?.id ?? '') ?? steps.map((step) => saidByAnother(model, every, step)).find((x) => x !== undefined);
+  if (answer !== undefined) return satisfierSentence(model, answer);
+  return source === undefined ? undefined : `${equatedSentence(model, source)}, so no relation that may read a value it carries is read`;
+}
+
+/** A usage that the value of a reference goes through, what has it, and the path from it to what the reference names: none there, nor below. */
+interface Step {
+  f: ElementRecord;
+  within: ElementId;
+  rest: string;
 }
 
 /**
- * What {@link satisfierTaint} holds of a reference itself, and of what reads through one by its value ({@link referenceRefusal}). That another
- * usage is one of this one and says something of its own (`part hot :> boat { … }`) is no mark here: it has all that this one has, so what it
- * says is found by the names it reads ({@link DefiningEquations.namesOtherwise}). That this one is one of a usage an instance has otherwise
- * is a mark: there it is said elsewhere.
+ * What the value of the reference `r` goes through, what it names, and all below that; and what the value of one of these goes through in
+ * turn. A value met again on its own way (`ref a = b.c; ref b = a.d`) is not followed a second time: such a circle names nothing.
+ */
+function stepsOf(model: Model, r: ElementRecord): Step[] {
+  const { standsFor } = equatedParts(model);
+  const named = (f: ElementRecord): Array<{ path: string; from: ElementId }> => {
+    const value = f.attrs.value;
+    if (typeof value !== 'string') return standsFor.has(f.id) ? [standsFor.get(f.id)!] : [];
+    const path = valuePathOf(value);
+    return (path === undefined ? namesOfValue(value) : [path]).map((n) => ({ path: n, from: f.ownerId! }));
+  };
+  const out: Step[] = [];
+  const seen = new Set<string>();
+  const ways = named(r).map((way) => ({ ...way, by: [r.id] }));
+  for (const { path, from, by } of ways) {
+    const way = seen.has(`${from} ${path}`) ? undefined : featuresAlongValue(model, from, path);
+    seen.add(`${from} ${path}`);
+    if (way === undefined) continue;
+    const names = path.split('.');
+    const steps: Step[] = way.links.map((f, i) => ({ f, within: i === 0 ? way.scope : way.links[i - 1]!.id, rest: names.slice(i + 1).join('.') }));
+    for (let i = steps.length - 1; i < steps.length; i++) {
+      const within = steps[i]!.f.id;
+      for (const f of effectiveFeatures(model, within)) {
+        if (f.attrs.isLibrary === true || seen.has(f.id)) continue;
+        seen.add(f.id);
+        steps.push({ f, within, rest: '' });
+      }
+    }
+    for (const { f, rest } of steps) {
+      if (!by.includes(f.id)) for (const next of named(f)) ways.push({ path: rest === '' ? next.path : `${next.path}.${rest}`, from: next.from, by: [...by, f.id] });
+    }
+    out.push(...steps);
+  }
+  return out;
+}
+
+/**
+ * What {@link satisfierTaint} says of the usage of a step, or of what stands for it here or in an instance, where that is another usage as
+ * well, with another value on the rest of the way: `part spare :> lamp { port :>> in1 { … } }` for `lamp.in1`. Not where the other one is
+ * had by another thing of the same definition: a second boat's spare lamp is no lamp of this one.
+ */
+function saidByAnother(model: Model, every: SatisfiersOtherwise, { f, within, rest }: Step): ReadOtherwise | undefined {
+  const marks = marksOfOthers(model, every);
+  const defs = sharedDefinitions(model);
+  const isA = (x: ElementId, y: ElementId | null): boolean => x === y || generalizationsOf(model, x).some((g) => g.id === y);
+  const isHere = (x: ElementId): boolean => isA(within, x) || defs.specialisersOf(within).some((z) => isA(z.id, x));
+  const same = marks.size === 0 ? [] : [...(marks.get(f.id) ?? []), ...redefinedClosure(model, f).filter((g) => marks.get(g.id)?.includes(g))];
+  const u = same.find((x) => defs.othersOf(x).some((y) => y.ownerId !== null && (!isA(y.ownerId, x.ownerId) || isHere(y.ownerId)) && defs.saysOtherwise(y, x, rest)));
+  return u && every.why.get(every.taint.get(u.id)!.source.id);
+}
+
+/** The usages {@link satisfierTaint} holds because another usage is one of them, by each feature they stand for, themselves first. */
+function marksOfOthers(model: Model, every: SatisfiersOtherwise): ReadonlyMap<ElementId, readonly ElementRecord[]> {
+  const hit = MARKS_OF_OTHERS.get(every);
+  if (hit !== undefined) return hit;
+  const out = new Map<ElementId, ElementRecord[]>();
+  for (const [id, { source }] of every.taint) {
+    const f = every.why.get(source.id)?.kind === 'subsetting' ? model.get(id) : undefined;
+    if (f === undefined) continue;
+    for (const g of [f, ...redefinedClosure(model, f)]) {
+      const list = out.get(g.id);
+      if (list) list.push(f);
+      else out.set(g.id, [f]);
+    }
+  }
+  MARKS_OF_OTHERS.set(every, out);
+  return out;
+}
+const MARKS_OF_OTHERS = new WeakMap<SatisfiersOtherwise, ReadonlyMap<ElementId, readonly ElementRecord[]>>();
+
+/**
+ * {@link equatedTaint} of what is equated itself, the two ends of a binding, a feature valued with another one, and their partners; and of
+ * what reads through one by its value. A part that holds such a one is none, nor is what a relation compares with it.
+ */
+function equatedThemselves(model: Model): ScopedTaint {
+  const parts = equatedParts(model);
+  const hit = EQUATED_THEMSELVES.get(parts);
+  if (hit !== undefined) return hit;
+  const taint = new Map<ElementId, TaintEntry>();
+  // An asserted equation over a `default` says a value of an attribute, and equates no parts.
+  for (const b of parts.unread.filter((x) => !isAsserted(x))) {
+    const ends = isBindingConnector(b) ? [b.source?.[0], b.target?.[0]] : [b.id];
+    const partners = parts.partners.get(b.id) ?? [];
+    // `port p = car.engine.drive { … }` equates p with that port, and with none of what is on the way there.
+    const named = partners.length === 0 || typeof b.attrs.value !== 'string' ? [] : valuePartners(model, b, b.attrs.value);
+    const others = partners.filter((p) => !named.some(({ links }) => links.includes(p)));
+    for (const id of [...ends, ...[...others, ...named.map(({ partner }) => partner)].map((p) => p.id)]) if (id !== undefined && !taint.has(id)) taint.set(id, { source: b });
+  }
+  spreadToReferences(model, taint);
+  EQUATED_THEMSELVES.set(parts, taint);
+  return taint;
+}
+const EQUATED_THEMSELVES = new WeakMap<ReturnType<typeof equatedParts>, ScopedTaint>();
+
+/** Follow `taint` to what reads through one of it by its value, and to what is one of one, but over no relation. */
+function spreadToReferences(model: Model, taint: Map<ElementId, TaintEntry>): void {
+  STATED_APART.set(taint, () => true);
+  if (taint.size > 0) spreadOtherwise(model, taint, [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting', 'ReferenceSubsetting')], false);
+}
+
+/**
+ * What {@link satisfierTaint} holds of a reference itself, what is equated itself, and what reads through one by its value ({@link
+ * referenceRefusal}). That another usage is one of this one and says something of its own (`part hot :> boat { … }`) is no mark here: it
+ * has all that this one has, so what it says is found by the names it reads ({@link DefiningEquations.namesOtherwise}). That this one is
+ * one of a usage an instance has otherwise is a mark: there it is said elsewhere.
  */
 function referencesOtherwise(model: Model, every: SatisfiersOtherwise): ScopedTaint {
   const hit = OF_REFERENCES.get(every);
   if (hit !== undefined) return hit;
+  // Listed before the names are asked for, which read it.
+  const equated = equatedThemselves(model);
   const defs = sharedDefinitions(model);
   const elsewhere = ({ kind, redefined, bridge }: ReadOtherwise): boolean => kind === 'subsetting' && (redefined !== undefined || bridge !== undefined);
   const oneOf = new Map([...every.taint].filter(([, { source }]) => elsewhere(every.why.get(source.id)!)));
@@ -8230,8 +8370,8 @@ function referencesOtherwise(model: Model, every: SatisfiersOtherwise): ScopedTa
     return oneOf.size > 0 && defs.specialisersOf(answer.scope.id).some((x) => taintedAt(model, oneOf, x) !== undefined);
   };
   const taint = new Map([...every.taint].filter(isMark));
-  STATED_APART.set(taint, () => true);
-  if (taint.size > 0) spreadOtherwise(model, taint, [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting', 'ReferenceSubsetting')], false);
+  for (const [id, entry] of equated) if (!taint.has(id)) taint.set(id, entry);
+  spreadToReferences(model, taint);
   OF_REFERENCES.set(every, taint);
   return taint;
 }

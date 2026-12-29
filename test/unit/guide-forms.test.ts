@@ -43,6 +43,7 @@ const SAID_OF: Readonly<Record<string, string>> = {
   'its multiplicity leaves open whether there is such a connection': 'interface p : Plug [0..1] connect o to i;',
   'the ends are written in another order than its definition has them': 'interface p : Plug connect b ::> i to a ::> o;',
   'the end states values of its own beside those of what it is connected to': 'interface p : Plug { end :>> a ::> o { attribute :>> v = 1.0; } end :>> b ::> i; }',
+  'own values only, never in each instance of it': 'part tank { port x : So { attribute :>> v default = 1.0; } interface p : Plug connect x to i; } part full :> tank { port :>> x { attribute :>> v = 30.0; } }',
   'a variation decides what it is connected to': 'part box { variation port x : So { variant port one { attribute :>> v = 1.0; } variant port two { attribute :>> v = 2.0; } } } interface p : Plug connect box.x to i;',
   'ends are written both beside it and in its body': 'interface p : Plug connect o to i { end :>> a ::> o; }',
 };

@@ -37,6 +37,13 @@ const BRIGHT_AND_STRONG = `${BOAT} part def Bright :> Boat { ${LAMP24} } part de
 const ROD = 'part def Boat { attribute e1 : ElectricPotentialValue default 12 [V]; attribute e2 : ElectricPotentialValue default 9 [V]; interface w : Rod connect e1 to e2; }';
 const RIG = 'interface def Rig { end a : Battery; end b : Lamp; interface inner : Plug connect a.out1 to b.in1; }';
 
+/** A port of the boat that is bound to a port of its lamp, or to the lamp: which of the two values holds is not told by either. */
+const STRONG = 'port strong : Socket { attribute :>> voltage = 24 [V]; }';
+/** A lamp with a second port, and a boat that passes that one on. */
+const TWO_PORTS = DEFS.replace(LAMP, LAMP.replace(/ }$/, ' port in2 : Socket { attribute :>> voltage default 5 [V]; } }'));
+const CMD = 'port cmd : Socket { attribute :>> voltage = 5 [V]; }';
+const inBoat = (more: string): string => BOAT.replace(JOIN, `${more} ${JOIN}`);
+
 interface Shape {
   name: string;
   /** Definitions beside the part that holds the thing, and what that part holds. */
@@ -94,6 +101,25 @@ const CHANGED: Shape[] = [
   { name: 'one of two specials that differ, the second', beside: BRIGHT_AND_STRONG, holds: 'part x1 : Bright, Strong;', path: 'x1.w.supply.voltage', is: 14, not: 12 },
   { name: 'one of a part that has it, of a special that connects it again', beside: `${BOAT} part def Special :> Boat { ${AGAIN} } part def Fleet { part lead : Boat; part tail : Special :> lead; }`, holds: `part f : Fleet { part :>> lead { ${LAMP24} } }`, path: 'f.tail.w.load.voltage', is: 24, not: 9 },
   { name: 'the lamp, by another lamp that is this one', beside: BOAT.replace('part lamp : Lamp;', `part lamp : Lamp; part spare :> lamp { ${IN24} }`), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp of the usage, by another part that is this one', beside: BOAT, holds: `part hot : Boat { part :>> lamp; part spare :> lamp { ${IN24} } }`, path: 'hot.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp of a special, by another part that is this one', beside: `${BOAT} part def Fast :> Boat { part :>> lamp; part spare :> lamp { ${IN24} } }`, holds: 'part f : Fast;', path: 'f.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp of the usage, by a part beside it that is this one', beside: BOAT, holds: `part hot : Boat { part :>> lamp; } part spare :> hot.lamp { ${IN24} }`, path: 'hot.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp of the usage, by a part of another type that is this one', beside: `${BOAT} part def Big :> Lamp { ${IN24} }`, holds: 'part hot : Boat { part :>> lamp; part spare : Big :> lamp; }', path: 'hot.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp of a usage that connects it again, by another part that is this one', beside: BOAT, holds: `part hot : Boat { part spare :> lamp { ${IN24} } ${AGAIN} }`, path: 'hot.w.load.voltage', is: 24, not: 9 },
+  { name: 'the port of the usage, by another port that is this one', beside: BOAT, holds: `part hot : Boat { part :>> lamp { ${IN24.replace(':>> in1', 'plug :> in1')} } }`, path: 'hot.w.load.voltage', is: 24, not: 9 },
+  { name: 'the port of a lamp of another type, by another port that is this one', beside: `${BOAT} part def Big :> Lamp { ${IN24.replace(':>> in1', 'plug :> in1')} }`, holds: 'part hot : Boat { part :>> lamp : Big; }', path: 'hot.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp that a reference names, by another part that is this one', beside: inBoat(`ref part near : Lamp = lamp; part spare :> lamp { ${IN24} }`).replace('to lamp.in1;', 'to near.in1;'), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'what the voltage is worked out of, by another one that is this one', beside: BOAT, defs: DEFS.replace(LAMP, 'part def Lamp { attribute u : ElectricPotentialValue default 3 [V]; attribute spare :> u = 8 [V]; port in1 : Socket { attribute :>> voltage = u * 3; } }'), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'the voltage of the usage, by another one beside it that is this one', beside: BOAT, holds: 'part hot : Boat; attribute spare :> hot.lamp.in1.voltage = 24 [V];', path: 'hot.w.load.voltage', is: 24, not: 9 },
+  { name: 'attributes connected, and another one that is this one', defs: 'interface def Rod { end a : ElectricPotentialValue; end b : ElectricPotentialValue; }', beside: ROD, holds: 'part hot : Boat { attribute spare :> e2 = 24 [V]; }', path: 'hot.w.b', is: 24, not: 9 },
+  { name: 'the port, bound to one with another value', beside: inBoat(`${STRONG} bind lamp.in1 = strong;`), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'the port, bound to one with another value from outside', beside: BOAT, holds: `part b : Boat; ${STRONG} bind b.lamp.in1 = strong;`, path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'the port of a usage that connects it again, bound in the definition', beside: inBoat(`${STRONG} bind lamp.in1 = strong;`), holds: `part b : Boat { ${AGAIN} }`, path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp, bound to one with another value', beside: inBoat(`part spare : Lamp { ${IN24} } bind lamp = spare;`), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'a lamp that stands for the one whose port is bound', beside: inBoat(`${STRONG} bind lamp.in1 = strong; part second : Lamp; bind second = lamp;`).replace('to lamp.in1;', 'to second.in1;'), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 24, not: 9 },
+  { name: 'parts connected, and the port below bound', beside: `connection def Rod { end supply : Battery; end load : Lamp; } part def Boat { part battery : Battery; part lamp : Lamp; ${STRONG} bind lamp.in1 = strong; connection w : Rod connect battery to lamp; }`, holds: 'part b : Boat;', path: 'b.w.load.in1.voltage', is: 24, not: 9 },
+  { name: 'parts connected, and the port below bound in their definition', defs: DEFS.replace(LAMP, LAMP.replace(/ }$/, ` ${STRONG} bind in1 = strong; }`)), beside: 'connection def Rod { end supply : Battery; end load : Lamp; } part def Boat { part battery : Battery; part lamp : Lamp; connection w : Rod connect battery to lamp; }', holds: 'part b : Boat;', path: 'b.w.load.in1.voltage', is: 24, not: 9 },
+  { name: 'the part that has the interface, bound to one with another value', beside: `part def Ship { part boat { part battery : Battery; part lamp : Lamp; ${JOIN} } part other { part battery : Battery; ${LAMP24.replace(':>> lamp', 'lamp : Lamp')} } bind boat = other; }`, holds: 'part s : Ship;', path: 's.boat.w.load.voltage', is: 24, not: 9 },
   { name: VOID, beside: BOAT, defs: DEFS.replace('voltage default 9', 'voltage = 9'), holds: `part soft : Boat { ${LAMP24.replace('=', 'default')} }`, path: 'soft.w.load.voltage', is: 9, not: 24 },
   { name: 'the value the interface asserts of its ends', defs: DEFS.replace(PLUG, PLUG.replace(' }', ' assert constraint same { load.voltage == supply.voltage } }')).replace(LAMP, 'part def Lamp { port in1 : Socket; }'), beside: BOAT, holds: `part slow : Boat { ${OUT(10)} }`, path: 'slow.w.load.voltage', is: 10, not: 12 },
 ];
@@ -133,7 +159,20 @@ const ONE_OF: Shape[] = [
   { name: 'the Boat that it is one of', beside: BOAT, holds: 'part boat : Boat; part more :> boat { attribute n : Integer = 1; }', path: 'boat.w.load.voltage', is: 9, not: 24 },
   { name: 'a part that connects it again, with another one that is one of it', beside: BOAT, holds: `part hot : Boat { ${LAMP24} ${AGAIN} } part more :> hot { attribute n : Integer = 1; }`, path: 'hot.w.load.voltage', is: 24, not: 9 },
   { name: 'that other one', beside: BOAT, holds: `part hot : Boat { ${LAMP24} ${AGAIN} } part more :> hot { attribute n : Integer = 1; }`, path: 'more.w.load.voltage', is: 24, not: 9 },
+  { name: 'the lamp that another part is, which says something else of it', beside: BOAT.replace('part lamp : Lamp;', 'part lamp : Lamp; part spare :> lamp { attribute n : Integer = 1; }'), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 9, not: 24 },
+  { name: 'the lamp that another part is, of a usage', beside: BOAT, holds: 'part b : Boat { part :>> lamp; part spare :> lamp { attribute n : Integer = 1; } }', path: 'b.w.load.voltage', is: 9, not: 24 },
+  { name: 'the lamp of a usage that connects it again, where another part is the lamp of a second usage', beside: BOAT, holds: `part other : Boat { part spare :> lamp { ${IN24} } } part b : Boat { ${AGAIN} }`, path: 'b.w.load.voltage', is: 9, not: 24 },
+  { name: 'the lamp that another part is, with another value at another port', defs: TWO_PORTS, beside: BOAT.replace('part lamp : Lamp;', `part lamp : Lamp; part spare :> lamp { ${IN24.replace('in1', 'in2')} }`), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 9, not: 24 },
   { name: 'the end that a part which is one of a Boat leaves as it is', beside: BOAT, holds: `part boat : Boat; part hot :> boat { ${LAMP24} }`, path: 'hot.w.supply.voltage', is: 12, not: 24 },
+];
+
+/** Another port is bound, of the lamp or of what has the interface, and with a value on both sides. `check` reads no relation over any port of such a part. */
+const BOUND_BESIDE: Shape[] = [
+  { name: 'another port of the lamp is bound', defs: TWO_PORTS, beside: inBoat(`${CMD} bind lamp.in2 = cmd;`), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 9, not: 24 },
+  { name: 'another port of the lamp is bound, and the usage gives its value', defs: TWO_PORTS, beside: inBoat('port cmd : Socket; bind lamp.in2 = cmd;'), holds: 'part b : Boat { port :>> cmd { attribute :>> voltage = 5 [V]; } }', path: 'b.w.load.voltage', is: 9, not: 24 },
+  { name: 'another port of the lamp is bound, and the definition compares it with this one', defs: TWO_PORTS, beside: inBoat(`${CMD} bind lamp.in2 = cmd; assert constraint { lamp.in2.voltage <= lamp.in1.voltage }`), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 9, not: 24 },
+  { name: 'the port of a part in the lamp is bound', defs: DEFS.replace(LAMP, `part def Bulb { port foot : Socket { attribute :>> voltage default 5 [V]; } } ${LAMP.replace(/ }$/, ' part bulb : Bulb; }')}`), beside: inBoat(`${CMD} bind lamp.bulb.foot = cmd;`), holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 9, not: 24 },
+  { name: 'a port of the part that has the interface is bound', beside: `part def Ship { part boat { ${CMD} part battery : Battery; part lamp : Lamp; ${JOIN} } ${CMD.replace('cmd', 'outer')} bind boat.cmd = outer; }`, holds: 'part s : Ship;', path: 's.boat.w.load.voltage', is: 9, not: 24 },
 ];
 
 const waysOf = (s: Shape): Way[] => [
@@ -163,6 +202,13 @@ describe('an end of a definition, where a thing has another value at what it is 
     const got = await numbersOf(shape);
     expect(got).toEqual(Object.fromEntries(Object.keys(got).map((where) => [where, undefined])));
   }, 60_000);
+
+  // `near` is a boat below `far` and `far` one below `near`, so neither names any: the path of the one put into the other only gets longer.
+  it('two references that lead to each other are followed no further than once, and give no number', async () => {
+    const circle = inBoat('ref part one : Boat; ref part two : Boat; ref part near : Boat = far.one; ref part far : Boat = near.two;').replace('to lamp.in1;', 'to near.lamp.in1;');
+    const got = await numbersOf({ name: 'circle', beside: circle, holds: 'part b : Boat;', path: 'b.w.load.voltage', is: 24, not: 9 });
+    expect(got).toEqual(Object.fromEntries(Object.keys(got).map((where) => [where, undefined])));
+  }, 60_000);
 });
 
 describe('what no usage and no special changes', () => {
@@ -188,7 +234,7 @@ const load = async (body: string): Promise<{ model: Model; named: (name: string)
 const whyOf = (thing: string): string => `\`load = lamp.in1\` in P::Boat::w names a feature of P::Boat, which is read at P::Boat's own values only, never in each instance of it, and ${thing} reads it otherwise`;
 
 describe('an end that nothing changes, where `check` reads no relation through it', () => {
-  it.each([...TIED, ...ONE_OF])('has its number: $name', async (shape) => {
+  it.each([...TIED, ...ONE_OF, ...BOUND_BESIDE])('has its number: $name', async (shape) => {
     const got = await numbersOf(shape);
     expect(got).toEqual(Object.fromEntries(Object.keys(got).map((where) => [where, shape.is])));
   }, 60_000);
