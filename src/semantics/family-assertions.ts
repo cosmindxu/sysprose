@@ -8,9 +8,10 @@
  * not read. An assertion that no selection has a part in is the matter of a check, and is not here.
  */
 import { isUsage, unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { resolveFullName } from './bind';
 import { connectedAtPlaces, DECIDED_BY_VARIATION, endUnread, isAddedForEnds } from './connected-ends';
 import { bindingClassOf } from './connectors';
-import { after, isSign, partsOf, tokensOf, WORDS } from './expression-tokens';
+import { after, headOf, isSign, operand, partsOf, resultText, tokensOf, WORDS } from './expression-tokens';
 import { effectiveFeatures, redefinedClosure } from './inheritance';
 import { featureIn, nameOf } from './instance-read';
 import { isKindOf } from './metaclasses';
@@ -170,44 +171,126 @@ function assertedAt(model: Model, way: readonly Step[], c: ElementRecord, points
 
 /**
  * What `c`, asserted of the last step of `way`, says over the names of the first, or why this tool does not write it out.
+ * `byReference`: a name in it goes on through a reference, which is then not told by the names what it is.
  */
-export function overNamesOf(model: Model, way: readonly Step[], c: ElementRecord): { text: string } | { why: string } {
+export function overNamesOf(model: Model, way: readonly Step[], c: ElementRecord): { text: string; byReference: boolean } | { why: string } {
   const tokens = tokensOf((c.attrs.expression as string).trim());
-  let why: string | undefined;
+  let why = ofOneOfSeveral(model, way[way.length - 1]!.at, c.attrs.expression as string);
+  let byReference = false;
   const text = tokens.map((t, i) => {
     if (t.is !== 'name' || WORDS.has(t.text) || isSign(tokens[after(tokens, i)], '(')) return t.text;
+    const same = sameForAll(model, c, t.text);
+    if (same !== undefined) return same;
     try {
-      return placed(model, way, way.length - 1, c.ownerId, namesIn(t.text), t.text).map(quote).join('.');
+      const names = placed(model, way, way.length - 1, c.ownerId, namesIn(t.text), t.text);
+      byReference ||= featuresOn(model, way[0]!.at, names).some((f) => f.attrs.isRef === true);
+      return names.map(quote).join('.');
     } catch (e) {
       if (!(e instanceof NotPlaced)) throw e;
       why ??= e.message;
       return t.text;
     }
   });
-  return why === undefined ? { text: text.join('') } : { why };
+  return why === undefined ? { text: text.join(''), byReference } : { why };
+}
+
+/**
+ * What `c` calls `name`, where that is no feature of the family and the same wherever `c` is asked: the number a parameter of `c`
+ * states, or the full name of a number that a package states or of a literal of an enumeration, read outside the texts that name it.
+ */
+function sameForAll(model: Model, c: ElementRecord, name: string): string | undefined {
+  const [first, ...more] = partsOf(name);
+  const isNumber = (f: ElementRecord): boolean => typeof f.attrs.value === 'number' && f.attrs.defaultValue !== true;
+  // A body that was put in is written in the names of the owner: a parameter is none of them.
+  const own = c.attrs.bodyPutIn === true ? undefined : featureIn(model, c, unquoteName(first!)!);
+  if (own !== undefined) return more.length === 0 && isNumber(own) ? operand(resultText(own)) : undefined;
+  const named = headOf(name)[1] === '' ? resolveFullName(model, name, c.ownerId) : undefined;
+  const holder = named?.ownerId == null ? undefined : model.get(named.ownerId);
+  if (named === undefined || holder === undefined || named.attrs.isLibrary === true) return undefined;
+  if (holder.eClass !== 'EnumerationDefinition' && !(holder.eClass.endsWith('Package') && isUsage(named.eClass) && isNumber(named))) return undefined;
+  const names = [named, ...model.ancestors(named.id)].reverse().map((e) => nameOf(model, e));
+  return names.some((n) => n === undefined) ? undefined : names.map((n) => quote(n!)).join('::');
+}
+
+/** What the text connects to the ends of the usage `u`, and of those it redefines: the end, and the path from the part or package that has it. `why`: it does not say. */
+function joinedBy(model: Model, u: ElementRecord): { end: readonly ElementRecord[]; from: ElementRecord; names: string[] }[] | { why: string } {
+  const written = writtenModel(model);
+  const usage = written.get(u.id);
+  const out: { end: readonly ElementRecord[]; from: ElementRecord; names: string[] }[] = [];
+  for (const g of usage === undefined ? [] : lineOf(written, usage)) {
+    const of = connectedAtPlaces(written, g);
+    if ('why' in of) return of;
+    for (const { end, by } of of.places) for (const names of by.map(namesIn)) {
+      const from = model.ancestors(g.id).find((a) => featureIn(model, a, names[0]!) !== undefined);
+      if (from === undefined || featuresOn(model, from, names).length < names.length) return { why: `\`${names.join('.')}\` is not found` };
+      out.push({ end, from, names });
+    }
+  }
+  return out;
+}
+
+/** The features that the text connects to the ends of the usage `u`, or of one it redefines; `undefined` where it is not told which. */
+export function connectedTo(model: Model, u: ElementRecord): ElementRecord[] | undefined {
+  const joined = joinedBy(model, u);
+  return 'why' in joined ? undefined : joined.map(({ from, names }) => featuresOn(model, from, names)[names.length - 1]!);
+}
+
+/**
+ * Why what the usage `u` says in `text` of an end is no fact of all that it names: `connect ba.o to la.i` joins one of the `la : La[2]`,
+ * and leaves open which. A number that is stated there is the same in each and is read; another value may be that of one alone.
+ */
+export function ofOneOfSeveral(model: Model, u: ElementRecord, text: string): string | undefined {
+  const ends = tokensOf(text).flatMap((t) => {
+    const [own, ...rest] = t.is === 'name' && !WORDS.has(t.text) ? namesIn(t.text) : [];
+    const line = own === undefined ? [] : [featureIn(model, u, own)].flatMap((f) => (f === undefined ? [] : lineOf(model, f)));
+    return line.some((g) => g.attrs.isEnd === true) ? [{ own: own!, rest, ids: new Set(line.map((g) => g.id)) }] : [];
+  });
+  const joined = ends.length === 0 ? [] : joinedBy(model, u);
+  for (const { end, from, names } of 'why' in joined ? [] : joined) for (const { own, rest, ids } of ends) {
+    if (!end.some((e) => ids.has(e.id))) continue;
+    const way = featuresOn(model, from, [...names, ...rest]);
+    const several = way.slice(0, names.length).map((f) => (isOneAtMost(model, f) ? undefined : manifold(model, f))).find((m) => m !== undefined);
+    const read = way[names.length + rest.length - 1];
+    if (several === undefined || (read !== undefined && lineOf(model, read).some((g) => typeof g.attrs.value === 'number'))) continue;
+    return `the end \`${own}\` is not read: it is one of several \`${names.join('.')}\`, as ${several}, and no number is stated for them all`;
+  }
+  return undefined;
+}
+
+/** The features a path from `from` goes through, as far as it is one. */
+function featuresOn(model: Model, from: ElementRecord, names: readonly string[]): ElementRecord[] {
+  const out: ElementRecord[] = [];
+  for (const name of names) {
+    const f = featureIn(model, out[out.length - 1] ?? from, name);
+    if (f === undefined) break;
+    out.push(f);
+  }
+  return out;
 }
 
 /**
  * The names of a path that is written in `home`, from the family: `home` is the step of `way` at `level`, something that step is
- * typed by or specialises, or the element that one of these stands in.
+ * typed by or specialises, or the element that one of these stands in. `followed`: the references it was given for.
  */
-function placed(model: Model, way: readonly Step[], level: number, home: ElementId | null, names: readonly string[], written: string): string[] {
+function placed(model: Model, way: readonly Step[], level: number, home: ElementId | null, names: readonly string[], written: string, followed: readonly ElementId[] = []): string[] {
   const at = home === null ? undefined : model.get(home);
   const scope = way[level]?.at;
   if (at === undefined || scope === undefined || written.includes('::')) throw new NotPlaced(`it reads \`${written}\`, which is no feature of the family`, false);
   const declared = featureIn(model, at, names[0]!);
   const here = declared === undefined ? undefined : effectiveFeatures(model, scope.id).find((f) => f.id === declared.id || redefinedClosure(model, f).some((g) => g.id === declared.id));
-  if (here !== undefined) return fromFamily(model, way, level, here, names.slice(1), written);
+  if (here !== undefined) return fromFamily(model, way, level, here, names.slice(1), written, followed);
   // Around the element it is written in, where that is the step before.
   const around = at.ownerId;
   const before = way[level - 1]?.at;
-  if (around === null || before === undefined || !effectiveFeatures(model, before.id).some((f) => f.id === at.id)) throw new NotPlaced(`it reads \`${written}\`, which is no feature of the family`, false);
-  return placed(model, way, level - 1, around, names, written);
+  if (around === null || before === undefined || !effectiveFeatures(model, before.id).some((f) => lineOf(model, f).some((g) => g.id === at.id))) throw new NotPlaced(`it reads \`${written}\`, which is no feature of the family`, false);
+  return placed(model, way, level - 1, around, names, written, followed);
 }
 
 /** The feature `f` of the step at `level`, and `rest` below it, from the family. An end is the feature that is connected to it. */
-function fromFamily(model: Model, way: readonly Step[], level: number, f: ElementRecord, rest: readonly string[], written: string, own = nameOf(model, f)): string[] {
+function fromFamily(model: Model, way: readonly Step[], level: number, f: ElementRecord, rest: readonly string[], written: string, followed: readonly ElementId[] = [], own = nameOf(model, f)): string[] {
   if (own === undefined) throw new NotPlaced(`it reads \`${written}\`, which has no name here`, false);
+  const given = partGiven(model, way.slice(0, level + 1), f, rest, followed);
+  if (given !== undefined) return given;
   if (level === 0) return [own, ...rest];
   const { at, name } = way[level]!;
   const lines = new Set(lineOf(model, f).map((g) => g.id));
@@ -215,37 +298,57 @@ function fromFamily(model: Model, way: readonly Step[], level: number, f: Elemen
     const written = writtenModel(model);
     const usage = written.get(at.id);
     if (usage === undefined) throw new NotPlaced(`the end \`${own}\` is not read: it stands for one of a general`, true);
-    // One that says nothing of what it connects connects what the one it redefines does.
+    // What the one it redefines connects to it still holds: one that says nothing of its ends connects just that.
+    let to: string[] | undefined;
     for (const g of [usage, ...redefinedClosure(written, usage)]) {
       const of = connectedAtPlaces(written, g);
       if ('why' in of) throw new NotPlaced(`the end \`${own}\` is not read: ${of.why}`, true);
-      const place = of.places.find((p) => p.end.some((e) => lines.has(e.id)));
-      if (place === undefined || place.by.length === 0) continue;
-      if (place.by.length > 1) throw new NotPlaced(`the end \`${own}\` is not read: more than one feature is connected to it`, true);
-      return placed(model, way, level - 1, g.ownerId, [...namesIn(place.by[0]!), ...rest], place.by[0]!);
+      const by = of.places.find((p) => p.end.some((e) => lines.has(e.id)))?.by ?? [];
+      const each = by.map((path) => placed(model, way, level - 1, g.ownerId, [...namesIn(path), ...rest], path, followed));
+      if (by.length > 1 || each.some((path) => to !== undefined && path.join('.') !== to.join('.'))) throw new NotPlaced(`the end \`${own}\` is not read: more than one feature is connected to it`, true);
+      to ??= each[0];
     }
+    if (to !== undefined) return to;
     throw new NotPlaced(`the end \`${own}\` is not read: nothing is connected to it`, false);
   }
   if (name === undefined) throw new NotPlaced(`it reads \`${written}\` of a feature with no name`, false);
-  return fromFamily(model, way, level - 1, at, [own, ...rest], written, name);
+  return fromFamily(model, way, level - 1, at, [own, ...rest], written, followed, name);
+}
+
+/**
+ * The path that is `f` of the last step of `way` and `rest` below it, where it goes through a reference that is given a part by its
+ * name (`ref part :>> x = left;`): that part, and what is left of the path. `undefined` where it goes through none.
+ */
+function partGiven(model: Model, way: readonly Step[], f: ElementRecord, rest: readonly string[], followed: readonly ElementId[]): string[] | undefined {
+  const by = f.attrs.isRef === true ? lineOf(model, f).find((g) => g.attrs.value !== undefined) : undefined;
+  if (by === undefined) {
+    const next = rest.length === 0 ? undefined : featureIn(model, f, rest[0]!);
+    return next && partGiven(model, [...way, { at: f, name: nameOf(model, f) }], next, rest.slice(1), followed);
+  }
+  // A default may give way in one instance and not in another.
+  const value = by.attrs.defaultValue === true || by.attrs.initialValue === true ? '' : String(by.attrs.value).trim();
+  const [t, ...more] = tokensOf(value);
+  if (t?.is !== 'name' || more.length > 0 || WORDS.has(t.text) || followed.includes(by.id)) return undefined;
+  try {
+    return placed(model, way, way.length - 1, by.ownerId, [...namesIn(value), ...rest], value, [...followed, by.id]);
+  } catch (e) {
+    if (!(e instanceof NotPlaced)) throw e;
+    return undefined;
+  }
 }
 
 /** Why the path names more than one value, where one of its features may be there more or less often than once. */
 function notOne(model: Model, from: ElementRecord, names: readonly string[]): string | undefined {
-  let at = from;
-  for (const name of names) {
-    const f = featureIn(model, at, name);
-    if (f === undefined) return undefined;
-    const many = manifold(model, f);
-    if (many !== undefined) return many;
-    at = f;
-  }
-  return undefined;
+  return featuresOn(model, from, names).map((f) => manifold(model, f)).find((m) => m !== undefined);
 }
 
+/** The multiplicity that `f`, or the nearest it redefines, states. */
+const manyOf = (model: Model, f: ElementRecord): string | undefined =>
+  lineOf(model, f).map((g) => g.attrs.multiplicity).find((x): x is string => typeof x === 'string')?.replace(/[\s[\]]/g, '');
+const isOneAtMost = (model: Model, f: ElementRecord): boolean => /^([01]\.\.)?1$/.test(manyOf(model, f) ?? '1');
+
 function manifold(model: Model, f: ElementRecord): string | undefined {
-  const m = lineOf(model, f).map((g) => g.attrs.multiplicity).find((x): x is string => typeof x === 'string');
-  const plain = m?.replace(/[\s[\]]/g, '');
+  const plain = manyOf(model, f);
   return plain === undefined || /^1(\.\.1)?$/.test(plain) ? undefined : `\`${nameOf(model, f) ?? `«${f.eClass}»`}\` has the multiplicity [${plain}]`;
 }
 

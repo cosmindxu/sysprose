@@ -103,6 +103,7 @@ import {
   enclosedBindingFrame,
   enclosedBindingsOf,
   equatedPartsRefusal,
+  refusalOfKind,
   failedReadingSentence,
   readingContextsOf,
   subsettingRereadsOf,
@@ -123,6 +124,7 @@ import {
   spelledIn,
   statedValueOf,
   usageOwnedRefusal,
+  type InstanceFrame,
   type InstanceGroup,
   type ReadClause,
   pathBelow,
@@ -134,14 +136,17 @@ import { standInsFor } from './other-values';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
+import type { ConstraintCheck } from './evaluate-model';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
-import { assertedByUsages } from './inherited-assertions';
+import { connectedTo, ofOneOfSeveral, overNamesOf } from './family-assertions';
+import { assertedByUsages, type InheritedAssertion } from './inherited-assertions';
 import { STEP_KINDS, unreadHere, writtenModel } from './path-values';
+import { askedElsewhere } from './proof-contexts';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
-import { callsSomething, isAbsentValue } from './expression-tokens';
-import { type DerivationMemo } from './units-eval';
+import { callsSomething, isAbsentValue, operand, resultText } from './expression-tokens';
+import { expressionValueUnitOf, type DerivationMemo } from './units-eval';
 import { aboutOf, type About } from './unread-reach';
 
 /** Which side of a proof a relation stands on. */
@@ -300,7 +305,8 @@ export interface Obligation {
    * to the requirement that says it, outermost first. It is read by the names of the requirement around, `text`, and
    * its `element.id` ends with that way: one definition may be asked twice.
    *
-   * `sameAs` is the row whose reading this one is, on a row that stands under more assumptions than that one.
+   * `sameAs` is the row whose reading this one is, on a row that stands under more assumptions than that one. `readAs` is
+   * one that reads the same names, by values of its own.
    */
   instance?: {
     baseId: ElementId;
@@ -312,6 +318,7 @@ export interface Obligation {
     through?: readonly ElementId[];
     text?: string;
     sameAs?: ElementId;
+    readAs?: ElementId;
   };
 }
 
@@ -931,7 +938,15 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     out.push(...bindingInstanceRows(model, el, memo));
   }
   out.push(...wholeRequirementRows(model, out, read, byId, memo, inScope));
-  out.push(...instanceRelationRows(model, out, memo, opts.whole ?? []));
+  // What is asked of an instance may be asked of another in turn, by what holds there.
+  let held = instanceRelationRows(model, out, memo, opts.whole ?? []);
+  for (;;) {
+    const more = rowsElsewhere(model, out, held, read, byId, memo);
+    if (more.length === 0) break;
+    out = besideTheirOwn(out, more);
+    held = instanceRelationRows(model, out, memo, opts.whole ?? []);
+  }
+  out.push(...held);
   out = withoutUnreadParameters(model, out, opts.measured === undefined ? [] : [opts.measured]);
 
   for (const contract of contracts) {
@@ -981,6 +996,16 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     o.encodable = { reason: 'unread-binding', detail: equated };
     o.status = statusOf(o.encodable);
   }
+  // But for what is asserted over an end or a reference: nothing that reads the other end is refused for the part this one stands for.
+  for (const o of out) {
+    if (o.role !== 'axiom' || o.encodable !== true || o.instance === undefined || o.instance.text !== undefined) continue;
+    const beside = besideRefusal(model, o);
+    const usage = beside === undefined ? model.get(o.instance.contextId) : undefined;
+    const ofOne = usage === undefined ? undefined : ofOneOfSeveral(model, usage, o.expression);
+    if (beside === undefined && ofOne === undefined) continue;
+    o.encodable = beside !== undefined ? { reason: 'unread-binding', detail: beside } : { reason: 'unread-definition', detail: ofOne! };
+    o.status = statusOf(o.encodable);
+  }
   // Two parts said to be equal and constraints asserted by their names are read as symbols nothing else reads: asserted so, they
   // would limit nothing in the parts, nor what the constraints say.
   for (const o of out) {
@@ -1000,6 +1025,44 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   }
   return out;
 }
+
+/**
+ * Why `o`, asserted in a usage by its type, is no fact of what is beside that usage ({@link equatedPartsRefusal}): over the names of
+ * the outermost one that has the usage, it reads a part that another part is, with a value of its own (`part b1 :> ba { … }`).
+ */
+function besideRefusal(model: Model, o: Obligation): string | undefined {
+  if (o.source !== 'assert' || o.instance === undefined) return undefined;
+  const { baseId, contextId, path } = o.instance;
+  const constraint = equatedPartsRefusal(model, baseId, o.expression, o.instance) === undefined ? undefined : model.get(baseId.split('#')[0]!);
+  const way = constraint === undefined ? [] : wayDown(model, path ?? sharedDefinitions(model).instanceNameOf(contextId), contextId);
+  if (constraint === undefined || way.length < 2) return undefined;
+  const as = overNamesOf(model, way, constraint);
+  if (!('text' in as)) return refusalOfKind(model, 'subsetting', baseId, o.expression, o.instance);
+  return refusalOfKind(model, 'subsetting', constraint.id, as.text, { contextId: way[0]!.at.id, path: way[0]!.instance });
+}
+
+/**
+ * What `el` asserts in the usage `context`, the instance `path`, where it reads an end that is connected and that the reading does
+ * not say the feature of: over the names of the outermost one that has the usage. Its own names would be about nothing: where the
+ * others cannot be told, it is about what is connected, or about anything. `undefined` where it reads no such end.
+ */
+function overEndsRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, memo: DerivationMemo): Obligation | undefined {
+  const unread = refusalOfKind(model, 'end', el.id, (el.attrs.expression as string).trim(), { contextId: context.id, path });
+  const joined = unread === undefined ? [] : connectedTo(model, context);
+  if (unread === undefined || joined?.length === 0) return undefined;
+  const way = wayDown(model, path, context.id);
+  const as = way.length < 2 ? { why: unread } : overNamesOf(model, way, el);
+  const row = inheritedAssertRow(model, el, way[0]!.at, way[0]!.instance, path, as, memo);
+  if ('text' in as) return row;
+  return joined === undefined ? { ...row, readsAnything: true } : { ...row, unreadDeps: [...new Set(joined.flatMap((f) => [...insideOf(model, f.id)]))] };
+}
+
+/** The instance `path` of `reader`, and what has it, the outermost first and without the packages: each with its name in the one before. */
+function wayDown(model: Model, path: string, reader: ElementId): { at: ElementRecord; name: string | undefined; instance: string }[] {
+  const frames = framesOf(model, path);
+  return [...frames, { instance: path, reader }].map((f, k) => ({ at: model.require(f.reader), name: k === 0 ? undefined : f.instance.slice(frames[k - 1]!.instance.length + 2), instance: f.instance }));
+}
+const framesOf = (model: Model, instance: string): InstanceFrame[] => (sharedDefinitions(model).framesAbove(instance) ?? []).filter((f) => !model.require(f.reader).eClass.endsWith('Package'));
 
 /** The feature whose value the row states, where it states one. */
 export const featureOfValue = (r: Pick<Obligation, 'source' | 'element' | 'instance'>): ElementId | undefined => (r.source === 'feature-value' ? (r.instance?.featureId ?? r.element.id) : undefined);
@@ -1560,6 +1623,11 @@ function instanceRows(
     // (E7) — refused in the check's sentence over a member stated twice there —
     // and an assert adds no axiom there.
     const reread = rereads.get(context.id);
+    const overEnds = filed.source === 'assert' ? overEndsRow(model, el, context, definitions.instanceNameOf(context.id), memo) : undefined;
+    if (overEnds !== undefined) {
+      out.push(overEnds);
+      continue;
+    }
     // A general's body as the context spells it: Q's `p.x` is q's `pp.x` over `part pp :>> p` ({@link respelledIn}).
     const text =
       reread?.expression ??
@@ -1966,10 +2034,24 @@ export function axiomCheckOf<C extends { result: string }>(model: Model, checks:
   return clause?.result === 'satisfied' ? clause : undefined;
 }
 
-/** The checks of `rows` by the id of each: a row whose reading is another one's, under more assumptions, has that one's. */
-export function checksOfRows<C>(checks: ReadonlyMap<string, C>, rows: readonly Obligation[]): ReadonlyMap<string, C> {
-  const same = rows.filter((r) => r.instance?.sameAs !== undefined && checks.has(r.instance.sameAs) && !checks.has(r.element.id));
-  return same.length === 0 ? checks : new Map([...checks, ...same.map((r) => [r.element.id, checks.get(r.instance!.sameAs!)!] as const)]);
+/**
+ * The checks of `rows` by the id of each: a row whose reading is another one's, under more assumptions, has that one's. One that reads
+ * the same names by values of its own has of it only why it is undecided: what was worked out there may be otherwise here.
+ */
+export function checksOfRows(checks: ReadonlyMap<string, ConstraintCheck>, rows: readonly Obligation[]): ReadonlyMap<string, ConstraintCheck> {
+  const names = new Map(rows.map((r) => [r.element.id, r.element.qualifiedName]));
+  const more = rows.flatMap((r): [string, ConstraintCheck][] => {
+    const { sameAs, readAs } = r.instance ?? {};
+    const there = checks.get(sameAs ?? readAs ?? '');
+    if (there === undefined || checks.has(r.element.id)) return [];
+    if (sameAs !== undefined) return [[r.element.id, there]];
+    const why =
+      there.result === 'unknown'
+        ? { message: there.message, ...(there.cause !== undefined ? { cause: there.cause } : {}) }
+        : { message: `Could not evaluate: what it reads is worked out for \`${names.get(readAs!)}\` only, by values that may be given otherwise here` };
+    return [[r.element.id, { id: r.element.id, ownerId: there.ownerId, expression: there.expression, result: 'unknown', ...why }]];
+  });
+  return more.length === 0 ? checks : new Map([...checks, ...more]);
 }
 
 /** A relation as {@link obligationsOf} filed it, to be read again elsewhere. */
@@ -1983,6 +2065,14 @@ interface FiledRelation {
 }
 
 const wayOf = (c: ReadClause | undefined): string => (c === undefined ? '' : c.id.slice(c.said.clause.id.length));
+
+function relationOfClause(c: ReadClause, read: ReadonlyMap<ElementId, FiledRelation>, contracts: ReadonlyMap<ElementId, Contract>): FiledRelation | undefined {
+  if (c.said.refused !== undefined) return undefined;
+  const by = c.said.through.at(-1);
+  if (by === undefined) return read.has(c.el.id) ? { ...read.get(c.el.id)!, clause: c } : undefined;
+  const contract = contracts.get(by.id);
+  return { el: c.el, raw: c.said.text, filed: { role: 'obligation', source: 'require' }, clause: c, ...(contract ? { contract } : {}) };
+}
 
 /** The relation read in `only`, or, without it, wherever it is read otherwise. */
 function rowsOfRelation(model: Model, f: FiledRelation, memo: DerivationMemo, only?: readonly ElementRecord[]): Obligation[] {
@@ -2040,13 +2130,7 @@ function wholeRequirementRows(
   for (const r of filed) if (r.instance === undefined) own.set(r.element.id, r);
 
   const requirements = model.all().filter((el) => REQUIREMENT_KINDS.has(el.eClass) && isUserModelElement(model, el) && !isNonNormativeStatement(model, el.id) && !underNonNormativeStatement(model, el));
-  const relationOf = (c: ReadClause): FiledRelation | undefined => {
-    if (c.said.refused !== undefined) return undefined;
-    const by = c.said.through.at(-1);
-    if (by === undefined) return read.has(c.el.id) ? { ...read.get(c.el.id)!, clause: c } : undefined;
-    const contract = contracts.get(by.id);
-    return { el: c.el, raw: c.said.text, filed: { role: 'obligation', source: 'require' }, clause: c, ...(contract ? { contract } : {}) };
-  };
+  const relationOf = (c: ReadClause): FiledRelation | undefined => relationOfClause(c, read, contracts);
   const goals = (c: ReadClause): boolean => c.said.role === 'require';
   /** The clauses a requirement stands under, by the names of the one that writes each. */
   const assumedBy = (id: ElementId): ReadClause[] => definitions.clausesAt(id).filter((c) => !goals(c));
@@ -2148,6 +2232,77 @@ function wholeRequirementRows(
   out.push(...unreadClauses(model, contracts, own, inScope));
   out.push(...inheritedPremises(model, [...filed, ...out], relationOf, memo));
   return out;
+}
+
+/**
+ * The rows of the relations of `rows` where what a proof of one may rest on is given otherwise ({@link ./proof-contexts}): read there,
+ * a requirement whole. Where one cannot be read there, a row says so, undecided.
+ */
+function rowsElsewhere(
+  model: Model,
+  rows: readonly Obligation[],
+  held: readonly Obligation[],
+  read: ReadonlyMap<ElementId, FiledRelation>,
+  contracts: ReadonlyMap<ElementId, Contract>,
+  memo: DerivationMemo,
+): Obligation[] {
+  const { asked, notAsked } = askedElsewhere(model, rows, held);
+  if (asked.length === 0 && notAsked.length === 0) return [];
+  const definitions = sharedDefinitions(model);
+  const out = new Map<string, Obligation>();
+  const filed = new Map(rows.map((r) => [r.element.id, r]));
+  const symbols = (r: Obligation): string => r.vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
+  const add = (r: Obligation, as?: string): void => {
+    if (filed.has(r.element.id) || out.has(r.element.id)) return;
+    const alike = as === undefined ? {} : symbols(filed.get(as)!) === symbols(r) ? { sameAs: as } : { readAs: as };
+    out.set(r.element.id, as === undefined ? r : { ...r, instance: { ...r.instance!, ...alike } });
+  };
+  /** The row that reads what `f` itself names as `context` does. */
+  const asIn = (f: FiledRelation, context: ElementRecord): string | undefined => {
+    if (f.el.ownerId === null || (f.clause?.said.through.length ?? 0) > 0) return undefined;
+    const readings = definitions.readingsApart(f.el.ownerId, relationNamesOf(f.raw));
+    const how = readings.get(context.id);
+    if (how === undefined) return filed.has(f.el.id) ? f.el.id : undefined;
+    return [...readings].flatMap(([id, x]) => (x === how && filed.has(`${f.el.id}@${id}`) ? [`${f.el.id}@${id}`] : []))[0];
+  };
+  const relationOf = (c: ReadClause): FiledRelation | undefined => (c.said.within === c.el.ownerId ? relationOfClause(c, read, contracts) : undefined);
+  for (const { row, context, path } of asked) {
+    if (row.requirement !== null) {
+      const clauses = definitions.clausesAt(context.id).flatMap((c) => relationOf(c) ?? []).map((f) => ({ f, rows: rowsOfRelation(model, f, memo, [context]) }));
+      for (const c of clauses) for (const r of c.rows) add(r, asIn(c.f, context));
+      for (const r of inheritedPremises(model, clauses.flatMap((c) => c.rows), relationOf, memo)) add(r);
+      continue;
+    }
+    const f = read.get(row.instance?.baseId ?? row.element.id);
+    if (f === undefined) continue;
+    if (path === undefined) for (const r of instanceRows(model, f.el, f.raw, f.filed, memo, f.contract, [context]).rows) add(r, asIn(f, context));
+    else for (const r of groupGoalRows(model, f.el, f.raw, f.filed, memo, f.contract, { relationId: f.el.id, usageId: context.id, definitionId: context.id, instances: ['', path], expanded: true }, false)) add(r);
+  }
+  for (const { row, context, name } of notAsked) {
+    const where = definitions.contextName(context.id);
+    const encodable: Encodable = {
+      reason: 'unread-definition',
+      detail: `${where} gives ${name === undefined ? 'something' : `\`${name}\``} otherwise, which a proof of this relation may rest on, and it is not read there`,
+    };
+    const element = { ...row.element, id: `${row.element.id}@${context.id}`, qualifiedName: `${row.element.qualifiedName} in ${where}` };
+    add({ ...row, element, node: null, vars: [], sortPerVar: {}, encodable, status: statusOf(encodable), instance: { ...row.instance, baseId: row.instance?.baseId ?? row.element.id, contextId: context.id } });
+  }
+  return [...out.values()];
+}
+
+/** `rows` with each of `more` after the last one of the same relation. */
+function besideTheirOwn(rows: readonly Obligation[], more: readonly Obligation[]): Obligation[] {
+  const relation = (r: Obligation): ElementId => r.instance?.baseId ?? r.element.id;
+  const waiting = new Map<ElementId, Obligation[]>();
+  for (const r of more) waiting.set(relation(r), [...(waiting.get(relation(r)) ?? []), r]);
+  const out: Obligation[] = [];
+  for (const r of [...rows].reverse()) {
+    const mine = waiting.get(relation(r));
+    if (mine !== undefined) out.push(...[...mine].reverse());
+    waiting.delete(relation(r));
+    out.push(r);
+  }
+  return [...out.reverse(), ...[...waiting.values()].flat()];
 }
 
 /** What a requirement that something satisfies says and this tool does not read: a row for each, undecided, with the reason. */
@@ -2872,7 +3027,7 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
   for (const r of rows) {
     if (r.instance && r.instance.path === undefined && r.instance.featureId === undefined) {
       done.add(`${r.instance.baseId} ${definitions.instanceNameOf(r.instance.contextId)}`);
-    }
+    } else if (r.instance?.text !== undefined) done.add(`${r.instance.baseId} ${r.element.id.slice(r.instance.baseId.length + 1)}`);
   }
   const pending: ReadValue[] = [];
   // A usage's own feature a row reads by its own symbol, by the usage's id: its
@@ -2943,9 +3098,10 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
         if (done.has(key)) continue;
         if (!bindings && isAsserted(c) && typeof c.attrs.expression === 'string' && c.attrs.expression.trim() !== '') {
           done.add(key);
-          const row = instanceAssertRow(model, c, context, path, memo);
+          const overEnds = overEndsRow(model, c, context, path, memo);
+          const row = overEnds ?? instanceAssertRow(model, c, context, path, memo);
           // Refused whole, a conjunction is filed as its conjuncts, as the model-level row is ({@link conjunctAxioms}).
-          const split = row.encodable !== true ? instanceConjunctRows(model, c, context, path, memo) : undefined;
+          const split = row.encodable !== true && overEnds === undefined ? instanceConjunctRows(model, c, context, path, memo) : undefined;
           for (const r of split ?? [row]) file(r);
         } else if (isBindingEdge(c)) {
           done.add(key);
@@ -2963,8 +3119,10 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
       // instance below this one.
       if (leading.size > 0) nested(holder, path, filedAt.get(path) ?? 0);
     }
-    if (bindings) return;
-    // What the usages it has assert of features beside them: an interface of a general connects the ports of this one.
+    if (!bindings) besides(path, context);
+  };
+  // What the usages it has assert of features beside them: an interface of a general connects the ports of this one.
+  const besides = (path: string, context: ElementRecord): void => {
     for (const { constraint, path: below, as } of assertedByUsages(model, context)) {
       const at = `${path}::${below.join('::')}`;
       const key = `${constraint.id} ${at}`;
@@ -3004,6 +3162,8 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
   // All of what is asked about, and each value stated in it. A reference that is given a thing, and the end of a connection, are
   // names of what is elsewhere: it is held there, with the values it has. What is in it comes first: read for itself, and not by the
   // names of what it is in.
+  // But for what is asserted of features beside, which is said by the names of the whole, and before the rest.
+  for (const id of whole) besides(definitions.instanceNameOf(id), model.require(id));
   for (const id of whole) {
     const read = definitions.denote(id);
     const values = [...read.values()].map((d) => ({ d, name: definitions.nameOf(d.feature) }));
@@ -3172,6 +3332,8 @@ function instanceValueRow(
       text = String(stood);
     }
   }
+  const beside = besideValueRow(model, valueSource, text.trim(), target, context, path, memo, symbol);
+  if (beside !== undefined) return beside;
   const reading = readRelation(model, { ...valueSource, id: target.id, ownerId: context.id }, text.trim(), memo, name, valueSource, path);
   // A value reading a name the instance declares anew without `:>>` (`part e : D { attribute u = 9.0; }` over D's `u default
   // = 5.0; v = u * 2.0`): refused with the asserts and bindings that do. By name v is 18 there, by D's own u it is 10, and
@@ -3199,6 +3361,32 @@ function instanceValueRow(
     ...readFields(reading),
     instance: { baseId: valueSource.id, contextId: context.id, featureId: target.id, path, symbol },
   };
+}
+
+/**
+ * The value of `target` in the instance `path`, where `source` works it out from what is beside that: the gap `y.v - x.v` that E's l
+ * has of the ports of E is, for the l of F, that of F's. It is written over the names of the outermost one that has the instance, as
+ * what is asserted of it is ({@link assertedByUsages}). `undefined` where it reads nothing beside it.
+ */
+function besideValueRow(model: Model, source: ElementRecord, text: string, target: ElementRecord, context: ElementRecord, path: string, memo: DerivationMemo, symbol: string): Obligation | undefined {
+  const definitions = sharedDefinitions(model);
+  const [name, names, unit] = [definitions.nameOf(source), relationNamesOf(text), expressionValueUnitOf(source)];
+  if (name === undefined || names.length === 0) return undefined;
+  // E's l, and what E has around it: read in an l of F, or in `interface :>> l;`, the names of a value lead there.
+  const theirs = [context, ...redefinedClosure(model, context)].map((g) => definitions.instanceNameOf(g.id));
+  const around = theirs.flatMap((own) => framesOf(model, own));
+  if (around.length === 0) return undefined;
+  const isIn = (instance: string, of: string): boolean => instance === of || instance.startsWith(`${of}::`);
+  const known = definitions.denote(context.id);
+  const instances = names.flatMap((n) => known.get(n)?.instance ?? []);
+  const way = wayDown(model, path, context.id);
+  const frames = way.slice(0, -1);
+  const beside = instances.some((i) => around.some((f) => isIn(i, f.instance)) && !frames.some((f) => isIn(i, f.instance)) && !theirs.some((own) => isIn(i, own)));
+  if (!beside && (refusalOfKind(model, 'end', source.id, text, { contextId: context.id, path }) === undefined || connectedTo(model, context)?.length === 0)) return undefined;
+  const says = { ...source, id: target.id, attrs: { ...source.attrs, expression: `${exprRef(name)} == ${operand(unit === undefined ? text : resultText({ attrs: { value: text, unit } }))}` } };
+  const [first] = frames;
+  const row = inheritedAssertRow(model, says, way[0]!.at, first?.instance ?? path, path, first ? overNamesOf(model, way, says) : { why: 'what it is a part of is not told' }, memo);
+  return { ...row, source: 'feature-value', instance: { baseId: source.id, contextId: context.id, featureId: target.id, path, symbol } };
 }
 
 /** An assert of `context`'s types, read for the instance `path` of `context`. */
@@ -3243,12 +3431,18 @@ function instanceAssertRow(
 }
 
 /** What `el` asserts of a usage `at` that `context`, read as the instance `path`, has: over the names of `context` ({@link assertedByUsages}). */
-function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, at: string, as: { text: string } | { why: string }, memo: DerivationMemo): Obligation {
+function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, at: string, as: InheritedAssertion['as'], memo: DerivationMemo): Obligation {
   const text = 'text' in as ? as.text : (el.attrs.expression as string);
   const row = instanceAssertRow(model, { ...el, ownerId: context.id, attrs: { ...el.attrs, expression: text } }, context, path, memo);
   const element = instanceElement(model, el, at);
   const instance = { baseId: el.id, contextId: context.id, path, text };
-  if ('text' in as) return { ...row, element, instance };
+  if ('text' in as) {
+    // What it says through a reference, or of a part, that is read as another than this instance has is no fact of the instance.
+    const here = { contextId: context.id, path };
+    const other = row.encodable !== true ? undefined : as.byReference ? equatedPartsRefusal(model, el.id, text, here) : refusalOfKind(model, 'subsetting', el.id, text, here);
+    const encodable: Encodable = other === undefined ? row.encodable : { reason: 'unread-binding', detail: other };
+    return { ...row, element, instance, encodable, status: statusOf(encodable) };
+  }
   // A name that names nothing where it is written is a fault of the text, not of this reading.
   const read = readRelation(model, el, text, memo);
   const written = read.encodable;

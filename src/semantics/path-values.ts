@@ -27,14 +27,14 @@
  * variant leaves as it is keeps its value, a variant its own, and what a configuration selects ({@link familyReading}) too.
  */
 import type { AttrValue, ElementId, ElementRecord } from '@core/index';
-import { isDefinition, isUsage, Model } from '@core/index';
+import { isDefinition, isTypingSpecialization, isUsage, Model } from '@core/index';
 import { callsNotedAs, callsPutIn, noted, putInTexts, unreadText, type Need } from './calculation-calls';
 import { bodiesPutIn } from './constraint-bodies';
 import { conforms } from './conformance';
-import { connectedEndsPutIn, relationsPutBack, stoodInFor } from './connected-ends';
+import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, takeEndBack } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
 import { listsPutIn } from './written-lists';
 
 export { isAbsentValue };
@@ -73,7 +73,8 @@ export function pathValuesNested(model: Model): Model {
   const from = familyReading(model);
   const hit = readings.get(from);
   if (hit !== undefined && hit.rev === from.rev) return hit.reading;
-  const reading = withholdVariations(from);
+  const held = withholdVariations(from);
+  const reading = held === from ? from : endsTakenBack(held);
   readings.set(from, { rev: from.rev, reading });
   if (reading !== from) {
     written.set(reading, writtenModel(from));
@@ -90,10 +91,19 @@ export function familyReading(model: Model): Model {
   // The ends first: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
   // those of the place it is put in.
   const ends = connectedEndsPutIn(read(model));
-  const reading = bodiesPutIn(callsPutIn(listsPutIn(ends)), ends);
+  const reading = endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
   return reading;
+}
+
+/**
+ * `reading` as it is handed out: an end that something in it has otherwise ({@link endsReadOtherwise}) holds the reason in place of a path,
+ * so whoever reads a value through it finds none. Asked of what is put in and withheld by now, for that may change a port as well.
+ */
+function endsTakenBack(reading: Model): Model {
+  const unread = endsReadOtherwise(reading);
+  return unread.length === 0 ? reading : readingFrom(reading, (m) => unread.forEach(({ end, why }) => takeEndBack(m, end, why)));
 }
 
 /** The reading `model` for a report on what its flows and allocations join ({@link relationsPutBack}). */
@@ -504,8 +514,8 @@ function nest(m: Model, p: PathValue): ElementId | null | undefined {
  * it read what D says of w.
  */
 export function land(m: Model, id: ElementId, was: ElementId, scope: ElementId): void {
-  for (const r of m.ofKind('Redefinition')) {
-    const f = r.target?.includes(was) === true ? m.get(r.source?.[0] ?? '') : undefined;
+  for (const r of m.relationshipsTo(was)) {
+    const f = r.eClass === 'Redefinition' ? m.get(r.source?.[0] ?? '') : undefined;
     if (f === undefined || f.id === id || f.ownerId === null || f.ownerId === scope) continue;
     const over = [...generalizationsOf(m, f.ownerId), ...redefinedClosure(m, m.require(f.ownerId))];
     if (over.some((g) => g.id === scope)) m.update(r.id, { target: r.target!.map((t) => (t === was ? id : t)) });
@@ -616,8 +626,18 @@ function withholdVariations(model: Model): Model {
   return copy;
 }
 
-/** The usages of `id` but its variants, and what selects one: what they say beside no variant is a value of none of them. */
-const usagesOf = (m: Model, id: ElementId): ElementRecord[] => [...m.all()].filter((u) => u.id !== id && isUsage(u.eClass) && u.attrs.isLibrary !== true && isOpen(m, u, id));
+/**
+ * The usages of `id` but its variants, and what selects one: what they say beside no variant is a value of none of them. Found from `id`
+ * down, by what the model lists at each: every usage asked for all it is one of took a minute where eight hundred ends are left unread.
+ */
+function usagesOf(m: Model, id: ElementId): ElementRecord[] {
+  const ones = new Set([id]);
+  for (const x of ones) {
+    for (const r of m.relationshipsTo(x)) if (isTypingSpecialization(r.eClass)) r.source?.forEach((one) => ones.add(one));
+    for (const c of m.children(x)) if (variantGeneral(m, c.id).some((g) => g.id === x)) ones.add(c.id);
+  }
+  return [...ones].flatMap((x) => m.get(x) ?? []).filter((u) => u.id !== id && isUsage(u.eClass) && u.attrs.isLibrary !== true && isOpen(m, u, id));
+}
 
 /** Leave each of `paths` below `id` unread, there and where a usage of it states one. */
 export function withholdBelow(m: Model, id: ElementId, paths: readonly string[][], text: (path: readonly string[]) => string): void {

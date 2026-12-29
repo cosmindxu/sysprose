@@ -125,11 +125,11 @@ const JUDGES = new Set(['constraint-violation', 'constraint-by-instance', 'targe
 const SELECTION = /is a selection constraint over the variation points of /;
 type Finding = CheckReport['diagnostics'][number];
 
-/** What the constraints of a report came to, for its summary line: `1 constraint violated, 2 not judged`, or nothing. */
+/**
+ * What the constraints of a report came to, for its summary line: `1 constraint violated, 2 not judged`, or nothing. Each counts once,
+ * by the worst that is said of it: a finding is about one part that has it, or about several.
+ */
 function constraintsSaid(report: CheckReport): string {
-  const of = report.diagnostics.filter((d) => JUDGES.has(d.ruleId));
-  const violated = of.filter((d) => d.severity !== 'info').length;
-  const infos = of.filter((d) => d.severity === 'info');
   // Whatever is not said to hold was not judged: a wording nobody thought of here must not read as OK.
   const holds = (d: Finding): boolean =>
     d.instances !== undefined
@@ -137,11 +137,18 @@ function constraintsSaid(report: CheckReport): string {
       : SELECTION.test(d.message)
         ? !/ (PARTIAL|NOT EVALUATED|INVALID selection|HOLDS over the constraints read)\b|no configuration is written/.test(d.message)
         : / (meets?|holds?) |satisfied/.test(d.message) && !/could not/i.test(d.message);
-  const open = infos.filter((d) => !holds(d));
-  // Of a definition that states no value: what it comes to stands in the rows of those that state one.
-  const elsewhere = open.filter((d) => / evaluated per specialisation: /.test(d.message)).length;
-  const counts: [number, string][] = [[violated, 'violated'], [open.length - elsewhere, 'not judged'], [elsewhere, 'judged only where a value is given']];
-  return counts
+  // Of a definition that states no value, what it comes to stands in the rows of those that state one.
+  const words = ['violated', 'not judged', 'judged only where a value is given', 'holds'];
+  const comesTo = (d: Finding): number => (d.severity !== 'info' ? 0 : holds(d) ? 3 : / evaluated per specialisation: /.test(d.message) ? 2 : 1);
+  const worst = new Map<string, number>();
+  for (const d of report.diagnostics) {
+    if (!JUDGES.has(d.ruleId)) continue;
+    const constraint = d.relationId ?? d.elementId ?? d.id;
+    worst.set(constraint, Math.min(worst.get(constraint) ?? 3, comesTo(d)));
+  }
+  return words
+    .slice(0, 3)
+    .map((word, k) => [[...worst.values()].filter((w) => w === k).length, word] as const)
     .filter(([n]) => n > 0)
     .map(([n, word], k) => (k > 0 ? `${n} ${word}` : `${n} constraint${n === 1 ? '' : 's'} ${word}`))
     .join(', ');

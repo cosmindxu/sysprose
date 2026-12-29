@@ -36,6 +36,12 @@ function run(args: string[], input?: string): Run {
   }
 }
 
+/** The exit code and the last line of what the check says of a package with `body` in it. */
+function last(body: string, ...more: string[]): { code: number; line: string } {
+  const r = run(['-', ...more], `package P { private import ScalarValues::*; ${body} }`);
+  return { code: r.code, line: r.stdout.split('\n').find((l) => l.startsWith('<stdin>: ')) ?? '' };
+}
+
 describe('L7 — CLI contract', () => {
   it('exits 0 and says OK for a file with no errors', () => {
     const r = run([`${FIX}/L0-empty-file/fixed.sysml`]);
@@ -101,10 +107,6 @@ describe('L7 — CLI contract', () => {
   }, 60_000);
 
   it('says OK only where no constraint is violated and none was left unjudged, and keeps its exit code', () => {
-    const last = (body: string, ...more: string[]): { code: number; line: string } => {
-      const r = run(['-', ...more], `package P { private import ScalarValues::*; ${body} }`);
-      return { code: r.code, line: r.stdout.split('\n').find((l) => l.startsWith('<stdin>: ')) ?? '' };
-    };
     const met = 'part a { attribute m : Real = 1.0; constraint c { m <= 2.0 } }';
     const violated = 'part b { attribute m : Real = 3.0; constraint c { m <= 2.0 } }';
     const open = 'part d { attribute m : Real; constraint c { m <= 2.0 } }';
@@ -123,6 +125,20 @@ describe('L7 — CLI contract', () => {
     );
     // The language alone was asked: what the design does is told as left out.
     expect(last(violated, '--only', 'language')).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: OK for language alone — 0 error/) });
+  }, 120_000);
+
+  it('counts a constraint once, however many parts it is read in, by the worst of what it comes to', () => {
+    const says = (body: string): string => last(body).line.replace(/^<stdin>: | — .*$/g, '');
+    const T = (asserts: string): string => `part def T { attribute m : Real; ${asserts} }`;
+    const part = (name: string, m: number): string => `part ${name} : T { attribute :>> m = ${m}.0; }`;
+    expect(says(`${T('constraint c { m <= 2.0 }')} ${part('a', 3)} ${part('b', 4)} ${part('d', 1)}`)).toBe('loads, but 1 constraint violated');
+    // through a binding, where a finding counts the parts and one more names each
+    const Q = 'part def T { attribute m : Real default = 1.0; assert constraint c { m <= 2.0 } } part def Q { attribute n : Real default = 1.0; part t : T; bind t.m = n; }';
+    expect(says(`${Q} part a : Q { attribute :>> n = 3.0; } part b : Q { attribute :>> n = 4.0; }`)).toBe('loads, but 1 constraint violated');
+    // two with no name are two
+    expect(says(`${T('constraint { m <= 2.0 } constraint { m >= 5.0 }')} ${part('a', 3)} ${part('b', 4)}`)).toBe('loads, but 2 constraints violated');
+    // met in one part, and not judged in the other
+    expect(says(`${T('attribute n : Real; constraint c { m <= n }')} part a : T { attribute :>> m = 1.0; attribute :>> n = 2.0; } part b : T { attribute :>> m = 1.0; }`)).toMatch(/^loads, but 1 constraint not judged$/);
   }, 120_000);
 
   it('checks several files at once and fails if any one fails', () => {

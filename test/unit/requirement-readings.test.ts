@@ -111,6 +111,16 @@ describe('a definition is asked by the requirements that are of it', () => {
     const { groups } = await consistencyReport(await load(`${D()} part def F :> E; requirement r : D { subject f : F; attribute :>> top = 4.5; } ${FLOOR}`), {});
     expect(Object.fromEntries(groups.map((g) => [g.subject?.typeQualifiedName, g.outcome]))).toEqual({ 'P::E': 'consistent', 'P::F': 'inconsistent' });
   }, 60_000);
+  // The subject it takes the place of is no type of it: `subject :>> e : F;` is an F.
+  it.each(['subject f : F;', 'subject :>> e : F;', 'subject f : F :>> e;', 'subject f :>> e : F;'])('of a special subject, written `%s`', async (subject) => {
+    const of = `part def F :> E { attribute c : Real; attribute :>> m = c + 1.0; } requirement def L { subject e : E; require constraint { e.m >= 6.0 } } requirement def L2 :> L { ${subject} } requirement low { subject f : F; require constraint { f.m <= 4.0 } }`;
+    const { groups } = await consistencyReport(await load(of), {});
+    expect(groups.map((g) => [g.subject?.typeQualifiedName, g.outcome, g.requirements.length])).toEqual([['P::F', 'inconsistent', 2]]);
+    expect((await most(`${of} part one : F;`, false, [], 'P::one::m'))![0]).toBe('vacuous');
+  }, 60_000);
+  it('of its own subject, written again with no type', async () => {
+    expect(await onE(`requirement def L { subject e : E; require constraint { e.m >= 6.0 } } requirement def L2 :> L { subject :>> e; } ${LOW}`)).toMatchObject({ outcome: 'inconsistent', of: ['L2', 'low'] });
+  }, 60_000);
 });
 
 describe('a limit with a structure stands as one without', () => {

@@ -9,11 +9,14 @@
  * reference that redefines the end with the connected path as its value (`ref port :>> nut = w.n;`). What a relation over
  * the ends is in that usage is then read like any other in an instance. Where the text does not say which one feature an
  * end is, or says it in a way this does not follow, the reference holds the reason in place of a path
- * ({@link endUnread}), and every relation through it is undecided with that reason. Ends no text reads get none, so most
- * models are their own reading.
+ * ({@link endUnread}), and every relation through it is undecided with that reason. So it does for an end of a definition's
+ * connection that a usage or a special of that definition has otherwise ({@link endsReadOtherwise}). Ends no text reads get
+ * none, so most models are their own reading.
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage } from '@core/index';
+import { typeOf } from './calculation-kinds';
+import { referenceRefusal } from './defining-equation';
 import { isKindOf } from './metaclasses';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
 import { featureNamed, land, leaveUnread, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
@@ -993,13 +996,47 @@ function putIn(m: Model, { usage, named, ends }: PlannedUsage): void {
       m.create('Redefinition', { id: `${id}::r${k}`, ownerId: at, source: [at], target: [e.id], attrs: { addedForEnds: holder } });
       land(m, at, e.id, holder);
     }
-    if ('why' in value) {
-      // Unread, and so is each value the end would have by its type: one read there would be said of what is not known.
-      const text = (path: readonly string[]): string => quote(`${path.length === 0 ? '' : `${path.join('.')} of `}the end ${name}: ${value.why.replace(/['\\`]/g, '')}`);
-      withholdBelow(m, at, valuesBelow(m, m.require(at), (f) => f.eClass === 'AttributeUsage'), text);
-      for (const f of m.descendants(at)) if (f.attrs.ofVariation === at) m.setAttrs(f.id, { addedForEnds: holder });
-    }
+    if ('why' in value) withholdValues(m, at, name, value.why);
   }
+}
+
+/**
+ * Leave unread each value that the end `at` would have by its type, and one it would have itself: read there, it would be said of what is
+ * not known. Each keeps the type it is declared with, so a relation that compares it with `20 [V]` is refused for the end and not for its unit.
+ */
+function withholdValues(m: Model, at: ElementId, name: string, why: string): void {
+  const end = m.require(at);
+  const text = (path: readonly string[]): string => quote(`${path.length === 0 ? '' : `${path.join('.')} of `}the end ${name}: ${why.replace(/['\\`]/g, '')}`);
+  withholdBelow(m, at, valuesBelow(m, end, (f) => f.eClass === 'AttributeUsage'), text);
+  for (const f of m.descendants(at)) {
+    if (f.attrs.ofVariation !== at) continue;
+    const type = typeOf(m, f);
+    m.setAttrs(f.id, { addedForEnds: end.ownerId!, ...(type === undefined ? {} : { type: m.qualifiedName(type.id) }) });
+  }
+  if (redefinedClosure(m, end).some((g) => g.attrs.value !== undefined)) leaveUnread(m, at, `the end ${name}: ${why}`);
+}
+
+/**
+ * The ends of `reading` that are not the same, with the same values, in all that has the connection; each with why.
+ *
+ * A connection of a definition joins what each thing of that definition has: in a usage or a special that gives its lamp another port, or
+ * the port another value, `lamp.in1` is that one. An end is read once, where it is written, as the definition has it. No check reads a
+ * relation through it then ({@link referenceRefusal}), but a value had no such gate: whoever read one was told the definition's for the
+ * usage's. So that question is put to every end before anyone reads it, and there is no second list of the ways to give a port another
+ * value. An end that a relation only ties to such a one (`supply.voltage >= load.voltage`) is what it is everywhere, and stays read.
+ */
+export function endsReadOtherwise(reading: Model): { end: ElementRecord; why: string }[] {
+  return [...reading.all()].filter(isConnectedEnd).flatMap((end) => {
+    const refusal = referenceRefusal(reading, end);
+    // Its last clause says what follows for a relation (`…, so no relation that reads through it is read`).
+    return refusal === undefined ? [] : [{ end, why: refusal.replace(/, so no relation (?!.*, so no relation ).*$/s, '') }];
+  });
+}
+
+/** Take back, in the reading `m`, which feature the end `end` is: it is unread for the reason `why`, as one is whose path is not followed. */
+export function takeEndBack(m: Model, end: ElementRecord, why: string): void {
+  m.setAttrs(end.id, { value: undefined, defaultValue: undefined, connectedEnd: undefined, isRef: true, endUnread: why });
+  withholdValues(m, end.id, effectiveNameOf(m, end) ?? '', why);
 }
 
 /** Take the copy `f` of an end away: what a path ended at it, or below it, ends at the feature the end is, or at what the copy redefines. */

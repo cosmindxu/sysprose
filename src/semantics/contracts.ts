@@ -66,7 +66,7 @@ import {
 } from './defining-equation';
 import { constructText, evaluate, literalExponent, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import { clauseRoleOf } from './requirement-clauses';
 import { linksToRequirement } from './requirement-links';
 import {
@@ -1701,7 +1701,7 @@ function subjectFrom(
   el: ElementRecord,
   origin: ContractSubject['origin'],
 ): ContractSubject {
-  const typed = model.typesOf(el.id)[0];
+  const typed = subjectTypeOf(model, el);
   const declared = el.attrs.type ?? el.attrs.typeRef;
   const typeRef =
     typed?.declaredName ?? (typeof declared === 'string' && declared !== '' ? declared : null);

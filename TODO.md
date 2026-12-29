@@ -2674,15 +2674,22 @@ every reader, which is why comparing the readers never showed them.
       `absence` of it passes: the walk ends where the interpreter's budget does and is told exhaustive, where `simulate` says "cut off".
 - [ ] **A state whose name is `final` is read as an end**, said nowhere; and a composite with no end of its own is taken as ended when a
       composite inside it is (src/semantics/mc/config.ts).
-- [ ] **Speed on large models** (2026-12-28): `land` in src/semantics/path-values.ts walks every redefinition once per connected end (15 % of
-      `check` at 800 parts), and `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this release.
+- [ ] **Speed on large models** (2026-12-28): `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this
+      release. `cleanSubsetting` in src/semantics/defining-equation.ts goes over the whole model for each part that is one of another.
 - [ ] **More than half of `check` on 800 plain parts goes into one question** (2026-12-28): `mostSpecificRedefining` in
       src/semantics/bind.ts walks every redefinition of a feature, once per part, asked by the comparison with the saved text. 0.2, 1.2
       and 14.4 s at 200, 400 and 800 parts, as before this release. And `verify` asks each question over all that the model states, not
       over what it rests on.
-- [ ] **Small answers left undecided** (2026-12-28): a connection made in a definition and valued in a special of it has no row; a `sum`
-      over a list of which a special redefines one place, `part :>> t[2]`; one value not read in another definition takes their proofs
-      from rows that do not read it.
+- [ ] **Small answers left undecided** (2026-12-28): the ends of a connection made in a definition have no value anywhere once one usage or
+      special changes what they are connected to, also in the usages that change nothing (to read an end once for each thing that has
+      it, by the walk that reads `ref port z : Socket = lamp.in1;` right in each); a `sum` over a list of which a special redefines one
+      place, `part :>> t[2]`; one value not read in another definition takes their proofs from rows that do not read it. A count that
+      only an instance gives (`part :>> wheels : Wheel[2];` over `Wheel[2..6]`): the definition's row is undecided, and nothing says that
+      this part is not asked (`countOf` in src/semantics/written-lists.ts). What an interface asserts, more widely than need be: where
+      `connect ba.o to la.i` meets `la : La[2]` and no number is stated for both, also for a check of the interface itself; in a
+      definition of which a special connects the interface to another port; over a part that another one is as well (`part b1 :> ba {
+      … }`); and for a special where the interface reads a constant that is worked out, a `default`, or a number in another unit than
+      the ports have (`1000 [mV]` beside volts).
 - [ ] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
       wrong answer was found.
 - [ ] **A `private` feature of a general is read as inherited** (2026-12-28; first of the next release, a wrong answer): in a special, a
@@ -2738,6 +2745,44 @@ every reader, which is why comparing the readers never showed them.
       it. To answer nothing there changes what files load with a warning, and what Save writes.
 - [ ] **`refine`, `fault-tree` and `compose` read promises, bindings and flows, and no assert of a type and no derived value.** With
       `attribute t : Real = c.y + d.y;`, `s.t >= 4.0` is "not refined" by two promises of `y >= 2.0`; with `bind t = …` it is refined.
+- [ ] **A port has the number of its own type where something else says what it is** (2026-12-29, published version too). A lamp's `port in1`
+      has 9 V by default, and in a boat b it is 24 V: by `part spare :> lamp { port :>> in1 { attribute :>> voltage = 24 [V]; } }`, by `bind
+      lamp.in1 = spare.in1;`, or in b alone, asked through a reference in a part of the definition (`part inner { ref port z : Socket =
+      lamp.in1; }`, `b.inner.z`). Every reader of values says 9 V; `check` says undecided. The ends of a connection are asked
+      `referenceRefusal` (src/semantics/defining-equation.ts) by the reading and have no value there. Ports and references are not asked.
+- [ ] **A part that another one of the same thing is as well does not have its value** (2026-12-28, published version too; the same as the
+      item above, of a part): `part def Boat { part ba : Ba; part b1 :> ba { attribute :>> v = 10.0; } attribute z : Real; assert
+      constraint { z == ba.v } }`, where `v` has the default 12.0: ba is one part and b1 is it, so z is 10. `check` and both engines say
+      12; `bounds` is right. `equatedPartsRefusal` is asked of what is to be proved and, since this release, of what an interface or a
+      reference asserts, and not of what is asserted directly (src/semantics/obligations.ts).
+- [ ] **A reference whose value is no plain name is read at its type's values** (2026-12-28, published version too): `part def Pump {
+      attribute flow : Real default = 1.0; }`, `part left : Pump { attribute :>> flow = 3.0; }`, `ref part r : Pump = (left);`: `check` and
+      both engines say that `r.flow == 1.0` holds and `r.flow == 3.0` does not, and it is the other way round. The same with `left as
+      Pump`, `if … ? left else right`, `left ?? right`, `left#(1)`, a call, and a `ref port`; `consistency` leaves such a value free.
+      The loop over references in src/semantics/connected-ends.ts follows a plain path and passes over the rest without a word.
+- [ ] **A binding between two references is not followed to what they are given** (2026-12-28, published version too): `part def S { part w :
+      W; ref part r : W = w; }`, `part a : S;`, `part b : S { part :>> w { attribute :>> dia = 5.0; } }` and `bind a.r.dia = b.r.dia;`,
+      where `dia` has the default 1.0: `a.w.dia` is 5, and `check` and both engines say 1. The same for the whole (`bind r.h = q.h;`);
+      with one reference `check` alone is wrong. `saidThroughReferences` (src/semantics/connected-ends.ts) asks the other side for the
+      value of its type, so 1.0 and 1.0 look equal.
+- [ ] **A constraint named in a value or a binding, and two parts said equal in a requirement, say nothing** (2026-12-28, published version
+      too). `constraint levelOk { level <= 4.0 } attribute ok : Boolean = levelOk; assert constraint { ok }` in a tank and a requirement
+      `t.level >= 60.0`: `consistency` says "consistent", `verify --free` "design-admitted", and there is no such tank. The same with
+      `bind ok = levelOk;`, and with `require constraint { p.pump == p.cooling }` beside `cooling.flow <= 4.0` and a required `p.pump.flow
+      >= 60.0`. Asserted, both are held back: the loop of `isReadByNameOnly` in src/semantics/obligations.ts passes over values,
+      bindings and what is required.
+- [ ] **What an asserted constraint redefines is asked only where it is asserted itself** (2026-12-28, published version too): `constraint k
+      { m >= 5.0 }` in G, `assert constraint :>> k { m >= 1.0 }` in a special, and a variant with m = 2: `variability` says HOLDS, where
+      `check` finds that the variant breaks `G::k`. `consistency` finds a design that breaks one in the same way. `isAssertion(g)` in
+      src/semantics/family-assertions.ts.
+- [ ] **`check` ends with `OK` over what it did not judge** (2026-12-28, published version too): `require g { subject t = p.tank; }` in a
+      requirement that a part satisfies and breaks (no finding at all; `verify` leaves it undecided), `assert not bad;` where `bad` holds,
+      and `not satisfy r by tank;` (a warning says that the negation is not read). The last line counts the findings of three rules
+      (`JUDGES` in scripts/sysml-check.ts), and a requirement with no formula of its own has none.
+- [ ] **A sound model is said to contradict itself where a special reads its own value through a reference** (2026-12-28, published version
+      too): `part w : W { ref part :>> x = o; }` in Boat, whose o has `v default 12.0`, and a special with `v = 10.0` and `assert
+      constraint { w.x.v <= 11.0 }`: `verify` and `consistency --with-values` say that the axioms are unsatisfiable and answer nothing.
+      The assertion is written over the `v` of Boat's o, whose 12.0 stays a fact beside it.
 - [x] **Keep the comparisons as tests.** `test/integration/independent-*` hold the tool to readers written from the standard alone, over
       random models; what they find and is not fixed yet is in `test/support/compared/known-faults.ts`.
 
@@ -2746,6 +2791,15 @@ Every open item of this section is a wrong answer: the dashboard and `npm run me
 
 ## Speed (2026-12-26)
 
+- [ ] **A definition with two parts of itself is read without end** (2026-12-28, published version too): `part def Sys { attribute kk : Real
+      default 12.0; attribute b : Real; part one : Sys { attribute :>> kk = 5.0; } part two : Sys { attribute :>> kk = 6.0; } assert
+      constraint { b >= kk } assert constraint { one.b + two.b >= kk } }` with a constraint on b: `check` and `verify` do not end
+      within a minute. The names double at every level.
+- [ ] **What is proved of a definition is proved again for each part that changes what the proof rests on** (2026-12-29, since this release;
+      before, such a part was not asked, and the answer was wrong). 800 boats that each give the battery another voltage, a lamp that an
+      interface of Boat holds at that voltage, and a limit on the lamp: `verify` takes 45 s for 800 rows, where it took 1 s for one (200
+      boats: 6 s). Each row is a proof over all that the model states. These rows (`rowsElsewhere` in src/semantics/obligations.ts) are
+      not held to `MAX_INSTANCE_GOALS`, by which a list of parts gets at most 256 rows for its instances in one run.
 - [ ] **Two values joined by long chains of bindings** are looked for from each end: half a second for 240 of them.
 
 ## Finding wrong answers before a user does (2026-12-26)
