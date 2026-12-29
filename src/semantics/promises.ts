@@ -128,7 +128,8 @@ const hasGone = (model: Model, type: ElementRecord, name: string): boolean =>
  * where S has `part c2 :>> c;`, and for `by c` in the body of S. Such a promise is of nothing.
  */
 export function goneFrom(model: Model, s: ElementRecord): { type: ElementRecord; name: string } | undefined {
-  const written = s.attrs.sourceSpelled;
+  // Such a name finds nothing, so it stays as it is written.
+  const written = s.attrs.sourceSpelled ?? s.attrs.sourceRef;
   if (typeof written !== 'string') return undefined;
   let so = '';
   let at: ElementRecord | undefined;

@@ -4,6 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { asKept } from '../../src/semantics/numbers-put-in';
+import { linkBudgetReport } from '../../src/semantics/link-budgets';
+import { variabilityReport } from '../../src/semantics/variability';
 import { serializeUserModelSignals } from '../../src/text/health';
 import { loadModelText } from '../../src/text/load';
 import { validate } from '../../src/validation';
@@ -73,3 +75,23 @@ describe('a number the storage does not hold', () => {
     expect(asKept('9'.repeat(200))).toBeUndefined();
   });
 });
+
+it('a family and a budget read it so too, through a value that is worked out', async () => {
+  const family = async (value: string, relation: string): Promise<string> => {
+    const { model } = await loadModelText(`package P { part def Q { attribute q = 1.0; } part def Fam { attribute a = ${value}; attribute b = a + 0.0; variation part pt : Q { variant part va; variant part vb; } assert constraint { ${relation} and pt.q > 0.0 } } }`, { library: 'none' });
+    return variabilityReport(model!).owners[0]!.evaluations[0]!.verdict;
+  };
+  for (const name of ['a', 'b']) {
+    expect(await family('0.30000000000000001', `${name} == 0.3`), name).toBe('violated');
+    expect(await family('0.30000000000000001', `${name} > 0.3`), name).toBe('holds');
+    expect(await family('0.3', `${name} == 0.3`), name).toBe('holds');
+    expect(await family('9007199254740993', `${name} == 9007199254740992`), name).toBe('violated');
+  }
+  const C = '@SysproseVerification::LinkBudget';
+  const budget = async (capacity: string, demand: string): Promise<string | undefined> => {
+    const { model } = await loadModelText(`package P { part def A { port p1; } part def B { port p2; } part a : A; part b : B; connection l connect a.p1 to b.p2 { ${C} { attribute capacity = ${capacity}; attribute unit = "kbit/s"; } } flow f from a.p1 to b.p2 { ${C} { attribute demand = ${demand}; } } allocate f to l; }`, { library: 'none' });
+    return (await linkBudgetReport(model!)).rows.find((r) => r.link === 'P::l')?.verdict;
+  };
+  expect(await budget('0.3', '0.30000000000000001')).toBe('refuted');
+  expect(await budget('0.30000000000000001', '0.30000000000000001')).toBe('proved');
+}, 60_000);

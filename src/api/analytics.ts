@@ -342,7 +342,7 @@ export function requirementSatisfaction(model: Model): SatisfactionReport {
       requirement: ref(model, r),
       satisfiers,
       satisfied: satisfiers.length > 0,
-      ...(gone.length > 0 ? { namesNothing: gone.map((e) => String(e.attrs.sourceSpelled)) } : {}),
+      ...(gone.length > 0 ? { namesNothing: gone.map((e) => String(e.attrs.sourceSpelled ?? e.attrs.sourceRef)) } : {}),
     };
   });
   const satisfied = requirements.filter((r) => r.satisfied).length;
