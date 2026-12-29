@@ -22,12 +22,12 @@ export interface NameAsk {
   path: string;
   /** The one number the text gives there; absent where it gives none, or several. */
   is?: number;
-  through: 'a name of its own' | 'a reference' | 'a reference in a part' | 'a part that is another one' | 'a part given another one' | 'a value that is no name';
+  through: 'a name of its own' | 'a number that a name gives' | 'a reference' | 'a reference in a part' | 'a part that is another one' | 'a part given another one' | 'a value that is no name';
 }
 export interface NameModel {
   text: string;
   asks: NameAsk[];
-  /** Constraints written in one of the boats, by their names in the package: whether each holds, absent where there is no one number. */
+  /** Constraints written in one of the boats or in the package, by their names there: whether each holds, absent where there is no one number. */
   inside: { name: string; holds?: boolean; text: string }[];
 }
 
@@ -161,6 +161,9 @@ export function drawNames(seed: number): NameModel | undefined {
   const viaFirst = first.isWhole ? 'r0.in1' : 'r0';
   const bound = binding === 'to g' ? 'bind lamp.in1.voltage = g;' : binding === 'to g, over the reference' ? `bind ${viaFirst}.voltage = g;` : binding === 'the two' ? `bind ${viaFirst}.voltage = two.in1.voltage;` : binding === 'the whole ports' ? `bind ${viaFirst} = two.in1;` : '';
   const isEverywhere = d.chance(0.5);
+  // A number of the boat that a binding gives what one of the names leads to: with a default of its own that gives way, or with none.
+  const gauge = later.chance(0.4) ? { by: later.of([first.name, 'lamp', 'two']), isSoft: later.chance(0.5), n: number() } : undefined;
+  if (gauge) lines.push(`attribute h : Real${gauge.isSoft ? ` ${shown(gauge.n, true)}` : ''}; bind h = ${gauge.by === first.name ? viaFirst : `${gauge.by}.in1`}.voltage;`);
   if (isEverywhere && bound) lines.push(bound);
 
   // The one boat, and what it says more of its lamp, of what it has, or of what a name is.
@@ -196,6 +199,7 @@ export function drawNames(seed: number): NameModel | undefined {
       b.one('spare', spare.is);
     }
     if (given) { b.have('given', base); b.one('given', given); }
+    if (gauge) { b.have('h', gauge.isSoft ? [{ n: gauge.n, soft: true, at: 'h', over: [] }] : []); b.bind('h', gauge.by, false); }
     if (bound && (isEverywhere || isOne)) {
       if (binding === 'to g') b.bind('lamp', 'g', false);
       else if (binding === 'to g, over the reference') b.bind('r0', 'g', false);
@@ -213,12 +217,14 @@ export function drawNames(seed: number): NameModel | undefined {
   const asks: NameAsk[] = [];
   const inside: { name: string; holds?: boolean; text: string }[] = [];
   const checks: string[] = [];
+  const ofPackageToo: string[] = [];
   const all: { name: string; path: string; through: NameAsk['through'] }[] = [
     { name: 'lamp', path: 'lamp.in1.voltage', through: 'a name of its own' },
     { name: 'two', path: 'two.in1.voltage', through: 'a name of its own' },
     ...names.map((n) => ({ name: n.name, path: `${n.name}${n.isWhole ? '.in1' : ''}.voltage`, through: n.through })),
     ...(inner ? [{ name: 'inner.z', path: 'inner.z.voltage', through: 'a reference in a part' as const }] : []),
     ...(spare ? [{ name: 'spare', path: 'spare.in1.voltage', through: 'a part that is another one' as const }] : []),
+    ...(gauge ? [{ name: 'h', path: 'h', through: 'a number that a name gives' as const }] : []),
     ...(given ? [{ name: 'given', path: 'given.in1.voltage', through: 'a part given another one' as const }] : []),
   ];
   for (const [boat, name] of [[plain, 'b1'], [one, 'b2']] as const) {
@@ -227,17 +233,23 @@ export function drawNames(seed: number): NameModel | undefined {
       const is = mayBeTold ? 'doubt' : boat.numberOf(a.name);
       if (is === 'doubt') continue;
       asks.push({ path: `${at}${name}.${a.path}`, through: a.through, ...(is === undefined ? {} : { is }) });
+      if (later.chance(0.3)) {
+        const [n, op] = [is !== undefined && later.chance(0.6) ? is : 1 + later.upTo(60), later.of(['<=', '>='] as const)];
+        const text = `${at}${name}.${a.path} ${op} ${n.toFixed(1)}`;
+        ofPackageToo.push(`constraint o${ofPackageToo.length} { ${text} }`);
+        inside.push({ name: `o${ofPackageToo.length - 1}`, text, ...(is === undefined ? {} : { holds: op === '<=' ? is <= n : is >= n }) });
+      }
       if (boat !== one || !d.chance(0.5)) continue;
       // No equation over a value that nobody gives: the solver would solve the model for it.
       const [n, op] = [is !== undefined && d.chance(0.6) ? is : number(), is === undefined ? d.of(['<=', '>='] as const) : d.of(['==', '<=', '>='] as const)];
       const text = `${a.path} ${op} ${n.toFixed(1)}`;
-      checks.push(`constraint q${inside.length} { ${text} }`);
-      inside.push({ name: `${isInFleet ? 'f::' : ''}b2::q${inside.length}`, text, ...(is === undefined ? {} : { holds: op === '==' ? is === n : op === '<=' ? is <= n : is >= n }) });
+      checks.push(`constraint q${checks.length} { ${text} }`);
+      inside.push({ name: `${isInFleet ? 'f::' : ''}b2::q${checks.length - 1}`, text, ...(is === undefined ? {} : { holds: op === '==' ? is === n : op === '<=' ? is <= n : is >= n }) });
     }
   }
   out.push(`part def Boat { ${lines.join(' ')} }`);
   const boats = ['part b1 : Boat;', `part b2 : Boat { ${[...own, ...checks].join(' ')} }`].join(' ');
-  out.push(isInFleet ? `part f { ${boats} }` : boats);
+  out.push(isInFleet ? `part f { ${boats} }` : boats, ...ofPackageToo);
 
   // Parts of the package that are given another one: the lamp of a boat, or one that has its number by a binding.
   const outside = later.chance(0.4) ? { boat: later.of(['b1', 'b2'] as const), of: later.of(['lamp', 'two'] as const) } : undefined;

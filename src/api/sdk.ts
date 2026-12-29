@@ -35,6 +35,7 @@ import {
   effectiveFeaturesWithLibrary as semEffectiveFeatures,
   conforms as semConforms,
   checkConstraints as semCheckConstraints,
+  inWrittenContexts,
   isKindOf as semIsKindOf,
   resolveQualifiedNameFull as semResolveQualifiedNameFull,
   runActionFlow as semRunActionFlow,
@@ -303,7 +304,7 @@ export class ModelApi {
    */
   checkConstraints(): ConstraintCheck[] {
     const reading = pathValuesNested(this.model);
-    return withWritten(reading, semCheckConstraints(reading));
+    return inWrittenContexts(reading, withWritten(reading, semCheckConstraints(reading)));
   }
 
   /**

@@ -15,7 +15,7 @@
 
 import { propagatedValue } from './connectors';
 import { heldBack, isPackage, usagesDownTo } from './connected-ends';
-import { unreadHere, pathValuesNested, writtenModel } from './path-values';
+import { unreadHere, pathValuesNested, writtenElement, writtenModel } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { scopesOf } from './constraint-generals';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isUsage } from '@core/index';
@@ -1720,6 +1720,12 @@ export interface InstanceCounts {
  */
 export function checkConstraints(model: Model): ConstraintCheck[] {
   return drain(checkConstraintsSteps(model));
+}
+
+/** `checks` of a reading, each row of an instance at an element that the written model has ({@link writtenElement}): `readAs` says which part of it. */
+export function inWrittenContexts(reading: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
+  const isOfReading = (i: SpecialisationInstance): boolean => writtenElement(reading, i.contextId) !== i.contextId;
+  return checks.map((c) => (c.instances?.some(isOfReading) === true ? { ...c, instances: c.instances.map((i) => (isOfReading(i) ? { ...i, contextId: writtenElement(reading, i.contextId) } : i)) } : c));
 }
 
 /**

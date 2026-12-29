@@ -57,7 +57,7 @@
  */
 
 import { heldBack, statedBy } from './connected-ends';
-import { asWritten, pathValuesNested } from './path-values';
+import { asWritten, pathValuesNested, writtenContext } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
@@ -7035,7 +7035,9 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     yield;
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
     const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
-    out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
+    const row = opts.fixed !== undefined ? said : withoutTwoValues(model, said);
+    const at = row.context === undefined ? undefined : writtenContext(model, row.context.contextId);
+    out.push(at === undefined || at.contextId === row.context!.contextId ? row : { ...row, context: { ...at, ...row.context!, contextId: at.contextId } });
   }
   return out;
 }

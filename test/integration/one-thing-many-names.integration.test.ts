@@ -195,6 +195,42 @@ describe('what is known of one name, where another is not', () => {
   }, 60_000);
 });
 
+/** What the check, the solver and both engines say of the constraint `k` of `body`, as holds, does not hold or open. */
+async function surfaces(body: string): Promise<string[]> {
+  const model = await load(`package M { private import ScalarValues::*; ${body} }`);
+  const isK = (id: string): boolean => model.qualifiedName(id) === 'M::k';
+  const engines = await Promise.all((['smt', 'literal'] as const).map(async (engine) => (await verifyModel(model, { engine })).results.find((r) => r.clause.qualifiedName === 'M::k')?.claim));
+  const said = [new ModelApi(model).checkConstraints().find((c) => isK(c.id))?.result, checkConstraintsNumeric(model).find((c) => isK(c.id))?.result, ...engines];
+  return said.map((x) => (/^(satisfied|proved|holds-at-values)$/.test(x ?? '') ? 'holds' : /^(violated|refuted)$/.test(x ?? '') ? 'does not hold' : 'open'));
+}
+
+describe('a name that is followed is not held back', () => {
+  const Q = 'part def P { attribute load : Real default = 1.0; } part def R { attribute K : Real default = 0.5; attribute L : Real = 2.0 * K; } part r1 : R { attribute :>> K = 25.0; }';
+  const T = 'part def T0 { attribute load : Real default = 1.0; } part def T1 { attribute L : Real default = 1.0; part a : T0; bind a.load = L; } part t50 : T1 { attribute :>> L = 50.0; }';
+  it.each([
+    ['a default that a binding gives the number of a reference', `${Q} part def Q { ref part r : R; part p : P; bind p.load = r.L; } part q : Q { ref part :>> r = r1; } constraint k { q.p.load == 50.0 }`],
+    ['the same in one part of the package', `${Q} part q { ref part r : R = r1; part p : P; bind p.load = r.L; } constraint k { q.p.load == 50.0 }`],
+    ['a part below one that is given another part', `${T} part def W { part top : T1; part pp : T0 = top.a; } part w : W { part :>> top = t50; } constraint k { w.pp.load == 50.0 }`],
+  ])('%s', async (_name, body) => {
+    expect(await surfaces(body)).toEqual(['holds', 'holds', 'holds', 'holds']);
+  }, 60_000);
+  // The other way round the reference is what gets the number: that is not carried to what it names.
+  it('but the thing that a binding gives a number by a reference is', async () => {
+    expect(await surfaces(`${Q} part def Q { part w : P; ref part r : P = w; attribute g : Real = 50.0; bind r.load = g; } part q : Q; constraint k { q.w.load == 1.0 }`)).toEqual(['open', 'open', 'open', 'open']);
+  }, 60_000);
+});
+
+describe('a part that is written again for the reading alone', () => {
+  it('is never the context of a row: that is an element of the model', async () => {
+    const model = await load(`package M { private import ScalarValues::*; part def T0 { attribute load : Real default = 1.0; } part def W { part p1 : T0; part sub { ref part r : T0 = p1; constraint c { r.load <= 5.0 } } } part w : W { part :>> p1 { attribute :>> load = 50.0; } } }`);
+    const w = model.all().find((e) => model.qualifiedName(e.id) === 'M::w')!.id;
+    const checked = new ModelApi(model).checkConstraints().flatMap((c) => c.instances ?? []);
+    const solved = checkConstraintsNumeric(model).flatMap((c) => (c.context === undefined ? [] : [c.context]));
+    expect(checked.map((i) => [i.contextId, i.result])).toEqual([[w, 'unknown']]);
+    expect(solved.map((c) => [c.contextId, c.path])).toEqual([[w, 'M::w::sub']]);
+  }, 60_000);
+});
+
 describe('a sound model', () => {
   it('does not contradict itself where a special reads its own value through a reference', async () => {
     const O = 'part def O { attribute v : Real; } part def W { ref part x : O; } part def Boat { part o : O { attribute :>> v default = 12.0; } part w : W { ref part :>> x = o; } }';

@@ -203,6 +203,12 @@ class Names {
   /** Two things that may be one, and the places all of which is looked at for it. */
   private readonly maybe: { link: Link; at: Place; one: Thing; other: Thing }[] = [];
   private readonly whole = new Set<string>();
+  private readonly found = new Map<string, ElementRecord | undefined>();
+  private readonly features = new Map<ElementId, ElementRecord[]>();
+  private readonly lines = new Map<ElementId, ElementRecord[]>();
+  private readonly names = new Map<string, ElementRecord[][]>();
+  /** What a binding joins a place to by a name that goes through a reference, by the place. */
+  private readonly across = new Map<string, Place[]>();
 
   constructor(private readonly model: Model) {}
 
@@ -275,18 +281,33 @@ class Names {
 
   /** `f` and all it redefines. */
   private line(f: ElementRecord): ElementRecord[] {
-    return [f, ...redefinedClosure(this.model, f)];
+    let all = this.lines.get(f.id);
+    if (all === undefined) this.lines.set(f.id, (all = [f, ...redefinedClosure(this.model, f)]));
+    return all;
   }
 
   /* Where it holds */
 
   /** The feature `scope` has for `g`: `g`, or what redefines it there. */
   private had(scope: ElementId, g: ElementRecord): ElementRecord | undefined {
-    const all = effectiveFeatures(this.model, scope).filter((f) => f.attrs.isLibrary !== true && this.line(f).includes(g));
+    const key = `${scope} ${g.id}`;
+    if (!this.found.has(key)) this.found.set(key, this.lookUp(scope, g));
+    return this.found.get(key);
+  }
+
+  private lookUp(scope: ElementId, g: ElementRecord): ElementRecord | undefined {
+    const all = this.featuresIn(scope).filter((f) => this.line(f).includes(g));
     const f = all.length === 1 ? all[0] : all.find((x) => x.ownerId === scope);
     // Of two under its name the first is read: that is the same feature where both are of one that they redefine.
     const read = firstNamed(this.model, scope, effectiveNameOf(this.model, f ?? g) ?? '');
     return read === undefined || read === f || this.line(read).some((x) => x.attrs.isLibrary !== true && this.line(g).includes(x)) ? read : undefined;
+  }
+
+  /** What `scope` has, looked up once: the model does not change while the names are put together. */
+  private featuresIn(scope: ElementId): ElementRecord[] {
+    let all = this.features.get(scope);
+    if (all === undefined) this.features.set(scope, (all = effectiveFeatures(this.model, scope).filter((f) => f.attrs.isLibrary !== true)));
+    return all;
   }
 
   /** The place `steps` lead to from the element `from`. */
@@ -385,7 +406,12 @@ class Names {
           for (const p of [left, right]) this.whole.add(this.keyOf(p));
           continue;
         }
-        if (link.kind === 'bound' && [left, right].every((p) => !this.goesThroughName(p))) {
+        const [isLeft, isRight] = [left, right].map((p) => this.goesThroughName(p));
+        if (link.kind === 'bound' && isLeft !== isRight) {
+          const [own, other] = isLeft ? [right, left] : [left, right];
+          this.across.set(this.keyOf(own), [...(this.across.get(this.keyOf(own)) ?? []), other]);
+        }
+        if (link.kind === 'bound' && !isLeft && !isRight) {
           if ([left, right].some((p) => this.isAbroad(link, p))) this.abroad.add(this.keyOf(left)).add(this.keyOf(right));
           this.join(this.keyOf(left), this.keyOf(right));
         }
@@ -410,10 +436,16 @@ class Names {
   /** Is what the reference at `place` names another feature than where the text writes it, or one of which something is held back there? */
   private isAnother({ place, names, link }: { place: Place; names: Place; link: Link }): boolean {
     const steps = link.right.map((f, i) => ({ f, here: names.way.at(i - link.right.length) }));
-    if (this.isCopy(place.way.at(-1)) || steps.at(-1)!.here !== steps.at(-1)!.f || steps.some(({ f, here }) => here === undefined || this.saysOther(here, f))) return true;
+    const { f: last, here: lastHere } = steps.at(-1)!;
+    if (this.isCopy(place.way.at(-1)) || lastHere === undefined || (lastHere !== last && !this.isBareCopy(lastHere, last)) || steps.some(({ f, here }) => here === undefined || this.saysOther(here, f))) return true;
     const path = this.namesTo(names);
     const generals = new Set([names.root.id, ...generalizationsOf(this.model, names.root.id).map((g) => g.id)]);
     return this.held.some((h) => generals.has(h.from) && path.every((n, i) => i >= h.path.length || h.path[i] === n));
+  }
+
+  /** Is `f` but the copy of `general` that a path made for itself to end at (`connect c to d;` gives S a c of its own), and no binding ends there? */
+  private isBareCopy(f: ElementRecord, general: ElementRecord): boolean {
+    return isEmptyCopy(this.model, f) && this.line(f).includes(general) && !this.links.some((l) => l.kind === 'bound' && [...l.left, ...l.right].includes(f));
   }
 
   /** Does `f`, or what stands between it and the `general` it redefines, say anything that what the general has may be read by? A feature it adds is no such thing. */
@@ -457,7 +489,7 @@ class Names {
   }
 
   private featuresOf(f: ElementRecord): ElementRecord[] {
-    return effectiveFeatures(this.model, f.id).filter((g) => isFeature(g) && effectiveNameOf(this.model, g) !== undefined);
+    return this.featuresIn(f.id).filter((g) => isFeature(g) && effectiveNameOf(this.model, g) !== undefined);
   }
 
   /* Things */
@@ -574,7 +606,15 @@ class Names {
     }
     const names: string[] = [];
     mapExpr(node, (ref) => (names.push(refText(ref)), ref));
-    return names.flatMap((n) => namedIn(this.model, by, n));
+    return names.flatMap((n) => this.once(namedIn, by, n));
+  }
+
+  /** What `read` finds for `name`, written in `by`: asked once for each. */
+  private once(read: (model: Model, by: ElementRecord, name: string) => ElementRecord[][], by: ElementRecord, name: string): ElementRecord[][] {
+    const key = `${read === namedIn ? 'things' : 'a feature'} ${by.id} ${name}`;
+    let ways = this.names.get(key);
+    if (ways === undefined) this.names.set(key, (ways = read(this.model, by, name)));
+    return ways;
   }
 
   /**
@@ -583,8 +623,8 @@ class Names {
    * something only starts with (`:=`) is not known.
    */
   private numberAt(at: Place, by: ElementRecord, name: string): number | undefined {
-    const steps = named(this.model, by, name);
-    const place = steps && this.placeOf(at, steps);
+    const steps = this.once((model, r, n) => [named(model, r, n) ?? []], by, name)[0]!;
+    const place = steps.length === 0 ? undefined : this.placeOf(at, steps);
     const f = place && (place.way.at(-1) ?? place.root);
     if (f === undefined || f.eClass !== 'AttributeUsage' || this.line(f).some((g) => this.touched.has(g.id) || g.attrs.isVariation === true)) return undefined;
     const states = statedBy(this.model, f);
@@ -741,20 +781,36 @@ class Names {
       if (isToldApart && known.length > 1 && holds.every((h) => holds.some((x) => sameNumber(x.by, h.by) && known.includes(this.keyOf(x.place))))) return [];
       const read = this.readAt(s.place);
       if (read !== undefined && isOne({ place: s.place, by: read })) return [];
+      // So is what one gives a default by a name through a reference, where that name leads to what holds: `bind p.load = r.load;`.
+      if (s.by.attrs.defaultValue === true && (this.across.get(this.keyOf(s.place)) ?? []).some((p) => this.isLedTo(p, holds))) return [];
       return [{ stated: s, holds: holds.filter((h) => !sameNumber(h.by, s.by)) }];
     });
   }
 
+  /** Is what is read at `p` what all of `holds` say, and read where one of them is stated? */
+  private isLedTo(p: Place, holds: readonly Stated[]): boolean {
+    const by = this.readAt(p);
+    const instance = this.denoted(p)?.instance;
+    return by !== undefined && unreadHere(by) === undefined && holds.every((h) => sameNumber(h.by, by)) && holds.some((h) => this.denoted(h.place)?.instance === instance);
+  }
+
   /** Is `p` below a reference, or a part that stands for another one, that is read as what it names? That is another place of the same thing. */
   private isElsewhere(p: Place): boolean {
-    if (p.way.some((_, i) => i < p.way.length - 1 && this.isFollowed({ root: p.root, way: p.way.slice(0, i + 1) }))) return true;
-    const holder = [p.root, ...p.way].at(-2);
-    const read = holder && this.denoted(p);
-    return read !== undefined && read.reader !== holder!.id;
+    const upTo = (k: number): Place => ({ root: p.root, way: p.way.slice(0, k) });
+    for (let k = 1; k <= p.way.length; k++) {
+      if (k < p.way.length && this.isFollowed(upTo(k))) return true;
+      const holder = [p.root, ...p.way][k - 1]!;
+      const [read, above] = [this.denoted(upTo(k)), this.denoted(upTo(k - 1))];
+      if (read !== undefined && k === p.way.length && read.reader !== holder.id) return true;
+      // Read in another part than the one it is in: `part :>> top = t50;` and `w.top.a.load`.
+      const name = effectiveNameOf(this.model, holder) ?? '';
+      if (read !== undefined && above !== undefined && /^\w+$/.test(name) && read.instance !== `${above.instance}::${name}`) return true;
+    }
+    return false;
   }
 
   /** How `p` is read, by its name in the package where it is in a part of one. */
-  private denoted(p: Place): { reader: ElementId; feature: ElementRecord } | undefined {
+  private denoted(p: Place): { reader: ElementId; feature: ElementRecord; instance: string } | undefined {
     const owner = p.root.ownerId;
     const isOwn = owner === null || !isUsage(p.root.eClass) || !isPackage(this.model.require(owner));
     const names = [...(isOwn ? [] : [effectiveNameOf(this.model, p.root) ?? '']), ...this.namesTo(p)];

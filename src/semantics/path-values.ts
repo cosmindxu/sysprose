@@ -37,7 +37,7 @@ import { conforms } from './conformance';
 import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, takeEndBack } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
 import { plainNamesPutIn, readAsOneThing } from './one-thing';
 import { listsPutIn } from './written-lists';
 
@@ -64,6 +64,18 @@ export function writtenElement(reading: Model, id: ElementId): ElementId {
   let at: ElementRecord | undefined = reading.get(id);
   while (at !== undefined && !m.has(stoodInFor(at)) && at.ownerId !== null) at = reading.get(at.ownerId);
   return at === undefined ? id : stoodInFor(at);
+}
+
+/**
+ * The element of the written model that a row read in `id` stands at, and by which path where that is not `id`: a part that the reading
+ * alone writes again in the one that inherits it is no element that anybody can look up.
+ */
+export function writtenContext(reading: Model, id: ElementId): { contextId: ElementId; path?: string } {
+  const contextId = writtenElement(reading, id);
+  if (contextId === id || !reading.has(contextId)) return { contextId };
+  const names: string[] = [];
+  for (let e = reading.get(id); e !== undefined && stoodInFor(e) !== contextId && e.ownerId !== null; e = reading.get(e.ownerId)) names.unshift(effectiveNameOf(reading, e) ?? '');
+  return names.length === 0 ? { contextId } : { contextId, path: [effectiveQualifiedName(reading, contextId), ...names].join('::') };
 }
 
 /**

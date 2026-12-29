@@ -66,6 +66,7 @@ export {
   evaluateFeatureValue,
   checkConstraints,
   checkConstraintsSteps,
+  inWrittenContexts,
   instanceRollup,
   sourceOrder,
   quotePath,
