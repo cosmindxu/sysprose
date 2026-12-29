@@ -5,8 +5,12 @@
  * design of the model is never given, and where a statement cannot be followed the answer is undecided and names it.
  */
 import { describe, expect, it } from 'vitest';
+import { ModelApi } from '../../src/api/sdk';
 import { consistencyReport, verifyModel } from '../../src/api/verification';
+import { obligationsOf } from '../../src/semantics/obligations';
+import { pathValuesNested } from '../../src/semantics/path-values';
 import { loadModelText } from '../../src/text/load';
+import { validate } from '../../src/validation/validate';
 
 const load = async (body: string) => {
   const { model, report } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`, { fileName: 'p.sysml' });
@@ -19,7 +23,15 @@ const asked = async (body: string): Promise<Record<string, string>> => {
   const short = (name: string): string => name.replaceAll('P::', '').replace(/::«ConstraintUsage»/, '');
   return Object.fromEntries(results.map((r) => [short(r.clause?.qualifiedName ?? r.requirement?.qualifiedName ?? '?'), r.claim]));
 };
-const consistent = async (body: string): Promise<string[]> => (await consistencyReport(await load(body))).groups.map((g) => g.outcome);
+const consistent = async (body: string, atValues = false): Promise<string[]> => (await consistencyReport(await load(body), atValues ? { withValues: true } : {})).groups.map((g) => g.outcome);
+/** The answer about `name`, whole. */
+const told = async (body: string, name: string) => (await verifyModel(await load(body), { engine: 'auto' })).results.find((r) => r.clause?.qualifiedName.replaceAll('P::', '') === name)!;
+/** The words of `check` for each relation, and for each thing it is read in: `k: satisfied`, `R in p: violated`. */
+const checked = async (body: string): Promise<Record<string, string>> => {
+  const model = await load(body);
+  const name = (id: string): string => model.qualifiedName(id).replaceAll('P::', '').replace(/::«ConstraintUsage»/, '');
+  return Object.fromEntries(new ModelApi(model).checkConstraints().flatMap((c) => [[name(c.id), c.result], ...(c.instances ?? []).map((i) => [`${name(c.id)} in ${i.context}`, i.result])] as [string, string][]));
+};
 
 describe('a binding in one part is of that part', () => {
   // x is z + 1 in every C. Only the c of an S has x = y >= 5: there x is at least 5 and z at least 4. A C with z = 0 has x = 1.
@@ -52,5 +64,127 @@ describe('a binding in one part is of that part', () => {
   it('a set of requirements on the type has the designs the part has not', async () => {
     const least = 'requirement low { subject o : C; require constraint { o.x <= 4.0 } }';
     expect(await consistent(`${C} ${IN_C} ${least}`)).toEqual(['consistent']);
+  }, 60_000);
+});
+
+describe('what a `satisfy` says in its body is of that one', () => {
+  // p has 8. R asks no more than 10, and what a body gives in its place.
+  const R = 'part def V { attribute m : Real default = 5.0; } requirement def R { subject v : V; attribute lim : Real default = 10.0; require constraint { v.m <= lim } }';
+  const P = 'part p : V { attribute :>> m = 8.0; }';
+
+  it('a limit, by a number, a name of the package or a default given anew', async () => {
+    const said = 'requirement a : R; requirement b : R; requirement c : R; requirement e : R; attribute base : Real = 20.0;';
+    const by = 'satisfy a by p { attribute :>> lim = 3.0; } satisfy b by p { attribute :>> lim = 9.0; } satisfy c by p { attribute :>> lim = base; } satisfy e by p { attribute :>> lim default = 7.0; }';
+    expect(await asked(`${R} ${said} ${P} ${by}`)).toEqual({ R: 'proved', 'R in p (satisfy a by p)': 'refuted', 'R in p (satisfy b by p)': 'proved', 'R in p (satisfy c by p)': 'proved', 'R in p (satisfy e by p)': 'refuted' });
+  }, 60_000);
+
+  it('a number the limit is worked out of', async () => {
+    const Q = 'requirement def Q { subject v : V; attribute k : Real default = 100.0; attribute lim : Real = k * 2.0; require constraint { v.m <= lim } } requirement d : Q;';
+    expect(await asked(`${R} ${Q} ${P} satisfy d by p { attribute :>> k = 3.0; }`)).toMatchObject({ Q: 'proved', 'Q in p (satisfy d by p)': 'refuted' });
+  }, 60_000);
+
+  it('of one requirement and one part twice, and of one with no `by`', async () => {
+    const p = 'part p : V { attribute :>> m = 8.0; satisfy s { attribute :>> lim = 7.0; } }';
+    const twice = 'satisfy r by p { attribute :>> lim = 3.0; } satisfy r by p { attribute :>> lim = 9.0; }';
+    expect(await asked(`${R} requirement r : R; requirement s : R; ${p} ${twice}`)).toEqual({ R: 'proved', 'R in p (satisfy s by p)': 'refuted', 'R in p (satisfy r by p)': 'refuted', 'R in p (satisfy r by p#2)': 'proved' });
+  }, 60_000);
+
+  it('and a check of the values reads it as well', async () => {
+    const model = await load(`${R} requirement r : R; ${P} satisfy r by p { attribute :>> lim = 3.0; }`);
+    expect(new ModelApi(model).checkConstraints().flatMap((c) => (c.instances ?? []).map((i) => i.result))).toEqual(['violated']);
+  }, 60_000);
+
+  it('a set of requirements asks for it, whatever is designed', async () => {
+    // p: no more than 3 and no less than 5. With 7 there is one, 6. The other part has the limit of all.
+    const set = 'part def V { attribute m : Real default = 4.0; } requirement def R { subject v : V; attribute lim : Real default = 10.0; require constraint { v.m <= lim } } requirement r : R; requirement s { subject v : V; require constraint { v.m >= 5.0 } } part p : V; part q : V; satisfy s by p; satisfy r by q; satisfy s by q;';
+    expect(await consistent(`${set} satisfy r by p { attribute :>> lim = 3.0; }`)).toEqual(['inconsistent']);
+    expect(await consistent(`${set} satisfy r by p { attribute :>> lim = 7.0; }`)).toEqual(['consistent']);
+  }, 60_000);
+});
+
+describe('a place that says its own is asked, or the report says that it is not', () => {
+  const TANKS = 'part def Tank { attribute level : Real default = 3.0; } requirement def G { subject t : Tank; require constraint { t.level <= 4.0 } } requirement g : G; requirement whole { subject t : Tank; require g; }';
+  const tank = (name: string, level: number): string => `part ${name} : Tank { attribute :>> level = ${level}.0; } satisfy whole by ${name};`;
+
+  it('one line for all the places a relation is not read in', async () => {
+    const body = `${TANKS} ${tank('a', 70)} ${tank('b', 80)} ${tank('c', 2)}`;
+    expect(await asked(body)).toMatchObject({ G: 'proved', 'G in a (g)': 'inconclusive' });
+    expect(Object.keys(await asked(body)).filter((k) => k.startsWith('G in'))).toHaveLength(1);
+    const { detail } = await told(body, 'G::«ConstraintUsage» in a (g)');
+    expect(detail).toContain('P::a (g) says `P::a::level` of its own');
+    expect(detail).toContain('It is undecided in 2 more places that say something of their own: P::b (g), P::c (g)');
+  }, 60_000);
+
+  it('a requirement satisfied by a thing of another type', async () => {
+    const other = 'part def V { attribute m : Real default = 5.0; } part def X { attribute m : Real default = 50.0; } requirement r { subject v : V; require constraint { v.m <= 10.0 } } part x : X; satisfy r by x;';
+    expect(await asked(other)).toEqual({ r: 'proved', 'r in x': 'inconclusive' });
+  }, 60_000);
+
+  it('so many places in one run, and past them one line with the number', async () => {
+    const reading = pathValuesNested(await load(`${TANKS} ${[1, 2, 3, 4, 5].map((i) => tank(`p${i}`, 70 + i)).join(' ')}`));
+    const places = (max?: number): string[] => obligationsOf(reading, max === undefined ? {} : { maxInstanceGoals: max }).filter((r) => r.role === 'obligation' && r.element.qualifiedName.includes(' in ')).map((r) => r.element.qualifiedName.replace(/.* in /, ''));
+    expect(places()).toHaveLength(5);
+    expect(places(2)).toEqual(['P::p1 (g)', 'P::p2 (g)', '3 more places']);
+    const last = obligationsOf(reading, { maxInstanceGoals: 2 }).find((r) => r.element.qualifiedName.endsWith('3 more places'))!;
+    expect(last.encodable).toMatchObject({ detail: expect.stringMatching(/^3 places not asked: P::p3 \(g\), P::p4 \(g\), P::p5 \(g\)\. /) });
+  }, 60_000);
+});
+
+describe('a relation that reads a statement another one takes the place of is undecided, and names both', () => {
+  // By hand: the first of each pair holds, and the second does not. Read with the number of the type, it was the other way round.
+  const PORT = 'port def Socket { attribute v : Real default = 9.0; } part def Lamp { port in1 : Socket; } part b { part lamp : Lamp; part spare :> lamp { port :>> in1 { attribute :>> v = 24.0; } } constraint k1 { lamp.in1.v == 24.0 } constraint k2 { lamp.in1.v == 9.0 } }';
+  const GIVEN = 'part def Pump { attribute flow : Real default = 1.0; } part left : Pump { attribute :>> flow = 3.0; } ref part r : Pump = (left); constraint k1 { r.flow == 3.0 } constraint k2 { r.flow == 1.0 }';
+  const BOUND = 'part def W { attribute dia : Real default = 1.0; } part def S { part w : W; ref part r : W = w; } part a : S; part b : S { part :>> w { attribute :>> dia = 5.0; } } bind a.r.dia = b.r.dia; constraint k1 { a.w.dia == 5.0 } constraint k2 { a.w.dia == 1.0 }';
+  const TWO = 'part def Ba { attribute v : Real default = 12.0; } part def Boat { part ba : Ba; part b1 :> ba { attribute :>> v = 10.0; } attribute z : Real; assert constraint { z == ba.v } constraint k1 { z == 10.0 } constraint k2 { z == 12.0 } }';
+  const TOLD = /it is read with `\w+ = [\d.]+` of P::\w+, and `\w+ = [\d.]+` of P::[\w:]+ takes the place of that here/;
+
+  it.each([['a port of a special', PORT, 'b::'], ['a reference given in brackets', GIVEN, ''], ['two references that are bound', BOUND, ''], ['a part that is another one as well', TWO, 'Boat::']])('%s', async (_name, body, at) => {
+    const names = [`${at}k1`, `${at}k2`];
+    const all = await asked(body);
+    expect(names.map((n) => all[n])).toEqual(['inconclusive', 'inconclusive']);
+    for (const n of names) expect((await told(body, n)).detail).toMatch(TOLD);
+    const words = await checked(body);
+    expect(names.map((n) => words[n])).toEqual(['unknown', 'unknown']);
+    const found = validate(await load(body)).filter((d) => d.ruleId === 'constraint-violation');
+    expect(found.filter((d) => d.severity === 'warning')).toEqual([]);
+    expect(found.filter((d) => TOLD.test(d.message)).length).toBeGreaterThanOrEqual(2);
+  }, 90_000);
+
+  it('at the values of the model as well, with no solver', async () => {
+    const { results } = await verifyModel(await load(GIVEN), { engine: 'literal' });
+    expect(results.map((r) => r.claim)).toEqual(['inconclusive', 'inconclusive']);
+  }, 60_000);
+
+  it('and a number that is given in its place is read where there is one name for it', async () => {
+    const plain = GIVEN.replace('(left)', 'left');
+    expect(await asked(plain)).toEqual({ k1: 'proved', k2: 'refuted' });
+    expect(await checked(plain)).toEqual({ k1: 'satisfied', k2: 'violated' });
+  }, 60_000);
+});
+
+describe('`consistency` finds no design where there is none', () => {
+  it('a value bound to one that is named by its type alone', async () => {
+    // The level of the sink is that of a supply, 9 at most.
+    const both = 'part def Supply { attribute level : Real; assert constraint { level <= 9.0 } } part def Sink { attribute level : Real; bind level = Supply::level; } part def Sys { part s : Supply; part k : Sink; }';
+    expect(await consistent(`${both} requirement r { subject y : Sys; require constraint { y.k.level >= 10.0 } }`)).toEqual(['inconclusive']);
+  }, 60_000);
+
+  it('a value that is one of an enumeration of numbers', async () => {
+    const sizes = 'enum def Size :> Real { enum small = 1.0; enum big = 2.0; } part def K { attribute s : Size; }';
+    const ask = (what: string): Promise<string[]> => consistent(`${sizes} requirement r { subject k : K; require constraint { ${what} } }`);
+    expect(await ask('k.s >= 5.0')).toEqual(['inconsistent']);
+    expect(await ask('k.s >= 1.5')).toEqual(['consistent']);
+    expect(await ask('k.s > 1.0 and k.s < 2.0')).toEqual(['inconsistent']);
+    // The one it is given is the design's, as a number is; at the values of the model it is that one.
+    const given = `${sizes} part def B { attribute s : Size = Size::big; } requirement r { subject k : B; require constraint { k.s <= 1.0 } }`;
+    expect([await consistent(given), await consistent(given, true)]).toEqual([['consistent'], ['inconsistent']]);
+  }, 90_000);
+
+  it('a value a general works out and a special gives, one part down', async () => {
+    // x is y + 1, and 3 in an E: y is 2.
+    const e = 'part def G { attribute x : Real = y + 1.0; attribute y : Real; } part def E :> G { attribute :>> x = 3.0; } part def S { part e : E; } part def T { part s : S; }';
+    const deep = 'requirement q { subject u : T; require constraint { u.s.e.y <= 2.5 } }';
+    expect(await consistent(`${e} requirement r { subject u : S; require constraint { u.e.y >= 3.0 } }`, true)).toEqual(['inconsistent']);
+    expect(await asked(`${e} ${deep}`)).toEqual({ q: 'proved' });
   }, 60_000);
 });

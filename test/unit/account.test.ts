@@ -15,7 +15,8 @@ const read = async (body: string) => {
   const { model, report } = await loadModelText(`package P { private import ScalarValues::*; private import NumericalFunctions::*; ${body} }`);
   expect((report?.diagnostics ?? []).filter((d) => d.severity === 'error')).toEqual([]);
   const reading = pathValuesNested(model!);
-  return { reading, rows: obligationsOf(reading) };
+  // As the rows are before what the account flags is withheld.
+  return { reading, rows: obligationsOf(reading, {}, true) };
 };
 type Without = (r: Obligation) => boolean;
 /** The flags of `body`, short: the rule, what is asked, the place and what the statement says. `without`: rows to leave out. */
@@ -60,10 +61,11 @@ describe('a place that says its own, and is not asked (A2)', () => {
 });
 
 describe('a row that reads something else (A3)', () => {
-  it('the limit of the requirement, where the satisfy gives another', async () => {
+  it('the limit of the requirement, where the satisfy gives another: it is asked there with that one', async () => {
     const body = 'part def V { attribute m : Real default = 5.0; } requirement def R { subject v : V; attribute lim : Real default = 10.0; require constraint { v.m <= lim } } requirement r : R; part p : V { attribute :>> m = 7.0; }';
     expect(await flagged(`${body} satisfy r by p;`)).toEqual([]);
-    expect(await flagged(`${body} satisfy r by p { attribute :>> lim = 3.0; }`)).toEqual([expect.stringMatching(/^A3 R::«ConstraintUsage» in «Satisfy»: /)]);
+    expect(await flagged(`${body} satisfy r by p { attribute :>> lim = 3.0; }`)).toEqual([]);
+    expect((await flagged(`${body} satisfy r by p { attribute :>> lim = 3.0; }`, (r) => r.element.qualifiedName.includes('(satisfy ')))[0]).toMatch(/^A2 R::«ConstraintUsage» in .*: 3$/);
   }, 60_000);
   it('the type of a reference that is given as no plain name', async () => {
     const pump = 'part def Pump { attribute flow : Real default = 1.0; } part left : Pump { attribute :>> flow = 3.0; }';
@@ -71,12 +73,25 @@ describe('a row that reads something else (A3)', () => {
     // The assertion is said of the thing itself: its own name for it is no other way to it.
     const inIt = 'attribute top : Real = 6.0; part def E { attribute a : Real default = 1.5; part e : Pump; ref part r : Pump = e; assert constraint { e.flow + top == 5.0 } } part k : E { attribute :>> a = 4.0; part :>> e { attribute :>> flow = 0.5; } }';
     expect(await flagged(`${pump} ${inIt} requirement q { subject x : E = k; require constraint { x.a + top > 8.0 } }`)).toEqual([]);
-    expect((await flagged(`${pump} ref part r : Pump = (left); constraint k { r.flow == 3.0 }`)).map((f) => f.slice(0, 2))).toEqual(['A3', 'A3']);
+    expect(await flagged(`${pump} ref part r : Pump = (left); constraint k { r.flow == 3.0 }`)).toEqual(['A3 k in k: 3']);
+  }, 60_000);
+  it('but not a list that is given to a parameter: it is each of what stands in it', async () => {
+    const pump = 'part def Pump { attribute flow : Real default = 1.0; } part a : Pump { attribute :>> flow = 3.0; } part b : Pump;';
+    const all = 'constraint def Under { in ps : Pump[*]; in top : Real; sum(ps.flow) <= top }';
+    expect(await flagged(`${pump} ${all} constraint k : Under { in ps = (a, b); in top = 5.0; }`)).toEqual([]);
+    // One that names a part of its type in the place of the part is one still.
+    expect(await flagged(`${pump} ref part r : Pump = (a); constraint k { r.flow <= 5.0 }`)).toEqual(['A3 k in k: 3']);
   }, 60_000);
   it('what is said of one part alone, by a symbol of every thing of its type', async () => {
     // c of an S has x = y >= 5. Another C may have any z, and so any x.
     const c = 'part def C { attribute y : Real; attribute z : Real; attribute x : Real = z + 1.0; } part def S { part c : C { bind x = y; assert constraint { y >= 5.0 } } }';
-    expect(await flagged(`${c} requirement r { subject o : C; require constraint { o.x >= 4.0 } }`)).toEqual(['A3 r::«ConstraintUsage» in r: y >= 5.0']);
+    const { reading, rows } = await read(`${c} requirement r { subject o : C; require constraint { o.x >= 4.0 } }`);
+    const flags = (of: readonly Obligation[]): string[] => accountOf(reading, of).flags.map((f) => `${f.rule}: ${f.why}`);
+    expect(flags(rows)).toEqual([]);
+    // The binding as if it were one of every C.
+    const ofAll = rows.find((r) => r.role === 'obligation')!.vars[0]!.symbol;
+    const ofEvery = rows.map((r) => (r.source === 'bind' ? { ...r, vars: r.vars.map((v) => (v.path === 'x' ? { ...v, ...(ofAll === undefined ? { symbol: 'P::C::x' } : { symbol: ofAll }) } : v)) } : r));
+    expect(flags(ofEvery)).toEqual([expect.stringMatching(/^A3: it rests on .* is said of P::S::c alone$/)]);
     expect(await flagged(`${c} requirement r { subject o : C; require constraint { o.y >= 4.0 } }`)).toEqual([]);
   }, 60_000);
   it('one value for two references that are bound, and a part that another one is as well', async () => {

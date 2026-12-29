@@ -22,7 +22,7 @@ import { holdsOne } from './calculation-kinds';
 import type { Contract } from './contracts';
 import { isBindingEdge } from './connectors';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
-import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
 import { writtenModel } from './path-values';
 
@@ -429,6 +429,31 @@ class Things {
     return way;
   }
 
+  /** Each thing `way` ends at: one given as a list of names, `(w1, w2)`, is each of these. */
+  private each(way: Way): Way[] {
+    const said = way.at.other === 'none' ? unnamedValue(way.at) : undefined;
+    const text = String(said?.attrs.value ?? '').trim();
+    if (said === undefined || !text.startsWith('(') || !text.endsWith(')')) return [way];
+    const ways = text.slice(1, -1).split(',').map((n) => this.named(n, said, way.at.up ?? NOWHERE));
+    return ways.every((w) => w !== undefined) ? ways.map((w) => ({ ...w, via: [...way.via, said.id, ...w.via] })) : [way];
+  }
+  /** What `name` means: more than one, where a step on its way is given as a list. */
+  private namedEach(name: string, el: ElementRecord, at: Thing): Way[] {
+    const way = this.named(name, el, at);
+    if (way?.past === undefined) return way === undefined ? [] : [way];
+    const segs = refSegments(name);
+    for (let k = segs.length - 1; k > 0 && !name.includes('::') && !name.includes("'"); k--) {
+      const list = this.named(segs.slice(0, k).join('.'), el, at);
+      if (list === undefined || list.past !== undefined) continue;
+      const all = this.each(list).map((w) => this.steps(w, segs.slice(k)));
+      return all.every((w) => w !== undefined && w.past === undefined) ? all.filter((w) => w !== undefined) : [way];
+    }
+    return [way];
+  }
+  private steps(way: Way, names: readonly string[]): Way | undefined {
+    return names.reduce<Way | undefined>((x, n) => (x === undefined ? undefined : this.byName(x, n)), way);
+  }
+
   /** All that the words `text` of `el`, standing in `at`, name; those of a calculation or a constraint that is called with them. */
   private read(text: string, el: ElementRecord, at: Thing, on: ReadonlySet<ElementId>): Way[] {
     const tokens = tokensOf(text);
@@ -437,8 +462,7 @@ class Things {
     const listBefore = (i: number): Way[] => {
       const from = before(tokens, before(tokens, i));
       const t: Token | undefined = tokens[from];
-      const way = t?.is === 'name' ? this.named(t.text, el, at) : undefined;
-      return way === undefined ? [] : [way];
+      return t?.is === 'name' ? this.namedEach(t.text, el, at).flatMap((w) => this.each(w)) : [];
     };
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i]!;
@@ -458,16 +482,17 @@ class Things {
       const segs = refSegments(t.text);
       const item = items.get(segs[0]!);
       if (item !== undefined && !t.text.includes('::')) {
-        for (const w of item) { const way = segs.slice(1).reduce<Way | undefined>((x, s) => (x === undefined ? undefined : this.byName(x, s)), w); if (way !== undefined) out.push(way); }
+        for (const w of item) { const way = this.steps(w, segs.slice(1)); if (way !== undefined) out.push(way); }
         continue;
       }
-      const way = this.named(t.text, el, at);
+      const [way, ...others] = this.namedEach(t.text, el, at);
       if (way === undefined) {
         const h = resolveFullName(this.model, t.text, el.ownerId);
         if (!called && (h === undefined || isOfUser(h)) && tokens[last]?.text !== ':') this.unfollowed.add(`${el.id} ${t.text}`);
         continue;
       }
-      out.push(way);
+      out.push(way, ...others);
+      if (others.length > 0) continue;
       const body = way.at.is.filter((g) => SAYS.test(g.eClass) && !on.has(g.id));
       if (body.length === 0) continue;
       const said = this.saidBy(way.at, body, new Set([...on, ...body.map((g) => g.id)]));
@@ -792,12 +817,22 @@ export interface Flag {
   place: string;
   /** What is not accounted for there. */
   statement: ElementId;
+  /** Of `A3`: the rows that read something else, by the id of their element. */
+  rows?: readonly string[];
   /**
    * `replaces`: it stands in the place of another statement, says which thing a name is, or is read where it does not hold: a proof may
    * be wrong without it. `adds`: it adds a fact, and only an answer about one design may be wrong.
    */
   how: 'replaces' | 'adds';
   why: string;
+}
+
+/**
+ * The rows of `rows` that read something else than what stands in their place (A3), each with a sentence that names it. Of what is
+ * asked, and, for a check of the values as they stand, of what is asserted too: `asserted`.
+ */
+export function misread(reading: Model, rows: readonly Obligation[], asserted = false): ReadonlyMap<string, string> {
+  return new Map(accountOf(reading, rows, asserted).flags.flatMap((f) => (f.rule === 'A3' ? (f.rows ?? []).map((id) => [id, f.why] as const) : [])));
 }
 
 /** One relation, asked in one place. */
@@ -807,7 +842,12 @@ export interface Asked {
   /** Its rows there; none where nobody asks it. */
   rows: readonly Obligation[];
   bearing: Bearing;
+  /** Of a place nobody asks it in: what to ask, and where. */
+  unasked?: Unasked;
 }
+
+/** A relation to be asked in one more place: a row of the place that is nearest to it, the element that is the place or has it, and the names from there. `says` is a feature it says something of. */
+export interface Unasked { row: Obligation; context: ElementId; below: readonly string[]; place: string; says?: string }
 
 export interface Account {
   statements: readonly Statement[];
@@ -909,10 +949,19 @@ class Reached {
   }
 }
 
-/** The account of `rows`, the worklist of a reading of a model. */
-export function accountOf(reading: Model, rows: readonly Obligation[]): Account {
-  const model = writtenModel(reading);
+const everyThing = new WeakMap<Model, { rev: number; things: Things }>();
+function thingsOf(model: Model): Things {
+  const hit = everyThing.get(model);
+  if (hit?.rev === model.rev) return hit.things;
   const things = new Things(model);
+  everyThing.set(model, { rev: model.rev, things });
+  return things;
+}
+
+/** The account of `rows`, the worklist of a reading of a model. `asserted`: what is asserted is asked as well. */
+export function accountOf(reading: Model, rows: readonly Obligation[], asserted = false): Account {
+  const model = writtenModel(reading);
+  const things = thingsOf(model);
   const statements = statementsOf(model);
   const written = (id: ElementId): ElementId => (model.has(id) ? id : originOf(reading, id));
   const filed = new Set<ElementId>();
@@ -923,7 +972,8 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
   const premises = new Map<ElementId, Obligation[]>();
   for (const r of rows) if (r.role === 'premise' && r.requirement !== null) push(premises, r.requirement.id, r);
   const byGoal = new Map<ElementId, Obligation[]>();
-  for (const r of rows) if (r.role === 'obligation' && r.source !== 'none' && r.expression !== '') push(byGoal, written(baseOf(r)), r);
+  const isAsked = (r: Obligation): boolean => (r.role === 'obligation' && r.source !== 'none') || (asserted && r.role === 'axiom' && r.source === 'assert');
+  for (const r of rows) if (isAsked(r) && r.expression !== '') push(byGoal, written(baseOf(r)), r);
 
   const asked: Asked[] = [];
   const flags: Flag[] = [];
@@ -935,7 +985,11 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
     const isOfPackage = owner.eClass.endsWith('Package');
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) continue;
-    const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string): void => void flags.push({ rule, goal, place, statement, how, why });
+    const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation): void => {
+      const hit = flags.find((f) => f.rule === rule && f.goal === goal && f.place === place && f.statement === statement);
+      if (hit === undefined) flags.push({ rule, goal, place, statement, how, why, ...(row === undefined ? {} : { rows: [row.element.id] }) });
+      else if (row !== undefined) hit.rows = [...(hit.rows ?? []), row.element.id];
+    };
 
     // The places with a row, each with what bears on the relation there.
     const has = new Map<string, Asked>();
@@ -958,10 +1012,12 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
         if (known.has(sign)) continue;
         known.add(sign);
         const place = spelled(model, at);
-        asked.push({ goal, place, rows: [], bearing: bears });
         const general = nearestAsked(at, has, things) ?? has.get(home.key) ?? [...has.values()][0]!;
+        const row = general.rows.find((r) => isRead(r));
+        const entry: Asked = { goal, place, rows: [], bearing: bears };
+        asked.push(entry);
         // Where that one is refused the relation is undecided, and says why.
-        if (!general.rows.some((r) => isRead(r))) continue;
+        if (row === undefined) continue;
         const [here, there] = [bears, general.bearing].map((b) => new Set([...b.said.values()].flatMap((its) => its.map((x) => x.id)).filter((id) => id !== '').concat(...b.past))) as [Set<ElementId>, Set<ElementId>];
         const isNew = (id: ElementId): boolean => !there.has(id) && !general.bearing.via.has(id);
         const own = [...here].filter(isNew);
@@ -969,6 +1025,8 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
         const gone = [...there].filter((id) => !here.has(id));
         const how = gone.length > 0 || names.length > 0 || own.some((id) => bears.past.has(id)) ? 'replaces' : 'adds';
         const differs = own.length + names.length > 0 ? [...own, ...names] : gone;
+        const where = standsAt(things, at);
+        if (where !== undefined && differs.length > 0) entry.unasked = { row, ...where, place, says: effectiveQualifiedName(model, differs[0]!) };
         for (const id of differs) say('A2', place, id, how, `it is not asked in ${place}, where ${name(id)} ${differs === gone ? 'gives way' : 'is stated'}`);
       }
     }
@@ -980,7 +1038,7 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
       const [read, named, rests] = [got.read, got.named, got.rests].map((s) => new Set([...s].map(written))) as [Set<ElementId>, Set<ElementId>, Set<ElementId>];
       // What a requirement in the one asked assumes is in the words of its clause: `assumed implies required`.
       if (r.instance?.through !== undefined) for (const p of a.bearing.premises) read.add(p);
-      for (const id of a.bearing.past) if (!named.has(id)) say('A3', a.place, id, 'replaces', `the row reads through ${name(id)}, which is given as no name`);
+      for (const id of a.bearing.past) if (!named.has(id)) say('A3', a.place, id, 'replaces', `it is read through ${spoken(model, id)}, and what that is given as is no name this tool follows`, r);
       read.add(goal);
       // The same number of the same feature, said once more: a row that reads either has read both.
       const told = new Set([...read].flatMap((id) => { const v = model.get(id); return v !== undefined && isPlainNumber(v) && (a.bearing.facts.has(id) || a.bearing.givenWay.has(id)) ? [`${things.lineOf(id)} ${numberOf(v)}`] : []; }));
@@ -989,23 +1047,32 @@ export function accountOf(reading: Model, rows: readonly Obligation[]): Account 
       for (const id of notReached(a.bearing, read, named, new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
         const stands = [...a.bearing.givenWay].find(([, by]) => by === id);
         if (!filed.has(id)) say('A1', a.place, id, 'adds', `${name(id)} has no row`);
-        else if (stands !== undefined && read.has(stands[0])) say('A3', a.place, id, 'replaces', `the row reads ${name(stands[0])}, in whose place ${name(id)} stands`);
+        else if (stands !== undefined && read.has(stands[0])) say('A3', a.place, id, 'replaces', inPlaceOf(model, stands[0], id), r);
         else say('A1', a.place, id, model.get(id) !== undefined && isBindingEdge(model.require(id)) ? 'replaces' : 'adds', `no row the question reaches says ${name(id)}`);
       }
       for (const id of read) {
         if (a.bearing.facts.has(id) || a.bearing.via.has(id) || id === goal || !model.has(id)) continue;
         const nearer = a.bearing.givenWay.get(id);
         if (nearer !== undefined && isTold(nearer) && isTold(id) && numberOf(model.require(nearer)) === numberOf(model.require(id))) continue;
-        if (nearer !== undefined) { if (rests.has(id) && (!a.bearing.facts.has(nearer) || read.has(nearer))) say('A3', a.place, id, 'replaces', `the row reads ${name(id)}, in whose place ${name(nearer)} stands`); continue; }
+        if (nearer !== undefined) { if (rests.has(id) && (!a.bearing.facts.has(nearer) || read.has(nearer))) say('A3', a.place, id, 'replaces', inPlaceOf(model, id, nearer), r); continue; }
         const its = model.require(id);
         const by = its.ownerId === null ? undefined : model.get(its.ownerId);
         // An assertion of one thing, read by a symbol of every thing of the type.
-        if (rests.has(id) && isAsserted(its) && by !== undefined && isUsage(by.eClass) && things.generalsOf(by).length > 1) say('A3', a.place, id, 'replaces', `the row rests on ${name(id)}, which is said of ${name(by.id)} alone`);
+        if (rests.has(id) && isAsserted(its) && by !== undefined && isUsage(by.eClass) && things.generalsOf(by).length > 1) say('A3', a.place, id, 'replaces', `it rests on ${spoken(model, id)}, which is said of ${effectiveQualifiedName(model, by.id)} alone`, r);
       }
     }
   }
-  return { statements, filed, asked, flags: unique(flags), unfollowed: [...things.unfollowed], cut };
+  return { statements, filed, asked, flags, unfollowed: [...things.unfollowed], cut };
 }
+
+/** A statement as a sentence names it: `lim = 3` of P::R. */
+function spoken(model: Model, id: ElementId): string {
+  const e = model.require(id);
+  const text = String(e.attrs.valueText ?? e.attrs.value ?? e.attrs.expression ?? '').trim();
+  const says = isValue(e) ? `${effectiveNameOf(model, e) ?? `«${e.eClass}»`} = ${text}${e.attrs.unit === undefined ? '' : ` [${String(e.attrs.unit)}]`}` : text;
+  return `${says === '' ? effectiveQualifiedName(model, id) : `\`${says}\``}${says === '' || e.ownerId === null ? '' : ` of ${effectiveQualifiedName(model, e.ownerId)}`}`;
+}
+const inPlaceOf = (model: Model, was: ElementId, by: ElementId): string => `it is read with ${spoken(model, was)}, and ${spoken(model, by)} takes the place of that here`;
 
 function unique(flags: readonly Flag[]): Flag[] {
   return [...new Map(flags.map((f) => [[f.rule, f.goal, f.place, f.statement].join(' '), f])).values()];
@@ -1079,6 +1146,20 @@ function placesOf(things: Things, home: Thing, el: ElementRecord, has: ReadonlyM
   return { places: [...seen.values()].filter((t) => !has.has(t.key)), more: queue.length > 0 };
 }
 
+/** The element that is `at`, or that of the nearest thing it is in, with the names from there. */
+function standsAt(things: Things, at: Thing): { context: ElementId; below: string[] } | undefined {
+  const below: string[] = [];
+  for (let t: Thing | undefined = at; t !== undefined; t = t.up) {
+    const own = t.is[0];
+    if (own === undefined) return undefined;
+    if (things.thingOf(own)?.key === t.key) return { context: own.id, below };
+    const n = effectiveNameOf(things.model, own);
+    if (n === undefined) return undefined;
+    below.unshift(n);
+  }
+  return undefined;
+}
+
 /** The nearest place with a row that `at` is one of. */
 function nearestAsked(at: Thing, has: ReadonlyMap<string, Asked>, things: Things): Asked | undefined {
   for (const e of at.is) { const t = things.thingOf(e); const hit = t === undefined ? undefined : has.get(t.key); if (hit !== undefined) return hit; }
@@ -1088,7 +1169,7 @@ function nearestAsked(at: Thing, has: ReadonlyMap<string, Asked>, things: Things
 /** What may bear on the relation `el` in each place it is asked in; in a set of requirements, what each of them asks holds as well. */
 export function bearingsOf(reading: Model, relations: readonly ElementId[], set: boolean): { goal: ElementId; place: string; bearing: Bearing }[] {
   const model = writtenModel(reading);
-  const things = new Things(model);
+  const things = thingsOf(model);
   return relations.flatMap((goal) => {
     const el = model.get(goal);
     const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
@@ -1109,7 +1190,7 @@ export function bearingsOf(reading: Model, relations: readonly ElementId[], set:
  */
 export function leftOutOfSets(reading: Model, contracts: readonly Contract[], members: readonly Contract[], rowsOf: ReadonlyMap<ElementId, readonly Obligation[]>): Flag[] {
   const model = writtenModel(reading);
-  const things = new Things(model);
+  const things = thingsOf(model);
   const inSet = new Set(members.map((m) => m.id));
   const satisfied = new Set(model.all().flatMap((e) => (e.eClass === 'Satisfy' ? (e.target ?? []) : [])));
   const out: Flag[] = [];

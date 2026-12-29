@@ -27,6 +27,8 @@ export interface NotAsked {
   row: Obligation;
   context: ElementRecord;
   name: string | undefined;
+  /** What to call the place, and why it is not asked there, where another than this file found it. `many`: it stands for several places. */
+  why?: { where: string; detail: string; many?: true };
 }
 
 const symbolOf = (v: ContractVariable): string => v.symbol ?? v.qualifiedName;

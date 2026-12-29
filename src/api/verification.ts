@@ -1498,6 +1498,38 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
   return withWritten(reading, await verifyReading(reading, opts));
 }
 
+const isDecided = (r: ObligationVerdict): boolean => r.claim !== 'inconclusive';
+
+/**
+ * `results` with one line for all the places a relation is asked in for what they say of their own ({@link Obligation.ofPlace}) and is
+ * undecided in. Where it is decided nowhere, no line: the one it has says of how many places that is so as well.
+ */
+function inOneLine(rows: readonly Obligation[], results: readonly ObligationVerdict[]): ObligationVerdict[] {
+  const places = new Map(rows.flatMap((r) => (r.ofPlace === true ? [[r.element.id, r] as const] : [])));
+  if (places.size === 0) return [...results];
+  const relations = new Map(rows.map((r) => [r.element.id, r.instance?.baseId ?? r.element.id]));
+  const relationOf = (r: ObligationVerdict): ElementId => relations.get(r.clause.id) ?? r.clause.id;
+  const isOpen = (r: ObligationVerdict): boolean => places.has(r.clause.id) && !isDecided(r);
+  const open = new Map<ElementId, ObligationVerdict[]>();
+  for (const r of results) if (isOpen(r)) open.set(relationOf(r), [...(open.get(relationOf(r)) ?? []), r]);
+  const decided = new Set(results.filter(isDecided).map(relationOf));
+  const names = (them: readonly ObligationVerdict[]): string =>
+    them.slice(0, 5).map((r) => r.clause.qualifiedName.slice(r.clause.qualifiedName.lastIndexOf(' in ') + 4)).join(', ') + (them.length > 5 ? ', …' : '');
+  const said = new Set<ElementId>();
+  return results.flatMap((r) => {
+    const relation = relationOf(r);
+    const them = open.get(relation) ?? [];
+    if (them.length === 0) return [r];
+    if (isOpen(r)) {
+      if (!decided.has(relation) || them[0] !== r) return [];
+      return [them.length === 1 ? r : { ...r, detail: `${r.detail}. It is undecided in ${them.length - 1} more place${them.length > 2 ? 's' : ''} that say${them.length > 2 ? '' : 's'} something of ${them.length > 2 ? 'their' : 'its'} own: ${names(them.slice(1))}` }];
+    }
+    if (decided.has(relation) || said.has(relation)) return [r];
+    said.add(relation);
+    return [{ ...r, detail: `${r.detail}. So it is in ${them.length} place${them.length > 1 ? 's' : ''} that say${them.length > 1 ? '' : 's'} something of ${them.length > 1 ? 'their' : 'its'} own: ${names(them)}` }];
+  });
+}
+
 async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
   const engineAsked: VerifyEngineOption = opts.engine ?? 'auto';
   const free = [...(opts.free ?? [])];
@@ -1623,7 +1655,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     ...(opts.caseId !== undefined ? { caseId: opts.caseId } : {}),
     toolAbsent,
   });
-  const results =
+  const results = inOneLine(rows,
     opts.caseId === undefined
       ? judged
       : (() => {
@@ -1631,7 +1663,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
             cases.cases.flatMap((c) => c.obligations.map((o) => o.clause.id)),
           );
           return judged.filter((r) => kept.has(r.clause.id));
-        })();
+        })());
 
   const tautologies = results.filter((r) => r.tautology).length;
   const discharged = results.filter((r) => r.discharged && !r.tautology).length;
