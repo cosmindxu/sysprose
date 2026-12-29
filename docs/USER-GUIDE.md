@@ -2960,6 +2960,9 @@ message says so, mostly as "the end `a` of … is not read":
 | a variation decides what it is connected to | the relation over the port itself (`lamp.in1.voltage <= 20 [V]`), in the definition that has the variation: [`variability`](#variability-which-configurations-a-family-admits) decides it for each variant. It reads nothing through an end |
 | ends are written both beside it and in its body | one of the two |
 
+If the relation also reads a value that nobody gives, the message names that value first: "`w.load.voltage` has no value here; besides, the
+end `load` of … is not read". Give the port a value in any case. Where a usage with that connection gives one, nothing is said to be missing.
+
 A default of a port that is connected gives way: where a definition binds or asserts something over a port that has only a default,
 its value is undecided unless an instance states it.
 

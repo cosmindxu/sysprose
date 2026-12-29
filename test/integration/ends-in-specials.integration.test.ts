@@ -227,8 +227,8 @@ describe('what no usage and no special changes', () => {
   }, 60_000);
 });
 
-const load = async (body: string): Promise<{ model: Model; named: (name: string) => ElementRecord }> => {
-  const { model } = await loadModelText(`package P { private import SI::*; private import ISQ::*; private import ScalarValues::*; ${DEFS} ${body} }`);
+const load = async (body: string, defs = DEFS): Promise<{ model: Model; named: (name: string) => ElementRecord }> => {
+  const { model } = await loadModelText(`package P { private import SI::*; private import ISQ::*; private import ScalarValues::*; ${defs} ${body} }`);
   return { model: model!, named: (name) => model!.all().find((e) => e.declaredName === name && e.attrs.isLibrary !== true)! };
 };
 const whyOf = (thing: string): string => `\`load = lamp.in1\` in P::Boat::w names a feature of P::Boat, which is read at P::Boat's own values only, never in each instance of it, and ${thing} reads it otherwise`;
@@ -306,4 +306,83 @@ describe('what the readers say in place of a number', () => {
     const at = (name: string): number => block.getReal(block.variables.find((v) => v.name === name)!.valueReference);
     expect([at('x'), at('y')]).toEqual([NaN, 24]);
   });
+});
+
+/**
+ * A value the author has yet to write is the first thing to say, whatever else is said of the end: only they can add it. It is said only
+ * where nobody gives it: not the definition, not a usage that has this connection, not another part that is the lamp as well.
+ */
+describe('a value that nobody gives is named before what is said of its end', () => {
+  const FREE = `port def Socket { attribute voltage : ElectricPotentialValue; attribute colour : Integer default = 1; } ${PLUG.replace('end load : Socket;', 'end load : Socket; constraint same { supply.voltage == load.voltage }')} part def Battery { port out1 : Socket; } part def Lamp { port in1 : Socket; }`;
+  const boat = (more = ''): string => `${inBoat(more).replace(/attribute val .*?;/, 'constraint k { w.load.voltage > 20 [V] }')}`;
+  const DULL = 'part dull : Boat { part :>> lamp { port :>> in1 { attribute :>> colour = 2; } } }';
+  const over = (thing: string): string => `constraint asked { ${thing}.w.load.voltage > 20 [V] }`;
+  // Two ports of a port, joined in the definition of a joint, as a wheel and a hub are by their bolts.
+  const NUTS = `port def Nut { attribute dia : LengthValue; } port def Bolt { attribute dia : LengthValue; } port def Nuts { port nut : Nut [*]; } port def Bolts { port bolt : Bolt [*]; }
+    interface def Plug { end nut : Nut; end bolt : Bolt; constraint same { nut.dia == bolt.dia } } interface def Joint { end nuts : Nuts; end bolts : Bolts; interface w : Plug connect nuts.nut to bolts.bolt; } part def Wheel { port nuts : Nuts; } part def Hub { port bolts : Bolts; }`;
+  const joint = (name: string, own = '', dia = ''): string => `part ${name} { part wheel : Wheel { port :>> nuts { port nut :>> nut [5]${dia === '' ? '' : ` { attribute :>> dia = ${dia}; }`}; } } part hub : Hub { port :>> bolts { port bolt :>> bolt [5]${dia === '' ? '' : ` { attribute :>> dia = ${dia}; }`}; } } interface joint : Joint connect wheel.nuts to hub.bolts { ${own} } }`.replace(/\};/g, '}');
+  const OWN = 'interface one :> w connect nut ::> nuts.nut to bolt ::> bolts.bolt;';
+
+  /** The values each row names first, by the row: of the connection in the definition, and of `k` and `asked`, as `verify` and `check` have them. */
+  const missing = async (body: string, defs: string): Promise<Record<string, string>> => {
+    const { model } = await load(body, defs);
+    const first = (text: string): string => /^(?:Could not evaluate: |.*\(unread-binding\): )(?:(.*?)(?: ha(?:s|ve) no value here; besides, |; (?=the end)))?the end `\w+` of P::\w+::w is not read: /.exec(text)?.[1] ?? (/ is not read: /.test(text) ? '-' : text);
+    const rows = [...(await verifyModel(model, {})).results.map((r) => [`verify ${r.clause.qualifiedName.replace(/^.*? in |P::/g, '')}`, String(r.detail)] as const), ...new ModelApi(model).checkConstraints().flatMap((c) => [[`check ${model.qualifiedName(c.id).replace(/P::/g, '')}`, c.message] as const, ...(c.instances ?? []).map((i) => [`check ${i.context}`, String(i.detail)] as const)])];
+    return Object.fromEntries(rows.filter(([row]) => /\bw$|::k$|\basked$/.test(row)).map(([row, text]) => [row, first(text)]));
+  };
+  const BOTH = { 'verify Boat::w': '`supply.voltage` and `load.voltage`', 'check w': '`supply.voltage` and `load.voltage`', 'verify Boat::k': '`w.load.voltage`', 'check Boat::k': '`w.load.voltage`' };
+  const SUPPLY = { 'verify Boat::w': '`supply.voltage`', 'check w': '`supply.voltage`', 'verify Boat::k': '-', 'check Boat::k': '-' };
+  const ofIt = (said: string, at = ''): Record<string, string> => ({ [`verify ${at}asked`]: said, [`check ${at}asked`]: said });
+  const LIMIT = 'limit has no value anywhere and nothing specialises it';
+  const ASSERTED = FREE.replace('constraint same', 'assert constraint same');
+  const NET = ['v1', 'v2', 'v3', 'v4'];
+  const inLamp = (more: string): string => FREE.replace('part def Lamp { port in1 : Socket;', `part def Lamp { port in1 : Socket; ${more}`);
+
+  it.each<[string, string, string, Record<string, string>]>([
+    ['ports of a port, in a joint', joint('car'), NUTS, { 'verify Joint::w': '`nut.dia` and `bolt.dia`', 'check w': '`nut.dia` and `bolt.dia`' }],
+    ['the same, where another joint has values in connections of its own', `${joint('car')} ${joint('van', OWN, '14 [mm]')}`, NUTS, { 'verify Joint::w': '`nut.dia` and `bolt.dia`', 'check w': '`nut.dia` and `bolt.dia`' }],
+    ['a usage changes something else of the port', `${boat()} ${DULL} ${over('dull')}`, FREE, { ...BOTH, ...ofIt('`dull.w.load.voltage`') }],
+    ['another part is the lamp, with something else of its port', `${boat('part spare :> lamp { port :>> in1 { attribute :>> colour = 2; } }')} part b : Boat; ${over('b')}`, FREE, { ...BOTH, ...ofIt('`b.w.load.voltage`') }],
+    ['a raft has another port that is its lamp\'s port, with a value', `${boat()} ${DULL} ${over('dull')} part def Raft { part lamp : Lamp; port plug : Socket :> lamp.in1 { attribute :>> voltage = 24 [V]; } }`, FREE, { ...BOTH, ...ofIt('`dull.w.load.voltage`') }],
+    ['a relation over both ends', `${boat('constraint asked { w.supply.voltage > w.load.voltage }')} ${DULL}`, FREE, { ...BOTH, ...ofIt('`w.supply.voltage` and `w.load.voltage`', 'Boat::') }],
+    // `verify` reads no name that is declared around the relation, whatever it is.
+    ['a relation in a part beside the connection', `${boat('part hull { constraint asked { w.load.voltage > 20 [V] } }')} ${DULL}`, FREE, { ...BOTH, ...ofIt('`w.load.voltage`', 'Boat::hull::'), 'verify Boat::hull::asked': expect.stringContaining('(unresolved-name)') as string }],
+    ['the interface asserts that the two are equal, and nobody gives either', `${boat()} ${DULL} ${over('dull')}`, ASSERTED, { 'check w': '`supply.voltage` and `load.voltage`', 'verify Boat::k': '`w.load.voltage`', 'check Boat::k': '`w.load.voltage`', ...ofIt('`dull.w.load.voltage`') }],
+    ['the port is reached through a reference', `${boat('ref part near : Lamp = lamp;').replace('to lamp.in1', 'to near.in1')} ${DULL} ${over('dull')}`, FREE, { ...BOTH, ...ofIt('`dull.w.load.voltage`') }],
+    ['a value that a parameter is given', `constraint def Above { in v : ElectricPotentialValue; in least : ElectricPotentialValue; v > least } ${boat('constraint asked : Above { in v = w.load.voltage; in least = 20 [V]; }')} ${DULL}`, FREE, { ...BOTH, ...ofIt('`w.load.voltage`', 'Boat::') }],
+    ['a value that a formula reads', `${boat('attribute val : ElectricPotentialValue = w.load.voltage; attribute twice : ElectricPotentialValue = 2 * val; constraint asked { twice > 20 [V] }')} ${DULL}`, FREE, { ...BOTH, ...ofIt('`w.load.voltage`', 'Boat::') }],
+    ['the same, of a usage', `${boat('attribute val : ElectricPotentialValue = w.load.voltage;')} ${DULL} ${over('dull').replace('w.load.voltage', 'val')}`, FREE, { ...BOTH, ...ofIt('`dull.w.load.voltage`') }],
+    ['a value beside the connection too', `${boat('attribute limit : ElectricPotentialValue; constraint asked { w.load.voltage > limit }')} ${DULL}`, FREE, { ...BOTH, 'verify Boat::asked': '`w.load.voltage`', 'check Boat::asked': `${LIMIT}; \`w.load.voltage\`` }],
+    ['only the one beside it, where a usage gives the one at the end', `${boat('attribute limit : ElectricPotentialValue; constraint asked { w.load.voltage > limit }')} ${HOT}`, FREE, { ...SUPPLY, 'verify Boat::asked': '-', 'check Boat::asked': LIMIT }],
+    ['not the one beside it, where a usage gives that', `${boat('attribute limit : ElectricPotentialValue; constraint asked { w.load.voltage > limit }')} ${DULL.replace('Boat {', 'Boat { attribute :>> limit = 20 [V];')}`, FREE, { ...BOTH, ...ofIt('`w.load.voltage`', 'Boat::') }],
+    ['only one of them, where an assertion gives the other', `${boat('assert constraint { battery.out1.voltage == 24 [V] }')} ${DULL} ${over('dull')}`, FREE, { ...BOTH, 'verify Boat::w': '`load.voltage`', 'check w': '`load.voltage`', ...ofIt('`dull.w.load.voltage`') }],
+  ])('%s', async (_name, body, defs, want) => {
+    expect(await missing(body, defs)).toEqual(want);
+  }, 60_000);
+
+  it.each<[string, string, string, Record<string, string>]>([
+    ['a usage with that connection', `${joint('car')} ${joint('van', '', '14 [mm]')}`, NUTS, { 'verify Joint::w': '-', 'check w': '-' }],
+    ['the usage', `${boat()} ${HOT} ${over('hot')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['one of two usages, and the other is named', `${boat()} ${DULL} ${HOT} ${over('hot')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['a usage, at a port with another name', `${boat()} part hot : Boat { part :>> lamp { port plug :>> in1 { attribute :>> voltage = 24 [V]; } } } ${over('hot')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['another part that is the lamp', `${boat(`part spare :> lamp { ${IN24} }`)} part b : Boat; ${over('b')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['another port that is the port', `${boat('port plug : Socket :> lamp.in1 { attribute :>> voltage = 24 [V]; }')} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['a port it is bound to', `${boat(`${CMD} bind lamp.in1 = cmd;`)} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['a reference to the port, which says so of it', `${boat('ref port plug : Socket = lamp.in1 { attribute :>> voltage = 24 [V]; }')} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['a usage, where the port is reached through a reference', `${boat('ref part near : Lamp = lamp;').replace('to lamp.in1', 'to near.in1')} ${DULL} ${HOT} ${over('hot')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['an assertion, where the port is reached through a reference', `${boat('ref part near : Lamp = lamp; assert constraint { lamp.in1.voltage == 24 [V] }').replace('to lamp.in1', 'to near.in1')} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['the other port, where the interface asserts that the two are equal', `${boat().replace('part battery : Battery;', 'part battery : Battery { port :>> out1 { attribute :>> voltage = 12 [V]; } }')} ${DULL} ${over('dull')}`, ASSERTED, { 'check w': '-', 'verify Boat::k': '-', 'check Boat::k': '-', ...ofIt('-') }],
+    ['the other port of a usage, where the interface asserts that the two are equal', `${boat()} ${DULL} ${over('dull')} part hot : Boat { part :>> battery { port :>> out1 { attribute :>> voltage = 12 [V]; } } }`, ASSERTED, { 'check w': '-', 'verify Boat::k': '-', 'check Boat::k': '-', ...ofIt('-') }],
+    ['an assertion over another port that is the port', `${boat('port plug : Socket :> lamp.in1; assert constraint { plug.voltage == 24 [V] }')} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['a value it is bound to', `${boat('attribute u : ElectricPotentialValue = 24 [V]; bind lamp.in1.voltage = u;')} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['a value it is bound to, read at the port beside the end', `${boat('attribute u : ElectricPotentialValue = 24 [V]; bind lamp.in1.voltage = u;')} ${DULL} ${over('dull').replace('> 20 [V]', '> dull.lamp.in1.voltage')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['an assertion', `${boat('assert constraint { lamp.in1.voltage == 24 [V] }')} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['an assertion over the end', `${boat('assert constraint { w.load.voltage == 24 [V] }')} ${DULL} ${over('dull')}`, FREE, { ...SUPPLY, ...ofIt('-') }],
+    ['a value it is bound to in the lamp', `${boat()} ${DULL} ${over('dull')}`, inLamp('attribute u : ElectricPotentialValue = 24 [V]; bind in1.voltage = u;'), { ...SUPPLY, ...ofIt('-') }],
+    ['an assertion in the lamp', `${boat()} ${DULL} ${over('dull')}`, inLamp('assert constraint { in1.voltage == 24 [V] }'), { ...SUPPLY, ...ofIt('-') }],
+    // Five values, each asserted to be equal to every other: whether one of them is given is not followed to its end.
+    ['who knows which of many equations', `${boat()} ${DULL} ${over('dull')}`, FREE.replace('attribute colour', `${NET.map((n) => `attribute ${n} : ElectricPotentialValue;`).join(' ')} ${NET.flatMap((n, i) => ['voltage', ...NET.slice(0, i)].map((o) => `assert constraint { ${n} == ${o} }`)).join(' ')} attribute colour`), { ...SUPPLY, 'verify Boat::w': '-', 'check w': '-', ...ofIt('-') }],
+  ])('and not where it is given by %s', async (_name, body, defs, want) => {
+    expect(await missing(body, defs)).toEqual(want);
+  }, 60_000);
 });

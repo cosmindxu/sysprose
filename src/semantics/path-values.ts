@@ -103,7 +103,7 @@ export function familyReading(model: Model): Model {
  */
 function endsTakenBack(reading: Model): Model {
   const unread = endsReadOtherwise(reading);
-  return unread.length === 0 ? reading : readingFrom(reading, (m) => unread.forEach(({ end, why }) => takeEndBack(m, end, why)));
+  return unread.length === 0 ? reading : readingFrom(reading, (m) => unread.forEach((end) => takeEndBack(m, end)));
 }
 
 /** The reading `model` for a report on what its flows and allocations join ({@link relationsPutBack}). */

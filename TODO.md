@@ -2676,6 +2676,8 @@ every reader, which is why comparing the readers never showed them.
       composite inside it is (src/semantics/mc/config.ts).
 - [ ] **Speed on large models** (2026-12-28): `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this
       release. `cleanSubsetting` in src/semantics/defining-equation.ts goes over the whole model for each part that is one of another.
+      Values that are asserted to be equal, each to every other, cost many times more with each one (published version too): six of them
+      load in 1 s, eight in 20 s.
 - [ ] **More than half of `check` on 800 plain parts goes into one question** (2026-12-28): `mostSpecificRedefining` in
       src/semantics/bind.ts walks every redefinition of a feature, once per part, asked by the comparison with the saved text. 0.2, 1.2
       and 14.4 s at 200, 400 and 800 parts, as before this release. And `verify` asks each question over all that the model states, not

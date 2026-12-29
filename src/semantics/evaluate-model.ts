@@ -56,6 +56,7 @@ import {
   statesStandingValue,
   equatedPartsFailed,
   connectionRefusal,
+  endOn,
   equatedPartsRefusal,
   headStandsAgainstAbove,
   nameAtInstance,
@@ -1807,8 +1808,8 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     yield;
     const own = (c.result === 'unknown' ? connectionRefusal : equatedPartsRefusal)(model, c.id, c.expression);
     if (own !== undefined) {
+      c.message = `Could not evaluate: ${[...(c.result === 'unknown' ? lackedBeside(model, c.id, c.message) : []), own].join('; ')}`;
       c.result = 'unknown';
-      c.message = `Could not evaluate: ${own}`;
       delete c.tie;
       delete c.reads;
       delete c.sides;
@@ -6117,6 +6118,15 @@ function namesIn(expr: string): string[] {
     refs = quantityRefsIn(expr);
   }
   return [...new Set(refs ?? [])];
+}
+
+/**
+ * What the message of the relation `id` says of values that nobody gives, but for those read through an end of a connection: beside what is said
+ * of an end it stays said, as only the author can add one ({@link connectionRefusal} names those behind the end).
+ */
+function lackedBeside(model: Model, id: ElementId, message: string): string[] {
+  const causes = [...message.matchAll(/(?:^Could not evaluate: |; )(([^;]+?) has no value [^;]*nothing specialises it)(?=;|$)/g)];
+  return causes.filter(([, , name]) => endOn(model, model.require(id).ownerId ?? id, name!) === undefined).map(([, cause]) => cause!);
 }
 
 /** The {@link chainCause} of each feature chain a body reads that `scope` has no value for, where one can be named. */
