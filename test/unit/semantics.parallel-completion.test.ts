@@ -24,7 +24,7 @@ async function load(src: string, effects: Record<string, string> = {}): Promise<
 }
 
 const reg = (n: string, a: string, ev: string, extra = '') =>
-  `state ${n} { entry; then ${a}; state ${a}; state final; transition t_${n} first ${a} accept ${ev} then final; ${extra} }`;
+  `state ${n} { entry; then ${a}; state ${a}; transition t_${n} first ${a} accept ${ev} then done; ${extra} }`;
 const nested = (tail: string, body = reg('r1', 'a1', 'f') + reg('r2', 'b1', 'g')) =>
   `package P { item def e; item def f; item def g; attribute n : Integer = 0; state def M { entry; then p; ` +
   `state p parallel { ${body} } state q; state z; ${tail} } }`;
@@ -32,19 +32,19 @@ const root = (tail: string) =>
   `package P { item def f; item def g; attribute n : Integer = 0; state def M parallel { ${reg('r1', 'a1', 'f')} ${reg('r2', 'b1', 'g')} state fin2; ${tail} } }`;
 
 const MACHINES: Record<string, { src: string; effects?: Record<string, string> }> = {
-  'nested: completion to q': { src: nested('transition done first p then q;') },
-  'nested: guarded completion that holds': { src: nested('transition done first p if n == 0 then q;') },
-  'nested: guarded completion that fails': { src: nested('transition done first p if n == 1 then q;') },
+  'nested: completion to q': { src: nested('transition leaves first p then q;') },
+  'nested: guarded completion that holds': { src: nested('transition leaves first p if n == 0 then q;') },
+  'nested: guarded completion that fails': { src: nested('transition leaves first p if n == 1 then q;') },
   'nested: completion with an effect, then q to z': {
-    src: nested('transition done first p then q; transition on first q accept e then z;'),
-    effects: { 'P::M::done': 'n = 5' },
+    src: nested('transition leaves first p then q; transition on first q accept e then z;'),
+    effects: { 'P::M::leaves': 'n = 5' },
   },
   'nested: no completion transition': { src: nested('transition go first p accept e then q;') },
-  'nested: completion and a leaving trigger': { src: nested('transition done first p then q; transition go first p accept e then z;') },
+  'nested: completion and a leaving trigger': { src: nested('transition leaves first p then q; transition go first p accept e then z;') },
   'nested: a region with a trigger-less path to its final': {
     src: nested(
-      'transition done first p then q;',
-      'state r1 { entry; then a1; state a1; state a2; state final; transition t first a1 accept f then a2; transition c first a2 then final; }' +
+      'transition leaves first p then q;',
+      'state r1 { entry; then a1; state a1; state a2; transition t first a1 accept f then a2; transition c first a2 then done; }' +
         reg('r2', 'b1', 'g'),
     ),
   },
@@ -103,52 +103,52 @@ describe('a parallel state completes when every region is final', () => {
   }
 
   it('nested: the completion waits for the last region, then leaves with every region exited', async () => {
-    const model = await load(nested('transition done first p then q;'));
+    const model = await load(nested('transition leaves first p then q;'));
     const id = find(model, 'P::M').id;
     const name = (x: string[]): string[] => x.map((s) => model.qualifiedName(s));
-    expect(name(runStateMachine(model, id, ['f']).activeStates)).toEqual(['P::M::p::r1::final', 'P::M::p::r2::b1']);
+    expect(name(runStateMachine(model, id, ['f']).activeStates)).toEqual(['P::M::p::r1::«DoneNode»', 'P::M::p::r2::b1']);
     expect(name(runStateMachine(model, id, ['f', 'g']).activeStates)).toEqual(['P::M::q']);
     expect(name(runStateMachine(model, id, ['g', 'f']).activeStates)).toEqual(['P::M::q']);
     expect(name(runStateMachine(model, id, []).activeStates)).toEqual(['P::M::p::r1::a1', 'P::M::p::r2::b1']);
   });
 
   it('nested: a guard that fails when the state completes keeps it there; one that holds takes it', async () => {
-    const stays = await load(nested('transition done first p if n == 1 then q;'));
+    const stays = await load(nested('transition leaves first p if n == 1 then q;'));
     const r = runStateMachine(stays, find(stays, 'P::M').id, ['f', 'g']);
-    expect(r.activeStates.map((s: string) => stays.qualifiedName(s))).toEqual(['P::M::p::r1::final', 'P::M::p::r2::final']);
-    const goes = await load(nested('transition done first p if n == 0 then q;'));
+    expect(r.activeStates.map((s: string) => stays.qualifiedName(s))).toEqual(['P::M::p::r1::«DoneNode»', 'P::M::p::r2::«DoneNode»']);
+    const goes = await load(nested('transition leaves first p if n == 0 then q;'));
     const r2 = runStateMachine(goes, find(goes, 'P::M').id, ['f', 'g']);
     expect(r2.activeStates.map((s: string) => goes.qualifiedName(s))).toEqual(['P::M::q']);
   });
 
   it('nested: the walk reaches q, passing through the last region final step', async () => {
-    const model = await load(nested('transition done first p then q;'));
+    const model = await load(nested('transition leaves first p then q;'));
     const walk = exploreMachine(model, find(model, 'P::M').id);
     expect(walk.exhaustive).toBe(true);
     const sets = walk.configRegionLeaves.map((ls) => ls.map((s) => model.qualifiedName(s)).sort().join('|'));
     expect(sets).toContain('P::M::q');
-    expect(sets).toContain('P::M::p::r1::final|P::M::p::r2::b1');
+    expect(sets).toContain('P::M::p::r1::«DoneNode»|P::M::p::r2::b1');
   });
 
   it('root: the join fires once both regions are final, not before', async () => {
     const model = await load(root('transition j first M then fin2;'));
     const id = find(model, 'P::M').id;
     const names = (x: string[]): string[] => x.map((s) => model.qualifiedName(s));
-    expect(names(runStateMachine(model, id, ['f']).activeStates)).toEqual(['P::M::r1::final', 'P::M::r2::b1']);
+    expect(names(runStateMachine(model, id, ['f']).activeStates)).toEqual(['P::M::r1::«DoneNode»', 'P::M::r2::b1']);
     const done = runStateMachine(model, id, ['f', 'g']);
     expect(done.unopened).toBeUndefined();
     expect(names(done.activeStates)).toEqual(['P::M::fin2']);
   });
 
   it('shapes that stay refused: a parallel state without regions with a completion transition', async () => {
-    const model = await load(nested('transition done first p then q;', ''));
+    const model = await load(nested('transition leaves first p then q;', ''));
     const r = runStateMachine(model, find(model, 'P::M').id, []);
     expect(r.unopened).toMatch(/no region/);
     expect(exploreMachine(model, find(model, 'P::M').id).unsupported.map((u) => u.construct)).toEqual(['parallel-regions']);
   });
 
   it('shapes that stay refused: a completion transition from a nested state into one of its own regions', async () => {
-    const model = await load(nested('transition done first p then p::r1::a1;'));
+    const model = await load(nested('transition leaves first p then p::r1::a1;'));
     const r = runStateMachine(model, find(model, 'P::M').id, []);
     expect(r.unopened).toMatch(/steps into one of its own regions/);
   });

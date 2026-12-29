@@ -93,6 +93,8 @@ export type ComparisonOperator = '<' | '<=' | '>' | '>=' | '==' | '=' | '!=';
 
 /** How a comparison reads two sides no exact reading decides ({@link decideComparison}). */
 export interface DecideOptions {
+  /** The error bound of a name's value ({@link errorAfter}), where what holds it kept one: a run does. */
+  errs?: (name: string) => number | undefined;
   /** An absolute tolerance beside the relative one — a solver's, for its own values. */
   absTol?: number;
   /**
@@ -515,7 +517,8 @@ function fold(node: ExprNode, scope: (name: string) => unknown, exact: ExactScop
       const v = scope(name);
       if (v === undefined) return MISSING;
       const e = typeof v === 'number' ? exact(name) : undefined;
-      return e ? { value: v, exact: e } : { value: v };
+      const error = e === undefined && typeof v === 'number' ? opts.errs?.(name) : undefined;
+      return e ? { value: v, exact: e } : error === undefined ? { value: v } : { value: v, error };
     }
     case 'call':
     case 'arrow':
@@ -538,6 +541,9 @@ function fold(node: ExprNode, scope: (name: string) => unknown, exact: ExactScop
     }
   }
 }
+
+/** {@link evaluateDecided} for a caller that keeps the error bound with the number, as a run does: it is given one that is far off too. */
+export const evaluateHeld = (node: ExprNode, scope: (name: string) => unknown, exact: ExactScope, opts: DecideOptions): DecidedResult => fold(node, scope, exact, opts);
 
 function foldBinary(
   node: Extract<ExprNode, { kind: 'binary' }>,

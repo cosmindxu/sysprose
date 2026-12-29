@@ -3841,8 +3841,10 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named. 32180 c4 (`u1.M == 21.0`): what D2 has of M is
         // the copy its binding made, which says nothing, so u1 has D3's `:>> M default = 14.0`, and the file reads that.
         // 32180 c5 (`u1.N == …`): the rename writes the new name in it, so the file decides nothing of it and says only that its axioms are.
+        // 42267 c2 and c6 (`u0.N2 == 13.0`, `u1.N2 == 14.0`): once Q0's M is named N2, D1's `X :>> Q0::N2` answers to that name too, but
+        // D2 has an N2 of its own, 17, and that is what the name means (KerML 7.3.4.5). The file reads it.
         const F = 'F/F/F/X';
-        const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', '?/?/?/X'], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', '?/?/F/X'], 'G::c7': ['?/?/?/?', F] };
+        const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', F], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', F], 'G::c7': ['?/?/?/?', F] };
         // After K takes N's name, `u0.K` (c1) is read through D2's renamed redefinition `M2 :>> K` on the page as the
         // file reads it (closing-readings RN-1): the page no longer abstains there.
         const { 'G::c1': _c1, ...renamedN42267 } = weaker42267;
@@ -9684,9 +9686,9 @@ describe('the load health never vouches for a text that does not load (review 20
   });
 
   /* B's probes: a transition's free text, typed in Properties. */
-  const TERM = 'package T {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition go first a accept go then b;\n    transition b then final;\n  }\n}\n';
-  const CARRIER = 'package F {\n  state def M {\n    @SysproseVerification::PropertyPattern { attribute pattern = "cover"; attribute scope = "globally"; attribute p = "state final"; }\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n}\n';
-  const PLAIN = 'package G {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n}\n';
+  const TERM = 'package T {\n  state def M {\n    state a;\n    state b;\n    transition go first a accept go then b;\n    transition b then done;\n  }\n}\n';
+  const CARRIER = 'package F {\n  state def M {\n    @SysproseVerification::PropertyPattern { attribute pattern = "cover"; attribute scope = "globally"; attribute p = "state b"; }\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n}\n';
+  const PLAIN = 'package G {\n  state def M {\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n}\n';
   const TRANSITION_TEXT: Array<[string, string, string, string]> = [
     // S2: a triggered machine.
     [TERM, 'go', 'trigger', 'go now'],
@@ -10191,9 +10193,8 @@ describe('the load health never vouches for a text that does not load (review 20
   state def M {
     state s1;
     state s2;
-    state final;
     transition t1 first s1 then s2;
-    transition t2 first s2 then final;
+    transition t2 first s2 then done;
   }
   part def Pump { attribute rate = 2; }
   constraint def Lim { in attribute lim; lim <= 10 }
@@ -10225,7 +10226,7 @@ describe('the load health never vouches for a text that does not load (review 20
     ...['k\ng', 'kg]', 'kg; part def Z'].map((v): [string, () => void] => [`unit ${JSON.stringify(v)} (API)`, setRaw('rate', { unit: v })]),
     ...['1..', '1 2', '1]', '*..*'].map((v): [string, () => void] => [`multiplicity ${JSON.stringify(v)}`, setIn('p', 'multiplicity', v)]),
     ...['sideways', 'in out'].map((v): [string, () => void] => [`direction ${JSON.stringify(v)} (API)`, setRaw('lim', { direction: v })]),
-    ...['Pu\nmp', '', 'done', "a'b", 'part', 'Pump Two', 'Pump;'].map((v): [string, () => void] => [`name ${JSON.stringify(v)}`, renamed('Pump', v)]),
+    ...['Pu\nmp', '', 'then', "a'b", 'part', 'Pump Two', 'Pump;'].map((v): [string, () => void] => [`name ${JSON.stringify(v)}`, renamed('Pump', v)]),
     ...['s\n2', 'state'].map((v): [string, () => void] => [`state name ${JSON.stringify(v)}`, renamed('s2', v)]),
   ];
   it('a mutation fuzz of every verbatim field: 0 errors only over texts a terminal loads as the model on screen, and Reachability never `holds` over one it rejects', async () => {

@@ -6,7 +6,7 @@
  * as a sum of numbers that are kept as they are (`9007199254740990 + 3`), which the exact arithmetic of the checks adds up, and
  * leaves a text with one of the others unread, with the reason. The model keeps the author's words.
  */
-import type { AttrValue, ElementId, Model } from '@core/index';
+import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { FIELDS, noted, unreadText, writtenText, type PutInText } from './calculation-calls';
 import { after, textOf, tokensOf, type Token } from './expression-tokens';
 
@@ -66,12 +66,25 @@ export function numbersPutIn(model: Model): Model {
         changes.set(el.id, { ...changes.get(el.id), [field]: unreadText(written), ...(field === 'value' ? { valueText: undefined, unit: undefined } : {}), bodyUnread: true });
         unread.set(el.id, [...(unread.get(el.id) ?? []), ...new Set(why)]);
       } else if (text !== written) {
-        changes.set(el.id, { ...changes.get(el.id), [field]: text, ...(field === 'value' ? { valueText: undefined, unit: undefined } : {}) });
+        changes.set(el.id, { ...changes.get(el.id), [field]: text, ...(field === 'value' ? { valueText: undefined, unit: undefined, ...oneNumber(el, text) } : {}) });
         put.push({ id: el.id, field, written, formula: text });
       }
     }
   }
   return changes.size === 0 ? model : noted(model, changes, unread, put);
+}
+
+/** A value that is one number, kept beside the sum for a reader that takes a number and no formula ({@link asOneNumber}). */
+const oneNumber = ({ attrs: { valueText, unit } }: ElementRecord, sum: string): Record<string, AttrValue> => (typeof valueText === 'string' && NUMERAL.test(valueText) ? { numberWritten: [sum, valueText, ...(typeof unit === 'string' ? [unit] : [])] } : {});
+const NUMERAL = /^\s*[\d.]+(?:[eE][-+]?\d+)?\s*$/;
+
+/** `el` of a reading with its value as the one number the author wrote, where a sum stands for it there. */
+export function asOneNumber(el: ElementRecord): ElementRecord {
+  const { numberWritten } = el.attrs;
+  // Not where the reading has since taken the value back or put another in its place.
+  if (!Array.isArray(numberWritten) || numberWritten[0] !== el.attrs.value) return el;
+  const [, text, unit] = numberWritten as string[];
+  return { ...el, attrs: { ...el.attrs, value: Number(text), valueText: text!, ...(unit === undefined ? {} : { unit }) } };
 }
 
 /** `isGiven`: a run gives something the value `text` ends with (`y := 1e400`), and its report says of one past the largest number that it is. */

@@ -75,6 +75,7 @@ import {
   type VariableRole,
 } from '../contracts';
 import { withinTolerance } from '../exact';
+import { atTheStartSentence, onlyAtTheStart } from '../mc/outside';
 import { refText } from '../expr';
 import { dimToString } from '../units';
 import { evaluateConstraintQuantityDetailed, type DerivationMemo } from '../units-eval';
@@ -1026,6 +1027,8 @@ function judgeOne(
   }
 
   if (check?.result === 'satisfied') {
+    const start = onlyAtTheStart(model, [row, ...premises].flatMap((r) => r.vars.map((v) => v.featureId)));
+    if (start !== undefined) return { ...base, ...detailed, outcome: 'not-evaluable', detail: `holds with the values the model states, but ${atTheStartSentence(start)}` };
     return {
       ...base,
       ...detailed,

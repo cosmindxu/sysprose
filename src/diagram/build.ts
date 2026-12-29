@@ -35,6 +35,7 @@ import {
 import { quoteName } from '@text/serializer';
 import { resolveFullName } from '../semantics/bind';
 import { portConjugated } from '../semantics/port-conformance';
+import { requirementLinks, type RequirementLink } from '../semantics/requirement-links';
 import { valueCell, valueCellHasOperator } from './grid';
 import type { DiagramEdge, DiagramGraph, DiagramNode, DiagramPartition, DiagramPort, ViewKind } from './types';
 
@@ -236,19 +237,49 @@ function buildGeneral(model: Model, scope: Set<ElementId>, rootId?: ElementId): 
     Trace: 'trace',
     Derive: 'derive',
   };
-  for (const r of model.relationships()) {
-    const src = r.source?.[0];
-    const tgt = r.target?.[0];
-    if (!src || !tgt || !nodeIds.has(src) || !nodeIds.has(tgt)) continue;
-    if (isSpecialization(r.eClass)) {
-      edges.push({ id: `rel:${r.id}`, elementId: r.id, source: src, target: tgt, kind: specializeKind(r.eClass) });
-    } else if (crossKind[r.eClass]) {
-      edges.push({ id: `rel:${r.id}`, elementId: r.id, source: src, target: tgt, kind: crossKind[r.eClass] });
-    }
+  for (const { r, src, tgt, id, more } of drawnLinks(model)) {
+    if (!nodeIds.has(src) || !nodeIds.has(tgt)) continue;
+    const kind = isSpecialization(r.eClass) ? specializeKind(r.eClass) : crossKind[r.eClass] ?? more.kind;
+    if (kind) edges.push({ id: `rel:${id}`, elementId: r.id, source: src, target: tgt, ...more, kind });
   }
 
   const partitions = assignPackagePartitions(model, nodes, rootId);
   return { nodes, edges, viewKind: 'general', ...(partitions ? { partitions } : {}) };
+}
+
+interface DrawnLink {
+  r: ElementRecord;
+  src: ElementId;
+  tgt: ElementId;
+  /** `r`'s own, and another one for each further link one statement makes. */
+  id: string;
+  /** What an edge has that is not one from the first source of `r` to its first target: its ends are no names of `r` to draw anew. */
+  more: { reconnectable?: false; kind?: 'derive' };
+}
+
+/**
+ * Each relationship from its first source to its first target, and what a statement links that writes no edge or only one end of it:
+ * `satisfy r;` in a part, `verify r;` in an objective, a derivation connection ({@link requirementLinks}).
+ */
+function drawnLinks(model: Model): DrawnLink[] {
+  const linked = new Map<ElementId, RequirementLink[]>();
+  for (const kind of ['Satisfy', 'Verify', 'Derive']) for (const l of requirementLinks(model, kind)) linked.set(l.statement, [...(linked.get(l.statement) ?? []), l]);
+  const out: DrawnLink[] = [];
+  const add = (r: ElementRecord, more: DrawnLink['more']): void => {
+    (linked.get(r.id) ?? []).forEach((l, i) => out.push({ r, src: l.by, tgt: l.requirement, id: i === 0 ? r.id : `${r.id}:${l.by}`, more }));
+    linked.delete(r.id);
+  };
+  for (const r of model.relationships()) {
+    const [src, tgt] = [r.source?.[0], r.target?.[0]];
+    // A `satisfy` that names a part its type has redefined away links nothing.
+    if (src && tgt && (r.eClass !== 'Satisfy' || linked.has(r.id))) out.push({ r, src, tgt, id: r.id, more: {} });
+    else if (!src) add(r, { reconnectable: false });
+  }
+  for (const id of [...linked.keys()]) {
+    const r = model.require(id);
+    if (!isRelationship(r.eClass)) add(r, { reconnectable: false, kind: 'derive' });
+  }
+  return out;
 }
 
 /* ──────────────────────────── interconnection ──────────────────────────── */
@@ -508,12 +539,9 @@ function buildRequirement(model: Model, scope: Set<ElementId>): DiagramGraph {
 
   // Requirement relationship edges; pull in their (in-scope) non-relationship endpoints.
   const edges: DiagramEdge[] = [];
-  for (const r of model.relationships()) {
-    const kind = reqEdgeKind[r.eClass];
+  for (const { r, src, tgt, id, more } of drawnLinks(model)) {
+    const kind = reqEdgeKind[r.eClass] ?? more.kind;
     if (!kind) continue;
-    const src = r.source?.[0];
-    const tgt = r.target?.[0];
-    if (!src || !tgt) continue;
     if (!scope.has(src) || !scope.has(tgt)) continue;
     // Only keep edges that touch at least one requirement/constraint node.
     const touchesReq = reqKinds.has(model.get(src)?.eClass ?? '') || reqKinds.has(model.get(tgt)?.eClass ?? '');
@@ -522,7 +550,7 @@ function buildRequirement(model: Model, scope: Set<ElementId>): DiagramGraph {
     const tgtEl = model.get(tgt);
     if (srcEl && !isRelationship(srcEl.eClass)) addNode(srcEl);
     if (tgtEl && !isRelationship(tgtEl.eClass)) addNode(tgtEl);
-    edges.push({ id: `req:${r.id}`, elementId: r.id, source: src, target: tgt, kind });
+    edges.push({ id: `req:${id}`, elementId: r.id, source: src, target: tgt, ...more, kind });
   }
 
   return { nodes, edges, viewKind: 'requirement' };
@@ -667,10 +695,8 @@ function buildParametric(model: Model, scope: Set<ElementId>): DiagramGraph {
 
   // Relationship-backed bindings (BindingConnector / feature-value) and analysis
   // Satisfy links that touch a constraint node.
-  for (const r of model.relationships()) {
-    const src = r.source?.[0];
-    const tgt = r.target?.[0];
-    if (!src || !tgt || !scope.has(src) || !scope.has(tgt)) continue;
+  for (const { r, src, tgt, id, more } of drawnLinks(model)) {
+    if (!scope.has(src) || !scope.has(tgt)) continue;
     if (r.eClass === 'BindingConnector' || r.eClass === 'FeatureValue') {
       const s = model.get(src);
       const t = model.get(tgt);
@@ -682,7 +708,7 @@ function buildParametric(model: Model, scope: Set<ElementId>): DiagramGraph {
       const t = model.get(tgt);
       if (s && !isRelationship(s.eClass)) addNode(s);
       if (t && !isRelationship(t.eClass)) addNode(t);
-      edges.push({ id: `rel:${r.id}`, elementId: r.id, source: src, target: tgt, kind: 'satisfy' });
+      edges.push({ id: `rel:${id}`, elementId: r.id, source: src, target: tgt, ...more, kind: 'satisfy' });
     }
   }
 
@@ -872,18 +898,15 @@ function buildCase(model: Model, scope: Set<ElementId>): DiagramGraph {
 
   // satisfy / verify links that touch a case node → surface the requirement end.
   const caseRelKind: Record<string, string> = { Satisfy: 'satisfy', Verify: 'verify' };
-  for (const r of model.relationships()) {
+  for (const { r, src, tgt, id, more } of drawnLinks(model)) {
     const kind = caseRelKind[r.eClass];
-    if (!kind) continue;
-    const src = r.source?.[0];
-    const tgt = r.target?.[0];
-    if (!src || !tgt || !scope.has(src) || !scope.has(tgt)) continue;
+    if (!kind || !scope.has(src) || !scope.has(tgt)) continue;
     if (!caseIds.has(src) && !caseIds.has(tgt)) continue;
     const srcEl = model.get(src);
     const tgtEl = model.get(tgt);
     if (srcEl && !isRelationship(srcEl.eClass)) addNode(srcEl);
     if (tgtEl && !isRelationship(tgtEl.eClass)) addNode(tgtEl);
-    edges.push({ id: `case-rel:${r.id}`, elementId: r.id, source: src, target: tgt, kind });
+    edges.push({ id: `case-rel:${id}`, elementId: r.id, source: src, target: tgt, ...more, kind });
   }
 
   return { nodes, edges, viewKind: 'case' };

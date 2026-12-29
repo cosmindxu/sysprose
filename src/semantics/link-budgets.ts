@@ -23,7 +23,7 @@ import {
   FLOW_KINDS,
   LINK_KINDS,
 } from '../validation/rules-allocation';
-import { carriersOn } from './keywords';
+import { carriersOn, unfollowedAbout } from './keywords';
 import { dimEqual, resolveUnit, DIMENSIONLESS, type Unit } from './units';
 import {
   DEFAULT_TIMEOUT_MS,
@@ -49,6 +49,7 @@ import {
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
 import { linkInstances, TooManyInstances, valuesOf, type Allocated, type Carrying, type LinkInstance, type LinkInstances, type Maybe } from './link-instances';
+import { asOneNumber } from './numbers-put-in';
 import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
 import { effectiveFeatures, generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import {
@@ -62,7 +63,7 @@ import {
   type Rational,
   type ReadVariable,
 } from './exact';
-import { renderRational } from './smt/encode';
+import { decimalRational, renderRational } from './smt/encode';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
 export const LINK_BUDGET_SHORT_CARRIER = 'LinkBudget';
@@ -163,10 +164,13 @@ interface Cell {
   name: string;
   value: unknown;
   unit?: string;
+  /** The number as it is written, where its double is another one ({@link writtenExactly}). */
+  exact?: Rational;
 }
 
 interface Quantity {
   value: number;
+  exact?: Rational;
   unit?: string;
 }
 
@@ -222,7 +226,7 @@ let READ: { kept: ReadonlySet<string>; context: ElementRecord | null; scopes: El
 
 /** The element whose value a read of `el` takes: the redefinition the current overlay puts in its place, else itself. */
 function valueHolder(el: ElementRecord): ElementRecord {
-  return OVERLAY?.get(el.id) ?? el;
+  return asOneNumber(OVERLAY?.get(el.id) ?? el);
 }
 
 export function validateLinkBudgetOptions(opts: LinkBudgetOptions): void {
@@ -237,6 +241,14 @@ function isLinkBudgetCarrier(el: ElementRecord): boolean {
   if (el.eClass !== 'MetadataUsage' || el.attrs.annotation !== true) return false;
   const type = el.attrs.type;
   return type === LINK_BUDGET_QUALIFIED_CARRIER || type === LINK_BUDGET_SHORT_CARRIER;
+}
+
+/** `0.3000000000000000001`, which a double holds as 0.3: the number the text of `el` says, where that is another than its double. */
+function writtenExactly(el: ElementRecord): Rational | undefined {
+  const { value, valueText } = el.attrs;
+  const exact = typeof value === 'number' && typeof valueText === 'string' ? decimalRational(valueText) : undefined;
+  const double = exact && writtenRational(value as number);
+  return double !== undefined && compareRationals(double, exact!) !== 0 ? exact : undefined;
 }
 
 function cellText(raw: unknown): string | undefined {
@@ -264,10 +276,29 @@ function cellsOf(model: Model, carrier: ElementRecord): { cells: Map<string, Cel
     const value = cellText(held.attrs.value);
     if (name === '' || value === undefined) continue;
     const ownUnit = cellText(held.attrs.unit);
-    cells.set(name, { name, value: held.attrs.value, ...(ownUnit ? { unit: ownUnit } : {}) });
+    const exact = writtenExactly(held);
+    cells.set(name, { name, value: held.attrs.value, ...(ownUnit ? { unit: ownUnit } : {}), ...(exact ? { exact } : {}) });
     if (name !== 'capacity' && name !== 'demand' && name !== 'unit') unknown.push(name);
   }
   return { cells, unknown };
+}
+
+/**
+ * Why the budget written about `holder` is not read: a carrier elsewhere may be about it, or is and names a value, which is
+ * looked up where the carrier is written and not in what it annotates.
+ */
+function aboutRefusal(model: Model, holder: ElementRecord): string | undefined {
+  const carriers = carriersOn(model, holder.id, isLinkBudgetCarrier);
+  const may = unfollowedAbout(model, isLinkBudgetCarrier).find((u) => (u.rivals.length === 0 ? carriers.length === 0 : u.rivals.includes(holder.id)));
+  if (may !== undefined) return `a LinkBudget written in ${q(model, may.carrier.ownerId ?? '')} may be the one of ${q(model, holder.id)}: ${may.sentence}`;
+  for (const c of carriers) {
+    if (c.ownerId === holder.id) continue;
+    const named = [...cellsOf(model, c).cells.values()].find((x) => x.name !== 'unit' && numericLiteral(x.value) === undefined);
+    if (named !== undefined) {
+      return `the LinkBudget about ${q(model, holder.id)} is written in ${q(model, c.ownerId ?? '')} and gives ${named.name} by a name or a formula (\`${cellText(named.value) ?? ''}\`), which is read only of a budget written in what it is about`;
+    }
+  }
+  return undefined;
 }
 
 /** The value a read variable has in the current context: its path read from the context's instance or the link's scopes. */
@@ -292,6 +323,25 @@ function boundClash(model: Model, declared: ElementRecord): string | undefined {
   if (held.id === declared.id || declared.attrs.value === undefined || declared.attrs.defaultValue === true || declared.attrs.initialValue === true) return undefined;
   if (held.attrs.value === declared.attrs.value && cellText(held.attrs.unit) === cellText(declared.attrs.unit)) return undefined;
   return `${q(model, declared.id)} is bound with \`=\` in every instance, and ${q(model, held.id)} gives it another value: the model contradicts itself — no verdict (a \`default\` is the value a redefinition may replace)`;
+}
+
+/** A number of more digits than a double tells apart in `cells`, in the values of `features`, or in what those are worked out from. */
+function tooLong(model: Model, cells: readonly Cell[], features: readonly ElementId[]): string | undefined {
+  const more = (text: string): string | undefined => (text.match(/\d[\d.]*(?:[eE][+-]?\d+)?/g) ?? []).find((n) => n.replace(/[eE].*$/, '').replace('.', '').replace(/^0+/, '').length > 15);
+  for (const c of cells) {
+    const inText = c.exact !== undefined ? renderRational(c.exact) : more(cellText(c.value) ?? '');
+    if (inText !== undefined) return c.exact !== undefined ? `the ${c.name}` : `\`${inText}\` in the ${c.name}`;
+  }
+  const seen = new Set(features);
+  for (const id of seen) {
+    const f = model.get(id);
+    const held = f && valueHolder(f);
+    if (held === undefined) continue;
+    const text = writtenExactly(held) !== undefined ? String(held.attrs.valueText) : typeof held.attrs.value === 'string' ? more(held.attrs.value) : undefined;
+    if (text !== undefined) return `\`${text}\` of ${q(model, held.id)}`;
+    for (const g of siblingsNamed(model, held).values()) seen.add(g.id);
+  }
+  return undefined;
 }
 
 /** The features a derived value names: features of its owner, or of a type the owner specialises, by name. */
@@ -386,13 +436,14 @@ function namedQuantity(model: Model, holder: ElementRecord, name: string): Quant
   const value = numericLiteral(hit.attrs.value);
   if (value === undefined) return { error: `feature ${name} is not a literal number` };
   const unit = cellText(hit.attrs.unit);
-  return { quantity: { value, ...(unit ? { unit } : {}) } };
+  const exact = writtenExactly(hit);
+  return { quantity: { value, ...(exact ? { exact } : {}), ...(unit ? { unit } : {}) } };
 }
 
 function quantityOf(model: Model, holder: ElementRecord, cell: Cell | undefined): QuantityRead {
   if (cell === undefined) return { error: 'cell is missing' };
   const direct = numericLiteral(cell.value);
-  if (direct !== undefined) return { quantity: { value: direct, ...(cell.unit ? { unit: cell.unit } : {}) } };
+  if (direct !== undefined) return { quantity: { value: direct, ...(cell.exact ? { exact: cell.exact } : {}), ...(cell.unit ? { unit: cell.unit } : {}) } };
   const written = cellText(cell.value)?.trim() ?? '';
   if (written === '') return { error: 'cell has no readable value' };
   const named = namedQuantity(model, holder, written);
@@ -402,7 +453,7 @@ function quantityOf(model: Model, holder: ElementRecord, cell: Cell | undefined)
   }
   return {
     quantity: {
-      value: named.quantity!.value,
+      ...named.quantity!,
       unit: cell.unit ?? named.quantity!.unit,
     },
   };
@@ -474,8 +525,9 @@ function realLiteral(value: number): string {
  * `value` of `from` in `to`, exactly: 700 [g] is 0.7 [kg], where the double's product is 0.7000000000000001 and a demand of
  * it exceeds a capacity of 0.7. `undefined` for a number or a unit with no exact reading.
  */
-function convertExactly(value: number, from: string, to: string): ExactAmount | undefined {
-  const [written, one, zero] = [value, 1, 0].map((n) => writtenRational(n));
+function convertExactly(value: number, from: string, to: string, exactly?: Rational): ExactAmount | undefined {
+  const [plainly, one, zero] = [value, 1, 0].map((n) => writtenRational(n));
+  const written = exactly ?? plainly;
   const si = written && siRational(written, from);
   const origin = zero && siRational(zero, to);
   const unit = one && origin && siRational(one, to);
@@ -656,6 +708,7 @@ function buildSymbolic(
 
   interface DemandSide {
     flow: ElementRecord;
+    cell: Cell;
     side: BudgetSide;
     unitName: string;
     expression: string;
@@ -689,6 +742,7 @@ function buildSymbolic(
     if ('refusal' in side) return refuse(`${flowName}: demand: ${side.refusal}`);
     demandSides.push({
       flow,
+      cell: demandCell,
       side,
       unitName: demandUnitName,
       expression: cellText(demandCell.value)?.trim() ?? '',
@@ -745,6 +799,8 @@ function buildSymbolic(
   for (const v of mergedVars) {
     if (mergedVars.some((o) => o !== v && o.featureId === v.featureId)) v.qualifiedName = `${v.qualifiedName} (as ${pathOf.get(v.path) ?? v.path})`;
   }
+  const long = tooLong(model, [capacityCell, ...demandSides.map((d) => d.cell)], mergedVars.map((v) => v.featureId));
+  if (long !== undefined) return refuse(`${long} is written with more digits than are read in a formula, so the sum is not decided`);
   const goalText = `${capacityExpr || 'capacity'} >= ${demandSides.map((s) => `(${s.expression})`).join(' + ')}`;
 
   const stated = new Map<string, Rational>();
@@ -969,7 +1025,7 @@ function emitRow(
       });
       return;
     }
-    const capacity = convertExactly(capacityRead.quantity!.value, capacityUnitName, unitName);
+    const capacity = convertExactly(capacityRead.quantity!.value, capacityUnitName, unitName, capacityRead.quantity!.exact);
     if (capacity === undefined) {
       out.push({ row: undecided(base, CODE_UNSUPPORTED, 'capacity does not convert to a finite number') });
       return;
@@ -1026,7 +1082,7 @@ function emitRow(
         failure = `${flowName}: incompatible dimensions (${demandUnitName} vs ${unitName})`;
         break;
       }
-      const amount = convertExactly(demandRead.quantity!.value, demandUnitName, unitName);
+      const amount = convertExactly(demandRead.quantity!.value, demandUnitName, unitName, demandRead.quantity!.exact);
       if (amount === undefined) {
         failure = `${flowName}: demand does not convert to a finite number`;
         break;
@@ -1640,6 +1696,12 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
     const base = { link: name, capacity: null, sum: null, unit: null, demands: [], witness: [] };
     const first = out.length;
     const carriers = carriersOn(model, link.id, isLinkBudgetCarrier);
+    const elsewhere = [link, ...allocatedTo(model, link, allocations).map((c) => c.source).filter((s) => carriers.length > 0 && FLOW_KINDS.has(s.eClass))]
+      .map((x) => aboutRefusal(model, x)).find((why) => why !== undefined);
+    if (elsewhere !== undefined) {
+      out.push({ row: undecided(base, CODE_UNSUPPORTED, elsewhere) });
+      continue;
+    }
     if (carriers.length === 0) {
       // `connection :>> l { … }` has the budget of the link it redefines, and the row of that one reads every instance.
       const budgeted = [...redefinedClosure(model, link)].find((g) => g.id !== link.id && LINK_KINDS.has(g.eClass) && carriersOn(model, g.id, isLinkBudgetCarrier).length > 0);
@@ -1817,7 +1879,7 @@ async function reportOf(model: Model, opts: LinkBudgetOptions): Promise<LinkBudg
             ...row,
             verdict: 'refuted',
             code: CODE_REFUTED,
-            detail: 'demand exceeds capacity',
+            detail: (p.row.sum ?? Infinity) > (p.row.capacity ?? 0) ? 'demand exceeds capacity' : 'demand exceeds capacity, by less than the digits printed here show',
             witness: out.witness,
             checks,
           };

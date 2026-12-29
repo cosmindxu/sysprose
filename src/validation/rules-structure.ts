@@ -1819,7 +1819,9 @@ export const inheritedNameConflict: ValidationRule = {
     // `attribute :>> w;` goes by the name it redefines, and is inherited under it.
     const nameHeld = (f: ElementRecord): string | undefined => f.declaredName ?? effectiveNameOf(model, f);
     const named = (f: ElementRecord): boolean =>
-      isUserElement(f) && !isRelationship(f.eClass) && isKindOf(f.eClass, 'Usage') && nameHeld(f) !== undefined;
+      isUserElement(f) && !isRelationship(f.eClass) && isKindOf(f.eClass, 'Usage') && nameHeld(f) !== undefined && !assigns(f);
+    // `assign o := 5;` is held under the name of what it changes, and declares no `o` (§7.17.9).
+    const assigns = (f: ElementRecord): boolean => f.eClass === 'AssignmentActionUsage' && f.attrs.statementNamed !== true;
     for (const el of model.all()) {
       if (!isUserElement(el) || isRelationship(el.eClass) || el.attrs.isVariation === true) continue;
       if (!isKindOf(el.eClass, 'Definition') && !isKindOf(el.eClass, 'Usage')) continue;
@@ -1873,6 +1875,7 @@ export const inheritedNameConflict: ValidationRule = {
         if (typeof f.attrs.requirementRole === 'string') continue;
         // `event e;` refers to an `e` and declares none (§8.2.2.9 EventOccurrenceUsage).
         if (f.eClass === 'ReferenceUsage' && f.attrs.isEvent === true) continue;
+        if (assigns(f)) continue;
         // A connection's end redefines the end of its definition at the same position implicitly (KerML
         // checkFeatureEndRedefinition, SysML v2 §7.13.2), so `end hub ::> x;` under that end's name is not new.
         if (f.attrs.isEnd === true && f.declaredName !== undefined) {

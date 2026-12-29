@@ -1488,6 +1488,9 @@ function endpointList(model: Model, el: ElementRecord, which: 'source' | 'target
   const ids = el[which] ?? [];
   // One end written by a path is written by it again ({@link endpoint}).
   if (ids.length === 1 && typeof (which === 'source' ? el.attrs.sourceChain : el.attrs.targetChain) === 'string') return [endpoint(model, el, which)];
+  // `satisfy r by S::c;` is of the c of an S, where S has it from S0: `S0::c` is of every S0's (`placeOf` of @semantics/promises).
+  const spelled = which === 'source' ? el.attrs.sourceSpelled : undefined;
+  if (ids.length === 1 && typeof spelled === 'string' && !unprintableRef(spelled) && resolveFullName(model, spelled, el.ownerId, { exclude: el.id })?.id === ids[0]) return [spelled];
   if (ids.length > 0) {
     return ids.map((id) => {
       try {

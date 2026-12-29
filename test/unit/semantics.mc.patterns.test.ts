@@ -831,52 +831,47 @@ describe('the chase budget, in the search, and every witness replayed through th
     }
   }`;
 
-  it('livelock-two: `state c` is refuted and covered, on the run the interpreter takes', async () => {
+  it('livelock-two: `state c` is neither refuted nor covered: only an event taken while the chase goes round leads there', async () => {
     const { model, machineId, id } = await load(LIVE_TWO);
     expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('c'));
     const absence = checkProperty(model, machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state c' }));
-    expect(absence.claim).toBe('fail');
-    expect(replaysIndependently(model, machineId, absence.witness)).toBe(true);
-    // The event is taken where the chase stopped: 64 completions after `go`.
-    expect(absence.witness.filter((w) => w.event === '')).toHaveLength(MAX_COMPLETION);
     const cover = checkProperty(model, machineId, prop({ pattern: 'cover', scope: 'globally', p: 'state c' }));
-    expect(cover.claim).toBe('covered');
-    expect(replaysIndependently(model, machineId, cover.witness)).toBe(true);
+    for (const v of [absence, cover]) {
+      expect(v).toMatchObject({ claim: 'inconclusive', exhaustive: false, witness: [] });
+      expect(v.detail).toContain('only by an event taken while steps without one go round for ever');
+    }
+    expect(checkProperty(model, machineId, prop({ pattern: 'cover', scope: 'globally', p: 'state b' })).claim).toBe('covered');
   });
 
-  it('longchain: absence(z) is a FAIL with a witness that replays, exit 1', async () => {
+  it('longchain: absence(z) holds: the chase goes on past c65 to its end, and no event is taken on the way', async () => {
     const { model, machineId, id } = await load(chain(true));
     const r = behaviourReport(model, { machineId, pattern: 'pattern=absence, scope=globally, p=state z' });
-    expect(r.properties[0].claim).toBe('fail');
-    expect(r.exitCode).toBe(1);
-    const witness = r.properties[0].witness;
-    expect(witness[witness.length - 1].leaf?.name).toBe('z');
-    expect(replaysIndependently(model, machineId, witness)).toBe(true);
-    expect(replayWitness(model, machineId, witness, MAX_COMPLETION)).toEqual({ replays: true, step: null, reason: '' });
-    expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('z'));
+    expect(r.properties[0].claim).toBe('pass');
+    expect(r.exitCode).toBe(0);
+    expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('c70'));
   });
 
-  it('chain65: `cover state c66` is NOT covered and exits 2 — no run gets past c65', async () => {
+  it('chain65: `cover state c66` is covered, as c70 is, on a witness that replays', async () => {
     const { model, machineId } = await load(chain(false));
-    const r = behaviourReport(model, { machineId, pattern: 'pattern=cover, scope=globally, p=state c66' });
-    expect(r.properties[0].claim).toBe('not-covered');
-    expect(r.properties[0].code).toBe(NOT_COVERED_CODE);
-    expect(r.properties[0].witness).toEqual([]);
-    expect(r.exitCode).not.toBe(0);
-    // And c65 IS covered, on a witness that replays.
-    const c65 = checkProperty(model, machineId, prop({ pattern: 'cover', scope: 'globally', p: 'state c65' }));
-    expect(c65.claim).toBe('covered');
-    expect(replaysIndependently(model, machineId, c65.witness)).toBe(true);
+    for (const opts of [{}, { maxCompletion: 64 }]) {
+      for (const p of ['state c65', 'state c66', 'state c70']) {
+        const v = checkProperty(model, machineId, prop({ pattern: 'cover', scope: 'globally', p }), opts);
+        expect(v.claim, p).toBe('covered');
+        expect(replaysIndependently(model, machineId, v.witness), p).toBe(true);
+        expect(replayWitness(model, machineId, v.witness, v.bounds.maxCompletion).replays, p).toBe(true);
+      }
+    }
   });
 
-  it('H2: a search that does not carry the chase position never reports a violation past the budget', async () => {
+  it('H2: a violation past the budget the caller gave is found, on a run that replays without it', async () => {
     // No trigger, so the walk carries no position, and it finishes: `x` is
     // first found one step from `s0`. The product search reaches `x` ALSO at
     // the end of the detour through `a1 … a5`, with the `after a3` scope open —
     // as the sixth completion step of a chase the budget (5 here) stops at
     // `a5`, so no run gets to `x` after `a3`. The violation test used to come
     // before the budget gate, and printed `fail` with the witness
-    // `s0 a1 a2 a3 a4 a5 x` on it.
+    // `s0 a1 a2 a3 a4 a5 x` on it. That run is one of the machine all the
+    // same: only the budget keeps the interpreter from it.
     const { model, machineId, id } = await load(`package Ladder {
       state def M {
         state s0; state a1; state a2; state a3; state a4; state a5; state x; state y;
@@ -902,22 +897,20 @@ describe('the chase budget, in the search, and every witness replayed through th
     // `a3` opens anything.
     const detour = runStateMachine(model, machineId, [], { maxCompletion: 5, follow: [id('t1')] });
     expect(detour.finalState).toBe(id('a5'));
-    expect(v.claim, 'a violation reported on a run the chase budget stops short of').not.toBe('fail');
-    // And since docs/06 §8.12 it is decided: the machine names no trigger, so
-    // nothing follows the chase the budget stops at `a5` — that run ends there,
-    // the step to `x` is one no run takes, and the property holds of every run.
-    // It was refused as a chase past the budget (`completion`, inconclusive).
-    expect(v.claim).toBe('pass');
+    // Nothing in the text stops there, so the pass this once was is wrong of the machine.
+    expect(v.claim).toBe('fail');
     expect(v.boundHit).toBe('none');
-    expect(v.witness).toEqual([]);
+    expect(v.bounds.maxCompletion).toBe(6);
+    expect(v.witness.map((s) => s.leaf?.name)).toEqual(['s0', 'a1', 'a2', 'a3', 'a4', 'a5', 'x']);
+    expect(replaysIndependently(model, machineId, v.witness)).toBe(true);
   });
 
   it('replayWitness: a run the interpreter does not take is caught, at the step it parts', async () => {
     const { model, machineId, id } = await load(LIVE_TWO);
-    const good = checkProperty(model, machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state c' })).witness;
+    const good = checkProperty(model, machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state b' })).witness;
     // Forged: `e` taken at `a` right after `go`, while `ab` is due — the run
     // the walk took before the budget was modelled the other way round.
-    const forged = [good[0], good[1], { ...good[good.length - 1], index: 2 }];
+    const forged = [good[0], good[1], { ...good[2], event: 'e', transition: { ...good[2].transition!, id: id('ac') } }];
     const caught = replayWitness(model, machineId, forged, MAX_COMPLETION);
     expect(caught.replays).toBe(false);
     expect(caught.step).toBe(2);
@@ -960,19 +953,23 @@ describe('the chase budget, in the search, and every witness replayed through th
     return `package Shortcut { state def M { ${lines.join(' ')} } }`;
   }
 
-  it('shortcut: `every run?` is not decided — the run the budget stops at `p64` never reaches `bad`', async () => {
+  it('shortcut: every run reaches `bad`; with a budget of 64, which stops one at `p64`, it is not decided', async () => {
     const { model, machineId, id } = await load(shortcut());
-    const walk = exploreMachine(model, machineId);
+    const all = checkProperty(model, machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state bad' }));
+    expect([all.claim, all.modality?.value]).toEqual(['fail', 'guaranteed']);
+    expect(runStateMachine(model, machineId, []).finalState).toBe(id('bad'));
+    const budget = { maxCompletion: 64 };
+    const walk = exploreMachine(model, machineId, budget);
     expect(walk.chaseKeyed).toBe(false);
     expect(walk.boundHit).toBe('none');
     expect(walk.budgetStops.map((i) => model.get(walk.configLeaves[i]!)?.declaredName)).toEqual(['p64']);
     // The interpreter's own run: declaration order, down the long branch,
     // stopped by the budget with `t64` still due.
-    const run = runStateMachine(model, machineId, []);
+    const run = runStateMachine(model, machineId, [], budget);
     expect(run.finalState).toBe(id('p64'));
     expect(run.completionBudgetHit).toBe(true);
     expect(run.visited).not.toContain(id('bad'));
-    const v = checkProperty(model, machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state bad' }));
+    const v = checkProperty(model, machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state bad' }), budget);
     expect(v.claim).toBe('fail');
     expect(replaysIndependently(model, machineId, v.witness)).toBe(true);
     // THE WRONG ANSWER: `guaranteed — every maximal run of this machine
@@ -1050,12 +1047,11 @@ describe('the chase budget, in the search, and every witness replayed through th
     expect(v.modality?.sentence).toContain('some run avoids it: the cycle a → b → a never enters `v`');
   });
 
-  it('a refusal past the chase budget, or at the depth bound, never advises `--max-configs` — no N decides it', async () => {
+  it('a count goes on past the chase budget, and a refusal at the depth bound never advises `--max-configs` — no N decides it', async () => {
     // A counting monitor round a trigger-less cycle whose step out of `a` is a
     // dwell — `attrs.after`, set through the API, so the machine still names
-    // no trigger. A clock advance fires the dwell where the chase stopped, and
-    // the chase goes round again: the run does NOT end at the budget, so the
-    // search, which does not carry the position here, refuses the 65th step.
+    // no trigger. The cycle goes on past the budget, so `b` is entered more
+    // than any number of times.
     const m = new Model();
     const f = new ModelFactory(m);
     const sm = f.stateDef('TlDwell');
@@ -1068,11 +1064,8 @@ describe('the chase budget, in the search, and every witness replayed through th
     expect(entries([])).toBe(32);
     expect(entries([{ advance: 5 }]), 'a pass at 40 would be false here').toBeGreaterThan(40);
     const counted = checkProperty(m, sm.id, prop({ pattern: 'bounded-existence', scope: 'globally', p: 'state b', n: '40' }));
-    expect(counted.claim).toBe('inconclusive');
-    expect(counted.boundHit).toBe('completion');
-    expect(counted.detail).toContain('No flag decides it');
-    expect(counted.detail).not.toContain('--max-configs');
-    expect(checkProperty(m, sm.id, prop({ pattern: 'bounded-existence', scope: 'globally', p: 'state b', n: '40' }), { maxConfigs: 100_000 }).detail).toBe(counted.detail);
+    expect(counted.claim).toBe('fail');
+    expect(counted.boundHit).toBe('none');
     // A run of more than 200 events: `s202` is 202 events out, past the depth
     // bound, which counts events (docs/06 §8.12). (The breach on the step that
     // crosses the bound, at `s201`, is still found: the search reads a step's
@@ -1087,12 +1080,10 @@ describe('the chase budget, in the search, and every witness replayed through th
     expect(deep.detail).not.toContain('--max-configs');
   });
 
-  it('a counting monitor round a trigger-less cycle is decided: the run ends where the budget stops its chase (docs/06 §8.12)', async () => {
-    // The machine names no trigger and steps on no dwell, so nothing follows
-    // the chase the budget stops: its one run enters `b` 32 times in 64 steps
-    // and ends. The search used to refuse the 65th step as a chase past the
-    // budget and print `inconclusive` for every count it did not break inside
-    // the budget; it now ends the run there, as the interpreter does.
+  it('a counting monitor round a trigger-less cycle goes on past the budget: no number of times is the most', async () => {
+    // The interpreter stops its one run after 64 steps, `b` entered 32 times,
+    // and says that it was cut off. The machine goes round for ever, so `at
+    // most 32` is broken, by a run that is longer than that.
     const { model, machineId, id } = await load('package TlCycle { state def M { state a; state b; transition ab first a then b; transition ba first b then a; } }');
     expect(exploreMachine(model, machineId).chaseKeyed).toBe(false);
     const run = runStateMachine(model, machineId, []);
@@ -1101,11 +1092,12 @@ describe('the chase budget, in the search, and every witness replayed through th
     const at = (n: string) => checkProperty(model, machineId, prop({ pattern: 'bounded-existence', scope: 'globally', p: 'state b', n }));
     for (const n of ['32', '40']) {
       const v = at(n);
-      expect(v.claim, `at most ${n}`).toBe('pass');
+      expect(v.claim, `at most ${n}`).toBe('fail');
       expect(v.boundHit).toBe('none');
-      expect(v.exhaustive).toBe(true);
+      expect(v.witness).toHaveLength(2 * (Number(n) + 1));
+      expect(replayWitness(model, machineId, v.witness, v.bounds.maxCompletion).replays).toBe(true);
     }
-    // One fewer than the run's count is broken, on the run itself.
+    // One fewer than the run's count is broken on the run itself.
     const below = at('31');
     expect(below.claim).toBe('fail');
     expect(below.witness).toHaveLength(64);
@@ -1113,12 +1105,10 @@ describe('the chase budget, in the search, and every witness replayed through th
     expect(replayWitness(model, machineId, below.witness, MAX_COMPLETION).replays).toBe(true);
   });
 
-  it('a scope only the step past the budget would close or show is vacuous, not a pass (docs/06 §8.12)', async () => {
+  it('a scope only the step past the budget closes or shows is decided on the runs that take it', async () => {
     // The whole-branch review's cyc65: a trigger-less cycle of 65 states. The
-    // one run is `s0 … s64` and the budget stops it there, so the step back to
-    // `s0` is taken by no run — reach says so — and no run closes a segment
-    // that opens at `s64`. The search folded the vacuity flags before it
-    // dropped that step, and all four rows below printed `pass` with exit 0.
+    // interpreter's run is `s0 … s64` and the budget stops it there; the
+    // machine goes on to `s0`, and closes the segment that opens at `s64`.
     const n = 65;
     const states = Array.from({ length: n }, (_, i) => `state s${i};`).join(' ');
     const steps = Array.from({ length: n }, (_, i) => `transition t${i} first s${i} then s${(i + 1) % n};`).join(' ');
@@ -1130,16 +1120,15 @@ describe('the chase budget, in the search, and every witness replayed through th
     const reach = reachReport(model).machines[0];
     expect(reach.exhaustive).toBe(true);
     expect(reach.transitions.dead).toEqual([]);
-    expect(reach.transitions.enabledNeverFired.map((t) => t.name)).toEqual(['t64']);
-    for (const p of [
-      { pattern: 'absence', scope: 'between', q: 'state s64', r: 'state s0', p: 'state s1' },
-      { pattern: 'universality', scope: 'between', q: 'state s64', r: 'state s0', p: 'state s64' },
-      { pattern: 'bounded-existence', scope: 'between', q: 'state s64', r: 'state s0', p: 'state s1', n: '0' },
-      // `after s64` opens on the run; `s0` after it is the step no run takes.
-      { pattern: 'precedence', scope: 'after', q: 'state s64', p: 'state s0', s: 'state s3' },
-    ]) {
+    expect(reach.transitions).toMatchObject({ fired: n, enabledNeverFired: [], undecided: [] });
+    for (const [claim, p] of [
+      ['pass', { pattern: 'absence', scope: 'between', q: 'state s64', r: 'state s0', p: 'state s1' }],
+      ['pass', { pattern: 'universality', scope: 'between', q: 'state s64', r: 'state s0', p: 'state s64' }],
+      ['pass', { pattern: 'bounded-existence', scope: 'between', q: 'state s64', r: 'state s0', p: 'state s1', n: '0' }],
+      ['fail', { pattern: 'precedence', scope: 'after', q: 'state s64', p: 'state s0', s: 'state s3' }],
+    ] as const) {
       const v = checkProperty(model, machineId, prop(p));
-      expect(v.claim, `${p.pattern} ${p.scope}`).toBe('vacuous');
+      expect(v.claim, `${p.pattern} ${p.scope}`).toBe(claim);
       expect(v.exhaustive).toBe(true);
       expect(v.boundHit).toBe('none');
     }
@@ -1155,7 +1144,7 @@ describe('the chase budget, in the search, and every witness replayed through th
     expect(replayWitness(m64.model, m64.machineId, shows.witness, MAX_COMPLETION).replays).toBe(true);
   });
 
-  it('four completion cycles stacked one behind another are decided: the depth bound counts events, not chase steps (docs/06 §8.12)', async () => {
+  it('four completion cycles stacked one behind another: the depth bound counts events, not chase steps (docs/06 §8.12)', async () => {
     // Each cycle is left on an event, and the budget stops the chase round each
     // after 64 steps, so `z` is 260 steps out on four events. The depth bound
     // counted steps, and `z` sat past it: `reach` stopped at depth 200 and
@@ -1172,14 +1161,15 @@ describe('the chase budget, in the search, and every witness replayed through th
     } }`);
     expect(runStateMachine(four.model, four.machineId, ['e1', 'e2', 'e3', 'e4']).finalState).toBe(four.id('z'));
     const deep = checkProperty(four.model, four.machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state z' }));
-    expect(deep.claim).toBe('fail');
-    expect(deep.witness.filter((s) => s.event !== '' && s.event !== '-').map((s) => s.event)).toEqual(['e1', 'e2', 'e3', 'e4']);
-    expect(deep.witness).toHaveLength(261);
-    expect(replaysIndependently(four.model, four.machineId, deep.witness)).toBe(true);
+    // Each of those events is taken while a cycle goes round: SysML does not say that it ever is.
+    expect(deep.claim).toBe('inconclusive');
+    expect(deep.boundHit).toBe('none');
     const m = reachReport(four.model).machines[0];
     expect(m).toMatchObject({ boundHit: 'none', exhaustive: true, depth: 260 });
     expect(m.bounds.maxDepth).toBe(200);
     expect(m.states.unreachable).toEqual([]);
+    expect(m.states.reachable.map((s) => s.name)).toEqual(['a', 'b']);
+    expect(m.states.undecided.map((s) => s.name)).toEqual(['c', 'd', 'f', 'g', 'h', 'i', 'z']);
   });
 
   it('files the machine’s completion livelock once per cycle, in reach’s words, and moves no claim, count or exit code (U1)', async () => {
@@ -1199,15 +1189,16 @@ describe('the chase budget, in the search, and every witness replayed through th
     const model = (await loadModelText(text, { fileName: 'livelock-two.sysml' })).model!;
     const machineId = stateMachinesIn(model)[0].id;
     const r = behaviourReport(model, { machineId });
-    expect(r.properties.map((p) => p.claim)).toEqual(['fail', 'covered']);
-    expect(r.exitCode).toBe(1);
+    expect(r.properties.map((p) => p.claim)).toEqual(['inconclusive', 'inconclusive']);
+    expect(r.exitCode).toBe(2);
     expect(r.diagnostics.map((d) => [d.severity, d.code])).toEqual([
-      ['error', 'verification/refuted'],
+      ['info', BEHAVIOUR_UNSUPPORTED_CODE],
+      ['info', BEHAVIOUR_UNSUPPORTED_CODE],
       ['warning', COMPLETION_LIVELOCK_CODE],
     ]);
     const reach = reachReport(model).diagnostics.filter((d) => d.code === COMPLETION_LIVELOCK_CODE);
-    expect(r.diagnostics[1].message).toBe(reach[0].message);
-    expect(r.diagnostics[1].elementId).toBe(reach[0].elementId);
+    expect(r.diagnostics[2].message).toBe(reach[0].message);
+    expect(r.diagnostics[2].elementId).toBe(reach[0].elementId);
     // In the text, as the tail's diagnostic line.
     const lines = behaviourLines(r, { name: 'livelock-two.sysml', machineName: 'LiveTwo::M' });
     expect(lines.filter((l) => l.code === COMPLETION_LIVELOCK_CODE).map((l) => [l.kind, l.text])).toEqual([
@@ -1823,7 +1814,7 @@ describe('the semantic profile is a description of what the interpreter does', (
     return f!;
   };
 
-  it('run-to-completion: the chase is a budget of 64, and a run that spends it says so', () => {
+  it('run-to-completion: a chase goes to its end, and a run stopped at 64 says so', () => {
     expect(field('run-to-completion').reading).toContain(`${MAX_COMPLETION} chase steps`);
     const chain = (n: number): { model: Model; machineId: ElementId } => {
       const m = new Model();
@@ -1834,7 +1825,9 @@ describe('the semantic profile is a description of what the interpreter does', (
       return { model: m, machineId: sm.id };
     };
     const long = chain(MAX_COMPLETION + 6);
-    const run = runStateMachine(long.model, long.machineId, []);
+    const whole = runStateMachine(long.model, long.machineId, []);
+    expect([whole.completionBudgetHit, long.model.get(whole.finalState!)?.declaredName]).toEqual([false, `s${MAX_COMPLETION + 6}`]);
+    const run = runStateMachine(long.model, long.machineId, [], { maxCompletion: MAX_COMPLETION });
     expect(run.completionBudgetHit, 'a 70-step chain must spend the budget').toBe(true);
     expect(long.model.get(run.finalState!)?.declaredName).toBe(`s${MAX_COMPLETION}`);
     const short = chain(3);
@@ -3288,7 +3281,8 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     // refute: the interpreter stops at step 64, so "stuck, nothing enabled" would be false. The CUT
     // fence refuses it now (the coarse refusal that used to print the livelock sentence is gone).
     const long = completionChain(70);
-    const cut = checkProperty(long.model, long.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state s69' }));
+    expect(checkProperty(long.model, long.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state s69' })).claim).toBe('pass');
+    const cut = checkProperty(long.model, long.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state s69' }), { maxCompletion: 64 });
     expect(cut.claim).toBe('inconclusive');
     expect(cut.detail).toContain(LIVENESS_CUT_SENTENCE);
     expect(cut.detail).not.toContain('completion livelock');
@@ -3348,9 +3342,10 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     // stops its chase at `s64` with a completion step still due, and the specification's run goes on to
     // `s69`, past the cut. A cut state whose monitor still owes the property is one no continuation is
     // known to deliver it from, so neither verdict is claimed.
+    // (The budget is the caller's: without one a chase that ends is followed to its end.)
     const seventy = completionChain(70);
     const at = (fields: Partial<PropertyText> & { pattern: string; scope: string }) =>
-      checkProperty(seventy.model, seventy.machineId, prop(fields));
+      checkProperty(seventy.model, seventy.machineId, prop(fields), { maxCompletion: 64 });
     // S2 lifts the coarse refusal, so a property whose obligation is DELIVERED inside the budget is no
     // longer fenced: the cut state carries a monitor state no continuation can violate (`s3` has held).
     const delivered = at({ pattern: 'existence', scope: 'globally', p: 'state s3' });
@@ -3374,7 +3369,8 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     // The same walk decides a property whose answer lies INSIDE the budget (not a blanket refusal), and
     // a 66-state chain's cut reaches `s64` with `s65`, one state past it, still owed.
     expect(chainRow(65, { pattern: 'existence', scope: 'globally', p: 'state s64' }).claim).toBe('pass');
-    const owed66 = chainRow(66, { pattern: 'existence', scope: 'globally', p: 'state s65' });
+    expect(chainRow(66, { pattern: 'existence', scope: 'globally', p: 'state s65' }).claim).toBe('pass');
+    const owed66 = chainRow(66, { pattern: 'existence', scope: 'globally', p: 'state s65' }, { maxCompletion: 64 });
     expect(owed66.claim).toBe('inconclusive');
     expect(owed66.code).toBe(BEHAVIOUR_UNSUPPORTED_CODE);
     // The fence ON ITS OWN, on the row the layer moves: HEAD passed this at 64 because the state that
@@ -3410,7 +3406,7 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     const seventy = completionChain(70);
     const at = (
       fields: Partial<PropertyText> & { pattern: string; scope: string },
-      opts = {},
+      opts = { maxCompletion: 64 },
     ) => checkProperty(seventy.model, seventy.machineId, prop(fields), opts);
     // HEAD passed these two at 64 because the state that answers them lies past the cut; at 100 the same
     // rows are decided the other way round. Over the cut relation neither letter may stand.
@@ -3502,6 +3498,7 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
       branched.model,
       branched.machineId,
       prop({ pattern: 'existence', scope: 'after', q: 'state q', p: 'state q' }),
+      { maxCompletion: 64 },
     );
     expect(afterCell.claim, 'existence/after').toBe('inconclusive');
     expect(afterCell.detail, 'existence/after').toContain(LIVENESS_CUT_SENTENCE);
@@ -3825,7 +3822,8 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
         rows.push({ row: '20', name: `${n}-chain existence s64`, model: c.model, machineId: c.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state s64' }, claim, lasso });
       }
       const owed = completionChain(66);
-      rows.push({ row: '20', name: '66-chain existence s65', model: owed.model, machineId: owed.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state s65' }, claim: 'inconclusive' });
+      rows.push({ row: '20', name: '66-chain existence s65', model: owed.model, machineId: owed.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state s65' }, mc: 64, claim: 'inconclusive' });
+      rows.push({ row: '20', name: '66-chain existence s65, no budget', model: owed.model, machineId: owed.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state s65' }, claim: 'pass' });
     }
     {
       const ring614 = completionRing();

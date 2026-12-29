@@ -126,7 +126,7 @@ function foldRegion(
   const el = leaf === null ? undefined : model.get(leaf);
   const final =
     el !== undefined &&
-    (el.attrs.kind === 'final' || el.attrs.isFinal === true || el.declaredName === 'final');
+    (el.attrs.kind === 'final' || el.attrs.isFinal === true);
   return { leaf, final };
 }
 
@@ -1116,11 +1116,10 @@ describe('the interpreter never does what the checker calls impossible, and ever
     expect(problems).toEqual([]);
   }, 300_000);
 
-  it('the count oracle: on a machine that names no trigger, a count is decided at the budget, and never passed below the run’s own (docs/06 §8.12)', () => {
-    // Every run of such a machine is the one chase from the opening, which the
-    // interpreter ends where the budget stops it. So a `bounded-existence` of a
-    // state is decided over the runs the budget allows — no row is refused as
-    // a chase past it — and none passes at a count the declaration-order run
+  it('the count oracle: on a machine that names no trigger, a count is decided past the budget too, and never passed below the run’s own (docs/06 §8.12)', () => {
+    // Every run of such a machine is the one chase from the opening. A
+    // `bounded-existence` of a state is decided over it, wherever the budget
+    // would stop the interpreter — no row is refused as a chase past it — and none passes at a count the declaration-order run
     // itself goes over: the run's occurrences of the state, counted as the
     // monitor counts them (rising edges of the state on the active stack),
     // over the stacks re-stepped through `./mc/config.ts`.
@@ -1132,7 +1131,8 @@ describe('the interpreter never does what the checker calls impossible, and ever
         if (m.bounds.alphabet.length > 0 || !m.exhaustive || m.undeterminedGuards.length > 0) continue;
         const walk = exploreMachine(model, m.machine.id);
         if (walk.timedTransitions.size > 0) continue;
-        const run = runStateMachine(model, m.machine.id, []);
+        // Ten times the interpreter's own budget, where it goes round for ever: a machine is not at its end where that stops it.
+        const run = runStateMachine(model, m.machine.id, [], { maxCompletion: 10 * MAX_COMPLETION });
         const store = new Map<string, unknown>();
         seedStore(model, model.get(m.machine.id)!, store);
         let cfg: MachineConfig = initialConfig(model, m.machine.id, { store }).config;
@@ -1172,10 +1172,6 @@ describe('the interpreter never does what the checker calls impossible, and ever
         // where that run closes a segment (a `q` without `r`, and a later `r`)
         // and is vacuous where it does not; `precedence` after `q` with `s = q`
         // passes exactly where an `r` is on the run at or after the first `q`.
-        // With `q` held where the run ends — the budget's stop on a cycle —
-        // the only step that could close the segment or show the `r` is the
-        // one past the budget, which no run takes: the search folded the
-        // vacuity flags on that step before it dropped it, and printed `pass`.
         if (m.nondeterminism.length > 0) continue;
         const states = nameable(model, m.machine.id);
         const closes = (q: ElementId, r: ElementId) =>

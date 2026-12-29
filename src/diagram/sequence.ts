@@ -14,11 +14,13 @@
  * we fall back to plain `Succession` control edges between action lifelines so
  * the view is still populated. Endpoints of the chosen edges become lifelines
  * (deduplicated, in first-appearance order); each edge becomes one message with
- * an incrementing `order` and its element name as the label.
+ * an incrementing `order` ({@link inOrder}) and its element name as the label.
  */
 
 import type { ElementId, ElementRecord } from '@core/index';
 import { Model } from '@core/index';
+import { isUsage } from '@core/index';
+import { isKindOf } from '@semantics/metaclasses';
 import type { SequenceDiagram } from './types';
 
 /** Best human label for an element. */
@@ -42,26 +44,71 @@ function scopeIds(model: Model, rootId: ElementId | undefined): Set<ElementId> {
   return ids;
 }
 
-/**
- * Edges of the given metaclasses in scope with both endpoints resolvable and in
- * scope, returned in model declaration order (a stable time order).
- */
-function orderedEdges(
-  model: Model,
-  scope: Set<ElementId>,
-  kinds: string[],
-): ElementRecord[] {
+/** Edges of the given metaclasses in scope with both endpoints resolvable and in scope, in the order they are written. */
+function edgesOf(model: Model, scope: Set<ElementId>, kinds: string[]): ElementRecord[] {
   const kindSet = new Set(kinds);
-  const out: ElementRecord[] = [];
-  for (const el of model.all()) {
-    if (!kindSet.has(el.eClass) || !scope.has(el.id)) continue;
-    const src = el.source?.[0];
-    const tgt = el.target?.[0];
-    if (!src || !tgt || !scope.has(src) || !scope.has(tgt)) continue;
-    if (!model.get(src) || !model.get(tgt)) continue;
-    out.push(el);
+  return model.all().filter((el) => {
+    if (!kindSet.has(el.eClass) || !scope.has(el.id)) return false;
+    const [src, tgt] = [el.source?.[0], el.target?.[0]];
+    return src !== undefined && tgt !== undefined && scope.has(src) && scope.has(tgt) && model.has(src) && model.has(tgt);
+  });
+}
+
+/** An event of a part (`event occurrence e1;`, SysML v2 §7.9.5): a message to it is one to the part it is written in. */
+const isEvent = (el: ElementRecord | undefined): boolean => el?.attrs.isEvent === true;
+function lifelineOf(model: Model, id: ElementId): ElementId {
+  const owner = model.get(model.get(id)?.ownerId ?? '');
+  return isEvent(model.get(id)) && owner !== undefined && isUsage(owner.eClass) ? owner.id : id;
+}
+
+/**
+ * The messages in the order the model states between them: by the successions between them and between their events (`first m1 then
+ * m2;`, `then message m2 …;`, `event occurrence e1; then event occurrence e2;`), over other occurrences as well. Where nothing puts
+ * one before the other they stand as written, and `note` says that this is not an order the model states.
+ */
+function inOrder(model: Model, scope: Set<ElementId>, edges: readonly ElementRecord[], control: boolean): { ordered: readonly ElementRecord[]; note?: string } {
+  // A message is drawn at one height, so it and its events are one point. An event of a definition is one of every part of it, and
+  // orders no two messages: they may be of different parts.
+  const pointOf = new Map<ElementId, ElementId[]>();
+  const add = (at: ElementId, e: ElementRecord): unknown => pointOf.set(at, [...(pointOf.get(at) ?? []), e.id]);
+  for (const e of edges) {
+    add(e.id, e);
+    if (!control) for (const end of [e.source![0]!, e.target![0]!]) if (isEvent(model.get(end)) && lifelineOf(model, end) !== end) add(end, e);
   }
-  return out;
+  const next = new Map<ElementId, Set<ElementId>>();
+  const before = (a: ElementId, b: ElementId): void => {
+    for (const x of pointOf.get(a) ?? [a]) next.set(x, new Set([...(next.get(x) ?? []), ...(pointOf.get(b) ?? [b])]));
+  };
+  // Where the steps are the lifelines, what leads into one comes before what leads out of it.
+  for (const e of edges) if (control || e.eClass === 'SuccessionFlow') for (const f of edges) if (e.target![0] === f.source![0]) before(e.id, f.id);
+  if (!control) {
+    for (const id of scope) {
+      const el = model.get(id);
+      if (el === undefined) continue;
+      if (el.eClass === 'Succession' && el.source?.[0] !== undefined && el.target?.[0] !== undefined) before(el.source[0], el.target[0]);
+      if (el.attrs.succession === 'then' && el.ownerId !== null) {
+        const beside = model.children(el.ownerId);
+        const prior = beside.slice(0, beside.findIndex((c) => c.id === id)).filter((c) => isEvent(c) || c.attrs.isMessage === true || isKindOf(c.eClass, 'OccurrenceUsage')).at(-1);
+        if (prior !== undefined) before(prior.id, id);
+      }
+    }
+  }
+  const ids = new Set(edges.map((e) => e.id));
+  const later = new Map<ElementId, Set<ElementId>>();
+  for (const id of ids) {
+    const seen = new Set<ElementId>();
+    for (let queue = [...(next.get(id) ?? [])], c = queue.pop(); c !== undefined; c = queue.pop()) if (!seen.has(c)) seen.add(c), queue.push(...(next.get(c) ?? []));
+    later.set(id, seen);
+  }
+  const left = [...edges];
+  const ordered: ElementRecord[] = [];
+  while (left.length > 0) {
+    const at = left.findIndex((e) => !left.some((f) => f !== e && later.get(f.id)!.has(e.id)));
+    if (at < 0) return { ordered: edges, note: 'The order the model states between these messages cannot be drawn one message at a time. They stand as they are written.' };
+    ordered.push(...left.splice(at, 1));
+  }
+  const whole = ordered.every((e, i) => i === 0 || later.get(ordered[i - 1]!.id)!.has(e.id));
+  return { ordered, ...(whole ? {} : { note: 'The model states no order between some of these messages. Those stand as they are written.' }) };
 }
 
 /**
@@ -72,8 +119,8 @@ function orderedEdges(
 export function buildSequence(model: Model, rootId?: ElementId): SequenceDiagram {
   const scope = scopeIds(model, rootId);
 
-  let edges = orderedEdges(model, scope, FLOW_KINDS);
-  if (edges.length === 0) edges = orderedEdges(model, scope, SUCCESSION_KINDS);
+  const flows = edgesOf(model, scope, FLOW_KINDS);
+  const { ordered: edges, note } = inOrder(model, scope, flows.length > 0 ? flows : edgesOf(model, scope, SUCCESSION_KINDS), flows.length === 0);
 
   const lifelines: SequenceDiagram['lifelines'] = [];
   const seen = new Set<ElementId>();
@@ -88,8 +135,8 @@ export function buildSequence(model: Model, rootId?: ElementId): SequenceDiagram
   const messages: SequenceDiagram['messages'] = [];
   let order = 0;
   for (const e of edges) {
-    const from = e.source![0];
-    const to = e.target![0];
+    const from = lifelineOf(model, e.source![0]);
+    const to = lifelineOf(model, e.target![0]);
     addLifeline(from);
     addLifeline(to);
     order += 1;
@@ -103,5 +150,5 @@ export function buildSequence(model: Model, rootId?: ElementId): SequenceDiagram
     });
   }
 
-  return { lifelines, messages };
+  return { lifelines, messages, ...(note === undefined ? {} : { note }) };
 }

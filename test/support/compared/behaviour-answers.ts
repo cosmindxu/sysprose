@@ -7,13 +7,14 @@
 import { runActionFlow, executeBehavior, runStateMachine, type BehaviorExecution, type StateRunResult } from '../../../src/semantics/execute';
 import { SimulationSession, simulateStateMachine } from '../../../src/semantics/simulate';
 import { reachReport } from '../../../src/semantics/mc/explore';
-import { behaviourReport } from '../../../src/semantics/mc/patterns';
+import { behaviourReport, checkProperty } from '../../../src/semantics/mc/patterns';
 import { drawAction, drawActionWithOwn } from '../independent/actions';
 import { drawInheritedAction } from '../independent/inherited-actions';
 import { drawMachine } from '../independent/machine-models';
 import { TooMany, completionLeftOpen, emit, leaves, reachable, run as outcomesOf, type Machine, type Step } from '../independent/machine-runs';
 import { BESIDE_EVENTS, drawBeside } from '../independent/beside-models';
 import { drawGivenAnew } from '../independent/given-anew';
+import { drawLongRun } from '../independent/long-runs';
 import { emitBeside, everyRun, goesRound, type Beside } from '../independent/beside-runs';
 import { drawRegions, eventsOf } from '../independent/region-models';
 import { TooManyOrders, emitRegions, everyOrder } from '../independent/region-runs';
@@ -183,6 +184,37 @@ export async function compareWalk(seeds: Seeds): Promise<Compared> {
       check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => all.fired.has(Number(n.slice(1))));
       if (all.exact) check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', states(walked.states.reachable).filter((n) => n !== m.root.name), (n) => !all.states.has(n));
       else tally.bump('more configurations than the reference follows');
+    }
+  }
+  return tally.result;
+}
+
+/**
+ * Which states the walk says are entered and which not, where a way to one is longer than any budget or a guard asks for the very value
+ * a counter comes to. What only an event in a round without end leads to has no answer: the walk is held to say neither of it.
+ */
+export async function compareLongRuns(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('walk');
+  for await (const { model, drawn, idOf } of loaded(seeds, 10, drawLongRun, tally)) {
+    for (const [seed, { text, entered, perhaps, longest }] of drawn) {
+      const [walk] = reachReport(model, { scopeId: idOf(`${packageOf(seed)}::h::st`) }).machines;
+      const far = longest > 64 ? 'over 64 steps' : 'short';
+      const [reached, not] = [walk!.states.reachable.map((s) => s.name), walk!.states.unreachable.map((s) => s.name)];
+      for (const s of new Set([...text.matchAll(/state (s\d+);/g)].map((m) => m[1]!))) {
+        const want = entered.has(s) ? 'entered' : perhaps.has(s) ? 'not told' : 'never entered';
+        const said = reached.includes(s) ? 'entered' : not.includes(s) ? 'never entered' : 'not told';
+        if (said === 'not told') { tally.open(`${far}: ${want}, and not told`); continue; }
+        tally.definite(`${far}: ${said}`);
+        if (said !== want) tally.wrong(seed, 'ANOTHER ANSWER', `${s} is ${said}; the text gives ${want} (chase of ${longest})`, text);
+      }
+      // The same asked as a property, of the states that the drawn transitions name first.
+      for (const s of ['s1', 's2', 's3']) {
+        const { claim } = checkProperty(model, idOf(`${packageOf(seed)}::h::st`), { pattern: 'absence', scope: 'globally', p: `state ${s}`, source: 'flag', carrier: null });
+        const want = entered.has(s) ? 'fail' : perhaps.has(s) ? 'inconclusive' : 'pass';
+        if (claim === 'inconclusive') { tally.open(`property: ${want}, and not decided`); continue; }
+        tally.definite(`property: ${claim}`);
+        if (claim !== want) tally.wrong(seed, 'ANOTHER VERDICT', `absence of ${s} is ${claim}; the text gives ${want} (chase of ${longest})`, text);
+      }
     }
   }
   return tally.result;

@@ -35,11 +35,13 @@
  */
 
 import { noteText } from '../run-value';
+import { evaluateHeld, statedRational, type DecidedResult } from '../exact';
+import { errOf, exactOf, kept as keptNumber, plainOf } from '../run-number';
 import { anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
-import { parseExpr, evaluate, keySegment, readQuotedName, type ExprNode } from '../expr';
+import { parseExpr, keySegment, readQuotedName, type ExprNode } from '../expr';
 import { namesReadIn } from '../relations';
 import { quantityRefsIn } from '../units-eval';
 import type { Scope } from '../evaluate-model';
@@ -127,7 +129,7 @@ export const CONTROL_EDGE_KINDS: ReadonlySet<string> = new Set([
 
 /** A store-aware {@link Scope}: the store (by name) shadows the static scope. */
 export function storeScope(store: ReadonlyMap<string, unknown>, scope: Scope): Scope {
-  return (name: string) => (store.has(name) ? store.get(name) : scope(name));
+  return (name: string) => plainOf(store.has(name) ? store.get(name) : scope(name));
 }
 
 /** Evaluate an expression string against the store, or `undefined` if unknown; a number in the unit of `into`, the name that takes it. */
@@ -137,12 +139,14 @@ export function evalStr(raw: unknown, store: ReadonlyMap<string, unknown>, scope
   if (s === '') return undefined;
   try {
     if (isRunScope(scope)) return valueInRun(s, store, scope, into);
-    const r = evaluate(parseExpr(s), storeScope(store, scope));
-    return 'value' in r ? r.value : undefined;
+    return keptOf(evaluateHeld(parseExpr(s), storeScope(store, scope), (name) => exactOf(store.has(name) ? store.get(name) : scope(name)), { errs: (name) => errOf(store.get(name)) }));
   } catch {
     return undefined;
   }
 }
+
+/** What an expression comes to, as a run holds it. */
+const keptOf = (r: DecidedResult): unknown => (!('value' in r) ? undefined : typeof r.value === 'number' ? keptNumber(r.value, r.exact, r.error) : r.value);
 
 /**
  * `(1, 2, 3)` / `(a, b + 1)` — a sequence literal (KerML §8.4.4.10): its top-level comma-separated items, each
@@ -391,7 +395,8 @@ export function applyAssignment(
   const written = el.attrs.value ?? strAttr(el, 'expression');
   if (!target || written === undefined) return undefined;
   // `assign m := 2 [kg];` keeps its number and its unit apart.
-  const raw = typeof el.attrs.unit === 'string' ? `${typeof written === 'string' ? `(${written})` : String(written)} [${el.attrs.unit}]` : written;
+  const number = typeof written === 'number' ? keptNumber(written, statedRational(written, el.attrs.valueText)) : written;
+  const raw = typeof el.attrs.unit === 'string' ? `${typeof written === 'string' ? `(${written})` : String(written)} [${el.attrs.unit}]` : number;
   // A name two features share ({@link seedStore}) stays unknown. One whose earlier value was `lost` is given a new one.
   const kept = nameKept(store, scope, target);
   if (store.has(kept) && store.get(kept) === undefined && lost?.has(kept) !== true) return undefined;
@@ -1043,6 +1048,22 @@ function inheritedRegion(model: Model, id: ElementId, chain: readonly ElementId[
   const otherName = (e: ElementRecord): ElementRecord | undefined => parametersFor(model, e).find((p) => p.declaredName !== e.declaredName);
   const inPlace = ownKept.find((e) => e.ownerId === id && otherName(e) !== undefined);
   if (inPlace) return refuse('redefined', inPlace.id, `${name(inPlace.id)} is by its place the parameter ${name(otherName(inPlace)!.id)} of its general machine`);
+  // A name in a guard or an action of the general is what it is where that is written. One the machine has of its own under that name
+  // is another feature, and a walk keeps one value per name: it read the machine's own for the general's.
+  const mine = new Map(ownKept.filter((e) => e.ownerId === id && isUsage(e.eClass) && e.declaredName !== undefined).map((e) => [e.declaredName!, e]));
+  for (const p of mine.size === 0 ? [] : parts) {
+    const there = regionScope(model, p.g);
+    const touches = [
+      ...p.b.transitions.flatMap((t) => [guardTouch(model, t, there), effectTouch(model, t, there)?.touch]),
+      ...p.b.descendants.filter((e) => e.attrs.stateSubaction !== undefined).map((e) => touchOf(model, e, there)),
+      ...(['entry', 'do', 'exit'] as const).flatMap((phase) => rootBehaviours(model, p.g, phase)).map((e) => touchOf(model, e, there)),
+    ];
+    for (const n of new Set(touches.flatMap((t) => (t === undefined ? [] : [...t.reads, ...t.writes])))) {
+      const [e, other] = [mine.get(n), there.feature(n) ?? there.around(n)];
+      if (e === undefined || other === undefined || other.id === e.id || redefinedClosure(model, e).some((g) => g.id === other.id)) continue;
+      return refuse('redefined', e.id, `${name(e.id)} has the name of ${name(other.id)}, which ${name(p.g)} reads under it, and is another feature`);
+    }
+  }
   // `parallel` is written on the machine, and what its general holds is performed as the general says: together with states or
   // steps of its own, one of the two would be read the other way.
   const together = [
@@ -1123,7 +1144,8 @@ export function literalValueOf(feat: ElementRecord | undefined): unknown {
   if (!feat) return undefined;
   const raw = feat.attrs.value;
   if (raw === undefined || raw === null) return undefined;
-  if (typeof raw === 'number' || typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return keptNumber(raw, statedRational(raw, feat.attrs.valueText));
+  if (typeof raw === 'boolean') return raw;
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim();
   if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
@@ -1131,8 +1153,7 @@ export function literalValueOf(feat: ElementRecord | undefined): unknown {
   }
   // A self-contained literal expression (e.g. "5", "true") with no references.
   try {
-    const r = evaluate(parseExpr(s), () => undefined);
-    return 'value' in r ? r.value : undefined;
+    return keptOf(evaluateHeld(parseExpr(s), () => undefined, () => undefined, {}));
   } catch {
     return undefined;
   }
@@ -1226,6 +1247,8 @@ export function seedStore(
   for (const f of seeded) {
     // `assign n := 5;` says what n becomes and declares no n; nor is a feature of an action in a machine one of the machine's.
     if (!isUsage(f.eClass) || f.eClass === 'AssignmentActionUsage' || (machine && insideAction(model, f, behavior.id))) continue;
+    // What an annotation gives (`@PropertyPattern { p = "…"; }`) is said of the machine, and is no value of it.
+    if (f.ownerId !== null && model.get(f.ownerId)?.eClass === 'MetadataUsage') continue;
     // One the behaviour redefines has the name of the one it redefines.
     const name = f.declaredName ?? (f.ownerId === behavior.id && !isActionStep(f) && !isKindOf(f.eClass, 'StateUsage') ? effectiveNameOf(model, f) : undefined);
     if (!name) continue;
@@ -1599,11 +1622,14 @@ export function isHistoryComposite(model: Model, stateId: ElementId): boolean {
   return model.children(stateId).some(isHistoryPseudostate);
 }
 
-/** A final/complete state (a region completes when its leaf is final). */
+/**
+ * A final/complete state (a region completes when its leaf is final): one marked so. A name marks nothing: SysML has no word for a
+ * final state, a state named `final` is one like another, and a region ends by `then done` (§7.18.3).
+ */
 export function isFinalState(model: Model, stateId: ElementId): boolean {
   const s = model.get(stateId);
   if (!s) return false;
-  return s.attrs.kind === 'final' || s.attrs.isFinal === true || s.declaredName === 'final';
+  return s.attrs.kind === 'final' || s.attrs.isFinal === true;
 }
 
 /**
@@ -1659,8 +1685,9 @@ export function regionShapes(p: ParConfig): RegionShape[] {
  * Has the state at `level` of the active stack COMPLETED, for a trigger-less transition out of it (SysML v2 Part 1
  * §9.2.11.2.1: a transition without an accepter follows the completion of its source's performance, after its
  * middle — the do action AND the substates)? A simple state (the leaf) completes after its entry/do. A composite
- * (a state with an active substate below it on the stack) completes only when its active leaf is a final state
- * (`then done`), recursively; a parallel leaf only through the parallel state's own rule, and a composite holding an
+ * (a state with an active substate below it on the stack) completes only when its OWN region has come to its end
+ * (`then done`): where a composite inside it ends, that one is complete, and it stands in it, as in a simple state
+ * inside it that is complete and that nothing leaves ({@link regionsAllFinal} asks the same of a region); a parallel leaf only through the parallel state's own rule, and a composite holding an
  * active parallel state has no final leaf, so it does not complete until the parallel state exits. The parallel state
  * itself (the leaf with `cfg.par`) completes when every region is final.
  */
@@ -1668,7 +1695,10 @@ export function stateCompleted(model: Model, cfg: MachineConfig, level: number):
   const top = cfg.stack.length - 1;
   // Only a SUBSTATE holds a composite open: a node under the state that is not a state (an action `then s::work`
   // enters) is a subaction of its middle that this reading does not wait on — the state completes as it always did.
-  if (level < top) return model.get(cfg.stack[level + 1])?.eClass !== 'StateUsage' || endsContainer(model, cfg.stack[top]);
+  if (level < top) {
+    const inside = cfg.stack[level + 1]!;
+    return level + 1 === top && endsContainer(model, inside) ? true : model.get(inside)?.eClass !== 'StateUsage';
+  }
   return cfg.par === undefined || regionsAllFinal(model, regionShapes(cfg.par));
 }
 

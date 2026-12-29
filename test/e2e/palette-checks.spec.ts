@@ -877,7 +877,7 @@ test('a model with no state machine starts no walk: its load is checked once, th
 test('a guard, trigger or effect typed in Properties that the text cannot hold: Reachability is never `holds` over it (review 2026-10-14, LH-1)', async ({ page }) => {
   const errors = captureErrors(page);
   // A machine that ends: Reachability holds over it, until its text no longer loads.
-  await openMachine(page, 'package Heavy {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n}\n');
+  await openMachine(page, 'package Heavy {\n  state def M {\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n}\n');
   const reach = checkRow(page, 'reach');
   await reach.getByTestId('palette-check-run').click();
   await expect(reach).toHaveAttribute('data-verdict', 'holds', { timeout: 60_000 });
@@ -900,7 +900,7 @@ test('a guard, trigger or effect typed in Properties that the text cannot hold: 
 
 test('a value typed in Properties that closes its owner and adds a machine: the text loads, but as another model, and Reachability is not `holds` (review 2026-10-14)', async ({ page }) => {
   const errors = captureErrors(page);
-  await openMachine(page, 'package Heavy {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n  part def Pump { attribute rate = 2; }\n}\n');
+  await openMachine(page, 'package Heavy {\n  state def M {\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n  part def Pump { attribute rate = 2; }\n}\n');
   const reach = checkRow(page, 'reach');
   await reach.getByTestId('palette-check-run').click();
   await expect(reach).toHaveAttribute('data-verdict', 'holds', { timeout: 60_000 });
@@ -1131,7 +1131,7 @@ test('a definition that is no machine and carries a property is offered by the p
 
 /* ════════════ behaviour verification: the state-view marks (E8, E9) ════════ */
 
-const TERM = 'package Q { state def Term { state a; state b; state final; transition a then b; transition b then final; } }';
+const TERM = 'package Q { state def Term { state a; state b; transition a then b; transition b then done; } }';
 const SPURIOUS = 'package P { state def M { state a; state b; state c; state d; transition a_b first a then b; transition a_c first a accept e then c; transition a_d first a accept e then d; transition b_a first b accept e then a; } }';
 const LONELY = 'package Q { state def Lonely { state a; state b; } state def M { state x; state y; transition first x then y; transition first y then x; } part def Drone { exhibit state modes : M; } }';
 
