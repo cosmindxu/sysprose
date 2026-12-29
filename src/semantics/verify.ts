@@ -262,8 +262,8 @@ export interface VerificationCaseVerdict {
   /**
    * The library `PassIf` reading, over the engine that was asked for.
    *
-   * `pass` iff every verified obligation was discharged by that engine and none
-   * was vacuous; `fail` iff one was refuted at the model's values; `error` when
+   * `pass` iff every verified obligation was discharged by that engine, none
+   * was vacuous and every `verify` on it was read; `fail` iff one was refuted at the model's values; `error` when
    * the engine could not run at all; `inconclusive` otherwise. This is the word
    * the exit code is computed from.
    */
@@ -589,8 +589,10 @@ export function verifiedRequirementsOf(
       edge: ref(model, node),
       via: 'objective',
       named,
-      reason:
-        named === ''
+      // `verify requirement q : R;` declares q there and then (SysML v2 7.24.2): a requirement, which has no row of its own here.
+      reason: node.attrs.declares === 'requirement'
+        ? `${named === '' ? 'the requirement' : `\`${named}\``} is declared in the \`verify\` itself, and is not read there. Declare it beside the case, and name it in the \`verify\``
+        : named === ''
           ? 'an `objective { verify … }` names nothing this tool could resolve'
           : `\`${named}\` is not a requirement in this model — only a requirement carries a property to check, so no verification relationship was built for it`,
     });
@@ -756,8 +758,12 @@ export function runVerificationCases(
       continue;
     }
 
-    const verdict = verdictOfRows(rows, toolAbsent);
-    const facet = toolAbsent ? 'inconclusive' : facetOf(rows);
+    // What it verifies and nothing here reads may be broken: the case has not passed, whatever the rest says.
+    const judgedAs = verdictOfRows(rows, toolAbsent);
+    const isOpen = dangling.length > 0 && judgedAs === 'pass';
+    const verdict = isOpen ? 'inconclusive' : judgedAs;
+    const rowsFacet = toolAbsent ? 'inconclusive' : facetOf(rows);
+    const facet = dangling.length > 0 && rowsFacet === 'pass' ? 'inconclusive' : rowsFacet;
     // THE ROLL-UP IS PER REQUIREMENT. See {@link RequirementFacet} for why: the
     // case's word is a summary over a set, and a `verdict` facet is a sentence
     // about one member of it. A requirement with no row of its own gets `null`
@@ -791,8 +797,10 @@ export function runVerificationCases(
       judged: true,
       verdict,
       facet,
-      code: null,
-      detail: judgedDetail(verdict, rows, method),
+      code: isOpen ? NO_PROPERTY_CODE : null,
+      detail: isOpen
+        ? `inconclusive: ${rows.length} obligation(s) discharged, and ${dangling.length} \`verify\` statement(s) on it not checked: ${dangling.map((d) => d.reason).join('; ')}`
+        : judgedDetail(verdict, rows, method),
       verifies,
       facets,
       dangling,

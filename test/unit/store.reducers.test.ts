@@ -3838,8 +3838,10 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         // Weaker only: the page abstains where the file decides, never the other way (`X`: the file's SMT axioms are
         // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named. 32180 c4 (`u1.M == 21.0`): what D2 has of M is
         // the copy its binding made, which says nothing, so u1 has D3's `:>> M default = 14.0`, and the file reads that.
+        // 42267 c2 and c6 (`u0.N2 == 13.0`, `u1.N2 == 14.0`): once Q0's M is named N2, D1's `X :>> Q0::N2` answers to that name too, but
+        // D2 has an N2 of its own, 17, and that is what the name means (KerML 7.3.4.5). The file reads it.
         const F = 'F/F/F/X';
-        const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', '?/?/?/X'], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', '?/?/F/X'], 'G::c7': ['?/?/?/?', F] };
+        const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', F], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', F], 'G::c7': ['?/?/?/?', F] };
         // After K takes N's name, `u0.K` (c1) is read through D2's renamed redefinition `M2 :>> K` on the page as the
         // file reads it (closing-readings RN-1): the page no longer abstains there.
         const { 'G::c1': _c1, ...renamedN42267 } = weaker42267;

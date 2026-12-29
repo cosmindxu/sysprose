@@ -395,3 +395,10 @@ export const placeName = (model: Model, root: ElementRecord, names: readonly str
 
 /** The names from its holder to the part `p` is of. */
 export const pathNames = (model: Model, p: WrittenPromise): readonly string[] => namesAlong(model, p.holder, p.path) ?? p.path.map((s) => effectiveNameOf(model, s) ?? '');
+
+/** What may stand in a body and says nothing of what the body is of. */
+const SAYS_NOTHING: ReadonlySet<string> = new Set(['Documentation', 'Comment', 'TextualRepresentation']);
+
+/** Whether the body of a `satisfy` says something of the requirement: its own, or that of the one in a definition which it is of a usage of. */
+export const bodySays = (model: Model, satisfy: ElementRecord): boolean =>
+  [satisfy.id, satisfy.id.split('::by::')[0]!].some((id) => model.children(id).some((c) => !SAYS_NOTHING.has(c.eClass)));

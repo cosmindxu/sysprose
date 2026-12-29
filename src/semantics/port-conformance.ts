@@ -357,6 +357,14 @@ export function directionSeen(model: Model, id: ElementId): Direction | undefine
   return item === undefined ? effectiveDirection(model, id) : item.direction;
 }
 
+/** The nearest conjugated port around the port `id`, which does not turn it ({@link effectiveDirection}). */
+export function conjugatedAround(model: Model, id: ElementId): ElementRecord | undefined {
+  for (let at = model.get(model.get(id)?.ownerId ?? ''); at !== undefined && isPortLike(model, at); at = model.get(at.ownerId ?? '')) {
+    if (portConjugated(model, at.id)) return at;
+  }
+  return undefined;
+}
+
 export interface PortMismatch {
   /** The port whose feature found no match: a nested one, where {@link path} leads into it. */
   port: ElementId;

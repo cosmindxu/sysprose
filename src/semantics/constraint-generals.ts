@@ -116,8 +116,9 @@ function directly(model: Model, e: ElementRecord): { g?: ElementRecord; path?: s
     const hit = constraintNamed(model, e, name);
     if (typeof hit === 'object' && isConstraint(hit)) return { g: hit };
     if (typeof hit === 'string') return { no: hit };
+    if (hit === undefined) return { no: `\`${name}\` names nothing here` };
     // A requirement that takes in another one says so itself, and what that one asks is judged where it is written.
-    return e.attrs.requirementRole === 'assert' ? { no: hit === undefined ? `\`${name}\` names nothing here` : `\`${name}\` is no constraint this tool reads there` } : {};
+    return e.attrs.requirementRole === 'assert' ? { no: `\`${name}\` is no constraint this tool reads there` } : {};
   };
   const out: { g?: ElementRecord; path?: string; no?: string }[] = namesOne(model, e) ? [named(unquoteName(e.declaredName)!)] : [];
   for (const r of model.relationshipsFrom(e.id)) {

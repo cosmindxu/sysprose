@@ -180,10 +180,10 @@ export type AboutReading =
   | { kind: 'refused'; why: 'unresolved' | 'ambiguous' | 'several'; names: readonly string[]; rivals?: readonly ElementId[] };
 
 /**
- * The carrier types whose `about` is read. Empty: every `about` is still refused by {@link aboutAccepted}, so
- * {@link carriersOn} equals `children(holder)` on every model. A later step names the types it reads.
+ * The carrier types whose `about` is read: the two written on links and flows. Loading refuses `about` on the others
+ * (`mapper/carrier-about-unread`), and they stay with the element they are written in.
  */
-export const READ_ABOUT_TYPES: ReadonlySet<string> = new Set<string>();
+export const READ_ABOUT_TYPES: ReadonlySet<string> = new Set(['LinkBudget', 'LinkFailure']);
 
 /** The `about` entries of a carrier, as written. */
 function aboutNames(carrier: ElementRecord): string[] {
@@ -195,8 +195,12 @@ function aboutNames(carrier: ElementRecord): string[] {
 export function aboutTargets(model: Model, carrier: ElementRecord): AboutReading {
   const names = aboutNames(carrier);
   if (names.length === 0) return { kind: 'none' };
-  if (names.length > 1) return { kind: 'refused', why: 'several', names };
-  const name = names[0]!;
+  return names.length > 1 ? { kind: 'refused', why: 'several', names } : aboutName(model, carrier, names[0]!);
+}
+
+/** What one name after a carrier's `about` names. */
+function aboutName(model: Model, carrier: ElementRecord, name: string): AboutReading {
+  const names = [name];
   const scope = carrier.ownerId ?? null;
   const head = unquoteName(splitQualified(name)[0] ?? '') ?? '';
   const rivals = ambiguousImportedName(model, head, scope);
@@ -236,34 +240,55 @@ export function aboutAccepted(
   return { ok: true, target: reading.kind === 'one' ? reading.target : null };
 }
 
-const ABOUT = new WeakMap<Model, { rev: number; byHolder: Map<ElementId, ElementRecord[]> }>();
+/** A name after `about` that is not followed: the carrier may be one of each of `rivals`, or of nothing. */
+export interface UnfollowedAbout {
+  carrier: ElementRecord;
+  rivals: readonly ElementId[];
+  /** `` `about X` is unresolved ``, to go into a sentence. */
+  sentence: string;
+}
+
+const ABOUT = new WeakMap<Model, { rev: number; byHolder: Map<ElementId, ElementRecord[]>; unfollowed: UnfollowedAbout[] }>();
+
+/** Whether what `el` annotates is told by its `about`, and that is read. */
+const saysAbout = (el: ElementRecord): boolean => aboutNames(el).length > 0 && READ_ABOUT_TYPES.has(carrierType(el));
+
+/** The carriers whose `about` is read, by each element they name (SysML 7.27.2: one annotation for each). */
+function aboutIndex(model: Model): { byHolder: Map<ElementId, ElementRecord[]>; unfollowed: UnfollowedAbout[] } {
+  const known = ABOUT.get(model);
+  if (known !== undefined && known.rev === model.rev) return known;
+  const memo = { rev: model.rev, byHolder: new Map<ElementId, ElementRecord[]>(), unfollowed: [] as UnfollowedAbout[] };
+  for (const el of model.ofKind('MetadataUsage')) {
+    if (!saysAbout(el)) continue;
+    const targets = new Set<ElementId>();
+    for (const name of aboutNames(el)) {
+      const got = aboutName(model, el, name);
+      if (got.kind === 'refused') memo.unfollowed.push({ carrier: el, rivals: got.rivals ?? [], sentence: `\`about ${name}\` is ${got.why}` });
+      else if (got.kind === 'one') targets.add(got.target);
+      else if (el.ownerId !== null) targets.add(el.ownerId);
+    }
+    for (const t of targets) memo.byHolder.set(t, [...(memo.byHolder.get(t) ?? []), el]);
+  }
+  ABOUT.set(model, memo);
+  return memo;
+}
+
+/** The carriers with a name after `about` that is not followed. */
+export function unfollowedAbout(model: Model, is: (el: ElementRecord) => boolean): UnfollowedAbout[] {
+  return aboutIndex(model).unfollowed.filter((u) => is(u.carrier));
+}
 
 /**
- * The carriers that annotate `holderId`: `children(holder)` as every reader read it, plus every carrier (in file order)
- * whose accepted `about` target is the holder. With {@link READ_ABOUT_TYPES} empty it is `children(holder)` filtered.
+ * The carriers that annotate `holderId`: those written in it, and every carrier (in file order) whose `about` names it. One
+ * that is `about` something else is not its owner's, though it is written there (SysML 7.27.2).
  */
 export function carriersOn(
   model: Model,
   holderId: ElementId,
   is: (el: ElementRecord) => boolean,
 ): ElementRecord[] {
-  const own = model.children(holderId).filter(is);
-  if (READ_ABOUT_TYPES.size === 0) return own;
-  let memo = ABOUT.get(model);
-  if (memo === undefined || memo.rev !== model.rev) {
-    const byHolder = new Map<ElementId, ElementRecord[]>();
-    for (const el of model.ofKind('MetadataUsage')) {
-      if (aboutNames(el).length === 0) continue;
-      const got = aboutAccepted(model, el);
-      if (!got.ok || got.target === null) continue;
-      const list = byHolder.get(got.target) ?? [];
-      list.push(el);
-      byHolder.set(got.target, list);
-    }
-    memo = { rev: model.rev, byHolder };
-    ABOUT.set(model, memo);
-  }
-  return [...own, ...(memo.byHolder.get(holderId) ?? []).filter(is)];
+  const own = model.children(holderId).filter((el) => is(el) && !saysAbout(el));
+  return [...own, ...(aboutIndex(model).byHolder.get(holderId) ?? []).filter(is)];
 }
 
 /** A keyword written as a bare string, with no element behind it. */
