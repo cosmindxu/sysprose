@@ -10,6 +10,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
 import { checkedRead, scopeFor, type Scope } from './evaluate-model';
+import { resolveFullName } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { evaluate, parseExpr } from './expr';
@@ -377,8 +378,16 @@ function isOne(model: Model, f: ElementRecord): boolean {
   return typeof m !== 'string' || /^\[?\s*(?:[01]\s*\.\.\s*)?1\s*\]?$/.test(m.trim());
 }
 
+/** The nearest around `owner` that has a feature `head`; none where an import or an alias nearer still gives the name to something else. */
 function ownerWith(model: Model, owner: ElementId, head: string): ElementId | undefined {
-  for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) if (featureIn(model, at, head) !== undefined) return at;
+  for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) {
+    const found = featureIn(model, at, head);
+    if (found === undefined) continue;
+    const meant = at === owner ? undefined : resolveFullName(model, head, owner);
+    if (meant === undefined || meant.id === found) return at;
+    const lines = [meant.id, found].map((id) => [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)]);
+    return lines[0]!.some((id) => lines[1]!.includes(id)) ? at : undefined;
+  }
   return undefined;
 }
 

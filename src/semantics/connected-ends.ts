@@ -232,7 +232,9 @@ function fromHere(model: Model, u: ElementRecord, chain: string): Omit<Connected
   }
   const around = new Set(model.ancestors(u.id).map((a) => a.id));
   let meant = resolveFullName(model, steps[0]!, u.ownerId);
-  if (meant === undefined || (!around.has(meant.id) && refSegments(steps[0]!).length < 2)) return { path: chain };
+  if (meant === undefined) return { path: chain };
+  // One name may be of an import or an alias here, too, where something further out has a feature of that name.
+  if (!around.has(meant.id) && refSegments(steps[0]!).length < 2) return { path: chain, head: meant.id };
   let below = 1;
   // `P::hot.lamp.i` within hot starts with what is around the connection, too.
   for (; around.has(meant.id) && below < steps.length; below++) {

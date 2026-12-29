@@ -1466,8 +1466,9 @@ function dottedOf(definitions: Definitions, pkg: ElementId): ReadonlyMap<string,
  * enclosing one), with the package each is read in: `q2.p.x` in q1's body,
  * where q2 is q1's sibling in the package. Only a DOTTED name, whose first
  * segment no nearer scope answers — `outer`'s own, then each owner's on the
- * way up, an enclosing usage's included — so a name of the body's own or its
- * owner's shadows it, and a bare name reads as it did. Only a PACKAGE's: its
+ * way up, an enclosing usage's included, nor an import or an alias there — so
+ * a name of the body's own or its owner's shadows it, and a bare name reads as
+ * it did. Only a PACKAGE's: its
  * usage's feature is one feature wherever it is read, where an enclosing
  * usage's may be another in each instance of it. A path no package answers
  * stays unresolved (`unresolved-name`), and so does one whose value an
@@ -1491,6 +1492,9 @@ function lexicalPaths(
       const denoted = definitions.denote(o);
       for (const [head, entries] of dottedOf(definitions, o)) {
         if (!text.includes(head) || near.some((h) => h.has(head))) continue;
+        // An import or an alias nearer than `o` may give the name and is no feature there: what the loader takes it for decides.
+        const meant = resolveFullName(model, head, outer);
+        if (meant !== undefined && meant.id !== definitions.scope(o, 'all').get(head)) continue;
         for (const [k, id] of entries) {
           if (out.has(k)) continue;
           // Only a path whose value is its feature's own (the symbol every engine reads it by): one an instance

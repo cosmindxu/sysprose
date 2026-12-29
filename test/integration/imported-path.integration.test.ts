@@ -1,0 +1,65 @@
+/**
+ * A path in a constraint or a value begins at what the loader takes its first name for. Where an import or an alias gives the name, it is
+ * not the feature of that name in a package further out: read so, `lamp.w <= 10` was proved of a lamp of 9, and the text means one of 24.
+ */
+import { describe, expect, it } from 'vitest';
+import type { Model } from '../../src/core/index';
+import { ModelApi } from '../../src/api/sdk';
+import { runActionFlow, runStateMachine } from '../../src/semantics/index';
+import { verifyModel } from '../../src/api/verification';
+import { loadModelText } from '../../src/text/load';
+
+const LAMPS = 'private import ScalarValues::*; part def Lamp { attribute w : Real default 9.0; } package Other { part lamp : Lamp { attribute :>> w = 24.0; } }';
+
+async function said(body: string): Promise<{ check: string[]; verify: string[] }> {
+  const { model } = await loadModelText(`package P { ${LAMPS} ${body} }`);
+  return { check: new ModelApi(model!).checkConstraints().map((c) => c.result), verify: (await verifyModel(model!, {})).results.map((r) => r.claim) };
+}
+
+describe('a path whose first name an import or an alias gives', () => {
+  it.each([
+    ['one name imported, in a package', 'part lamp : Lamp; package Q { private import Other::lamp; constraint k { lamp.w <= 10.0 } }'],
+    ['all of a package imported', 'part lamp : Lamp; package Q { private import Other::*; constraint k { lamp.w <= 10.0 } }'],
+    ['imported in a part definition', 'part lamp : Lamp; part def Boat { private import Other::lamp; constraint k { lamp.w <= 10.0 } } part b : Boat;'],
+    ['by an alias', 'part lamp : Lamp; part def Boat { alias lamp for Other::lamp; constraint k { lamp.w <= 10.0 } } part b : Boat;'],
+    ['in a value', 'part lamp : Lamp; package Q { private import Other::*; attribute s : Real = lamp.w; constraint k { s <= 10.0 } }'],
+    ['in a part of the package that imports', 'part lamp : Lamp; package Q { private import Other::*; part def Boat { constraint k { lamp.w <= 10.0 } } part b : Boat; }'],
+  ])('is not of the package further out: %s', async (_title, body) => {
+    const { check, verify } = await said(body);
+    expect(check).not.toContain('satisfied');
+    expect(verify).toEqual(['inconclusive']);
+  });
+
+  it.each([
+    ['no import in between', 'part lamp : Lamp; package Q { constraint k { lamp.w <= 10.0 } }', 'satisfied', 'proved'],
+    ['an import of another name', 'part lamp : Lamp; package Else { part fan : Lamp; } package Q { private import Else::*; constraint k { lamp.w <= 8.0 } }', 'violated', 'refuted'],
+    ['an import of the same lamp', 'part lamp : Lamp; package Q { private import P::lamp; constraint k { lamp.w <= 8.0 } }', 'violated', 'refuted'],
+  ])('is read as before: %s', async (_title, body, check, verify) => {
+    expect(await said(body)).toEqual({ check: [check], verify: [verify] });
+  });
+});
+
+describe('a guard and an assignment whose first name an import gives', () => {
+  const load = async (body: string): Promise<Model> => (await loadModelText(`package P { ${LAMPS} ${body} }`)).model!;
+  const machine = async (body: string): Promise<string | undefined> => {
+    const model = await load(body);
+    const { visited } = runStateMachine(model, model.all().find((e) => e.eClass === 'StateDefinition' && e.declaredName === 'M')!.id);
+    return model.get(visited[visited.length - 1] ?? '')?.declaredName;
+  };
+  const M = (guard: string): string => `state def M { entry; then a; state a; state b; transition first a if ${guard} then b; } state m : M;`;
+
+  it.each([
+    ['a path', `part lamp : Lamp; package Q { private import Other::*; ${M('lamp.w <= 10.0')} }`],
+    ['one name', `attribute x : Real = 9.0; package Far { attribute x : Real = 24.0; } package Q { private import Far::x; ${M('x <= 10.0')} }`],
+  ])('the machine does not go on by the value further out: %s', async (_title, body) => {
+    expect(await machine(body)).toBe('a');
+  });
+  it('the machine goes on where nothing nearer has the name', async () => {
+    expect(await machine(`part lamp : Lamp; package Q { ${M('lamp.w <= 10.0')} }`)).toBe('b');
+  });
+  it('an action does not take the value further out', async () => {
+    const model = await load('part lamp : Lamp; package Q { private import Other::*; action def A { out r : Real; first start; then assign r := lamp.w; then done; } }');
+    const { valueStore } = runActionFlow(model, model.all().find((e) => e.eClass === 'ActionDefinition' && e.declaredName === 'A')!.id);
+    expect(valueStore.get('r')).not.toBe(9);
+  });
+});

@@ -183,6 +183,8 @@ describe('an interface written again in a special', () => {
     ['it inherits', `part lamp : Lamp ${HOT} part def Hull { part lamp : Lamp; } part def Boat :> Hull { part bat : Bat; interface wire : Plug connect bat.o to P::lamp.i; } part b : Boat;`],
     ['with no dot in the path', `part lamp : Lamp ${HOT} part def Boat { part bat : Bat; part lamp : Lamp; interface wire : Plug connect bat.o to P::lamp::i; } part b : Boat;`],
     ['of a package of the same name further out', `part lamp : Lamp; package Q { package P { part lamp : Lamp ${HOT} } part def Boat { part bat : Bat; interface wire : Plug connect bat.o to P::lamp.i; } } part b : Q::Boat;`],
+    ['one it imports, and not of the package', `package Other { part lamp : Lamp ${HOT} } part lamp : Lamp; part def Boat { private import Other::lamp; part bat : Bat; interface wire : Plug connect bat.o to lamp.i; } part b : Boat;`],
+    ['one it has by an alias, and not of the package', `part hot : Lamp ${HOT} part lamp : Lamp; part def Boat { alias lamp for P::hot; part bat : Bat; interface wire : Plug connect bat.o to lamp.i; } part b : Boat;`],
   ])('a path by the name of the package is not that of a nearer part of the name: %s', async (_name, body) => {
     expect(await claims(`package P { ${SOCKETS} ${body} constraint own { b.wire.load.v <= 10.0 } }`)).toEqual(['inconclusive']);
   });
