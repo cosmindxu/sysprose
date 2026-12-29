@@ -71,7 +71,7 @@ import { pathValuesNested } from '@semantics/path-values';
 import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
 import { withWritten } from '@semantics/written-text';
 import { afterDuration, dwellTicks, machineRegion, regionTransitions } from '@semantics/mc/config';
-import { stateMachinesIn } from '@semantics/mc/explore';
+import { machinesNotWalked, stateMachinesIn } from '@semantics/mc/explore';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
 
 /** A compact, serialisable reference to an element. */
@@ -3043,6 +3043,9 @@ function machineToSimulate(model: Model, asked: string | undefined): { id: Eleme
   if (inside !== null && inside.holder !== null) return { why: inside.message };
   // An element of another kind that owns transitions itself is run too, as the execution report does.
   if (isSimulatable(model, meant.id) || model.children(meant.id).some((c) => c.eClass === 'TransitionUsage')) return { id: meant.id };
+  // One whose states have their steps from elsewhere (`state s : D;`) does something, and is not run: said in the words of `reach`.
+  const left = machinesNotWalked(model, meant.id).find((x) => x.machine.id === meant.id);
+  if (left !== undefined) return { why: `${model.qualifiedName(meant.id) || meant.id} is a state machine that is not run: ${left.why.replace('a walk reads', 'a run reads')}.` };
   const typed = model.typesOf(meant.id).filter((t) => isSimulatable(model, t.id)).map((t) => model.qualifiedName(t.id));
   return {
     why: `${model.qualifiedName(meant.id) || meant.id} has no transition of its own, so there is nothing to simulate${typed.length > 0 ? `; its transitions are those of ${typed.join(' and ')}, which can be simulated` : ''}.`,

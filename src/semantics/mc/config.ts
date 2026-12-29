@@ -1246,6 +1246,8 @@ export function seedStore(
   for (const f of seeded) {
     // `assign n := 5;` says what n becomes and declares no n; nor is a feature of an action in a machine one of the machine's.
     if (!isUsage(f.eClass) || f.eClass === 'AssignmentActionUsage' || (machine && insideAction(model, f, behavior.id))) continue;
+    // What an annotation gives (`@PropertyPattern { p = "…"; }`) is said of the machine, and is no value of it.
+    if (f.ownerId !== null && model.get(f.ownerId)?.eClass === 'MetadataUsage') continue;
     // One the behaviour redefines has the name of the one it redefines.
     const name = f.declaredName ?? (f.ownerId === behavior.id && !isActionStep(f) && !isKindOf(f.eClass, 'StateUsage') ? effectiveNameOf(model, f) : undefined);
     if (!name) continue;
