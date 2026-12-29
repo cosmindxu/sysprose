@@ -196,7 +196,10 @@ export function askedElsewhere(model: Model, rows: readonly Obligation[], held: 
     const reader = contextOf(row);
     const instance = readIn(row);
     if (reader === undefined || instance === undefined) continue;
-    const around = (isClause(row) ? definitions.subjectInstance(reader)?.enclosing : undefined) ?? definitions.framesAbove(instance) ?? [];
+    // Promised of a part of a definition (`satisfy rc by S::c`), it is read in the part, and what S is given otherwise is about it too.
+    const subject = isClause(row) ? definitions.subjectInstance(reader) : undefined;
+    const enclosing = subject?.enclosing.length === 0 ? definitions.framesAbove(subject.instance) : subject?.enclosing;
+    const around = enclosing ?? definitions.framesAbove(instance) ?? [];
     // A variant is one of what its variation may be, and no part of it: what is said of the others is not said of anything in it.
     const variations = new Set([reader, ...around.map((f) => f.reader)].map((id) => model.get(id)).flatMap((x) => (x?.attrs.isVariant === true ? [x.ownerId] : [])));
     const frames = [{ instance, reader }, ...around].filter((f) => !variations.has(f.reader) && definitions.specialisersOf(f.reader).length > 0);

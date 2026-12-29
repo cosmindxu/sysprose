@@ -190,3 +190,34 @@ describe('each part is asked once, by the value it has itself', () => {
     expect(['refuted', 'inconclusive']).toContain(of['P::Boat::lit in P::slow']);
   }, 30_000);
 });
+
+describe('a promise made of a part of a definition is asked of each that has that part otherwise', () => {
+  const C = 'part def C { attribute y : Real; } requirement rc { subject x : C; require constraint { x.y <= 4.0 } }';
+  const S = `${C} part def S { attribute a : Real default 3.0; part c : C; assert constraint { c.y == a } } satisfy rc by S::c;`;
+  const wired = `port def Pt { attribute v : Real; } interface def W { end p : Pt; end q : Pt; assert constraint { q.v == p.v } } part def Src { port out1 : Pt { attribute :>> v default 3.0; } }
+    part def C { port in1 : Pt; attribute y : Real; assert constraint { y == in1.v } } requirement rc { subject x : C; require constraint { x.y <= 4.0 } }
+    part def S { part src : Src; part c : C; interface w : W connect src.out1 to c.in1; } satisfy rc by S::c;`;
+
+  /** What is said of the clause wherever it is promised, by the place. */
+  const promised = async (body: string): Promise<[string, string][]> => {
+    const { results } = await verifyModel(await modelOf(body), { engine: 'smt' });
+    return results.filter((r) => r.requirement !== null && r.clause.qualifiedName.includes('S::c')).map((r) => [r.clause.qualifiedName.replaceAll('P::', ''), r.claim]);
+  };
+
+  it.each([
+    ['a usage', `${S} part s0 : S { attribute :>> a = 9.0; }`],
+    ['a special', `${S} part def S9 :> S { attribute :>> a = 9.0; }`],
+    ['a part of another', `${S} part def Yard { part s : S { attribute :>> a = 9.0; } }`],
+    ['a usage, promised in the definition', `${C} part def S { attribute a : Real default 3.0; part c : C; assert constraint { c.y == a } satisfy rc by c; } part s0 : S { attribute :>> a = 9.0; }`],
+    ['a usage, over an interface', `${wired} part s0 : S { part :>> src { port :>> out1 { attribute :>> v = 9.0; } } }`],
+  ])('%s', async (_, body) => {
+    const said = await promised(body);
+    expect(said.some(([, claim]) => claim !== 'proved')).toBe(true);
+    expect(said.length).toBeGreaterThan(1);
+  });
+
+  it('and stays proved where nothing has it otherwise', async () => {
+    expect((await promised(S)).map(([, claim]) => claim)).toEqual(['proved']);
+    expect((await promised(`${S} part s1 : S; part s2 : S { attribute :>> a = 3.0; }`)).filter(([, claim]) => claim === 'refuted')).toEqual([]);
+  });
+});
