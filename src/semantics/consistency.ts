@@ -105,6 +105,7 @@ import { releasedRows } from './released-values';
 import { generalizationsOf, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
+import { listedNumberRows } from './listed-numbers';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
@@ -709,21 +710,24 @@ export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (raw === undefined || raw === null) return false;
   if (typeof raw === 'number' || typeof raw === 'boolean') return true;
   if (typeof raw !== 'string' || raw.trim() === '') return false;
-  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName)) return false;
+  // `= Size::big`, one of an enumeration, says which number it is as `= 2.0` does.
+  const isLiteral = (f: ElementId): boolean => model.get(f)?.eClass === 'EnumerationUsage';
+  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName || isLiteral(v.featureId))) return false;
   const id = row.instance?.baseId ?? row.element.id;
   const about = aboutOf(model, id);
-  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id);
+  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id || isLiteral(f));
 }
 
 /**
- * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states and a constant of a
- * package are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
+ * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states, a constant of a
+ * package and a number of an enumeration are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
  * released was "consistent" whatever it demands. `consistency` and `bounds --free all` release by this one rule.
  */
 export function isDesignValueAxiom(model: Model, row: Obligation): boolean {
   if (!isLiteralValueAxiom(model, row)) return false;
   const el = model.get(row.instance?.baseId ?? row.element.id);
-  return el === undefined || !standsOutright(model, el);
+  // One of an enumeration is the number it is: `enum big = 2.0;`.
+  return el === undefined || (el.eClass !== 'EnumerationUsage' && !standsOutright(model, el));
 }
 
 const heldReadings = new WeakMap<Model, { rev: number; reading: Model }>();
@@ -840,7 +844,8 @@ function prepare(model: Model, withValues: boolean): Prepared {
     ? []
     : [...new Set(literalRows.map((r) => r.element.qualifiedName))].sort();
   // Each instance's value is its own once released, and what a special or a part asserts of it is of no other ({@link releasedRows}).
-  const { model: reading, rows, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
+  const { model: reading, rows: asReleased, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
+  const rows = [...asReleased, ...listedNumberRows(reading, asReleased)];
   const releasedIds = new Set(withValues ? [] : literalRows.map((r) => r.element.id));
 
   const encoded = new Map<Obligation, EncodedRow>();
