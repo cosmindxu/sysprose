@@ -210,6 +210,7 @@ describe('a name that is followed is not held back', () => {
   it.each([
     ['a default that a binding gives the number of a reference', `${Q} part def Q { ref part r : R; part p : P; bind p.load = r.L; } part q : Q { ref part :>> r = r1; } constraint k { q.p.load == 50.0 }`],
     ['the same in one part of the package', `${Q} part q { ref part r : R = r1; part p : P; bind p.load = r.L; } constraint k { q.p.load == 50.0 }`],
+    ['the thing that a calculation is given, beside what it gives', 'attribute def V { attribute x : Real default = 1.0; } part def T { attribute L : Real default = 1.0; attribute pos : V; bind pos.x = L; } part top : T { attribute :>> L = 50.0; } calc def Same { in v : V; return r : V = v; } attribute q : V = Same(top.pos); constraint k { top.L >= 40.0 }'],
     ['a part below one that is given another part', `${T} part def W { part top : T1; part pp : T0 = top.a; } part w : W { part :>> top = t50; } constraint k { w.pp.load == 50.0 }`],
   ])('%s', async (_name, body) => {
     expect(await surfaces(body)).toEqual(['holds', 'holds', 'holds', 'holds']);
@@ -247,9 +248,10 @@ describe('a relation over two defaults that a binding joins and that differ', ()
     ['by a reference, which one part has otherwise', `${S('ref part')} part s : S { part :>> r { attribute colour : Real = 2.0; } }`],
     ['by a reference', S('ref part')],
     ['of a part', `${S('part')} part s : S;`],
-  ])('is not said to hold: %s', async (_name, body) => {
+    ['where another relation, which the solve makes hold, moved it', `part def W { attribute dia : Real default = 1.0; } part def S { part u : W { attribute :>> dia = 6.0; } part w : W { attribute :>> dia default = 4.0; } ref part r : W default = u; bind r.dia = w.dia; } part s : S { ref part :>> r = w; constraint c { w.dia == 2.0 } constraint k { w.dia >= 4.0 } }`],
+  ])('is not judged: %s', async (_name, body) => {
     const model = await load(`package M { private import ScalarValues::*; ${body} }`);
-    const row = checkConstraintsNumeric(model).find((c) => model.qualifiedName(c.id) === 'M::S::k')!;
+    const row = checkConstraintsNumeric(model).find((c) => /::k$/.test(model.qualifiedName(c.id)))!;
     expect([row.result, row.reason, row.imposed]).toEqual(['unknown', expect.stringContaining('joins defaults that differ'), undefined]);
   }, 30_000);
 });

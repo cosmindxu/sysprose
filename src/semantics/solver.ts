@@ -7802,18 +7802,16 @@ function* numericRowsSteps(
   }
   // A relation over a name that two defaults a binding joins leave valueless (GA6's Q's `L == 5.0`): the row is as
   // unknown as it was, but says what the validation surface says — the binding, and that its defaults differ —
-  // where "L has no value in scope" named neither. So is one the solve made hold: it is not free to choose there, for
-  // the model gives a value, and two of them. And so is each over a name that a binding joins to another value than the
-  // model states of it: the solve stopped at one of the two.
-  const isBoundApart = out.some((r) => r.conflict === 'bind');
+  // where "L has no value in scope" named neither. So is one the solve made hold, and one it judged where it stopped
+  // (`two.v >= 40.0`): it is not free to choose there, for the model gives a value, and two of them. And so is each over a
+  // name that a binding joins to another value than the model states of it: the solve stopped at one of the two.
   for (const r of out) {
     yield;
     if (r.conflict !== undefined || r.context !== undefined) continue;
     const isUnresolved = r.result === 'unknown' && r.cause === undefined && isUnresolvedSentence(r.reason ?? '');
-    if (!isUnresolved && r.imposed !== true && !(isBoundApart && r.result !== 'unknown')) continue;
+    if (!isUnresolved && r.imposed !== true && r.result === 'unknown') continue;
     const said = checkVerdictOf(r.id)?.result === 'unknown' ? checkSentence(r.id) : undefined;
-    const isOverTwoDefaults = (isUnresolved || r.imposed === true) && said?.includes(' joins defaults that differ or are not constants ') === true;
-    if (said === undefined || !(isOverTwoDefaults || (!isUnresolved && said.includes(' joins two values the model states ')))) continue;
+    if (said === undefined || !(said.includes(' joins defaults that differ or are not constants ') || (!isUnresolved && said.includes(' joins two values the model states ')))) continue;
     r.reason = said;
     if (isUnresolved) continue;
     r.result = 'unknown';

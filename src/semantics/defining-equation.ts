@@ -6904,9 +6904,13 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       }
       return true;
     };
+    // What a reading alone notes below a feature, of a value it holds back there (./one-thing), is nothing the text says.
+    const isNote = (c: ElementRecord): boolean =>
+      c.attrs.addedForEnds !== undefined && c.attrs.writtenValue === undefined && (c.attrs.heldBack !== undefined || model.children(c.id).some((x) => isUsage(x.eClass))) &&
+      model.children(c.id).every((x) => !isUsage(x.eClass) || isNote(x));
     // `f` says nothing of its own, bound `binds` times; `valuedBy`: the value
-    // that equates it, which is no value of its own.
-    const silent = (f: ElementRecord, holder: ElementId, binds: number, valuedBy: boolean): boolean => {
+    // that equates it, which is no value of its own; `notesAside`: {@link isNote}s do not count.
+    const silent = (f: ElementRecord, holder: ElementId, binds: number, valuedBy: boolean, notesAside = false): boolean => {
       if ((count.get(f.id) ?? 0) !== binds || redefined.has(f.id)) return false;
       const name = effectiveNameOf(model, f);
       if (name === undefined || (valuedBy ? definingThrough : through).has(name)) return false;
@@ -6918,7 +6922,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       for (const h of [f, ...redefinedClosure(model, f)]) {
         if ((h !== f || !valuedBy) && h.attrs.value !== undefined) return false;
         if (h.attrs.requirementRole === 'subject') return false;
-        if (model.children(h.id).some((c) => isUsage(c.eClass))) return false;
+        if (model.children(h.id).some((c) => isUsage(c.eClass) && !(notesAside && isNote(c)))) return false;
       }
       return cleanTo(f, holder);
     };
@@ -6971,7 +6975,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       // unless it says nothing of its own and has no type the partner lacks
       // (`in port cap = drone.battery.capacity`, a value only the call reads):
       // then the partner's reading is the whole of it.
-      const quiet = silent(e, holder, 0, true);
+      const quiet = silent(e, holder, 0, true, true);
       // What a reading says of a value it leaves out names nothing of the model ({@link unreadHere}).
       const named = (unreadHere(e) !== undefined ? [] : valuePartners(model, e, path))
         .filter(({ partner }) => !quiet || ![...kinds(e)].every((t) => kinds(partner).has(t)))
