@@ -96,3 +96,8 @@ it('a requirement in a requirement that is text alone is named beside "refined"'
   expect(await said('requirement inner { doc /* shall be blue */ }')).toEqual([['refined', 'Not read, as no constraint says it: P::rs::inner']]);
   expect(await said('requirement inner { require constraint { x.c.y <= 6.0 } }')).toEqual([['refined', undefined]]);
 });
+
+it('a part written `part :>> boat { … }` has the name of what it redefines', async () => {
+  const m = await load('part def B { attribute y : Real; } part def F { part boat : B; } part f : F { part :>> boat { attribute :>> y = 3.0; } } requirement low { subject b : B; require constraint { b.y <= 4.0 } } satisfy low by f.boat; requirement top { subject x : F; require constraint { x.boat.y <= 5.0 } } satisfy top by f;');
+  expect((await refinementReport(m)).groups.flatMap((g) => g.components.map((c) => c.part?.qualifiedName))).toEqual(['P::f::boat']);
+});

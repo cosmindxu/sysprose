@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { loadModelText } from '@text/load';
+import { serializeModel } from '@text/serializer';
 import { validate } from '@validation/index';
 import { buildDiagram } from '@diagram/build';
 import { requirementLinks } from '@semantics/requirement-links';
@@ -104,5 +105,16 @@ describe('`#refinement dependency from p to a;` (§9.3.2.2.3: p is the more prec
   it.each([['p', 'refined'], ['q', 'not-refined']])('from %s it is %s', async (from, outcome) => {
     const report = await refinementReport(await load(model(`#refinement dependency from ${from} to a;`)), { via: 'refine' });
     expect(report.groups.map((g) => g.outcome)).toEqual([outcome]);
+  });
+});
+
+describe('save keeps which part a `satisfy` names', () => {
+  // S has redefined c away, so `S::c` names none; `S0::c` is every S0's. And `s::d` is of s alone.
+  const T = 'part def C; part def S0 { part c : C; part d : C; } part def S :> S0 { part c2 :>> c; } part s : S; requirement r;';
+  it.each(['S::c', 'S0::c', 's::d', 's.d'])('%s', async (by) => {
+    const saved = serializeModel(await load(`${T} satisfy r by ${by};`));
+    expect(saved).toContain(`satisfy r by ${by};`);
+    const again = (await loadModelText(saved)).model!;
+    expect(requirementLinks(again, 'Satisfy').length).toBe(by === 'S::c' ? 0 : 1);
   });
 });

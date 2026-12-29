@@ -2726,7 +2726,7 @@ function variabilityRead(model: Model): VariabilityReport {
     const f = buildFormula(points, read, outside);
     const judged = judgedIn(model, e, f, rows, asserts);
     for (const r of rows.filter((x) => !x.read && x.decided !== true)) {
-      diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${r.name} is not read — it ${r.reason}; the analyses treat it as absent`, elementId: r.id });
+      diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${r.name} is not read as a choice between variants — it ${r.reason}; the configurations are counted without it`, elementId: r.id });
     }
     for (const d of displaced) {
       diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${d.name} is not read — ${d.reason}`, elementId: d.id });
@@ -3383,7 +3383,7 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
           (p.sharedAcrossInstances ? '  (one shared choice for every instance)' : ''),
       );
     }
-    for (const c of o.constraints) out.push(`  constraint ${c.name}: ${c.read ? 'read' : c.decided === true ? 'evaluated with the values of each configuration' : `NOT READ — ${c.reason}`}`);
+    for (const c of o.constraints) out.push(`  constraint ${c.name}: ${c.read ? 'read' : c.decided === true ? 'evaluated with the values of each configuration' : `NOT READ as a choice between variants — ${c.reason}`}`);
     for (const d of o.displaced) out.push(`  constraint ${d.name}: NOT READ — ${d.reason}`);
     const a = o.analysis!;
     if (!a.established) out.push(`  family: not established — ${a.reason}`);

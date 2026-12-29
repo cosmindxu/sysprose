@@ -935,8 +935,6 @@ function endPlace(model: Model, el: ElementRecord, row: RelationRow, v: Contract
   for (let at = el.ownerId === null ? undefined : model.get(el.ownerId); at !== undefined && !at.eClass.endsWith('Package'); at = at.ownerId == null ? undefined : model.get(at.ownerId)) {
     const path = pathBelow(model, end, at.id);
     if (path !== undefined) return [effectiveQualifiedName(model, at.id), ...refSegments(path).slice(0, -1)].join('::');
-    const holder = model.get(end)?.ownerId;
-    if (generalizationsOf(model, at.id).some((g) => g.id === holder)) return effectiveQualifiedName(model, at.id);
   }
   return undefined;
 }
@@ -3453,7 +3451,8 @@ function refOf(model: Model, el: ElementRecord): ContractRef {
     id: el.id,
     eClass: el.eClass,
     ...(el.declaredName !== undefined ? { declaredName: el.declaredName } : {}),
-    qualifiedName: model.qualifiedName(el.id),
+    // `part :>> boat { … }` has the name of what it redefines.
+    qualifiedName: effectiveQualifiedName(model, el.id),
   };
 }
 
