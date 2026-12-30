@@ -53,15 +53,15 @@ export interface FlowsAsked {
   all: readonly Obligation[];
 }
 
-/** Why a word is not given that is another one with the flows as equalities: it names those that reach what is asked. */
+/** Why a word is not given that is another one with the flows as equalities, or none: it names those that reach what is asked. */
 export function flowSentence(model: Model, asked: FlowsAsked): string {
   const every = valueFlowsOf(model);
   const { joined, near } = flowsReached(model, every, asked);
   const flows = joined.length > 0 ? joined : near.length > 0 ? near : every;
   const names = flows.slice(0, 3).map((f) => spelled(model, f)).join(', ') + (flows.length > 3 ? ', …' : '');
   return flows.length === 1
-    ? `${names} carries a value here, and the answer is another one once it has: when it does is not said`
-    : `${names} carry values here, and the answer is another one once they have: when they do is not said`;
+    ? `${names} carries a value here, and the answer may be another one once it has: when it does is not said`
+    : `${names} carry values here, and the answer may be another one once they have: when they do is not said`;
 }
 
 /** So many sets of flows are asked on their own in one run, past it a word that is another one with all of them is none. */

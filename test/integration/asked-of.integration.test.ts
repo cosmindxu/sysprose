@@ -315,6 +315,33 @@ describe('a set of requirements that is asked of several', () => {
   });
 });
 
+describe('what is asked of two parts that a relation joins', () => {
+  const C = (says: string): string => `part def C { attribute y : Real; } requirement p1 { subject x : C; require constraint { x.y > 2.0 } } requirement p2 { subject x : C; require constraint { x.y <= 2.0 } } ${says}`;
+  const S = (joins: string): string => `part def S { part c : C; part d : C; ${joins} }`;
+  const SAME = 'assert constraint { c.y == d.y }';
+  it.each([
+    // Each can be met by itself, and no S has both: it was "consistent", with a c of 3 beside a d of 0.
+    ['parts of a type', C(`${S(SAME)} part s : S; satisfy p1 by S::c; satisfy p2 by S::d;`), 'inconsistent'],
+    ['parts of a package', C(`part c : C; part d : C; ${SAME} satisfy p1 by c; satisfy p2 by d;`), 'inconsistent'],
+    ['parts of a part', C(`${S('bind c.y = d.y;')} part s : S; satisfy p1 by s.c; satisfy p2 by s.d;`), 'inconsistent'],
+    ['one of each S, and one of a certain S', C(`${S(SAME)} part s : S; satisfy p1 by S::c; satisfy p2 by s.d;`), 'inconsistent'],
+    ['by a requirement on every C as well', C(`${S(SAME)} part s : S; requirement p0 { subject x : C; require constraint { x.y >= 0.0 } } satisfy p1 by s.c; satisfy p2 by s.d;`), 'inconsistent'],
+    ['one that leaves room', C(`${S('assert constraint { c.y == d.y + 1.0 }')} part s : S; satisfy p1 by s.c; satisfy p2 by s.d;`), 'consistent'],
+    ['none, as they are of two S', C(`${S(SAME)} part s : S; part t : S; satisfy p1 by s.c; satisfy p2 by t.d;`), 'consistent'],
+    // Of a d of more than 2, as c has it by p1, p3 asks nothing.
+    ['one by which one of them never applies', C(`${S(SAME)} part s : S; requirement p3 { subject x : C; assume constraint { x.y <= 1.0 } require constraint { x.y >= 0.0 } } satisfy p1 by s.c; satisfy p2 by t; part t : C; satisfy p3 by s.d;`), 'inconclusive'],
+  ])('%s', async (_name, says, outcome) => {
+    for (const withValues of [false, true]) {
+      const [group] = (await consistencyReport(await load(says), { withValues })).groups;
+      expect(group!.outcome).toBe(outcome);
+      if (outcome !== 'consistent') continue;
+      const y = (name: string): number => Number(group!.witness.find((w) => w.symbol === `P::${name}::y`)!.value);
+      const [c, d] = says.includes('t.d') ? [y('s::c'), y('t::d')] : [y('s::c'), y('s::d')];
+      expect([c > 2, d <= 2, says.includes('t.d') || c === d + 1]).toEqual([true, true, true]);
+    }
+  }, 60_000);
+});
+
 describe('what is not read of a requirement is not left out where it is asked of a part', () => {
   const F = 'part def F { attribute a : Real; attribute b : Real; } part p : F; part q : F;';
   const UNREAD = 'constraint { e.a.foo(3) == e.b }';
@@ -331,6 +358,27 @@ describe('what is not read of a requirement is not left out where it is asked of
       expect(group!.outcome).toBe('inconclusive');
       expect(group!.refused.map((r) => r.expression)).toContain('e.a.foo(3) == e.b');
     }
+  }, 60_000);
+});
+
+describe('at the values of the model, a part there may be none of', () => {
+  const O = (says: string): string => `part def O { attribute z : Real; } ${says} requirement r { subject o : O; require constraint { o.z <= 4.0 } }`;
+  const NINE = '{ attribute :>> z = 9.0; }';
+  it.each([
+    // A design without it, or with the other variant, meets r. It was "no design point satisfies" them.
+    ['is optional', O(`part def C { part opt : O [0..1] ${NINE} } part c : C;`), 'inconclusive', 'P::C::opt'],
+    ['is in one that is optional', O(`part def C { part box [0..1] { part in1 : O ${NINE} } } part c : C;`), 'inconclusive', 'P::C::box::in1'],
+    ['is of a type of which there is only one that is optional', O(`part def C { part in1 : O ${NINE} } part def T { part c : C [0..1]; } part t : T;`), 'inconclusive', 'P::C::in1'],
+    ['is a variant', O(`variation part def V :> O { variant part a : O ${NINE} variant part b : O { attribute :>> z = 1.0; } } part def C { part v : V; } part c : C;`), 'inconclusive', 'P::V::a'],
+    ['has to be there', O(`part def C { part opt : O ${NINE} } part c : C;`), 'inconsistent', 'P::C::opt'],
+    ['is optional, beside one that has to be there and breaks it too', O(`part def C { part opt : O [0..1] ${NINE} part p : O { attribute :>> z = 8.0; } } part c : C;`), 'inconsistent', 'P::C::p'],
+    ['is of a type of which one has to be there', O(`part def C { part in1 : O ${NINE} } part def T { part c : C [0..1]; part d : C; } part t : T;`), 'inconsistent', 'P::C::in1'],
+    ['is optional and meets it', O('part def C { part opt : O [0..1] { attribute :>> z = 3.0; } } part c : C;'), 'consistent', undefined],
+  ])('%s', async (_name, says, outcome, named) => {
+    const [group] = (await consistencyReport(await load(says), { withValues: true })).groups;
+    expect(group!.outcome).toBe(outcome);
+    if (outcome === 'inconclusive') expect(group!.detail).toContain(`\`${named}\` does not meet what is asked of it, and there need not be one`);
+    if (outcome === 'inconsistent') expect(group!.core.map((c) => c.qualifiedName)).toContain(`P::r::«ConstraintUsage» in ${named}`);
   }, 60_000);
 });
 

@@ -29,6 +29,7 @@ import { readingBeside, satisfiedReading } from './path-values';
 import { isOfKind, pathNames, promisesIn, type Promises, type WrittenPromise } from './promises';
 import { aboutOneNamed, satisfyNaming } from './requirement-readings';
 import { clausesSaidBy } from './requirement-clauses';
+import { mayBeAbsent } from './whole-system';
 
 /** A requirement, asked of a part of a thing, or of the thing itself where the place is empty. */
 export interface AskedAt {
@@ -394,6 +395,8 @@ export interface AskedSets {
   model: Model;
   /** By group: the sets it is asked as; `undefined` where it is one, asked as it is written. */
   of: readonly (readonly AskedTogether[] | undefined)[];
+  /** By group, where it is asked as several: all that is asked of a named part, in one. A relation may join two of these parts. */
+  joint: readonly (AskedTogether | undefined)[];
   /** Requirements of which it is not told who they are asked of: why. */
   untold: ReadonlyMap<ElementId, string>;
 }
@@ -405,7 +408,7 @@ export interface AskedSets {
 export function askedSets(model: Model, groups: readonly { typeId: ElementId | null | undefined; contracts: readonly Contract[] }[]): AskedSets {
   const byName = askedByName(model, true);
   const satisfies = satisfyNaming(model);
-  const none = { model, of: groups.map(() => undefined), untold: new Map<ElementId, string>() };
+  const none = { model, of: groups.map(() => undefined), joint: [], untold: new Map<ElementId, string>() };
   const places = new Map(byName.places().map((p) => [JSON.stringify([p.holder.id, ...p.place]), p]));
   if (places.size === 0) return none;
   const contracts = contractsOf(model);
@@ -427,14 +430,15 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
   const isOf = (s: Spot, type: ElementId | null | undefined): boolean => type != null && conforms(model, s.part.id, type);
   const isNearest = (s: Spot, type: ElementId): boolean => !types.some((t) => t != null && t !== type && isOf(s, t) && conforms(model, t, type));
   const more = new Map<ElementId, ElementRecord>();
-  const contextsOf = ({ holder, place, part }: Spot, requirement: ElementId): ElementId => {
+  const contextsOf = ({ holder, place, part }: Omit<Spot, 'asked'>, requirement: ElementId): ElementId => {
     const id = `asked::${requirement}::${holder.id}::${pathOf(place)}`;
     const inside = isType(holder) ? place : [effectiveNameOf(model, holder) ?? '', ...place];
     const attrs = { asked: true, ...(place.length === 0 || inside.length === 1 ? {} : { sourceChain: inside.map(spelled).join('.') }) };
     more.set(id, { id, eClass: 'Satisfy', ownerId: isType(holder) && place.length > 0 ? holder.id : holder.ownerId, source: [part.id], target: [requirement], attrs } as ElementRecord);
     return id;
   };
-  const of = groups.map(({ typeId, contracts: members }): AskedTogether[] | undefined => {
+  const joint: (AskedTogether | undefined)[] = groups.map(() => undefined);
+  const of = groups.map(({ typeId, contracts: members }, group): AskedTogether[] | undefined => {
     const ids = new Set(members.map((c) => c.id));
     const named = members.filter((c) => isNamed(c.id));
     if (typeId == null || named.length === 0) return undefined;
@@ -454,9 +458,18 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
       set.names.push([effectiveQualifiedName(model, s.holder.id), ...s.place].join('::'));
       for (const id of requirements) set.contexts.add(contextsOf(s, id));
     }
+    if (sets.size > 1) {
+      // What is asked of a part in a type is asked of that part in each of it that is named: `satisfy r by S::c` beside `satisfy q by s.d`.
+      const also = [...new Set(asked.map((s) => s.holder))].flatMap((holder) => byName.of(holder).at.filter((x) => ids.has(x.requirement)).map((x) => ({ id: x.requirement, context: contextsOf({ holder, ...x }, x.requirement) })));
+      const all = [...sets.values()];
+      joint[group] = {
+        requirements: new Set([...all.flatMap((s) => [...s.requirements]), ...also.map((x) => x.id)]),
+        at: { names: all.flatMap((s) => s.names), contexts: new Set([...all.flatMap((s) => [...s.contexts]), ...also.map((x) => x.context)]) },
+      };
+    }
     return [...(ofAny.length === 0 ? [] : [{ requirements: new Set(ofAny.map((c) => c.id)) }]), ...[...sets.values()].map(({ requirements, names, contexts }) => ({ requirements, at: { names, contexts } }))];
   });
-  return { model: readingBeside(model, [...more.values()]), of, untold };
+  return { model: readingBeside(model, [...more.values()]), of, joint, untold };
 }
 
 /**
@@ -474,12 +487,38 @@ function deniedIn(model: Model): ReadonlyMap<ElementId, ReadonlySet<ElementId | 
   return out;
 }
 
-/** The reading `model` with what is asked of every one of a type asked of each part that has a value of its own ({@link askedRows} files no other). */
-export function askedOfEach(model: Model): Model {
+/**
+ * Has there to be one of the part or type `x`: is it no variant and not `[0..1]`, nor in one, nor of a type of which each is? A type that
+ * nothing is of is asked as it is written.
+ */
+function hasToBe(model: Model, x: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): boolean {
+  if (seen.has(x.id)) return false;
+  const on = new Set([...seen, x.id]);
+  if (isType(x)) {
+    const its = model.all().filter((u) => u.attrs.isLibrary !== true && isThing(u) && u.attrs.asked !== true && conforms(model, u.id, x.id));
+    return its.length === 0 || its.some((u) => hasToBe(model, u, on));
+  }
+  if (!isThing(x)) return true;
+  const holder = x.ownerId === null ? undefined : model.get(x.ownerId);
+  return x.attrs.isVariant !== true && !mayBeAbsent(model, x) && (holder === undefined || hasToBe(model, holder, on));
+}
+
+/** The part of which there need be none that the row `id` of {@link askedOfEach} is asked of. */
+export function askedOfSpare(model: Model, id: ElementId): ElementRecord | undefined {
+  const asked = model.get(id.slice(id.indexOf('@') + 1));
+  const part = asked?.attrs.ofEvery === true ? model.get(asked.source?.[0] ?? '') : undefined;
+  return part === undefined || hasToBe(model, part) ? undefined : part;
+}
+
+/**
+ * The reading `model` with what is asked of every one of a type asked of each part that has a value of its own ({@link askedRows} files
+ * no other); with `needed`, of those only of which there has to be one.
+ */
+export function askedOfEach(model: Model, needed = false): Model {
   const more: ElementRecord[] = [];
   // What a reference is given is a part of its own, and is asked as that.
   const isGiven = (u: ElementRecord): boolean => u.attrs.isRef === true && u.attrs.value !== undefined;
-  const parts = model.all().filter((u) => u.attrs.isLibrary !== true && u.attrs.implicit !== true && isThing(u) && !isGiven(u) && u.ownerId !== null && !model.ancestors(u.id).some((a) => a.attrs.requirementRole !== undefined || /^(?:Requirement|Constraint|Calculation|Concern)|Case/.test(a.eClass)));
+  const parts = model.all().filter((u) => u.attrs.isLibrary !== true && u.attrs.implicit !== true && isThing(u) && !isGiven(u) && u.ownerId !== null && !model.ancestors(u.id).some((a) => a.attrs.requirementRole !== undefined || /^(?:Requirement|Constraint|Calculation|Concern)|Case/.test(a.eClass)) && (!needed || hasToBe(model, u)));
   const contracts = contractsOf(model);
   // One that another holds or takes in is asked of what that one is asked of.
   const { inOthers } = sayers(model, contracts);
