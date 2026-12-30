@@ -96,6 +96,15 @@ describe('a row that reads something else (A3)', () => {
     expect(await flagged(three('amp <= 9.0'))).toEqual(['A1 asks::k in asks: amp <= 9.0']);
     expect(await flagged(boat('P::far as L', 'assert constraint { lamp.v <= g }'), says('lamp.v <= g'))).toEqual([]);
   }, 120_000);
+  it('one that is not followed has what its own body and its type fix, whichever thing it is', async () => {
+    const pump = 'part def Pump { attribute flow : Real default = 1.0; attribute rate : Real = 6.0; } part left : Pump { attribute :>> flow = 3.0; } part right : Pump { attribute :>> flow = 3.0; } attribute n : Real;';
+    const asked = (body: string, name: string): string => `${pump} ref part r : Pump = if n > 1.0 ? left else right ${body} constraint k { r.${name} == 3.0 }`;
+    expect(await flagged(asked('{ attribute :>> flow = 3.0; }', 'flow'))).toEqual([]);
+    expect(await flagged(asked(';', 'rate'))).toEqual([]);
+    // A default of its type is not what it has: no row reads that.
+    const { rows } = await read(asked(';', 'flow'));
+    expect(rows.filter((r) => r.role === 'obligation').map((r) => r.encodable)).toEqual([expect.objectContaining({ detail: expect.stringContaining('`r`') })]);
+  }, 60_000);
   it('but not a list that is given to a parameter: it is each of what stands in it', async () => {
     const pump = 'part def Pump { attribute flow : Real default = 1.0; } part a : Pump { attribute :>> flow = 3.0; } part b : Pump;';
     const all = 'constraint def Under { in ps : Pump[*]; in top : Real; sum(ps.flow) <= top }';
