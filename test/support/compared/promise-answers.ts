@@ -81,18 +81,20 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
  *
  * "Refined" is wrong where a system that keeps every promise and fact breaks what is owed, where none keeps them all, and where it
  * holds by what a part asserts of itself alone, which is no promise. "Not refined" is wrong where no system that keeps every promise and
- * fact breaks it. And an answer withheld is counted as lost where there is one by the promises, the values and the system's asserts.
+ * fact breaks it. With `more`, one thing more is asserted in a way that is easily overlooked. A proof does not rest on what is asserted by a
+ * function nobody reads, and stands beside it whatever that says. And an answer withheld is counted as lost where there is one by the promises, the values and the system's asserts.
  */
-export async function compareStated(seeds: Seeds): Promise<Compared> {
+export async function compareStated(seeds: Seeds, more = false): Promise<Compared> {
   const tally = new Tally('refinement');
   /** What is so: by all that is stated, and by what may be used. */
   const truth = (c: Stated, kept: (p: Stated['promises'][number]) => boolean = () => true): 'yes' | 'no' | 'neither' => {
     if (pointOf(c, { promises: kept, byDefault: true, broken: true })) return 'no';
-    return pointOf(c, { promises: kept, asserts: () => false, broken: true }) ? 'neither' : 'yes';
+    return pointOf(c, { promises: kept, asserts: () => false, broken: true, withoutUnread: true }) ? 'neither' : 'yes';
   };
   const judge = (seed: number, text: string, c: Stated, gone: boolean, name: Name, outcome: string): void => {
-    const can = pointOf(c, { broken: false, byDefault: true }) !== undefined;
+    const can = pointOf(c, { broken: false, byDefault: true, withoutUnread: true }) !== undefined;
     const right = truth(c);
+    if (c.unread.length > 0) tally.bump(`${name}: beside an unread assertion ${TRUE.has(outcome) ? 'proved' : FALSE.has(outcome) ? 'refuted' : 'open'}, ${right === 'no' ? 'and there is a counterexample' : 'and there is none'}`);
     if (!TRUE.has(outcome) && !FALSE.has(outcome)) {
       tally.open(`${name}: ${outcome}`);
       // A contradiction, a name that is gone, and what only a part's own assert or a default gives are rightly left open.
@@ -109,7 +111,7 @@ export async function compareStated(seeds: Seeds): Promise<Compared> {
     } else if (right !== 'no') tally.wrong(seed, 'FALSE REFUTATION', `${name} says ${outcome}, and no system that keeps every promise and fact breaks what is owed`, text);
   };
   const of = (part: { qualifiedName: string } | null): string => part?.qualifiedName.replace(/^P\d+::/, '') ?? '';
-  for await (const { model, drawn } of loaded(seeds, 12, (seed) => drawStated(seed), tally)) {
+  for await (const { model, drawn } of loaded(seeds, 12, (seed) => drawStated(seed, more), tally)) {
     for (const g of (await refinementReport(model)).groups) {
       const seed = seedOf(g.system.qualifiedName);
       const c = drawn.get(seed)!;
@@ -134,7 +136,7 @@ export async function compareStated(seeds: Seeds): Promise<Compared> {
       }
     }
   }
-  for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawStated(seed); return { ...c, text: c.need }; }, tally)) {
+  for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawStated(seed, more); return { ...c, text: c.need }; }, tally)) {
     for (const row of (await composeReport(model)).result?.rows ?? []) {
       if (!row.contract.qualifiedName.endsWith('::Need')) continue;
       const seed = seedOf(row.contract.qualifiedName);

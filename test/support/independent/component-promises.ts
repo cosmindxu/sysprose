@@ -156,14 +156,19 @@ export interface Stated {
   /** How the y of c is had from its a, by a value (or by an assert, which is among these); and t from the parts. */
   computed: { y?: Formula; t: Sum };
   owes: Formula;
+  /** What is asserted by a function the tool is not to know, `abs(y) <= 1.0`. It holds all the same. */
+  unread: Formula[];
 }
 const HALVES = [0, 1, 2, 3, 4, 5, 2.5, 1.5];
 /**
  * One component question with derived values, asserts and names that are gone, and what is so of each system asked. `asked` is by
  * name; `gone` says that a promise is made of a part by a name its type does not have (KerML 7.3.4.5: a redefined feature is not
  * inherited), so that what it is of cannot be told, and `need` is the text with a consumer beside c, in place of what is owed.
+ *
+ * With `more`, one thing is asserted in a way that is easily overlooked: by a function, by the name of a constraint of a part
+ * (`assert c.ok;`), or by a plain constraint in the place of an asserted one, which is that one (KerML 7.3.4.5) and so asserted.
  */
-export function drawStated(seed: number): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
+export function drawStated(seed: number, more = false): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
   const d = new Draw(seed * 32452843 + 11);
   const lit = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
   const rel = (of: Name, ops: Op[] = ['>=', '<=', '>', '<', '>=', '>=']): Relation => {
@@ -177,7 +182,17 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   const hasA = how !== '';
   const ofA = is(val('y'), '==', how === '= 2.0 * a' ? val('a', 2) : plus(val('a'), num(1)));
   const own = d.chance(0.35) ? rel('y') : undefined;
-  const component = `part def C { ${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} }`;
+  // Drawn apart, so that the rest of a seed is what it was.
+  const e = new Draw(seed * 15485863 + 29);
+  const way = more ? e.of(['function', 'function', 'named', 'in its place']) : '';
+  const [far, at0] = [e.of([0, 1, 2, 3, 5]), e.of<Name>(['y', 'y', hasA ? 'a' : 'y', 't'])];
+  const abs = (x: string): string => `assert constraint { NumericalFunctions::abs(${x}) <= ${lit(far)} }`;
+  const within = (x: Name): Formula[] => [is(val(x), '<=', num(far)), is(val(x), '>=', num(-far))];
+  const low = is(val('y'), '<=', num(far));
+  const inType = way === 'function' && at0 !== 't' ? abs(at0) : way === 'named' ? `constraint ok { y <= ${lit(far)} }` : way === 'in its place' ? 'assert constraint lim { y <= 9.0 }' : '';
+  const ofC = way === 'in its place' ? ` { constraint :>> lim { y <= ${lit(far)} } }` : ';';
+  const inS0 = way === 'function' && at0 === 't' ? abs('t') : way === 'named' ? 'assert c.ok;' : '';
+  const component = `part def C { ${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} ${inType} }`;
   // The system: S0 has the parts, and S is one, with c as it is, restated or under another name.
   const redefined = d.of(['', '', 'part :>> c;', 'part c2 :>> c;', 'part c2 :>> c;']);
   const c = redefined.includes('c2') ? 'c2' : 'c';
@@ -196,7 +211,7 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   const inSystem = { y: '', a: '', dy: '', t: 't', v: 'v' };
   const owed = rel(twice && d.chance(0.6) ? 'v' : 't');
   const ofS = { y: '', a: '', dy: '', t: 's.t', v: 's.v' };
-  const s0 = `part def S0 { part c : C; part d : C; attribute k : Real = ${lit(k)}; ${t0} ${twice ? 'attribute v : Real = 2.0 * t;' : ''} ${mine ? `assert constraint { ${mine.text(inSystem)} }` : ''}`;
+  const s0 = `part def S0 { part c : C${ofC} part d : C; ${inS0} attribute k : Real = ${lit(k)}; ${t0} ${twice ? 'attribute v : Real = 2.0 * t;' : ''} ${mine ? `assert constraint { ${mine.text(inSystem)} }` : ''}`;
   const s = `part def S :> S0 { ${redefined} ${inS ? feature : ''}`;
   // The promises, each of a part of S0 or of S; or of one by the name S does not have.
   const promises: { of: 'c' | 'd'; r: Relation; by: string; lost: boolean }[] = [];
@@ -215,11 +230,12 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
     const general = name === 'S0';
     return {
       promises: promises.map((p, i) => ({ ...p, i })).filter((p) => !p.lost && (!general || p.by.startsWith('S0'))).map((p) => ({ of: p.of, holds: said(p.r), name: `Sub${p.i}` })),
-      asserts: [...(how === 'assert' ? [{ of: 'c' as const, holds: ofA }] : []), ...(own ? [{ of: 'c' as const, holds: said(own) }, { of: 'd' as const, holds: said(own, 'dy') }] : [])],
+      asserts: [...(how === 'assert' ? [{ of: 'c' as const, holds: ofA }] : []), ...(own ? [{ of: 'c' as const, holds: said(own) }, { of: 'd' as const, holds: said(own, 'dy') }] : []), ...(way === 'named' || way === 'in its place' ? [{ of: 'c' as const, holds: low }] : []), ...(way === 'in its place' ? [{ of: 'd' as const, holds: is(val('dy'), '<=', num(9)) }] : [])],
       system: mine ? [said(mine)] : [],
       loose: as === 'default',
       computed: { ...(how.startsWith('=') ? { y: ofA } : {}), t: total },
       owes: said(owed),
+      unread: way !== 'function' ? [] : at0 === 'y' ? [...within('y'), ...within('dy')] : within(at0),
     };
   };
   const both = !inS && d.chance(0.4);
@@ -230,12 +246,13 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
 }
 
 /** A point that keeps what `held` picks and, with `broken`, breaks what is owed. */
-export function pointOf(c: Stated, held: { promises?: (p: Stated['promises'][number]) => boolean; asserts?: (of: 'c' | 'd') => boolean; byDefault?: boolean; broken: boolean }): Point | undefined {
+export function pointOf(c: Stated, held: { promises?: (p: Stated['promises'][number]) => boolean; asserts?: (of: 'c' | 'd') => boolean; byDefault?: boolean; broken: boolean; withoutUnread?: boolean }): Point | undefined {
   const p = pointAt([
     ...c.promises.filter((x) => held.promises?.(x) ?? true).map((x) => x.holds),
     ...c.asserts.filter((x) => held.asserts?.(x.of) ?? true).map((x) => x.holds),
     ...(c.computed.y === undefined ? [] : [c.computed.y]),
     ...c.system,
+    ...(held.withoutUnread === true ? [] : c.unread),
     is(val('v'), '==', val('t', 2)),
     // A default may be given anew, and then nothing is said of it.
     ...(c.loose && held.byDefault !== true ? [] : [is(val('t'), '==', c.computed.t)]),
