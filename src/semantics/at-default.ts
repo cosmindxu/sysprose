@@ -8,15 +8,17 @@
  *
  *  1. The row is about a type: it is read where the type is written, and no `satisfy` names a part that reads the defaults
  *     as they stand (the row is that part's then).
- *  2. A default the row may rest on ({@link footprintOf}) is given another value, or gives way to a binding or an `assert`,
- *     in something that specialises the type, at the same path from it.
+ *  2. A default the row may rest on ({@link footprintOf}) is given another value, or gives way to a binding, a flow or an
+ *     `assert`, in something of that type, at the same path from it. Something of the type is what specialises it, and a part
+ *     that another thing has by what it is of: the c of an S has no text of its own in `part def S :> S0 { bind c.y = t; }`.
+ *     The path is the same where it lands in the same thing: `r.y` where r is c.
  *
  * Where nothing gives it another value the row keeps its own word: every Boat this model states has the 12 V.
  */
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
-import { compareWrittenValues, defaultGivesWayIn, defaultGivesWaySomewhere, hasStatedValue, sharedDefinitions } from './defining-equation';
+import { compareWrittenValues, defaultGivesWayIn, defaultGivesWaySomewhere, hasStatedValue, placesGivenWay, sharedDefinitions, type GivenWay } from './defining-equation';
 import { footprintOf, type Obligation } from './obligations';
-import { effectiveNameOf } from './inheritance';
+import { effectiveNameOf, generalizationsOf } from './inheritance';
 import { unreadHere, writtenModel } from './path-values';
 import { isRequirementElement } from './requirement-clauses';
 import { linksToRequirement } from './requirement-links';
@@ -41,8 +43,10 @@ interface Varied {
   /** Does the type read this default by one path only? `b1.v` and `b2.v` of two parts of one type are one default, by two. */
   alone: boolean;
   /** Each statement of another value, and every place that has it: the one that says it first, those that take it from there after. */
-  otherwise: { by: ElementId; places: ElementRecord[]; value: string | null }[];
+  otherwise: { by: ElementId | string; places: Place[]; value: string | null }[];
 }
+/** What has another value: an element, or a part by its path where no text says anything of it (no `id`). */
+interface Place { id?: ElementId; name: string }
 
 const SATISFY = ['Satisfy', 'SatisfyRequirementUsage'];
 
@@ -76,7 +80,7 @@ export class DefaultsRestedOn {
       const v = all.alone ? all : { ...all, otherwise: all.otherwise.filter((o) => this.readsItOtherwise(row, type, o.places, kept)) };
       if (v.otherwise.length === 0) continue;
       const other = once.get(v.feature.id);
-      once.set(v.feature.id, other === undefined ? v : { ...v, otherwise: [...other.otherwise, ...v.otherwise.filter((o) => !other.otherwise.some((p) => p.by === o.by && p.places[0] === o.places[0]))] });
+      once.set(v.feature.id, other === undefined ? v : { ...v, otherwise: [...other.otherwise, ...v.otherwise.filter((o) => !other.otherwise.some((p) => p.by === o.by && p.places[0]?.name === o.places[0]?.name))] });
     }
     const defs = sharedDefinitions(this.model);
     const placeOf = (r: Obligation): string => r.element.qualifiedName.slice(r.element.qualifiedName.lastIndexOf(' in ') + 4);
@@ -92,7 +96,7 @@ export class DefaultsRestedOn {
     const everywhere = row.requirement === null && row.instance === undefined;
     const stated = [...once.values()].flatMap((v) => {
       const otherwise = v.otherwise.map(({ places, value }) => {
-        const names = places.map((p) => defs.contextName(p.id));
+        const names = places.map((p) => p.name);
         return { place: names[0]!, value, asked: names.some((name) => asked.some((r) => isIn(r, name))) };
       }).filter((o) => o.asked || v.alone || !everywhere);
       return otherwise.length === 0 ? [] : [{ feature: v.feature.id, said: { feature: defs.qualifiedNameOf(v.feature.id), value: v.value, otherwise } }];
@@ -111,7 +115,7 @@ export class DefaultsRestedOn {
    * Does the requirement of this row read anything otherwise in one of `places`, which specialise `type`? Of two parts of one type that
    * have one default, it is about the one it reads. What is joined to it by an assertion or a binding is not followed: `true` there.
    */
-  private readsItOtherwise(row: Obligation, type: ElementRecord, places: readonly ElementRecord[], kept: ReadonlySet<ElementId>): boolean {
+  private readsItOtherwise(row: Obligation, type: ElementRecord, places: readonly Place[], kept: ReadonlySet<ElementId>): boolean {
     if (row.requirement === null || row.instance !== undefined) return true;
     if (this.rows.some((r) => r.role === 'axiom' && r.source !== 'feature-value' && kept.has(r.element.id))) return true;
     const isWrittenIn = this.model.ancestors(row.element.id).some((a) => a.id === type.id);
@@ -119,7 +123,7 @@ export class DefaultsRestedOn {
     if (!isWrittenIn && subject === undefined) return true;
     const names = this.saidBeside(row).flatMap((r) => r.vars.flatMap((v) => (subject === undefined ? [v.path] : v.path.startsWith(`${subject}.`) ? [v.path.slice(subject.length + 1)] : [])));
     const apart = sharedDefinitions(this.model).readingsApart(type.id, [...new Set(names)]);
-    return places.some((p) => apart.has(p.id));
+    return places.some((p) => p.id === undefined || apart.has(p.id));
   }
 
   /** What a row is about, where that is something others specialise; nothing where it is about one part. */
@@ -176,7 +180,7 @@ export class DefaultsRestedOn {
     const there = defs.denote(by.id);
     return this.variedIn(type).every(([name, v]) => {
       const d = there.get(name);
-      return d !== undefined && this.otherAt(v.feature, d) === undefined;
+      return d !== undefined && this.otherThere(v.feature, name, there) === undefined;
     });
   }
 
@@ -187,6 +191,11 @@ export class DefaultsRestedOn {
     const defs = sharedDefinitions(this.model);
     const defaults = [...defs.denote(type.id)].filter(([, d]) => d.feature.attrs.defaultValue === true && hasStatedValue(this.model, d.feature));
     const out = new Map<string, Varied>();
+    const variedOf = (name: string, feature: ElementRecord): Varied => {
+      const of = out.get(name) ?? { feature, value: valueOf(feature), alone: defaults.filter(([, x]) => x.feature.id === feature.id).length === 1, otherwise: [] };
+      out.set(name, of);
+      return of;
+    };
     if (defaults.length > 0) {
       for (const special of defs.specialisersOf(type.id)) {
         // A `satisfy` of the requirement is no other requirement: what it is about has its own row, or is what this one is about.
@@ -194,23 +203,61 @@ export class DefaultsRestedOn {
         if (defs.satisfaction(special.id) !== undefined || special.attrs.isVariation === true) continue;
         const there = defs.denote(special.id);
         for (const [name, { feature }] of defaults) {
-          const d = there.get(name);
-          const value = d === undefined ? undefined : this.otherAt(feature, d);
+          const value = this.otherThere(feature, name, there);
           if (value === undefined) continue;
-          let varied = out.get(name);
-          if (!varied) out.set(name, (varied = { feature, value: valueOf(feature), alone: defaults.filter(([, x]) => x.feature.id === feature.id).length === 1, otherwise: [] }));
+          const varied = variedOf(name, feature);
           // What states it: the other feature, or the first general that has it from a binding or an `assert`.
-          const by = d!.feature.id;
-          const same = varied.otherwise.find((o) => o.by === by && o.places.some((p) => defs.specialisersOf(p.id).includes(special) || defs.specialisersOf(special.id).includes(p)));
-          if (!same) varied.otherwise.push({ by, places: [special], value });
-          else if (defs.specialisersOf(special.id).includes(same.places[0]!)) same.places.unshift(special);
-          else same.places.push(special);
+          const by = there.get(name)!.feature.id;
+          const place = { id: special.id, name: defs.contextName(special.id) };
+          const isOf = (x: ElementId, y: ElementId | undefined): boolean => y !== undefined && defs.specialisersOf(y).some((z) => z.id === x);
+          const same = varied.otherwise.find((o) => o.by === by && o.places.some((p) => isOf(special.id, p.id) || (p.id !== undefined && isOf(p.id, special.id))));
+          if (!same) varied.otherwise.push({ by, places: [place], value });
+          else if (same.places[0]!.id !== undefined && isOf(same.places[0]!.id, special.id)) same.places.unshift(place);
+          else same.places.push(place);
+        }
+      }
+      for (const [name, { feature }] of defaults) {
+        for (const way of placesGivenWay(this.model).get(feature.id) ?? []) {
+          for (const place of this.thingsOf(type, name, way)) {
+            const varied = variedOf(name, feature);
+            if (!varied.otherwise.some((o) => o.places.some((p) => p.name === place.name))) varied.otherwise.push({ by: place.name, places: [place], value: null });
+          }
         }
       }
     }
     const found = [...out];
     this.byType.set(type.id, found);
     return found;
+  }
+
+  /** What on the way to a place where a default gives way is of `type`, and has that default by the path `name`. */
+  private thingsOf(type: ElementRecord, name: string, { root, path, lands }: GivenWay): Place[] {
+    const defs = sharedDefinitions(this.model);
+    const there = defs.denote(root);
+    const steps = path.split('.');
+    const isOne = (f: ElementRecord | undefined): f is ElementRecord => f !== undefined && (f.id === type.id || generalizationsOf(this.model, f.id).some((g) => g.id === type.id));
+    return steps.flatMap((_, k): Place[] => {
+      const way = steps.slice(0, k).join('.');
+      // What the type says of itself is no other thing's.
+      if (!isOne(k === 0 ? this.model.get(root) : there.get(way)?.feature) || (k === 0 && root === type.id)) return [];
+      if (there.get(k === 0 ? name : `${way}.${name}`)?.instance !== lands) return [];
+      return [k === 0 ? { id: root, name: defs.contextName(root) } : { name: `${defs.instanceNameOf(root)}::${steps.slice(0, k).join('::')}` }];
+    });
+  }
+
+  /** The other value the path `name` has in `there`, by itself or by another way to the same thing. */
+  private otherThere(feature: ElementRecord, name: string, there: ReadonlyMap<string, { feature: ElementRecord; instance: string }>): string | null | undefined {
+    const d = there.get(name);
+    if (d === undefined) return undefined;
+    const own = this.otherAt(feature, d);
+    if (own !== undefined) return own;
+    const last = name.slice(name.lastIndexOf('.') + 1);
+    for (const [way, x] of there) {
+      if (way === name || x.instance !== d.instance || way.slice(way.lastIndexOf('.') + 1) !== last || !way.includes('.')) continue;
+      const other = this.otherAt(feature, x);
+      if (other !== undefined) return other;
+    }
+    return !defaultGivesWayIn(this.model, feature, undefined) && (placesGivenWay(this.model).get(feature.id) ?? []).some((w) => w.lands === d.instance) ? null : undefined;
   }
 
   /** The other value a path has where it denotes `d`: `undefined` where it is the default's, `null` where no number states it. */
@@ -229,9 +276,9 @@ export class DefaultsRestedOn {
 export const valueRowOf = (r: Obligation): ElementId => r.instance?.baseId ?? r.element.id;
 
 /** The sentence beside the word. */
-export function atDefaultSentence(said: readonly AtDefault[]): string {
+export function atDefaultSentence(said: readonly AtDefault[], byFlow = false): string {
   const each = said.map(({ feature, value, otherwise }) => {
-    const shown = otherwise.slice(0, 3).map((o) => `${o.place} has ${o.value ?? 'one given by a binding, an asserted equation or a path'}`);
+    const shown = otherwise.slice(0, 3).map((o) => `${o.place} has ${o.value ?? `one given by a binding,${byFlow ? ' a flow,' : ''} an asserted equation or a path`}`);
     const more = otherwise.length > shown.length ? `, and ${otherwise.length - shown.length} more have another` : '';
     return `${feature} = ${value}, where ${shown.join(', ')}${more}`;
   });

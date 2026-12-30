@@ -1711,14 +1711,27 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // A word that is another one with a flow between two values as an equality is none ({@link flowsAsEqualities}).
   const equal = judged.some((r) => r.claim !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
   if (equal !== undefined) {
-    const { rows: all, claims } = await over(equal);
+    // A default that something else of the type has another value for by a flow: it holds at that default ({@link ../semantics/at-default}).
+    const atDefault = new Map<ObligationVerdict, readonly AtDefault[]>();
+    const isMet = (claim: ObligationVerdict['claim'] | undefined): boolean => claim === 'proved' || claim === 'holds-at-values' || claim === 'holds-at-default';
+    const sameAs = (words: readonly ObligationVerdict[]) => {
+      const byId = new Map(words.map((r) => [r.clause.id, r] as const));
+      return (r: ObligationVerdict): boolean => {
+        const its = byId.get(r.clause.id);
+        if (its?.claim !== r.claim && !(isMet(its?.claim) && isMet(r.claim))) return false;
+        if (its?.atDefault !== undefined) atDefault.set(r, its.atDefault);
+        return true;
+      };
+    };
+    const { rows: all, words } = await over(equal, judgeOverDefaults);
     const askedOf = (r: ObligationVerdict): FlowsAsked => ({ all, rows: all.filter((x) => x.element.id === r.clause.id) });
-    const changed = judged.filter((r) => r.claim !== 'inconclusive' && claims.get(r.clause.id) !== r.claim);
-    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
-      const again = (await over(reading)).claims;
-      return (r) => again.get(r.clause.id) === r.claim;
-    }, (r) => r.claim !== 'refuted'));
-    for (const [i, r] of judged.entries()) if (other.has(r)) judged[i] = undecidedBy(r, flowSentence(model, askedOf(r)));
+    const same = sameAs(words);
+    const changed = judged.filter((r) => r.claim !== 'inconclusive' && !same(r));
+    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => sameAs((await over(reading, judgeOverDefaults)).words), (r) => r.claim !== 'refuted'));
+    for (const [i, r] of judged.entries()) {
+      if (other.has(r)) judged[i] = undecidedBy(r, flowSentence(model, askedOf(r)));
+      else if (r.atDefault === undefined && atDefault.has(r)) judged[i] = holdingAt(r, atDefault.get(r)!, true);
+    }
   }
 
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.
@@ -1998,6 +2011,10 @@ function caseFindings(c: VerificationCaseVerdict): Finding[] {
   return out;
 }
 
+/** `r`, a relation of a type, with the word that it holds at the defaults named; `byFlow`: a flow may be what gives another value. */
+const holdingAt = (r: ObligationVerdict, atDefault: readonly AtDefault[], byFlow = false): ObligationVerdict =>
+  ({ ...r, claim: 'holds-at-default', verdict: verdictFor('holds-at-default'), detail: `${atDefaultSentence(atDefault, byFlow)}; ${r.detail}`, atDefault: [...atDefault] });
+
 /**
  * {@link judge}, and the word for a relation of a type that rests on a default another place gives another value
  * (../semantics/at-default): `holds-at-default`, in both engines. A proof is asked once more without those defaults:
@@ -2035,7 +2052,7 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
     if (ofNothing !== undefined) return { ...r, claim: 'inconclusive', verdict: verdictFor('inconclusive'), code: 'verification/not-evaluable', detail: ofNothing, witness: [], core: [] };
     const atDefault = resting.get(r.clause.id);
     if (atDefault === undefined) return r;
-    return { ...r, claim: 'holds-at-default', verdict: verdictFor('holds-at-default'), detail: `${atDefaultSentence(atDefault)}; ${r.detail}`, atDefault: [...atDefault] };
+    return holdingAt(r, atDefault);
   });
 }
 

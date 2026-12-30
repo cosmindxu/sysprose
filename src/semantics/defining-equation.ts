@@ -13506,6 +13506,36 @@ export function defaultGivesWayIn(model: Model, f: ElementRecord, inst: string |
   return answer;
 }
 
+/** One place where a `default` gives way to what a binding or a flow gives: the element it is read from, the path there, and the instance that path lands in. */
+export interface GivenWay { root: ElementId; path: string; lands: string }
+
+const GIVEN_WAY = new WeakMap<BindingEnds, ReadonlyMap<ElementId, readonly GivenWay[]>>();
+
+/**
+ * Every place where the default of a feature gives way to a binding, by the feature that states it: in what writes the binding, in
+ * each special of that, and in what has one of them in it ({@link BindingEnds.readings}).
+ */
+export function placesGivenWay(model: Model): ReadonlyMap<ElementId, readonly GivenWay[]> {
+  const ends = bindingEnds(model);
+  const hit = GIVEN_WAY.get(ends);
+  if (hit !== undefined) return hit;
+  const definitions = sharedDefinitions(model);
+  const out = new Map<ElementId, GivenWay[]>();
+  for (const [root, reading] of ends.readings) {
+    for (const [path, { feature }] of reading) {
+      const inst = heldInstance(definitions, root, path);
+      const f = model.get(feature);
+      if (inst === undefined || f === undefined) continue;
+      const stated = [f, ...redefinedClosure(model, f)].filter((g) => g.attrs.defaultValue === true && defaultGivesWayIn(model, g, inst));
+      if (stated.length === 0) continue;
+      const lands = definitions.denote(root).get(path)?.instance ?? inst.slice(0, inst.lastIndexOf('::'));
+      for (const g of stated) out.set(g.id, [...(out.get(g.id) ?? []), { root, path, lands }]);
+    }
+  }
+  GIVEN_WAY.set(ends, out);
+  return out;
+}
+
 /**
  * Does `f`, read at the instance `inst`, state a value of its own that nothing overrides there — one written with
  * `=`, or a `default`, on it or on a feature it redefines — and is it no end of a binding and no feature a binding

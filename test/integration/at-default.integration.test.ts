@@ -106,7 +106,8 @@ describe('a default that another place gives another value', () => {
     const R = 'part def R { attribute M : Real default 10.0; part p : P1; bind p.lim = M; } part r : R { attribute :>> M = 6.0; }';
     const first = async (body: string): Promise<string> => told(await verifyModel(await load(body), { engine: 'smt' }))[0]!;
     expect(await first(`${P1} ${Q('1.0')} ${R}`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not q::p=null; P1::lim=10.0 not r::p=null`);
-    expect(await first(`${P1} ${Q('5.0')} part z : P1 { attribute :>> lim = 8.0; }`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not Q::p=null; P1::lim=10.0 not z=8.0`);
+    // The p of Q has 5, and that of q 4, by q's own L.
+    expect(await first(`${P1} ${Q('5.0')} part z : P1 { attribute :>> lim = 8.0; }`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not Q::p=null,q::p=null; P1::lim=10.0 not z=8.0`);
   }, 60_000);
 
   it('names no variation, but its variants', async () => {
@@ -162,4 +163,68 @@ describe('a default that another place gives another value', () => {
     expect([attached, skipped]).toEqual([2, []]);
     expect(evidenceStatus(model).rows.map((r) => [r.qualifiedName, r.status, r.claim, r.answer, r.by])).toEqual([['P::lit', 'current', DEFAULT, 'yes', 'record']]);
   }, 60_000);
+});
+
+describe('every way something of a type gives a default another value', () => {
+  // A C has y = 0. In each form one C has 5, and what is asked of every C is at most 1: that is so at the default, and is no proof.
+  const C = 'part def C { attribute y : Real default = 0.0; constraint own { y <= 1.0 } } requirement low { subject o : C; require constraint { o.y <= 1.0 } }';
+  type Way = (path: string, from: string) => string;
+  const redefined: Way = (path) => {
+    const steps = path.split('.');
+    return `${steps.slice(0, -1).map((x) => `part :>> ${x} { `).join('')}attribute :>> ${steps.at(-1)} = 5.0;${' }'.repeat(steps.length - 1)}`;
+  };
+  const WAYS: [string, Way][] = [
+    ['a value', redefined],
+    ['a binding', (path, from) => `bind ${path} = ${from};`],
+    ['an asserted equation', (path, from) => `assert constraint { ${path} == ${from} }`],
+    ['a flow', (path, from) => `flow from ${from} to ${path};`],
+  ];
+  const T = 'attribute t : Real = 5.0;';
+  const S0 = 'part def S0 { part c : C; ref part r : C = c; }';
+  const DEEP = 'requirement deep { subject x : S0; require constraint { x.c.y <= 1.0 } }';
+  const FORMS: [string, (say: Way) => string][] = [
+    ['in the part', (say) => `part c : C { ${T} ${say('y', 't')} }`],
+    ['in what it is a part of', (say) => `part def S { ${T} part c : C; ${say('c.y', 't')} } part s : S;`],
+    ['in a special of that', (say) => `${S0} ${DEEP} part def S :> S0 { ${T} ${say('c.y', 't')} } part s : S;`],
+    ['in one that nothing is of', (say) => `${S0} ${DEEP} part def S :> S0 { ${T} ${say('c.y', 't')} }`],
+    ['in a part of that', (say) => `${S0} ${DEEP} part s : S0 { ${T} ${say('c.y', 't')} }`],
+    ['from further out', (say) => `${S0} ${DEEP} part def S { ${T} part s0 : S0; ${say('s0.c.y', 't')} } part s : S;`],
+    ['through a reference', (say) => `part def S { ${T} part c : C; ref part r : C = c; ${say('r.y', 't')} } part s : S;`],
+    ['through a reference that subsets', (say) => `part def S { ${T} part c : C; ref part r : C ::> c; ${say('r.y', 't')} } part s : S;`],
+    ['through a reference, in a special', (say) => `${S0} ${DEEP} part def S :> S0 { ${T} ${say('r.y', 't')} } part s : S;`],
+    ['through a reference, in a part', (say) => `${S0} ${DEEP} part s : S0 { ${T} ${say('r.y', 't')} }`],
+    ['through a reference to what stands beside', (say) => `part c : C; part def S { ${T} ref part r : C = c; ${say('r.y', 't')} } part s : S;`],
+    ['in a type between', (say) => `part def D :> C { ${T} ${say('y', 't')} } part c : D;`],
+  ];
+  it.each(FORMS)('%s', async (_name, form) => {
+    for (const [way, say] of WAYS) {
+      const model = await load(`${C} ${form(say)}`);
+      for (const engine of ['smt', 'literal'] as const) {
+        const { results } = await verifyModel(model, { engine });
+        const of = Object.fromEntries(results.filter((r) => !r.clause.qualifiedName.includes(' in ')).map((r) => [r.clause.qualifiedName.replace(/^P::/, '').replace('::«ConstraintUsage»', ''), r.claim]));
+        // An asserted equation takes no default's place ({@link ../../src/semantics/defining-equation}): the model contradicts itself.
+        // And a flow through a reference is not followed.
+        const open = way === 'an asserted equation' || (way === 'a flow' && Object.values(of).includes('inconclusive'));
+        expect(Object.values(of).every((word) => word === (open ? 'inconclusive' : DEFAULT) || (way === 'an asserted equation' && engine === 'literal' && word === DEFAULT)), `${way}, ${engine}: ${JSON.stringify(of)}`).toBe(true);
+      }
+    }
+  }, 120_000);
+
+  it('and names where', async () => {
+    const at = async (body: string, name: string): Promise<string> => (await verifyModel(await load(`${C} ${body}`), { engine: 'smt' })).results.find((r) => r.clause.qualifiedName.startsWith(`P::${name}`))!.detail;
+    expect(await at(`${S0} ${DEEP} part def S { ${T} part s0 : S0; bind s0.c.y = t; }`, 'deep')).toContain('holds at the default P::C::y = 0.0, where P::S::s0 has one given by a binding, an asserted equation or a path');
+    expect(await at(`${S0} ${DEEP} part def S { ${T} part s0 : S0; flow from t to s0.c.y; }`, 'deep')).toContain('where P::S::s0 has one given by a binding, a flow, an asserted equation or a path');
+    // The wheel of the cart is 3, by its other name.
+    const cart = 'part def Wheel { attribute dia : Real default 1.0; } part def Cart { part w : Wheel; ref part r : Wheel = w; } part cart : Cart { bind r.dia = big; attribute big : Real = 3.0; } requirement small { subject s : Cart; require constraint { s.w.dia <= 2.0 } }';
+    expect(await at(cart, 'small')).toContain('holds at the default P::Wheel::dia = 1.0, where P::cart has');
+  }, 60_000);
+
+  it('and no other: what is given to another part takes nothing from what is asked of this one', async () => {
+    const two = 'part def S { part c1 : C; part c2 : C; } requirement one { subject x : S; require constraint { x.c1.y <= 1.0 } }';
+    for (const say of [`bind c2.y = t;`, 'flow from t to c2.y;', redefined('c2.y', 't')]) {
+      const claims = async (body: string): Promise<(string | undefined)[]> => (await verifyModel(await load(`${C} ${two} ${body}`), { engine: 'smt' })).results.filter((r) => r.clause.qualifiedName === 'P::one::«ConstraintUsage»').map((r) => r.claim);
+      expect(await claims(`part def S1 :> S { ${T} ${say} } part s : S1;`), say).toEqual(['proved']);
+      expect(await claims(`part def S1 { ${T} part s : S { ${T} ${say} } }`), say).toEqual(['proved']);
+    }
+  }, 120_000);
 });
