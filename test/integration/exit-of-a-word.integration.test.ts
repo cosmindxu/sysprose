@@ -59,3 +59,15 @@ describe('a flow gives what it goes to another value, whatever the ends are', ()
     ['nor does a binding', same('bind p1.x = p0.x;'), ALL, { bounds: ['P::p1::x'] }],
   ]);
 });
+
+describe('an assertion that is not read is about the thing whose type, or whose value, it is written in', () => {
+  const asks = { bounds: ['P::b2.load'] };
+  each([
+    ['in the body of the attribute', 'part def Boat { attribute load : Real { assert constraint { load <= 10.0 } } assert constraint { load >= 1.0 } } part b2 : Boat;', [], asks],
+    ['in the body of an attribute with a value it breaks', 'part def Boat { attribute load : Real = 20.0 { assert constraint { load <= 10.0 } } } part b2 : Boat;', ['check: violated Boat::load'], asks],
+    ['in the body of another attribute', 'part def Boat { attribute load : Real; attribute h { assert constraint { load <= 10.0 } } } part b2 : Boat;', [], asks],
+    ['by a chain from the package', 'part def Boat { attribute load : Real; constraint ok { load <= 10.0 } } part b2 : Boat; assert b2.ok;', [], asks],
+  ]);
+  // Read, it gives the end.
+  each([['by a body that is read', 'part def Boat { attribute load : Real; assert constraint { load <= 10.0 } } part b2 : Boat;', ['bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: unbounded min', 'bounds asked: optimum max 10'], asks]]);
+});
