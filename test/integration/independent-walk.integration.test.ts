@@ -1,6 +1,6 @@
 /** What the walk of a random state machine calls unreachable or dead, against every run of the machine. */
 import { it } from 'vitest';
-import { compareBeside, compareGivenAnew, compareRegions, compareWalk } from '../support/compared/behaviour-answers';
+import { compareBeside, compareGivenAnew, compareRegions, compareUnknownGuards, compareWalk } from '../support/compared/behaviour-answers';
 import { holdTo } from '../support/compared/held-to';
 
 it('no run stands in a state called unreachable or takes a transition called dead', async () => {
@@ -9,7 +9,11 @@ it('no run stands in a state called unreachable or takes a transition called dea
 
 it('nor where regions that touch the same values fall between each other’s actions', async () => {
   await holdTo('walk', 150, compareRegions, { comparisons: 1540, definite: 1530 });
-}, 180_000);
+}, 600_000);
+
+it('a walk where nobody gives the value one guard asks for says only what holds whether it is true or not', async () => {
+  await holdTo('walk', 150, compareUnknownGuards, { comparisons: 960, definite: 890 });
+}, 600_000);
 
 it('nor where something beside the machine changes the values it reads', async () => {
   await holdTo('walk', 150, compareBeside, { comparisons: 870, definite: 730 });

@@ -7,11 +7,11 @@ import { loadModelText } from '@text/load';
 import { exploreMachine, reachReport } from '../../src/semantics/mc/explore';
 import { MAX_ORDER_STATES, MAX_WALK_ORDER_STATES, withinOrders } from '../../src/semantics/mc/region-orders';
 
+// One event moves one region (KerML 9.2.11.1), so what the regions do in one step is what they do on being entered.
 const MODEL = `package P { private import ScalarValues::*; item def e; part h { attribute x : Integer := 0; exhibit state st { entry; then W;
-  state W parallel {
-    state r1 { entry; then a; state a; state b; transition t first a accept e do assign x := 1 then b; transition t2 first b accept e do assign x := 3 then a; }
-    state r2 { entry; then c; state c; state d; transition u first c accept e do assign x := 2 then d; transition u2 first d accept e do assign x := 4 then c; }
-  } state never; } } }`;
+  state W parallel { state r1 { entry; then a; state a { entry assign x := x + 1; } } state r2 { entry; then c; state c { entry assign x := x * 2; } } }
+  state V parallel { state s1 { entry; then b; state b { entry assign x := 3; } } state s2 { entry; then d; state d { entry assign x := 4; } } }
+  state never; transition t first W accept e then V; transition u first V accept e then W; } } }`;
 
 // (A model keeps the walks made of it, so each bound is tried on a model of its own.)
 const walked = async (most?: number): Promise<{ lists: unknown[]; why: string; configs: number }> => {

@@ -1237,6 +1237,9 @@ export const WITNESS_CLAIMS: readonly WitnessClaim[] = [
  */
 export const BOUND_FAMILY: readonly string[] = ['seenWhole', 'decreasingOk', 'searchComplete'];
 
-/** Why a state, a transition or a run is neither claimed nor denied that takes an event in a chase without an end. */
-export const EVENT_IN_A_CHASE =
-  'only by an event taken while steps without one go round for ever: run to completion takes none there, and SysML does not say so (§7.18.2)';
+/** Why a state, a transition or a run is neither claimed nor denied that takes an event before the steps that need none are done (`./dispatch`). */
+export const EVENT_BETWEEN =
+  'only by an event that comes between two steps that need none: a run takes those steps first, and the standard does not say that it must (KerML 9.2.11.1)';
+/** The same where the runs that take one there are more than are followed: what is said of a state or transition the others do not come to. */
+export const BETWEEN_OPEN =
+  'no run comes to it that takes the steps that need no event first; whether one does that takes an event between two of them was not followed to the end (KerML 9.2.11.1 leaves that order open)';

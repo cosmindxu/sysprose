@@ -108,7 +108,8 @@ describe('a parallel state inside a parallel state: the explorer and the interpr
       expect(parallelRefusal(model, id)).toBeUndefined();
       expect(exploreMachine(model, id).unsupported).toEqual([]);
       let readings = 0;
-      for (const seq of sequences(4)) {
+      // One event moves one region (KerML 9.2.11.1), so the last nested region is final after five.
+      for (const seq of [...sequences(4), ['f', 'f', 'g', 'g', 'g']]) {
         const run = runStateMachine(model, id, seq);
         if (run.unopened !== undefined || run.refused !== undefined) continue; // a stop the explorer refuses statically
         // A guard that the exits of the nested regions change: the walk does not decide it, and the run says it is one reading.
@@ -131,8 +132,8 @@ describe('a parallel state inside a parallel state: the explorer and the interpr
     const names = (x: string[]): string[] => x.map((s) => model.qualifiedName(s));
     expect(names(runStateMachine(model, id, []).activeStates)).toEqual(['P::M::p::r1::a1', 'P::M::p::r2::b1']);
     const r = runStateMachine(model, id, ['f']);
-    // f: r1 takes `en` into pp (entry pp 1, x 3, y 5); then r2 takes f (b1 -> b2); nothing else.
-    expect(names(r.activeStates)).toEqual(['P::M::p::r1::pp::x::x1', 'P::M::p::r1::pp::y::y1', 'P::M::p::r2::b2']);
+    // f: r1 takes `en` into pp (entry pp 1, x 3, y 5), and r2 misses it (KerML 9.2.11.1).
+    expect(names(r.activeStates)).toEqual(['P::M::p::r1::pp::x::x1', 'P::M::p::r1::pp::y::y1', 'P::M::p::r2::b1']);
     expect(Object.fromEntries(r.valueStore).n).toBe(79135); // r1 7, r2 9, then pp 1, x 3, y 5
   });
 

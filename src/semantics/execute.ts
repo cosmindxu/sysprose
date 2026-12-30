@@ -49,6 +49,7 @@ import { quantityRefsIn } from './units-eval';
 import { rootConfig, regionsAllFinal } from './mc/parallel';
 import { RunNumber, plainOf, sameHeldValue, showPlain } from './run-number';
 import { type Orders, entryOrders, inputOrders, regionsAfter, stepOrders, storeKey } from './mc/region-orders';
+import { dispatchRefusal, goesToOne, oneTakesSentence } from './mc/dispatch';
 import {
   SUCCESSION_KINDS,
   dueAt,
@@ -2069,7 +2070,8 @@ export interface StateRunResult {
    * The guards the run came to and could not decide, each with its transition, in words. It took none of them, and one might
    * have been taken: from the first on, the run is one the text does not give. The regions of a parallel state that come to
    * something else in another order too, with the value they meet over: the run is that of the order they are written in, and the
-   * text gives none (SysML v2 §7.18.1). And each value the machine reads that something beside it changes: the run is of the
+   * text gives none (SysML v2 §7.18.1). Each event that several regions waited for, with those that missed it: one takes it, the text
+   * does not say which (`./mc/dispatch`), and the run gives it to the first one written. And each value the machine reads that something beside it changes: the run is of the
    * machine alone. Absent where every guard was decided and every order of the regions gives the same.
    */
   undecided?: string[];
@@ -2190,7 +2192,7 @@ function runStateMachineChecked(
   // A parallel state nested below the machine (SysML v2 §7.18.2): its substates are performed concurrently, which
   // `runHierRegion` does for the shapes `nestedParallelRefusal` lets through; every other shape is refused here,
   // with its reason, rather than run as exclusive (which would show a wrong state).
-  const nestedRefusal = nestedParallelRefusal(model, container);
+  const nestedRefusal = dispatchRefusal(model, container.id)?.reason ?? nestedParallelRefusal(model, container);
   if (nestedRefusal) {
     const unopened =
       `${model.qualifiedName(container.id) || container.id} is not run: ${nestedRefusal} ` +
@@ -2207,7 +2209,7 @@ function runStateMachineChecked(
   seedStore(model, container, valueStore, opts.store);
   const maxCompletion = Math.max(0, opts.maxCompletion ?? MAX_COMPLETION);
   const performed: PerformedAction[] = [];
-  const tie: TieBreak = { follow: opts.follow, at: 0, undecided: new Map() };
+  const tie: TieBreak = { follow: opts.follow, at: 0, undecided: new Map(), missed: new Map() };
   for (const m of outsideOf(model, container.id)?.all ?? []) tie.undecided.set(`beside ${m.value}`, aloneSentence(m));
 
   // A parallel machine ROOT (`state def M parallel { state nav {…} state comms {…} }`, SysML v2 §7.18.2) is performed
@@ -2365,6 +2367,8 @@ interface TieBreak {
   at: number;
   /** The guards the run came to and could not decide, by transition, in words ({@link StateRunResult.undecided}). */
   readonly undecided: Map<ElementId, string>;
+  /** The regions that waited in vain for an event another took (`./mc/dispatch`), and those that took it there. */
+  readonly missed: Map<string, { readonly gave: Set<string>; readonly regions: Set<string> }>;
 }
 
 const undecidedOf = (tie: TieBreak): { undecided?: string[] } => (tie.undecided.size > 0 ? { undecided: [...tie.undecided.values()] } : {});
@@ -2855,9 +2859,10 @@ function runHierRegion(
    * PARALLEL STATE (SysML v2 §7.18.2) — the nested case. A parallel state `p` is entered as a leaf of the outer
    * stack (`enterCascade` does not descend into it); `enterRegionsIfParallel` then enters ALL its regions, in
    * declaration order, each at its own start, and `par` holds one configuration per region. ORDER INSIDE ONE
-   * EVENT: the event is offered to every region in declaration order, each region takes its own first enabled
-   * transition, a region with none stays, and each region sees the attribute store AS THE PREVIOUS REGION LEFT
-   * IT (one shared store, regions applied sequentially — not a simultaneous snapshot). A transition leaving `p`
+   * EVENT: one region takes it (`./mc/dispatch`), the first written that has a transition enabled on it, by its first
+   * enabled one, and the run says which others missed it. The end of a wait is each region's own: those are offered to
+   * every region in declaration order, and each sees the attribute store AS THE PREVIOUS REGION LEFT IT (one shared
+   * store, regions applied sequentially — not a simultaneous snapshot). A transition leaving `p`
    * (or an ancestor) exits every region (inner→outer, regions in declaration order, then `p`). An event that
    * enables a region transition AND a transition leaving `p` is not guessed: the run stops there (`refused`).
    */
@@ -3009,8 +3014,40 @@ function runHierRegion(
   /** Does any region of `node`, at any depth, take `input`? */
   const anyEnabled = (node: ParNode, input: StepInput): boolean =>
     node.regs.some((rg) => offered(regCfg(rg), input, undefined, rg.par).length > 0 || (rg.par !== null && anyEnabled(rg.par, input)));
+  /** The regions of `node`, at any depth, that may take `input` by a transition of their own, with where each stands. */
+  const takers = (node: ParNode, input: StepInput, prefix: readonly ElementId[]): { rg: RegNode; enabled: EnabledTransition[]; prefix: readonly ElementId[] }[] =>
+    node.regs.flatMap((rg) => {
+      const enabled = offered(regCfg(rg), input, undefined, rg.par);
+      return [...(enabled.length > 0 ? [{ rg, enabled, prefix }] : []), ...(rg.par === null ? [] : takers(rg.par, input, [...prefix, rg.id, ...rg.cfg.stack]))];
+    });
   /**
-   * Offer `input` to the regions of `node` in flattened declaration order. Only the event transitions run here: the
+   * Give the event `input` to one region of `node` (`./mc/dispatch`): the first that can take it, or the one {@link RunStateOptions.follow}
+   * names a transition of. A region and one inside it that could both take it are not chosen between, as in `offer`.
+   */
+  const giveToOne = (node: ParNode, input: Extract<StepInput, { kind: 'trigger' }>, prefix: readonly ElementId[]): void => {
+    const all = takers(node, input, prefix);
+    const above = all.find((t) => t.rg.par !== null && anyEnabled(t.rg.par, input));
+    if (above !== undefined) {
+      const c = above.enabled[0]!;
+      refused = { transitionId: c.transition.id, from: c.transition.source![0], to: c.transition.target![0], trigger: c.label };
+      return;
+    }
+    const want = tie.follow?.[tie.at];
+    const taker = all.find((t) => t.enabled.some((e) => e.level === t.enabled[0]!.level && e.transition.id === want)) ?? all[0];
+    if (taker === undefined) return;
+    const missed = all.filter((t) => t !== taker);
+    if (missed.length > 0) {
+      const names = (id: ElementId): string => model.qualifiedName(id) || id;
+      const known = tie.missed.get(input.trigger) ?? { gave: new Set<string>(), regions: new Set<string>() };
+      known.gave.add(names(taker.rg.id));
+      for (const m of missed) known.regions.add(names(m.rg.id));
+      tie.missed.set(input.trigger, known);
+      tie.undecided.set(`event ${input.trigger}`, oneTakesSentence(input.trigger, [...known.regions], [...known.gave]));
+    }
+    stepRegion(taker.rg, take(taker.enabled), taker.prefix);
+  };
+  /**
+   * Offer `input`, the end of a wait, to the regions of `node` in flattened declaration order. Only the event transitions run here: the
    * completions (trigger-less transitions) follow once EVERY region, at every depth, has taken its event transition
    * (`settle`), the explorer's timing — the regions perform one step together, so a region's completion never
    * shows in the view another region has of the same event.
@@ -3212,7 +3249,7 @@ function runHierRegion(
         }
       } else {
         noteOrders(tie, par.id, () => ordersOf(model, whole(), `on ${step}`, (x) => inputOrders(model, whole(), input, x)));
-        offer(par, input, cfg.stack);
+        if (goesToOne(step)) giveToOne(par, input, cfg.stack); else offer(par, input, cfg.stack);
         if (refused === undefined) settle();
       }
       // A wait that was over while its guard was false, which the event has made true.

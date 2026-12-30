@@ -253,7 +253,7 @@ describe('runStateMachine — entry/exit behaviors and transition effects', () =
 /* ─────────────────────── state machine: parallel regions ─────────────── */
 
 describe('runStateMachine — parallel regions run concurrently', () => {
-  it('advances every region on a shared trigger', () => {
+  it('gives a shared trigger to one region, and the next to the other (KerML 9.2.11.1)', () => {
     const m = new Model();
     const f = new ModelFactory(m);
     const par = m.create('StateDefinition', { declaredName: 'Par', attrs: { parallel: true } });
@@ -268,7 +268,8 @@ describe('runStateMachine — parallel regions run concurrently', () => {
     const b2 = f.state('b2', r2.id);
     f.transition(b1.id, b2.id, { ownerId: r2.id, trigger: 't' });
 
-    const res = runStateMachine(m, par.id, ['t']);
+    expect(new Set(runStateMachine(m, par.id, ['t']).activeStates)).toEqual(new Set([a2.id, b1.id]));
+    const res = runStateMachine(m, par.id, ['t', 't']);
     expect(res.activeStates.length).toBe(2);
     expect(new Set(res.activeStates)).toEqual(new Set([a2.id, b2.id]));
     expect(res.fired.length).toBe(2);

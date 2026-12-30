@@ -12,8 +12,8 @@
  *    9.2.11.2.2), and one with neither trigger nor guard holds its effect alone, after the exit of its source;
  *  - a transition that needs no event may be taken as soon as its source stands and its guard is true, whatever other regions are at,
  *    and need not be taken at once;
- *  - an event is accepted by a state that stood when it came ("must end (arrive) during the transitionLinkSource", 9.2.11.1): a
- *    region that goes on first leaves it.
+ *  - an event is accepted by a state that stood when it came ("must end (arrive) during the transitionLinkSource", 9.2.11.1), and by
+ *    one in the whole machine (`isDispatch`: not "the same Transfer ... more than once", 9.2.11.1), in any of the regions that can.
  *
  * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
  */
@@ -50,7 +50,7 @@ type Leaf = { leaf: 'exit' | 'enter'; s: string; /** The state it is entered in.
 type Work = Leaf | { seq: Work[] } | { par: Work[] };
 /** One region under way: what it has still to do, and the transition, until its effect is performed. */
 interface Task { region: string; work: Work; during?: number }
-interface Moment { tree: Stood | null; store: Record<string, number>; tasks: Task[]; /** The regions that have not yet been asked about the event. */ asked: string[]; event: string | null }
+interface Moment { tree: Stood | null; store: Record<string, number>; tasks: Task[] }
 
 const find = (n: Stood | null, name: string): Stood | undefined => (n === null ? undefined : n.s === name ? n : n.kids.map((k) => find(k, name)).find((x) => x));
 const over = (w: Work): boolean => ('leaf' in w ? false : 'seq' in w ? w.seq.every(over) : w.par.every(over));
@@ -68,8 +68,8 @@ function next(w: Work): [Leaf, Work][] {
 
 /**
  * The states some run stands in and the transitions some run takes, over every sequence of the events. More than `cap` moments:
- * {@link TooManyOrders}. An event comes once nothing more happens by itself; with `anytime`, also while a transition that needs none
- * is due, which is the only time there is where such transitions follow each other for ever.
+ * {@link TooManyOrders}. An event comes once nothing more happens by itself; with `anytime`, at any moment, also while a region is
+ * between two of its actions: the text keeps transitions out of an entry and no more.
  */
 export function everyOrder(m: RMachine, events: readonly string[], cap: number, anytime = false): { states: Set<string>; fired: Set<number> } {
   const states = new Set<string>();
@@ -94,7 +94,6 @@ export function everyOrder(m: RMachine, events: readonly string[], cap: number, 
   const take = (g: Moment, region: string, from: Stood, t: RTransition): Moment => {
     fired.add(t.idx);
     const n = copy(g);
-    n.asked = n.asked.filter((x) => x !== region);
     n.tasks.push({ region, during: t.idx, work: { seq: [leaving(from), { leaf: 'effect', t: t.idx }, entering(t.tgt, region)] } });
     return n;
   };
@@ -125,29 +124,21 @@ export function everyOrder(m: RMachine, events: readonly string[], cap: number, 
         out.push(n);
       }
     });
-    for (const r of g.asked) {
-      const passed = { ...copy(g), asked: g.asked.filter((x) => x !== r) };
-      if (!find(g.tree, r)) { out.push(passed); continue; }
-      const c = standing(g, r);
-      if (!c) continue;
-      const may = m.trs.filter((t) => t.container === r && t.src === c.s && t.trig === g.event && holds(g, t.guard));
-      if (may.length === 0) out.push(passed); else for (const t of may) out.push(take(g, r, c, t));
-    }
     let due = false;
     for (const s of m.states.values()) {
       const c = s.kind === 'comp' ? standing(g, s.name) : undefined;
       if (c) for (const t of m.trs) if (t.container === s.name && t.src === c.s && t.trig === undefined && holds(g, t.guard)) { due = true; out.push(take(g, s.name, c, t)); }
     }
-    if ((!due || anytime) && g.tasks.length === 0 && g.asked.length === 0) {
-      for (const e of events) {
-        const asked = [...m.states.values()].filter((s) => s.kind === 'comp' && find(g.tree, s.name) && m.trs.some((t) => t.container === s.name && t.trig === e)).map((s) => s.name);
-        if (asked.length > 0) out.push({ ...copy(g), asked, event: e });
+    if (anytime || (!due && g.tasks.length === 0)) {
+      for (const s of m.states.values()) {
+        const c = s.kind === 'comp' ? standing(g, s.name) : undefined;
+        if (c) for (const t of m.trs) if (t.container === s.name && t.src === c.s && t.trig !== undefined && events.includes(t.trig) && holds(g, t.guard)) out.push(take(g, s.name, c, t));
       }
     }
     return out;
   };
-  const text = (g: Moment): string => JSON.stringify([g.tree, g.store, g.tasks.map((t) => JSON.stringify([t.region, t.work, t.during])).sort(), [...g.asked].sort(), g.asked.length > 0 ? g.event : 0]);
-  const start: Moment = { tree: null, store: Object.fromEntries(m.vars.map((v) => [v, 0])), tasks: [{ region: '', work: entering(m.root.name) }], asked: [], event: null };
+  const text = (g: Moment): string => JSON.stringify([g.tree, g.store, g.tasks.map((t) => JSON.stringify([t.region, t.work, t.during])).sort()]);
+  const start: Moment = { tree: null, store: Object.fromEntries(m.vars.map((v) => [v, 0])), tasks: [{ region: '', work: entering(m.root.name) }] };
   const seen = new Set([text(start)]);
   for (const todo = [start]; todo.length > 0; ) {
     for (const n of after(todo.pop()!)) {

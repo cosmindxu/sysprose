@@ -765,15 +765,16 @@ describe('a witness is a run this semantics admits, and never one it does not', 
     expect(model.get(runStateMachine(model, machineId, ['go', 'x']).finalState!)?.declaredName).toBe('c');
 
     // With a trigger-less `first S then Idle`, the step into `S::work` settles
-    // back at `Idle`, so `e` from `work` never fires and `Z` is never entered —
-    // the absence of `Z` holds, and the interpreter agrees with it.
+    // back at `Idle`, so `Z` is entered only by an `e` that comes before that
+    // step, and the standard does not say that none does (KerML 9.2.11.1). A
+    // run takes the step first.
     const flat =
       'package FlatAct { state def M { state Idle; state S { action work; } state Z;\n' +
       '  transition go first Idle accept go then S::work; transition settle first S then Idle;\n' +
       '  transition ez first S::work accept e then Z; } }\n';
     const fm = (await loadModelText(flat, { fileName: 'flat-act.sysml', library: 'none' })).model!;
     const fId = stateMachinesIn(fm)[0].id;
-    expect(checkProperty(fm, fId, prop({ pattern: 'absence', scope: 'globally', p: 'state Z' })).claim).toBe('pass');
+    expect(checkProperty(fm, fId, prop({ pattern: 'absence', scope: 'globally', p: 'state Z' })).claim).toBe('inconclusive');
     const run = runStateMachine(fm, fId, ['go', 'e']);
     expect(run.visited.map((id) => fm.get(id)?.declaredName)).toEqual(['Idle', 'S', 'work', 'Idle']);
     expect(fm.get(run.finalState!)?.declaredName).toBe('Idle');
@@ -831,23 +832,23 @@ describe('the chase budget, in the search, and every witness replayed through th
     }
   }`;
 
-  it('livelock-two: `state c` is neither refuted nor covered: only an event taken while the chase goes round leads there', async () => {
+  it('livelock-two: `state c` is neither refuted nor covered: only an event between two steps without one leads there', async () => {
     const { model, machineId, id } = await load(LIVE_TWO);
     expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('c'));
     const absence = checkProperty(model, machineId, prop({ pattern: 'absence', scope: 'globally', p: 'state c' }));
     const cover = checkProperty(model, machineId, prop({ pattern: 'cover', scope: 'globally', p: 'state c' }));
     for (const v of [absence, cover]) {
       expect(v).toMatchObject({ claim: 'inconclusive', exhaustive: false, witness: [] });
-      expect(v.detail).toContain('only by an event taken while steps without one go round for ever');
+      expect(v.detail).toContain('only by an event that comes between two steps that need none');
     }
     expect(checkProperty(model, machineId, prop({ pattern: 'cover', scope: 'globally', p: 'state b' })).claim).toBe('covered');
   });
 
-  it('longchain: absence(z) holds: the chase goes on past c65 to its end, and no event is taken on the way', async () => {
+  it('longchain: absence(z) is not told: a run goes on past c65 to the end of the chase, and an event may come on the way', async () => {
     const { model, machineId, id } = await load(chain(true));
     const r = behaviourReport(model, { machineId, pattern: 'pattern=absence, scope=globally, p=state z' });
-    expect(r.properties[0].claim).toBe('pass');
-    expect(r.exitCode).toBe(0);
+    expect(r.properties[0].claim).toBe('inconclusive');
+    expect(r.exitCode).toBe(2);
     expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('c70'));
   });
 
@@ -1964,8 +1965,8 @@ describe('the semantic profile is a description of what the interpreter does', (
     const b2 = f.state('b2', r2.id);
     f.transition(a1.id, a2.id, { ownerId: r1.id, trigger: 'go' });
     f.transition(b1.id, b2.id, { ownerId: r2.id, trigger: 'go' });
-    const run = runStateMachine(m, sm.id, ['go']);
-    // Both regions are entered, then each takes the event: the visits interleave (a1, b1, a2, b2) where concatenated
+    const run = runStateMachine(m, sm.id, ['go', 'go']);
+    // Both regions are entered, then each takes an event (one takes each, KerML 9.2.11.1): the visits interleave (a1, b1, a2, b2) where concatenated
     // regions would have visited a1, a2, b1, b2.
     expect(run.visited.map((v) => m.get(v)?.declaredName)).toEqual(['R1', 'a1', 'R2', 'b1', 'a2', 'b2']);
     expect(exploreMachine(m, sm.id).exhaustive).toBe(true);

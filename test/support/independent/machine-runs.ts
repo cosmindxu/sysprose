@@ -8,7 +8,11 @@
  *  - a transition with no trigger is taken when its source is finished: a simple state at once, a composite one at its `done`,
  *    a parallel one when all its regions are;
  *  - `after` counts from when its state was entered;
- *  - an event is offered to every region, and one that nothing accepts is dropped.
+ *  - an event is one transfer, and "the same Transfer" is not "accepted more than once by StatePerformances composed under
+ *    dispatchScope", the machine as a whole (`isDispatch`, KerML 9.2.11.1): one transition takes it, in whichever region, and one that
+ *    nothing accepts is dropped. A wait sends a signal of its own for each `after` (`TriggerAfter`), so there each region takes its own;
+ *  - whether a transition that needs no event comes before the next event is not said: `isRunToCompletion` keeps transitions out of an
+ *    entry and no more. {@link run} takes them first; {@link reachable} tells what is so only where one comes between as `perhaps`.
  * Where the text gives no order (two transitions that may both be taken, regions side by side) every order is followed, so
  * the outcome is a set. SysML gives no priority between a transition of a state and one of a state within it; with
  * `Machine.innerFirst` the inner one wins, which is the order the tool declares for its walk.
@@ -135,8 +139,8 @@ const conflict = (m: Machine, a: Tr, b: Tr): boolean => {
   const lca = ua.find((x) => ub.has(x))!;
   return !(m.states.get(lca)!.kind === 'par' && lca !== a.src && lca !== b.src);
 };
-/** Every maximal set of enabled transitions no two of which leave a common state, fired in every order. */
-function fireSets(m: Machine, c: Cfg, ts: Tr[], what: { trig: string } | 'time'): Cfg[] {
+/** Every maximal set of transitions whose wait is over, no two of which leave a common state, fired in every order. */
+function fireSets(m: Machine, c: Cfg, ts: Tr[], what: 'time'): Cfg[] {
   const sets: Tr[][] = [];
   const grow = (chosen: Tr[], rest: Tr[]): void => {
     const can = rest.filter((t) => chosen.every((u) => !conflict(m, t, u)));
@@ -194,7 +198,7 @@ export function open(m: Machine): Cfg[] {
 }
 export function step(m: Machine, c: Cfg, s: Step): Cfg[] {
   if (c.cut) return [c];
-  if (typeof s === 'string') { const ts = enabled(m, c, { trig: s }); return ts.length === 0 ? [c] : dedupe(fireSets(m, c, ts, { trig: s }).flatMap((x) => chase(m, x))); }
+  if (typeof s === 'string') { const ts = enabled(m, c, { trig: s }); return ts.length === 0 ? [c] : dedupe(ts.flatMap((t) => fire(m, c, t)).flatMap((x) => chase(m, x))); }
   let cs = [c];
   for (let i = 0; i < s.advance; i++) {
     cs = cs.map((x) => ({ ...clone(x), clock: x.clock + 1 }));
@@ -237,8 +241,32 @@ export function completionLeftOpen(m: Machine): boolean {
   const ends = m.trs.filter((t) => t.tgt === 'done').map((t) => m.states.get(t.container)!);
   return m.trs.some((t) => t.trig === undefined && t.after === undefined && ends.some((e) => further(e, m.states.get(t.src)!)));
 }
-/** Every state some run of events (and ticks) stands in: breadth first over the configurations, the log left out. */
-export function reachable(m: Machine, alphabet: Step[], cap = 3000): { states: Set<string>; fired: Set<number>; exact: boolean } {
+/**
+ * Every state some run of events (and ticks) stands in: breadth first over the configurations, the log left out. `perhaps` is the same
+ * with every event also between two transitions that need none, or `null` where that is more than is followed.
+ */
+export function reachable(m: Machine, alphabet: Step[], cap = 3000): { states: Set<string>; fired: Set<number>; exact: boolean; perhaps: { states: Set<string>; fired: Set<number> } | null } {
+  return { ...restingFirst(m, alphabet, cap), perhaps: anyTime(m, alphabet, cap * 4) };
+}
+function anyTime(m: Machine, alphabet: Step[], cap: number): { states: Set<string>; fired: Set<number> } | null {
+  const states = new Set<string>(); const fired = new Set<number>(); const seen = new Set<string>();
+  ENTERED.set = states; ENTERED.fired = fired; LIMIT.fires = 0;
+  try {
+    const c: Cfg = { root: { s: m.root.name, done: false, t: 0, kids: [] }, x: 0, g: 0, clock: 0, complete: false, perf: [], cut: false };
+    act(c, m.root.entry, `${m.root.name}.entry`);
+    for (const todo = enter(m, c, m.root.name, m.root.start!, []); todo.length > 0; ) {
+      const at = { ...todo.pop()!, perf: [], ...(m.logless ? { x: 0 } : {}) };
+      const k = key(at);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (seen.size > cap) return null;
+      for (const t of enabled(m, at, 'completion')) todo.push(...fire(m, at, t));
+      for (const e of alphabet) if (typeof e === 'string') for (const t of enabled(m, at, { trig: e })) todo.push(...fire(m, at, t));
+    }
+    return { states, fired };
+  } catch (e) { if (e instanceof TooMany) return null; throw e; } finally { ENTERED.set = null; ENTERED.fired = null; }
+}
+function restingFirst(m: Machine, alphabet: Step[], cap: number): { states: Set<string>; fired: Set<number>; exact: boolean } {
   const states = new Set<string>(); const seen = new Set<string>(); const fired = new Set<number>();
   ENTERED.set = states; ENTERED.fired = fired; LIMIT.fires = 0;
   let frontier = open(m); let exact = true;

@@ -20,6 +20,9 @@
  * environment choice avoids it, the de Alfaro-Henzinger incompatibility) and otherwise it is reachable only when
  * the environment offers the events listed in the witness.
  *
+ * An item that comes where the receiver has a step due that needs no event may be accepted after that step: whether it is missed the
+ * text leaves open (`./dispatch`, 9), so a pair that would be incompatible by that alone is `undecided`.
+ *
  * WHAT STAYS UNSAID. Nothing is claimed for a pair when either machine has a construct this reading cannot attribute
  * with certainty: a send or accept whose port or item does not resolve to one directed feature of exactly one port,
  * a send inside an entry/do/exit action or an effect it cannot read, a transition that accepts a port item and also
@@ -428,6 +431,11 @@ interface Node {
   uncontrolled: number[];
 }
 
+/** Is a step that needs no event due where `side` stands in `at`? An item that comes there may be taken after it: the text leaves that open (`./dispatch`, 9). */
+const goesOn = (side: Side, at: ElementId): boolean => side.moves.get(at)!.some((m) => m.kind === 'internal');
+const MISSED_IN_PASSING =
+  'an item is missed only if it comes between two steps of its receiver that need no event: a run takes those steps first, and the standard does not say that it must (KerML 9.2.11.1)';
+
 /** Check one connection, or say why it is not judged. */
 export function checkInterfacePair(model: Model, connectionId: ElementId, opts: { maxStates?: number; relayEnds?: ReadonlyMap<ElementId, readonly ElementId[]> } = {}): InterfacePairOutcome {
   const max = opts.maxStates ?? MAX_INTERFACE_STATES;
@@ -467,7 +475,7 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
     index.set(k, nodes.length - 1);
     return nodes.length - 1;
   };
-  type Bad = { item: string; sender: 'A' | 'B'; label: string; target: ElementId; triggered: boolean };
+  type Bad = { item: string; sender: 'A' | 'B'; label: string; target: ElementId; triggered: boolean; passing: boolean };
   const illegal = new Map<number, Bad[]>();
   const noStep: number[] = [];
   for (let head = 0; head < nodes.length; head++) {
@@ -484,7 +492,7 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
           const takers = other.moves.get(theirs)!.filter((o) => o.kind === 'in' && o.item === m.item);
           if (takers.length === 0) {
             if (other.transient.has(theirs)) continue; // the other side is mid-step; the output waits for it
-            bad.push({ item: m.item, sender: who, label: `${who}: ${m.label}; ${peer}: no transition accepting ${m.item}`, target: m.to, triggered: m.triggered === true });
+            bad.push({ item: m.item, sender: who, label: `${who}: ${m.label}; ${peer}: no transition accepting ${m.item}`, target: m.to, triggered: m.triggered === true, passing: goesOn(other, theirs) });
             continue;
           }
           for (const t of takers) {
@@ -523,7 +531,7 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
         kind: 'unspecified-reception',
         item: b.item,
         sender: b.sender,
-        forced: forcedSet.has(i) && !b.triggered,
+        forced: forcedSet.has(i) && !b.triggered && !b.passing,
         witness: [...witness(i), { who: b.sender, label: b.label, a: nodes[i].step.a, b: nodes[i].step.b }],
       });
   }
@@ -532,6 +540,8 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
   // interfaces are compatible when some environment avoids every illegal state; the environment controls its own events, so an
   // illegal state reached only through them is avoided by withholding them). A deadlock is reported, never a verdict.
   if (!findings.some((f) => f.kind === 'unspecified-reception' && f.forced === true)) {
+    const open = [...illegal].some(([i, list]) => forcedSet.has(i) && list.some((b) => b.passing && !b.triggered));
+    if (open) return { kind: 'undecided', connection: connectionId, a: an, b: bn, reason: MISSED_IN_PASSING };
     return { kind: 'compatible', connection: connectionId, a: an, b: bn, states: nodes.length, items: [...new Set([...A.items, ...B.items])], findings };
   }
   return { kind: 'incompatible', connection: connectionId, a: an, b: bn, states: nodes.length, findings };
@@ -686,7 +696,7 @@ export function checkInterfaceSystem(model: Model, systemId: ElementId, connIds:
     eventual.set(ck, ok);
     return ok;
   };
-  type Bad = { key: string; sender: number; receiver: number; label: string; triggered: boolean };
+  type Bad = { key: string; sender: number; receiver: number; label: string; triggered: boolean; passing?: boolean };
   const illegal = new Map<number, Bad[]>();
   const overflow = new Map<number, Bad[]>();
   const noStep: number[] = [];
@@ -734,7 +744,7 @@ export function checkInterfaceSystem(model: Model, systemId: ElementId, connIds:
         const takers = sides[j].moves.get(n.s[j])!.filter((o) => o.kind === 'in' && o.item === mo.item);
         if (takers.length === 0) {
           if (sides[j].transient.has(n.s[j])) continue; // the receiver is mid-step; the output waits for it
-          bad.push({ key: mo.item, sender: i, receiver: j, label: `${label}; ${names[j]}: no transition accepting ${itemName(mo.item)}`, triggered: trig });
+          bad.push({ key: mo.item, sender: i, receiver: j, label: `${label}; ${names[j]}: no transition accepting ${itemName(mo.item)}`, triggered: trig, passing: goesOn(sides[j], n.s[j]) });
           continue;
         }
         for (const t of takers) {
@@ -772,7 +782,7 @@ export function checkInterfaceSystem(model: Model, systemId: ElementId, connIds:
     for (const b of list) {
       findings.push({
         kind: 'unspecified-reception', connection: connOf(b.key), item: itemName(b.key), sender: names[b.sender], receiver: names[b.receiver],
-        forced: forcedSet.has(i) && !b.triggered, witness: [...witness(i), { who: names[b.sender], label: b.label, states: nodes[i].step.states }],
+        forced: forcedSet.has(i) && !b.triggered && b.passing !== true, witness: [...witness(i), { who: names[b.sender], label: b.label, states: nodes[i].step.states }],
       });
     }
   }
@@ -787,6 +797,8 @@ export function checkInterfaceSystem(model: Model, systemId: ElementId, connIds:
   for (const i of noStep) findings.push({ kind: 'deadlock', forced: forcedSet.has(i), witness: witness(i) });
   const items = [...new Set(sides.flatMap((sd) => sd.items))];
   const kind = findings.some((f) => f.kind === 'unspecified-reception' && f.forced === true) ? 'incompatible' : 'compatible';
+  const missed = [...illegal].some(([i, list]) => forcedSet.has(i) && list.some((b) => b.passing === true && !b.triggered));
+  if (kind === 'compatible' && missed) return { kind: 'undecided', system: systemId, connections: connIds, parts: names, reason: MISSED_IN_PASSING };
   return { kind, system: systemId, connections: connIds, parts: names, states: nodes.length, items, ...(queueN !== undefined ? { queue: queueN } : {}), findings };
 }
 

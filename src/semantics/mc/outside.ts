@@ -245,7 +245,8 @@ function unchangedFor(model: Model, x: ElementRecord, read: ReadonlySet<ElementI
     if (walking.has(machine) || [...changing].some((w) => w !== machine)) return false;
     walking.add(machine);
     try {
-      const walk = exploreMachine(model, machine);
+      // Of every run, so of those too that take an event before the steps that need none are done (`./dispatch`, 9).
+      const walk = exploreMachine(model, machine, { eventsBetween: every });
       const scope = regionScope(model, machine);
       const changes = (t: Touch | undefined): boolean => t !== undefined && ([...t.writeIds].some((id) => [...sameValue(model, model.require(id))].some((i) => read.has(i))) || [...t.writes].some((n) => n === '*' || scope.feature(n) === undefined && scope.around(n) === undefined));
       const free = (acts: StepActs): boolean =>

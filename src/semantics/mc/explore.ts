@@ -138,16 +138,18 @@ import {
   type UndeterminedGuard,
   entryControlEdges,
   initialSubstate,
+  parallelRegions,
   startEdges,
   isThing,
   redefinesAttribute,
   undecidedNow,
 } from './config';
 import type { PerformedAction } from '../execute';
-import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
+import { dispatchRefusal } from './dispatch';
+import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasCoupledRegions, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
 import { onlyWhile, outsideOf, redefinersOf } from './outside';
 import { assertsOf, startsFrom, valuedSubsets } from '../run-scope';
-import { ordersSpent, withinOrders } from './region-orders';
+import { MAX_WALK_ORDER_STATES_BETWEEN, nothingFollowed, ordersSpent, withinOrders } from './region-orders';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 // One definition of "may this absence be stated", read by this file and by
 // `./patterns`, so the two cannot drift apart again. `walkIsExact` is the OTHER
@@ -164,7 +166,8 @@ import {
   walkIsExact,
   type Exactness,
   type FailedClause,
-  EVENT_IN_A_CHASE,
+  BETWEEN_OPEN,
+  EVENT_BETWEEN,
 } from './publishable';
 // The component arithmetic, over the relation the walk retained. It answers
 // what it is asked about the graph it is given; whether the answer may be
@@ -311,6 +314,8 @@ export interface ExploreOptions {
   maxConfigs?: number;
   maxDepth?: number;
   maxCompletion?: number;
+  /** The relation of the walk is the wider one, where an event also comes between two steps that need none (`./dispatch`, 9). */
+  eventsBetween?: boolean;
 }
 
 /* ───────────────────────────── the row shapes ───────────────────────────── */
@@ -825,12 +830,18 @@ export interface ExploreResult {
    * that keeps to the budget has not seen what comes after it, and an absence is asked again of the runs that go on.
    */
   chaseCut: boolean;
+  /** May an event be taken somewhere before the steps that need none are done? What is told of every run is then asked again of the runs that do. */
+  between: boolean;
+  /** The events that several regions waited for at once, with those regions: one of them takes it (`./dispatch`). */
+  shared: ReadonlyMap<string, ReadonlySet<ElementId>>;
   /**
-   * What only a run comes to that takes an event while a chase goes round for ever, or where the budget stops one. SysML does not
-   * say whether such an event is ever taken, so it is told neither reached nor unreachable. In {@link reachable}, {@link enabled}
+   * What only a run comes to that takes an event between two steps that need none. The text does not say whether one is taken
+   * there (`./dispatch`, 9), so it is told neither reached nor unreachable. In {@link reachable}, {@link enabled}
    * and {@link fired} too, which the absences are read from.
    */
   doubtful?: { states: ReadonlySet<ElementId>; transitions: ReadonlySet<ElementId> };
+  /** The runs with such an event were not followed to their end: all that one could come to by the arrows alone is {@link doubtful}. */
+  betweenOpen?: true;
   /**
    * The cycles the interpreter's completion chase goes round in this walk —
    * the producer of {@link LivelockRow}, as node numbers.
@@ -1610,6 +1621,8 @@ function unsupportedConstructs(
       out.push({ construct: 'parallel-regions', detail: refusal.reason, elementId: refusal.elementId });
     }
   }
+  const dispatch = dispatchRefusal(model, machineId);
+  if (dispatch !== undefined) out.push({ construct: 'event-dispatch', detail: dispatch.reason, elementId: dispatch.elementId });
   // An entry/do/exit assignment or an assignment effect this evaluator cannot apply is not skipped: a walk over a
   // store it left wrong would publish values the machine does not take (`stateEffectRefusal`, `./config`, shared with the
   // interpreter, which refuses the same machine in the same words).
@@ -1760,13 +1773,14 @@ interface Frontier {
  *       - `run === maxCompletion`: the chase stops here, and the events are offered. The steps due here are counted ENABLED, and
  *         not fired;
  *       - an event restarts the chase at 0, and a configuration where nothing is due is hashed without a position.
- *     IS AN EVENT EVER TAKEN IN A CHASE THAT GOES ROUND? SysML does not say. By run-to-completion, this profile's reading, it is
- *     not: a step without an event is always due. But the library asks nowhere that such a step come before an event that arrives
- *     while the state is performed (`StatePerformances::StateTransitionPerformance`: the source has to be exited after the guard
- *     and the accept, no more), and the interpreter takes one where its budget is spent, which is a matter of how the length of the
- *     cycle divides 64. So it is not claimed either way: a third walk offers the events as well wherever a chase goes round, an
- *     absence is told where it holds of all three walks, and what only the runs with such an event come to is named as undecided
- *     ({@link ExploreResult.doubtful}, {@link withBeyondBudget}). `./patterns` does the same with the search of a property.
+ *
+ * MAY AN EVENT BE TAKEN BEFORE A CHASE IS DONE? SysML does not say. By run-to-completion, this profile's reading, it is not: a step
+ * without an event comes first. But the library asks nowhere that it does (`StatePerformances`: no transition during an entry, and
+ * the source exited after the guard and the accept, no more), and in a chase that goes round the interpreter takes one where its
+ * budget is spent. So it is not claimed either way: where an event may be taken with such a step due ({@link ExploreResult.between}),
+ * one more walk offers the events there too, an absence is told where it holds of all of them, and what only the runs with such an
+ * event come to is named as undecided ({@link ExploreResult.doubtful}, {@link withOtherWalks}). `./patterns` does the same with the
+ * search of a property.
  *
  * The same holds where the caller gives a budget and a chase is longer than it.
  *
@@ -1817,6 +1831,7 @@ export function exploreMachine(
     // One the caller gave is kept, the default is widened to the longest chase.
     opts.maxCompletion === undefined ? 'any' : Math.max(0, opts.maxCompletion),
     currentInstance()?.instance ?? '',
+    opts.eventsBetween === true ? 'between' : '',
   ].join('|');
   let cache = WALK_CACHE.get(model);
   if (cache === undefined || cache.rev !== model.rev) {
@@ -1916,6 +1931,8 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
       chaseStops: 0,
       budgetStops: [],
       chaseCut: false,
+      between: false,
+      shared: new Map(),
       chaseCycles: [],
     };
   };
@@ -1936,14 +1953,10 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
     // Every chase of it comes to rest: the budget is as long as the longest, unless the caller gave one.
     if (opts.maxCompletion === undefined && longest !== Infinity && longest > bounds.maxCompletion) bounds.maxCompletion = longest;
     budgetCanStop = longest > bounds.maxCompletion;
-    walked =
-      budgetCanStop && bounds.alphabet.length > 0
-        ? withBeyondBudget(
-            withinOrders(() => walkConfigurations(model, machineId, bounds, 'budget')),
-            plain,
-            withinOrders(() => walkConfigurations(model, machineId, bounds, 'any-event')),
-          )
-        : plain;
+    // Where an event may be taken before the steps that need none are done, a third walk takes it (`./dispatch`, 9).
+    const kept = budgetCanStop && bounds.alphabet.length > 0 ? withinOrders(() => walkConfigurations(model, machineId, bounds, 'budget')) : plain;
+    const anyEvent = plain.between ? widerWalk(model, machineId, bounds, opts.eventsBetween !== true) : undefined;
+    walked = opts.eventsBetween === true && anyEvent !== 'not made' ? anyEvent ?? plain : kept === plain && anyEvent === undefined ? plain : withOtherWalks(model, machineId, kept, plain, anyEvent);
   } catch (e) {
     // An effect met mid-walk that cannot be applied: the machine is refused, no figure from the walk so far stands.
     if (!(e instanceof EffectNotApplied)) throw e;
@@ -1985,7 +1998,10 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
     chaseStops: walked.chaseStops,
     budgetStops,
     chaseCut: budgetCanStop,
+    between: plain.between,
+    shared: walked.shared,
     ...(walked.doubtful === undefined ? {} : { doubtful: walked.doubtful }),
+    ...(walked.betweenOpen === undefined ? {} : { betweenOpen: walked.betweenOpen }),
     chaseCycles: walked.chaseCycles,
   };
 }
@@ -2024,23 +2040,30 @@ interface Walked {
   chaseKeyed: boolean;
   chaseStops: number;
   chaseCycles: ChaseCycle[];
+  between: boolean;
+  shared: ReadonlyMap<string, ReadonlySet<ElementId>>;
   doubtful?: ExploreResult['doubtful'];
+  betweenOpen?: true;
 }
 
 /**
  * One breadth-first walk of the configuration graph. `whole` follows each chase to its end, `budget` stops one where the
  * interpreter does and carries the chase position for it, and `any-event` is the first with the events offered as well wherever a
- * chase goes round ({@link goesRound}).
+ * step that needs none is due (`./dispatch`, 9).
  */
 function walkConfigurations(
   model: Model,
   machineId: ElementId,
   bounds: ExploreBounds,
   chases: 'whole' | 'budget' | 'any-event',
+  statesAlone = false,
 ): Walked {
   const keyed = chases === 'budget';
   const COMPLETION: StepInput = { kind: 'completion' };
   const triggers: StepInput[] = bounds.alphabet.map((trigger): StepInput => ({ kind: 'trigger', trigger }));
+  const coming = chases === 'any-event' ? bounds.alphabet : [];
+  // The wider walk is asked what is reached: the states between two actions are followed once, whichever step leads to them.
+  const followed = chases === 'any-event' && statesAlone ? nothingFollowed(outsideOf(model, machineId) === undefined) : undefined;
   const inputs: StepInput[] = [COMPLETION, ...triggers];
   // The walk without the position follows each chase to its end; a machine it goes round in, or on for ever, is bounded by `maxConfigs`.
   const chaseLimit = keyed ? bounds.maxCompletion : Infinity;
@@ -2086,7 +2109,7 @@ function walkConfigurations(
   const completionAt = (config: MachineConfig, hash: string): ParCandidates => {
     let found = completionCache.get(hash);
     if (found === undefined) {
-      found = candidatesOf(model, config, COMPLETION, true);
+      found = candidatesOf(model, config, COMPLETION, true, coming, followed);
       completionCache.set(hash, found);
     }
     return found;
@@ -2095,7 +2118,6 @@ function walkConfigurations(
   // the chase position too — but only where a completion transition is due,
   // the one place the position decides what happens next. Everywhere else it
   // would split one configuration into nodes with the same future.
-  const round = goesRound(model, resumesHistory(model, machineId), completionAt, bounds.maxConfigs);
   const keyOf = (config: MachineConfig, hash: string, run: number): { key: string; run: number } =>
     keyed && completionAt(config, hash).enabled.length > 0 ? { key: `${hash}#${run}`, run } : { key: hash, run: keyed ? 0 : run };
   // THE INTERPRETER'S CHASE, PER CONFIGURATION — what `chaseCycles` is read
@@ -2139,7 +2161,7 @@ function walkConfigurations(
   if (machineEl) seedStore(model, machineEl, seeded);
   // The regions of a parallel state it opens in are entered in no order (SysML v2 §7.18.1): the walk starts from what every order
   // comes to, a run's first.
-  const { openings, unread: openingUnread, passed: openingPassed } = openConfigs(model, machineId, { store: seeded }, outsideOf(model, machineId));
+  const { openings, unread: openingUnread, passed: openingPassed } = openConfigs(model, machineId, { store: seeded }, outsideOf(model, machineId), coming, followed);
   const opening = openings[0]!;
   for (const o of openings) {
     for (const v of o.effects.visited) reachable.add(v);
@@ -2200,6 +2222,9 @@ function walkConfigurations(
   let boundHit: BoundHit = 'none';
   let depth = 0;
   let chaseStops = 0;
+  // May an event be taken where a step that needs none is due, and which regions have waited for one event at once?
+  let between = chases !== 'any-event' && triggers.length > 0 && hasCoupledRegions(model, machineId);
+  const shared = new Map<string, Set<ElementId>>();
   const nondetSeen = new Set<string>();
   const deadlockSeen = new Set<ElementId>();
 
@@ -2245,15 +2270,21 @@ function walkConfigurations(
     }
     const offeredInputs: StepInput[] = stopped
       ? triggers
-      : chases === 'any-event' && due && round(here.config, here.hash)
+      : chases === 'any-event' && due
       ? inputs
       : (due && !eventBeforeDone(model, completion.enabled)) || undecidedNow(completion.undetermined)
         ? [COMPLETION]
         : inputs;
+    if (due && !between && chases !== 'any-event' && !eventBeforeDone(model, completion.enabled)) between = triggers.some((t) => mayTake(model, here.config, t));
     for (const input of offeredInputs) {
       if (input.kind === 'trigger') offered.add(input.trigger);
-      const found = input.kind === 'completion' ? completion : candidatesOf(model, here.config, input, true);
+      const found = input.kind === 'completion' ? completion : candidatesOf(model, here.config, input, true, coming, followed);
       const { enabled, undetermined } = found;
+      if (input.kind === 'trigger' && found.takers !== undefined && found.takers.length > 1) {
+        const all = shared.get(input.trigger) ?? new Set();
+        for (const r of found.takers) all.add(r);
+        shared.set(input.trigger, all);
+      }
       ordersUnread ??= found.unread;
       passed ??= found.passed;
       // Recorded whether or not anything was enabled, and BEFORE the early
@@ -2418,6 +2449,8 @@ function walkConfigurations(
     if (!anyEnabled) recordDeadlock(model, here, deadlockSeen, deadlocks);
   }
 
+  for (const v of followed?.visited ?? []) reachable.add(v);
+  for (const f of followed?.fired ?? []) for (const known of [everEnabled, fired]) known.add(f);
   // A bound says more: the walk did not even finish.
   if (boundHit === 'none' && ordersUnread !== undefined) boundHit = 'orders';
   return {
@@ -2447,6 +2480,8 @@ function walkConfigurations(
     completionSuccessors: completionSucc,
     chaseKeyed: keyed,
     chaseStops,
+    between,
+    shared,
     chaseCycles: chaseCyclesOf(nodeConfig, chase, chaseUndecided, {
       successors: succ,
       openings: opened,
@@ -2705,80 +2740,89 @@ function longestChase(walk: Walked): number {
   return most;
 }
 
-/**
- * Can the steps without an event from a configuration go on for ever: is it on a cycle of them, or do they lead into one? A chase
- * that has no end does not come to rest from its first step on, so an event that comes on the way into the cycle is as open as one
- * that comes on it. Asked once for each, over all that such steps lead to from it (Tarjan's components, each closed after those it
- * leads to); what lies past `most` of them is taken to be on none, for a walk that long is cut off itself.
- */
-export function goesRound(
-  model: Model,
-  history: boolean,
-  completionAt: (config: MachineConfig, hash: string) => ParCandidates,
-  most: number,
-): (config: MachineConfig, hash: string) => boolean {
-  const known = new Map<string, boolean>();
-  return (config, hash) => {
-    const told = known.get(hash);
-    if (told !== undefined) return told;
-    interface At { hash: string; next: { config: MachineConfig; hash: string }[]; i: number; low: number; order: number }
-    const at = new Map<string, At>();
-    const open: At[] = []; // Tarjan's stack
-    const path: At[] = [];
-    const enter = (c: MachineConfig, h: string): void => {
-      const { enabled } = completionAt(c, h);
-      const priority = enabled.length > 0 ? priorityLevel(enabled) : 0;
-      const next = at.size >= most ? [] : enabled.filter((e) => e.level >= priority).map((e) => {
-        const to = advanceConfig(model, c, e).config;
-        return { config: to, hash: hashConfig(to, history) };
-      });
-      const row: At = { hash: h, next, i: 0, low: at.size, order: at.size };
-      at.set(h, row);
-      open.push(row);
-      path.push(row);
-    };
-    enter(config, hash);
-    while (path.length > 0) {
-      const top = path[path.length - 1]!;
-      const to = top.next[top.i++];
-      if (to !== undefined) {
-        const seen = at.get(to.hash);
-        if (seen === undefined && !known.has(to.hash)) enter(to.config, to.hash);
-        else if (seen !== undefined && !known.has(to.hash)) top.low = Math.min(top.low, seen.order);
-        continue;
-      }
-      path.pop();
-      const under = path[path.length - 1];
-      if (under !== undefined) under.low = Math.min(under.low, top.low);
-      if (top.low !== top.order) continue;
-      const members = open.splice(open.lastIndexOf(top));
-      const endless = members.length > 1 || top.next.some((n) => n.hash === top.hash || known.get(n.hash) === true);
-      for (const m of members) known.set(m.hash, endless);
-    }
-    return known.get(hash)!;
-  };
+/** May `input`, an event, be taken in `config`, or is it not known? */
+export function mayTake(model: Model, config: MachineConfig, input: StepInput): boolean {
+  const { enabled, undetermined } = candidatesOf(model, config, input);
+  return enabled.length > 0 || undecidedNow(undetermined);
 }
 
 /**
- * The walk that keeps to the budget, with what the other two saw beside it: `whole`, which follows each chase to its end and takes
- * no event in one that has none, and `anyEvent`, which takes one wherever a chase goes round. An absence is told where it holds of
- * all three; what `whole` did not come to and another did is {@link ExploreResult.doubtful}.
+ * The walk that also takes an event between two steps that need none. For states alone one it cannot make, over an effect only it comes to,
+ * is `not made`: it is asked beside the walk that is told of, and does not refuse the machine.
  */
-function withBeyondBudget(kept: Walked, whole: Walked, anyEvent: Walked): Walked {
-  const walks = [kept, whole, anyEvent];
+function widerWalk(model: Model, machineId: ElementId, bounds: ExploreBounds, statesAlone: boolean): Walked | 'not made' {
+  try {
+    return withinOrders(() => walkConfigurations(model, machineId, bounds, 'any-event', statesAlone), MAX_WALK_ORDER_STATES_BETWEEN);
+  } catch (e) {
+    if (statesAlone && e instanceof EffectNotApplied) return 'not made';
+    throw e;
+  }
+}
+
+/**
+ * All that a run could come to from the states `from` in any order at all, whatever its guards say: a transition may be taken where its
+ * source may be active, and enters its target, the states around it and the ones it starts in. More than is so, never less.
+ */
+function perhapsReached(model: Model, machineId: ElementId, from: ReadonlySet<ElementId>): { states: ReadonlySet<ElementId>; transitions: ReadonlySet<ElementId> } {
+  const all = new Map(machineStates(model, machineId).map((s) => [s.id, s]));
+  const arrows = walkableTransitions(model, machineId);
+  const states = new Set(from);
+  const transitions = new Set<ElementId>();
+  const everything = { states: new Set(all.keys()), transitions: new Set(arrows.map((t) => t.id)) };
+  // (A state of `from` may have been come to by one further in, and not yet by its own start.)
+  const entered = new Set<ElementId>();
+  const enter = (id: ElementId): boolean => {
+    if (entered.has(id)) return true;
+    if (!all.has(id)) return false; // no state of this machine: not known what it leads to
+    entered.add(id);
+    states.add(id);
+    const around = all.get(id)!.ownerId;
+    if (around !== null && around !== machineId && all.has(around)) enter(around);
+    const starts = isParallelState(model, id) ? parallelRegions(model, id).map((r) => r.id) : [initialSubstate(model, id)];
+    return starts.every((s) => s === null || enter(s));
+  };
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const t of arrows) {
+      if (transitions.has(t.id) || !(t.source ?? []).some((s) => states.has(s))) continue;
+      transitions.add(t.id);
+      grown = true;
+      if (!(t.target ?? []).every(enter)) return everything;
+    }
+  }
+  return { states, transitions };
+}
+
+/**
+ * `kept`, the walk that is told of, with what the others saw beside it: `whole`, which follows each chase to its end and takes no event
+ * before that, and `anyEvent`, which takes one between any two steps, where the two part. An absence is told where it holds of all;
+ * what `whole` did not come to and another did is {@link ExploreResult.doubtful}.
+ */
+function withOtherWalks(model: Model, machineId: ElementId, kept: Walked, whole: Walked, anyEvent: Walked | 'not made' | undefined): Walked {
+  const walks = [...new Set([kept, whole, ...(anyEvent === undefined || anyEvent === 'not made' ? [] : [anyEvent])])];
   const all = <T>(of: (w: Walked) => Iterable<T>): Set<T> => new Set(walks.flatMap((w) => [...of(w)]));
-  const boundHit = walks.find((w) => w.boundHit !== 'none')?.boundHit ?? 'none';
-  const ordersUnread = walks.find((w) => w.ordersUnread !== undefined)?.ordersUnread;
+  const told = walks.filter((w) => w !== anyEvent);
+  const boundHit = told.find((w) => w.boundHit !== 'none')?.boundHit ?? 'none';
+  const ordersUnread = told.find((w) => w.ordersUnread !== undefined)?.ordersUnread;
+  // What the first walks came to stands, however far the last one got. Where it was not made to its end, no absence does.
+  const known = new Set(told.flatMap((w) => w.undeterminedGuards.map((g) => g.transition.id)));
+  const betweenOpen = anyEvent !== undefined && boundHit === 'none' && (anyEvent === 'not made' || !anyEvent.exhaustive || anyEvent.undeterminedGuards.some((g) => !known.has(g.transition.id)));
   const passed = walks.find((w) => w.passed !== undefined)?.passed;
   const reachable = all((w) => w.reachable);
   const enabled = all((w) => w.enabled);
   const fired = all((w) => w.fired);
+  if (betweenOpen) {
+    const perhaps = perhapsReached(model, machineId, reachable);
+    for (const s of perhaps.states) reachable.add(s);
+    for (const t of perhaps.transitions) for (const set of [enabled, fired]) set.add(t);
+  }
   const undecided = new Map<ElementId, UndeterminedGuardRow>();
-  for (const w of walks) for (const g of w.undeterminedGuards) if (!undecided.has(g.transition.id)) undecided.set(g.transition.id, g);
+  for (const w of told) for (const g of w.undeterminedGuards) if (!undecided.has(g.transition.id)) undecided.set(g.transition.id, g);
   return {
     ...kept,
-    exhaustive: boundHit === 'none',
+    exhaustive: told.every((w) => w.exhaustive),
     boundHit,
+    ...(betweenOpen ? { betweenOpen: true as const } : {}),
     ...(ordersUnread === undefined ? {} : { ordersUnread }),
     ...(passed === undefined ? {} : { passed }),
     reachable,
@@ -3482,12 +3526,16 @@ export interface MachineReach {
    * engine cannot make.
    */
   qualification: string;
+  /** The runs that take an event between two steps that need none were not followed to their end: that is why a row is undecided ({@link ExploreResult.betweenOpen}). */
+  betweenOpen?: true;
+  /** The events that several regions wait for at once, of which one takes it, with those regions (`./dispatch`). Absent where there is none. */
+  oneTakes?: readonly { event: string; regions: readonly StateRef[] }[];
   states: {
     total: number;
     reachable: readonly StateRef[];
     /** EMPTY whenever the walk was not exhaustive — suppressed, never partial. */
     unreachable: readonly StateRef[];
-    /** Neither: a run comes to it only by an event taken while steps without one go round ({@link ExploreResult.doubtful}). */
+    /** Neither: a run comes to it only by an event taken between two steps without one ({@link ExploreResult.doubtful}). */
     undecided: readonly StateRef[];
   };
   transitions: {
@@ -4069,6 +4117,8 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     boundHit: walk.boundHit,
     ...(walk.ordersUnread === undefined ? {} : { ordersUnread: walk.ordersUnread }),
     qualification,
+    ...(walk.betweenOpen === undefined ? {} : { betweenOpen: walk.betweenOpen }),
+    ...(walk.shared.size === 0 ? {} : { oneTakes: [...walk.shared].map(([event, regions]) => ({ event, regions: [...regions].map((r) => stateRef(model, r)) })) }),
     states: { total: states.length, reachable, unreachable, undecided: states.filter((s) => doubtful.states.has(s.id)).map((s) => stateRef(model, s.id)) },
     transitions: {
       total: transitions.length,
@@ -4598,7 +4648,7 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
       hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
     });
 
-  const said = answered(machines, (m) => answerOfMachine(m, EVENT_IN_A_CHASE));
+  const said = answered(machines, (m) => answerOfMachine(m, m.betweenOpen === true ? BETWEEN_OPEN : `reached ${EVENT_BETWEEN}`));
   const named = answered(
     notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
     answerOfMachineNotWalked,

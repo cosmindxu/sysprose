@@ -17,7 +17,7 @@ import { drawGivenAnew } from '../independent/given-anew';
 import { drawLongRun } from '../independent/long-runs';
 import { emitBeside, everyRun, goesRound, type Beside } from '../independent/beside-runs';
 import { drawRegions, eventsOf } from '../independent/region-models';
-import { TooManyOrders, emitRegions, everyOrder } from '../independent/region-runs';
+import { TooManyOrders, emitRegions, everyOrder, type RMachine } from '../independent/region-runs';
 import { drawRunOfValues } from '../independent/run-values';
 import { Tally, loaded, packageOf, seedOf, type Compared, type Seeds } from './compared';
 
@@ -180,8 +180,12 @@ export async function compareWalk(seeds: Seeds): Promise<Compared> {
           if (isWrong(n)) tally.wrong(seed, fault, n, text);
         }
       };
-      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', states(walked.states.unreachable), (n) => all.states.has(n));
-      check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => all.fired.has(Number(n.slice(1))));
+      // An event may come between two transitions that need none, or may not: the text says neither, and no absence stands on it.
+      const may = all.perhaps;
+      if (may === null) { tally.bump('more configurations than the reference follows'); continue; }
+      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', states(walked.states.unreachable), (n) => all.states.has(n) || may.states.has(n));
+      check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => all.fired.has(Number(n.slice(1))) || may.fired.has(Number(n.slice(1))));
+      for (const n of states(walked.states.undecided)) tally.open(!all.exact ? 'state not told' : all.states.has(n) ? 'state not told, and a run stands in it' : may.states.has(n) ? 'state not told, and the text does not tell it' : 'state not told, and none stands in it');
       if (all.exact) check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', states(walked.states.reachable).filter((n) => n !== m.root.name), (n) => !all.states.has(n));
       else tally.bump('more configurations than the reference follows');
     }
@@ -221,9 +225,24 @@ export async function compareLongRuns(seeds: Seeds): Promise<Compared> {
 }
 
 /** The walk of machines whose regions touch the same values, against every order of their actions, one at a time. */
-export async function compareRegions(seeds: Seeds): Promise<Compared> {
+export const compareRegions = (seeds: Seeds): Promise<Compared> => regionsAgainstRuns(seeds, false);
+
+/** The same with the guard of one transition over a value nobody gives: what is told holds whether it is true or not. */
+export const compareUnknownGuards = (seeds: Seeds): Promise<Compared> => regionsAgainstRuns(seeds, true);
+
+async function regionsAgainstRuns(seeds: Seeds, unknown: boolean): Promise<Compared> {
   const tally = new Tally('walk');
-  const draw = (seed: number): { m: ReturnType<typeof drawRegions>; text: string } => { const m = drawRegions(seed); return { m, text: emitRegions(m) }; };
+  /** The machine with the guard of its `seed`-th transition over u, which is 0: true or not. */
+  const over = (seed: number, holds: boolean): RMachine => {
+    const m = drawRegions(seed);
+    const nth = seed % m.trs.length;
+    return { ...m, vars: [...m.vars, 'u'], trs: m.trs.map((t, i) => (i === nth ? { ...t, guard: { v: 'u', op: holds ? '>=' as const : '<' as const, k: 0 } } : t)) };
+  };
+  const draw = (seed: number): { m: RMachine; text: string } => {
+    if (!unknown) { const m = drawRegions(seed); return { m, text: emitRegions(m) }; }
+    const m = over(seed, true);
+    return { m, text: emitRegions(m).replace('attribute u : Integer := 0;', 'attribute u : Integer;') };
+  };
   for await (const { model, drawn } of loaded(seeds, 15, draw, tally)) {
     for (const walked of reachReport(model).machines) {
       const seed = seedOf(walked.machine.qualifiedName);
@@ -232,7 +251,17 @@ export async function compareRegions(seeds: Seeds): Promise<Compared> {
       if (walked.machine.name !== m.root.name) { tally.wrong(seed, 'A STATE WALKED AS A MACHINE OF ITS OWN', walked.machine.name, text); continue; }
       if (!walked.exhaustive) { tally.open(walked.unsupported.length > 0 ? 'not walked' : 'not walked to the end'); continue; }
       let all: ReturnType<typeof everyOrder>;
-      try { all = everyOrder(m, eventsOf(m), 20_000); } catch (e) { if (!(e instanceof TooManyOrders)) throw e; tally.bump('more orders than the reference follows'); continue; }
+      let may: ReturnType<typeof everyOrder>;
+      try {
+        all = everyOrder(m, eventsOf(m), 20_000);
+        may = everyOrder(m, eventsOf(m), 60_000, true);
+        if (unknown) {
+          const not = over(seed, false);
+          const [allNot, mayNot] = [everyOrder(not, eventsOf(not), 20_000), everyOrder(not, eventsOf(not), 60_000, true)];
+          all = { states: new Set([...all.states].filter((s) => allNot.states.has(s))), fired: new Set([...all.fired].filter((t) => allNot.fired.has(t))) };
+          may = { states: new Set([...may.states, ...mayNot.states]), fired: new Set([...may.fired, ...mayNot.fired]) };
+        }
+      } catch (e) { if (!(e instanceof TooManyOrders)) throw e; tally.bump('more orders than the reference follows'); continue; }
       const check = (what: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
         for (const n of names) {
           tally.definite(what);
@@ -240,13 +269,18 @@ export async function compareRegions(seeds: Seeds): Promise<Compared> {
         }
       };
       const states = (some: readonly { name: string }[]): string[] => some.map((s) => s.name).filter((n) => m.states.has(n) && n !== m.root.name);
-      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', states(walked.states.unreachable), (n) => all.states.has(n));
-      check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => all.fired.has(Number(n.slice(1))));
-      let more = all.states;
-      if (states(walked.states.reachable).some((n) => !all.states.has(n))) {
-        try { more = everyOrder(m, eventsOf(m), 20_000, true).states; } catch (e) { if (!(e instanceof TooManyOrders)) throw e; tally.bump('more orders than the reference follows'); continue; }
+      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', states(walked.states.unreachable), (n) => may.states.has(n));
+      check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => may.fired.has(Number(n.slice(1))));
+      check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', states(walked.states.reachable), (n) => !all.states.has(n));
+      // A property asked of a state says what the walk says of it.
+      const some = [...m.states.keys()].filter((n) => n !== m.root.name);
+      for (const n of new Set([some[seed % some.length]!, some.at(-1)!])) {
+        const claim = behaviourReport(model, { machineId: walked.machine.id, pattern: `pattern=absence, scope=globally, p=state ${n}` }).properties[0]!.claim;
+        if (claim !== 'pass' && claim !== 'fail') { tally.open('property not decided'); continue; }
+        tally.definite(`property: ${claim}`);
+        if (claim === 'pass' ? may.states.has(n) : !all.states.has(n)) tally.wrong(seed, claim === 'pass' ? 'PASS BUT A RUN BREAKS IT' : 'FAIL BUT NO RUN BREAKS IT', `absence state ${n}`, text);
       }
-      check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', states(walked.states.reachable), (n) => !more.has(n));
+      for (const n of states(walked.states.undecided)) tally.open(all.states.has(n) ? 'state not told, and a run stands in it' : may.states.has(n) ? 'state not told, and the text does not tell it' : 'state not told, and none stands in it');
     }
   }
   return tally.result;
@@ -261,9 +295,10 @@ export async function compareBeside(seeds: Seeds): Promise<Compared> {
     for (const walked of walks) {
       const seed = seedOf(walked.machine.qualifiedName);
       const { b, text } = drawn.get(seed)!;
-      const all = everyRun(b, BESIDE_EVENTS);
+      // No absence stands on an event that waits until no transition without one is due: the text does not say that it does.
+      const all = everyRun(b, BESIDE_EVENTS, false, true);
       // Of a part in a state, the tool says what is reached while that state is active, not that it stays so for long enough.
-      const whileThere = b.within === undefined ? all : everyRun(b, BESIDE_EVENTS, true);
+      const whileThere = everyRun(b, BESIDE_EVENTS, b.within !== undefined);
       const never = whileThere.states.size === 0;
       if (walked.exhaustive) tally.definite('walked to the end'); else tally.open(walked.unsupported.length > 0 ? 'not walked' : 'not walked to the end');
       const check = (what: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
@@ -275,6 +310,8 @@ export async function compareBeside(seeds: Seeds): Promise<Compared> {
       const named = (some: readonly { name: string }[]): string[] => some.map((s) => s.name);
       check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', named(walked.states.unreachable), (n) => all.states.has(n));
       check('dead', 'DEAD BUT A RUN TAKES IT', named(walked.transitions.dead), (n) => all.fired.has(n));
+      for (const n of named(walked.states.undecided)) tally.open(all.states.has(n) ? 'state not told, and the text does not tell it' : 'state not told, and none stands in it');
+      for (const n of named(walked.transitions.undecided)) tally.open(all.fired.has(n) ? 'transition not told, and the text does not tell it' : 'transition not told, and none takes it');
       // Nor does an event come where the one beside it never comes to rest.
       const endless = goesRound(b.st) || (b.other !== undefined && b.by !== undefined && goesRound(b.other));
       if (endless) tally.bump('goes round without an event');
@@ -309,9 +346,10 @@ export async function compareGivenAnew(seeds: Seeds): Promise<Compared> {
       if (walked.machine.name !== 'st') continue;
       const place = walked.instance?.qualifiedName.replace(/^P\d+::/, '');
       const only = ITS_VALUES_ONLY.test(walked.qualification);
-      const runs = (starts: readonly { g: number; y: number }[]): ReturnType<typeof everyRun>[] => starts.map((start) => everyRun({ st: m, start }, BESIDE_EVENTS));
-      const here = runs([place === undefined ? own : at[place]!]);
-      const negative = [...here, ...(place === undefined && !only ? runs(Object.values(at)) : [])];
+      const runs = (starts: readonly { g: number; y: number }[], anytime = false): ReturnType<typeof everyRun>[] => starts.map((start) => everyRun({ st: m, start }, BESIDE_EVENTS, false, anytime));
+      const start = place === undefined ? own : at[place]!;
+      const here = runs([start]);
+      const negative = runs([start, ...(place === undefined && !only ? Object.values(at) : [])], true);
       const what = place === undefined ? (only ? 'as written, and says so' : 'as written') : 'in a part';
       if (walked.exhaustive) tally.definite(`walked to the end, ${what}`); else tally.open(walked.unsupported.length > 0 ? 'not walked' : 'not walked to the end');
       const check = (kind: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
@@ -335,8 +373,8 @@ export async function compareGivenAnew(seeds: Seeds): Promise<Compared> {
           const onlyHere = ITS_VALUES_ONLY.test(row.qualification);
           tally.definite(`property ${row.claim}, ${part === undefined ? (onlyHere ? 'as written, and says so' : 'as written') : 'in a part'}`);
           if (row.claim === 'fail' && goesRound(m)) continue;
-          const its = runs([part === undefined ? own : at[part]!]);
-          const all = row.claim === 'pass' && part === undefined && !onlyHere ? [...its, ...runs(Object.values(at))] : its;
+          const its = part === undefined ? own : at[part]!;
+          const all = row.claim === 'pass' ? runs([its, ...(part === undefined && !onlyHere ? Object.values(at) : [])], true) : runs([its]);
           const met = all.some((r) => r.values[v].has(k));
           if (met !== (row.claim === 'fail')) tally.wrong(seed, row.claim === 'pass' ? 'PASS BUT A RUN BREAKS IT' : 'FAIL BUT NO RUN BREAKS IT', `absence ${v} == ${k} ${part ?? ''}`, text);
         }

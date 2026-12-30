@@ -2468,8 +2468,8 @@ describe('a step exits to the least common ancestor of its source and its target
     expect(nd1.get(runStateMachine(nd1, m.machine.id, ['go', { advance: 0 }, 'x']).finalState!)?.declaredName).toBe('c');
 
     // With a trigger-less `first S then Idle`, the step into `S::work` settles
-    // back at `Idle`: `Z` is unreachable and `ez` dead, and no run of the
-    // interpreter enters `Z` (the flat path stayed at `work` and took `e`).
+    // back at `Idle`, and no run of the interpreter enters `Z` (the flat path stayed at
+    // `work` and took `e`). An `e` that came before it settled would lead there, which the standard leaves open.
     const flat = (await loadModelText(
       'package FlatAct { state def M { state Idle; state S { action work; } state Z;\n' +
         '  transition go first Idle accept go then S::work; transition settle first S then Idle;\n' +
@@ -2478,8 +2478,9 @@ describe('a step exits to the least common ancestor of its source and its target
     )).model!;
     const f = reachReport(flat).machines[0];
     expect(f).toMatchObject({ boundHit: 'none', exhaustive: true });
-    expect(f.states.unreachable.map((s) => s.name)).toEqual(['Z']);
-    expect(f.transitions.dead.map((t) => t.name)).toEqual(['ez']);
+    expect([f.states.unreachable, f.transitions.dead]).toEqual([[], []]);
+    expect(f.states.undecided.map((s) => s.name)).toEqual(['Z']);
+    expect(f.transitions.undecided.map((t) => t.name)).toEqual(['ez']);
     for (const events of [['go', 'e'], ['e', 'go', 'e'], ['go', 'go', 'e']]) {
       expect(runStateMachine(flat, f.machine.id, events).visited.map((id) => flat.get(id)?.declaredName), events.join()).not.toContain('Z');
     }
@@ -2731,7 +2732,7 @@ describe('the chase budget, followed the way the interpreter follows it', () => 
     expect(m.transitions.undecided.map((t) => t.name)).toEqual(['ac']);
     const text = textOf(reachMachineLines(m, 1));
     expect(text).toContain('3 of 4 state(s) reachable; 3 of 4 transition(s) fired, 0 dead; 1 state(s) and 1 transition(s) undecided');
-    expect(text).toContain('undecided    LiveTwo::M::c — only by an event taken while steps without one go round for ever');
+    expect(text).toContain('undecided    LiveTwo::M::c — only by an event that comes between two steps that need none');
   });
 
   it('the answer does not hang on how the length of the cycle divides the budget', async () => {
@@ -2743,14 +2744,15 @@ describe('the chase budget, followed the way the interpreter follows it', () => 
     expect(m.states.undecided.map((s) => s.name)).toEqual(['c']);
   });
 
-  it('longchain: `e` leaves c65, and the chase goes on to c70 before any event, so z is unreachable and esc dead', async () => {
+  it('longchain: `e` leaves c65, and the chase goes on to c70 before any event, so only an event that comes in the chain leads to z', async () => {
     const { model, machineId, id } = await load(longChain());
     expect(runStateMachine(model, machineId, ['go', 'e']).finalState).toBe(id('c70'));
 
     const m = reachReport(model).machines[0];
     expect(m.exhaustive).toBe(true);
-    expect(m.states.unreachable.map((s) => s.name)).toEqual(['z']);
-    expect(m.transitions.dead.map((t) => t.name)).toEqual(['esc']);
+    expect([m.states.unreachable, m.transitions.dead]).toEqual([[], []]);
+    expect(m.states.undecided.map((s) => s.name)).toEqual(['z']);
+    expect(m.transitions.undecided.map((t) => t.name)).toEqual(['esc']);
   });
 
   it('chain65: a run gets to c70, and the interpreter agrees', async () => {
