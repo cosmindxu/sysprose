@@ -227,6 +227,29 @@ describe('a question that an exit asks comes to an end', () => {
   ]);
 });
 
+/** No solver reads a text; the check does. And the one a requirement is about may have more than its type says. The words are by hand. */
+describe('whether requirements can hold together, with the numbers released and at the values', () => {
+  const P = (says: string): string => `part def P { attribute mode : String = "auto"; attribute x : Real; ${says} }`;
+  const r = 'requirement r { subject s : P; require constraint { s.x <= 3.0 } } satisfy r by p;';
+  const Q = 'part def Q { attribute load : Real default = 1.0; attribute rest : Real = 10.0 - load;';
+  const q = (says: string): string => `requirement r { subject s : Q { attribute :>> load = 50.0; } require constraint { ${says} } }`;
+  it.each([
+    ['beside a text the check finds true', `${P('assert constraint { x == 2.0 } assert constraint { mode == "auto" }')} part p : P; ${r}`, ['consistent', 'consistent']],
+    ['and in one condition with a number', `${P('assert constraint { x == 2.0 and mode == "auto" }')} part p : P; ${r}`, ['consistent', 'consistent']],
+    ['a text of the part itself, which is another', `${P('assert constraint { mode == "auto" }')} part p : P { attribute :>> mode = "manual"; } ${r}`, ['inconclusive', 'inconclusive']],
+    ['a text that is not the one asserted', `${P('assert constraint { mode == "manual" }')} part p : P; ${r}`, ['inconclusive', 'inconclusive']],
+    ['of a subject with a value of its own', `${Q} } ${q('s.rest <= 0.0')}`, ['consistent', 'consistent']],
+    ['which does not meet them', `${Q} } ${q('s.rest >= 0.0')}`, ['consistent', 'inconsistent']],
+    ['which its type forbids', `${Q} assert constraint { load <= 40.0 } } ${q('s.rest <= 0.0')}`, ['consistent', 'inconclusive']],
+  ])('%s', async (_name, body, words) => {
+    const { model } = await loadModelText(`package P0 { private import ScalarValues::*; ${body} }`, { fileName: 'm.sysml' });
+    asked = 0;
+    const said = [];
+    for (const withValues of [false, true]) said.push(...(await consistencyReport(model!, { withValues })).groups.map((g) => g.outcome));
+    expect(said).toEqual(words);
+  }, 60_000);
+});
+
 /** An E has 5.0 by default, which does not meet r. What a special has in its place is asked too, and that of a special of it. */
 describe('that no one of a type meets a set, where a special has another number', () => {
   const E = 'part def E { attribute b : Real default = 5.0; } requirement r { subject e : E; require constraint { e.b >= 5.5 } }';

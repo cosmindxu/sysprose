@@ -9,7 +9,7 @@
  * here for every other command. None of them looks for refused relations by itself.
  */
 import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
-import { unsaidOf } from './account';
+import { isText, unsaidOf } from './account';
 import { canHoldTogether, prepareBounds, type RefusedAxiom } from './bounds';
 import { isPackage, isPlainName, Named, namesIn, spelledName } from './asked-names';
 import { placeNamed } from './asked-thing';
@@ -113,7 +113,6 @@ export function isMoreSaid(model: Model, inScope: (el: ElementRecord) => boolean
   const things = own.filter(isTop).map((el) => el.id);
   const unsaid = things.length === 0 ? [] : unsaidOf(model, obligationsOf(model), things);
   // A text a feature has, `mode : String = "auto"`, the check of the values reads, and no search sets it.
-  const isText = (el: ElementRecord): boolean => typeof el.attrs.value === 'string' && /^"[^"]*"$/.test(el.attrs.value);
   if (unsaid === null || unsaid.some((u) => typeof u.statement.attrs.expression !== 'string' && !flows.has(u.statement.id) && !isText(u.statement))) return true;
   const named = new Named(model);
   const given = new Set<ElementId>();
