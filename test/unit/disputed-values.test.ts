@@ -50,6 +50,18 @@ describe('a value the model gives twice', () => {
     expect(Object.values(await says(body, ['literal', 'smt'])).filter((v) => v !== '-')).toEqual([]);
   }, 120_000);
 
+  // b.L is 50 and 5; what asks for it stands somewhere else each time.
+  const B = 'part def E { attribute r : Real = 50.0; } part def Car { attribute L : Real; part left : E; }';
+  it.each<[string, string]>([
+    ['through two values computed from it', 'part h { attribute M : Real = 5.0; part b : Car { bind left.r = L; } bind b.L = M; attribute q : Real = b.L; attribute p : Real = q + 1.0; constraint c { p >= 40.0 } }'],
+    ['through a reference to the part', 'part h { attribute M : Real = 5.0; part b : Car { bind left.r = L; } ref part x : Car = b; bind b.L = M; constraint c { x.L >= 40.0 } }'],
+    ['in the definition around the part', 'part def H { attribute M : Real = 5.0; part b : Car { bind left.r = L; } bind b.L = M; constraint c { b.L >= 40.0 } } part h : H;'],
+    ['from another part', 'part h { attribute M : Real = 5.0; part b : Car { bind left.r = L; } bind b.L = M; } part z { constraint c { h.b.L >= 40.0 } }'],
+    ['as the subject of a requirement', 'part h { attribute M : Real = 5.0; part b : Car { bind left.r = L; } bind b.L = M; } requirement q { subject s : Car = h.b; require constraint c { s.L >= 40.0 } }'],
+  ])('is not taken where it is read %s', async (_, body) => {
+    expect(Object.values(await says(`${B} ${body}`)).filter((v) => v !== '-')).toEqual([]);
+  }, 60_000);
+
   it('says which two values they are', async () => {
     const m = await load(TWICE[4]![1]);
     const why = checkConstraints(m).find((r) => m.get(r.id)?.declaredName === 'c')?.message;
