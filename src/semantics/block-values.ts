@@ -5,7 +5,8 @@
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { checkedHolds, checkedRead, evaluateFeatureValues } from './evaluate-model';
-import { sharedDefinitions } from './defining-equation';
+import { isStringLiteral } from '@core/strings';
+import { readsContradictedDefinition, sharedDefinitions } from './defining-equation';
 import { exprRef } from './expr';
 import { effectiveNameOf, inheritedNameClashes, redefinedClosure } from './inheritance';
 import { pathValuesNested, writtenModel } from './path-values';
@@ -72,6 +73,11 @@ function readUnder(copy: Model, blockId: ElementId, named: readonly (readonly [E
   const out = new Map<ElementId, BlockValue>();
   const isRefused = (name: string): boolean => checkedRead(read, blockId, name).refused;
   const refusals = named.filter(([, name]) => isRefused(name)).map(([id]) => id);
+  // Two asserted equations with a value each give none, to it and to what is worked out from it; a number written on it is its own.
+  const isTorn = (id: ElementId): boolean => {
+    const { value } = read.require(id).attrs;
+    return typeof value !== 'number' && typeof value !== 'boolean' && !(typeof value === 'string' && isStringLiteral(value)) && readsContradictedDefinition(read, id);
+  };
   // `bind x = w` with two values for w gives x none of them.
   const restsOnRefused = (id: ElementId): boolean => {
     if (refusals.length === 0) return false;
@@ -81,7 +87,7 @@ function readUnder(copy: Model, blockId: ElementId, named: readonly (readonly [E
   named.forEach(([id, name], i) => {
     const { si } = checkedRead(read, blockId, name);
     const value = table.get(probes[i]!) ?? table.get(id) ?? si;
-    if (value === undefined || isRefused(name) || restsOnRefused(id)) return;
+    if (value === undefined || isRefused(name) || isTorn(id) || restsOnRefused(id)) return;
     const isTabled = table.has(probes[i]!) || table.has(id);
     // Where the two do not say the same number, one of them may be in another unit than SI: the check is asked of the quantity.
     const isConfirmed = (): boolean => typeof value === 'number' && checkedHolds(read, blockId, `${exprRef(name)} == ${Number(value.toPrecision(15))}${inSI(read, id)}`);

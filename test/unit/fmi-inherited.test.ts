@@ -141,6 +141,9 @@ describe('a start of the FMI description is the value the feature has in the exp
       const { by } = await lines(H, name);
       expect([by.x, by.j], name).toEqual(['calculatedParameter undefined', 'calculatedParameter undefined']);
     }
+    // Where equations give one feature two values anywhere, the tool withholds it everywhere: also the -40 that m2 is in p.
+    const P = 'part def P { attribute load : Real; attribute m2 : Real = 10.0 - load; assert constraint { load == 1.0 } } part p : P { attribute :>> load; assert constraint { load == 50.0 } }';
+    for (const name of ['P', 'p']) expect((await lines(P, name)).by.m2, name).toBe('calculatedParameter undefined');
   }, 60_000);
 
   it('and names the second of two features of one name', async () => {
