@@ -119,13 +119,14 @@ class Groups {
   }
 }
 
-const MAY_DISPUTE = new WeakMap<Model, { rev: number; may: boolean }>();
+const MAY_DISPUTE = new WeakMap<Model, { rev: number; may: boolean; /** Is a value written with `=` for a feature this one is joined to in some instance? */ isFixed: (id: ElementId) => boolean }>();
 
 /** Can two values meet through a binding at all, in whatever instance? Asked of the features as declared: most models end here. */
 function mayDispute(model: Model): boolean {
   const hit = MAY_DISPUTE.get(model);
   if (hit?.rev === model.rev) return hit.may;
   let may = false;
+  let isFixed = (_: ElementId): boolean => false;
   if (hasUserBindings(model)) {
     const groups = new Groups();
     const written: ElementRecord[] = [];
@@ -162,9 +163,11 @@ function mayDispute(model: Model): boolean {
     }
     // Or can an assert come in the place of a value that a binding brings?
     const joined = new Set(bound.map((id) => groups.of(id)));
+    const fixed = new Set(written.filter((w) => w.attrs.defaultValue !== true).map((w) => groups.of(w.id)));
+    isFixed = (id) => fixed.has(groups.of(id));
     may = asserted.some((id) => joined.has(groups.of(id)) && of.has(groups.of(id))) || [...of.values()].some((all) => [true, false].some((isDefault) => twoThatDiffer(all.filter((g) => (g.attrs.defaultValue === true) === isDefault)) !== undefined));
   }
-  MAY_DISPUTE.set(model, { rev: model.rev, may });
+  MAY_DISPUTE.set(model, { rev: model.rev, may, isFixed });
   return may;
 }
 
@@ -312,7 +315,9 @@ class Joins {
     // A part that has a value of its own keeps it: that the package's binding says another is told of the binding.
     if (own.some(isBound)) return own.filter(isBound);
     const lenders = slots.length === 0 ? [] : this.lendersOf(slots[0]!);
-    const held = [...own, ...lenders.filter(isKept).flatMap((s) => valuesHeldBy(this.model, s.feature))];
+    // Nor is a default lent where some part has a value written with `=` for it, which reaches the others through the package's feature (decision 10).
+    const isFixed = MAY_DISPUTE.get(this.model)?.isFixed;
+    const held = [...own, ...lenders.filter(isKept).flatMap((s) => valuesHeldBy(this.model, s.feature)).filter((g) => isBound(g) || isFixed?.(g.id) !== true)];
     // A default gives way to a value written with `=`, and to one put in the place of the model's.
     return held.some(isBound) || ![...slots, ...lenders].every(isKept) ? held.filter(isBound) : held;
   }

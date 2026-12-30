@@ -168,6 +168,20 @@ describe('a value the model gives once, and an assert that says another', () => 
     for (const reader of ['check', 'numeric']) expect([said[`${reader} c1`], said[`${reader} c2`]]).toEqual(['T', 'F']);
   }, 60_000);
 
+  // v.p2.load is 5, so M is, and so is every other load: neither M's default nor p4's stands.
+  it('takes no default the package lends where a part fixes the value for all', async () => {
+    const said = await says('part def Q { attribute m : Real; } attribute M : Real default = 9.0; bind Q::m = M; part p4 : Q { attribute :>> m default = 7.0; } part def W { attribute L : Real; part p2 : Q; bind p2.m = L; } part v : W { attribute :>> L = 5.0; } part p3 : Q; constraint c1 { p3.m <= 6.0 } constraint c2 { v.p2.m <= 6.0 }', ['numeric']);
+    expect(said).toEqual({ 'numeric c1': 'T', 'numeric c2': 'T' });
+  }, 60_000);
+
+  it('reads the value an edit gave, not the text it was written with', async () => {
+    const m = await load('part def E { attribute r : Real default = 1.0; } part def Car { attribute L : Real = 50.0; part left : E; bind left.r = L; } part h { part b : Car; constraint c { b.left.r <= 6.0 } }');
+    const c = () => [checkConstraints(m), checkConstraintsNumeric(m)].map((rows) => rows.find((r) => m.get(r.id)?.declaredName === 'c')?.result);
+    expect(c()).toEqual(['violated', 'violated']);
+    m.setAttrs(resolveFullName(m, 'P::Car::L', null)!.id, { value: 5.0 });
+    expect(c()).toEqual(['satisfied', 'satisfied']);
+  }, 60_000);
+
   // A holds a B and B holds an A, without end: that is no model of anything, but the check still has to come to its end.
   it('comes to an end where two definitions contain one another', async () => {
     const m = await load('part def A { attribute r : Real; part b1 : B; bind b1.s = r; } part def B { attribute s : Real; part a1 : A; bind a1.r = s; } part x : A; constraint c { x.r >= 2.0 } attribute k : Real = 1.0; attribute n : Real = 2.0; bind k = n;');

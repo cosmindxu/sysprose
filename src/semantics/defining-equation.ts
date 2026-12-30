@@ -18259,9 +18259,10 @@ function compareQuantities(a: ElementRecord, b: ElementRecord): WrittenCompariso
   return equalRationals(sa, sb) ? 'same' : 'differs';
 }
 
-/** A literal value as the exact decimal written — its `valueText`, else the number's shortest spelling. */
+/** A literal value as the exact decimal written — its `valueText`, else the number's shortest spelling, as where an edit left the text behind. */
 function magnitudeOf(f: ElementRecord): Rational | undefined {
-  const text = typeof f.attrs.valueText === 'string' ? f.attrs.valueText : String(f.attrs.value);
+  const lexeme = f.attrs.valueText;
+  const text = typeof lexeme === 'string' && (typeof f.attrs.value !== 'number' || Number(lexeme) === f.attrs.value) ? lexeme : String(f.attrs.value);
   return decimalRational(text) ?? (typeof f.attrs.value === 'number' ? decimalRational(String(f.attrs.value)) : undefined);
 }
 
