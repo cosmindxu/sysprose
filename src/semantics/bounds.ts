@@ -100,7 +100,7 @@ import { askedByName, type AskedByName } from './asked-of';
 import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
 import { namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
-import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
+import { equatedPartsMeasureRefusal, joinedDefaultsOf, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
 import { before, isSign, textOf, tokensOf } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName } from './inheritance';
@@ -768,7 +768,7 @@ function gather(
   read: AskedReading & { rows: readonly Obligation[]; free: ReadonlySet<string> },
   place: Place | undefined,
   contracts: readonly Contract[],
-  opts: { measureId: ElementId; measureSymbol?: string; measureSpelling?: string; withRequirements?: boolean },
+  opts: { measureId: ElementId; measureSymbol?: string; measureSpelling?: string; withRequirements?: boolean; freeAll?: boolean },
   released: string[],
 ): Prepared & { more: ElementId[]; read: ElementId[]; others: ElementId[]; lending: ElementId[] } {
   const { rows, free } = read;
@@ -912,7 +912,11 @@ function gather(
       (value !== undefined ? refusalSentence(value.derivation, measureName, value.byDefinition) : undefined) ??
       // Nor has one an asserted relation gives it over a name of two values: of those the model states for a feature,
       // these axioms may hold one alone, the other being of the part it is bound to (`f.u` beside `:>> e.u = 2 [kg]; bind e.u = f.u`).
-      (free.size > 0 ? undefined : twoValuesAmong(model, kept.flatMap((a) => a.rows)));
+      (free.size > 0 ? undefined : twoValuesAmong(model, kept.flatMap((a) => a.rows))) ??
+      // Nor is there an end over two defaults that a binding joins and that differ: with neither of them read it was "no limit".
+      // A default that is released is none in the reading that is asked: where one is left, or none, there is nothing to choose between.
+      (opts.freeAll === true ? [] : [...new Set([measureName, ...kept.flatMap((a) => a.rows.flatMap((r) => r.row.vars.map((v) => v.qualifiedName)))])])
+        .map((x) => joinedDefaultsOf(read.model, x)).find((why) => why !== undefined);
     const readsNone = (is: (symbol: string) => boolean) => (a: Assertion): boolean => a.rows.every((r) => r.row.vars.every((x) => !is(x.qualifiedName)));
     // Of constants it does not read, by itself or by another, it is no matter that they cannot hold; of those tied to one it reads it is.
     const amongConstants = assertions.filter(readsNone((x) => !facts.isOfNobody(x)));
