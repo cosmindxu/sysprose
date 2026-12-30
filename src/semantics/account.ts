@@ -861,8 +861,8 @@ export interface Flag {
    */
   how: 'replaces' | 'adds';
   why: string;
-  /** Of `A3`: it is said of another part alone, and takes the place of nothing here. */
-  alone?: true;
+  /** Of `A3`: it takes the place of nothing here. It is said of another part `alone`, or which thing a reference is, is `open`. */
+  asks?: 'alone' | 'open';
 }
 
 /**
@@ -886,20 +886,21 @@ export function misreadRows(reading: Model, rows: readonly Obligation[], asserte
   return drain(misreadRowsSteps(reading, rows, asserted));
 }
 export function* misreadRowsSteps(reading: Model, rows: readonly Obligation[], asserted = false): Steps<Misread> {
-  const { flags, aside } = yield* accountSteps(reading, rows, asserted);
+  const { flags, aside: others } = yield* accountSteps(reading, rows, asserted);
   const of = new Map<string, Flag[]>();
   for (const f of flags) if (f.rule === 'A3') for (const id of f.rows ?? []) push(of, id, f);
   const model = statedIn(reading);
   const apart = new Map<string, Apart>();
-  for (const id of new Set([...of.keys(), ...aside.keys()])) {
+  for (const id of new Set([...of.keys(), ...others.keys()])) {
     const its = of.get(id) ?? [];
-    if (!its.every((f) => f.alone === true)) continue;
-    const said = new Set(its.map((f) => f.statement));
-    const more = new Set(aside.get(id));
+    if (!its.every((f) => f.asks !== undefined)) continue;
+    const [said, open] = (['alone', 'open'] as const).map((k) => new Set(its.filter((f) => f.asks === k).map((f) => f.statement))) as [Set<ElementId>, Set<ElementId>];
+    const more = new Set(others.get(id));
     const out = rows.filter((r) => more.has(r) || (r.role === 'axiom' && said.has(writtenAs(model, reading, baseOf(r)))));
-    apart.set(id, { rows: out.map((r) => r.element.id), statements: [...new Set(out.map(baseOf))], isHeld: its.length > 0, said: [...new Set([...said, ...[...more].map((r) => writtenAs(model, reading, baseOf(r)))])].map((x) => (model.has(x) ? spoken(model, x) : x)).join(', ') });
+    const aside = [...new Set([...said, ...[...more].map((r) => writtenAs(model, reading, baseOf(r)))])].map((x) => (model.has(x) ? spoken(model, x) : x));
+    apart.set(id, { rows: out.map((r) => r.element.id), statements: [...new Set(out.map(baseOf))], isHeld: its.length > 0, isOpen: open.size > 0, note: [aside.length === 0 ? '' : `${aside.join(', ')} is said of another part alone, and the answer does not rest on it`, open.size === 0 ? '' : `which thing is meant by ${[...open].map((x) => spoken(model, x)).join(', ')} is not followed, and the answer is the same whichever it is`].filter((x) => x !== '').join('; ') });
   }
-  return { why: new Map([...of].map(([id, its]) => [id, (its.filter((f) => f.alone !== true).at(-1) ?? its.at(-1)!).why])), apart };
+  return { why: new Map([...of].map(([id, its]) => [id, (its.filter((f) => f.asks === undefined).at(-1) ?? its.at(-1)!).why])), apart };
 }
 
 /** One relation, asked in one place. */
@@ -1081,9 +1082,9 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
     const isOfPackage = owner === undefined || owner.eClass.endsWith('Package');
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) continue;
-    const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation, alone = false): void => {
+    const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation, asks?: Flag['asks']): void => {
       const hit = flags.find((f) => f.rule === rule && f.goal === goal && f.place === place && f.statement === statement);
-      if (hit === undefined) flags.push({ rule, goal, place, statement, how, why, ...(alone ? { alone: true as const } : {}), ...(row === undefined ? {} : { rows: [row.element.id] }) });
+      if (hit === undefined) flags.push({ rule, goal, place, statement, how, why, ...(asks === undefined ? {} : { asks }), ...(row === undefined ? {} : { rows: [row.element.id] }) });
       else if (row !== undefined) hit.rows = [...(hit.rows ?? []), row.element.id];
     };
 
@@ -1134,7 +1135,7 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
       const [read, named, rests] = [got.read, got.named, got.rests].map((s) => new Set([...s].map(written))) as [Set<ElementId>, Set<ElementId>, Set<ElementId>];
       // What a requirement in the one asked assumes is in the words of its clause: `assumed implies required`.
       if (r.instance?.through !== undefined) for (const p of a.bearing.premises) read.add(p);
-      for (const id of a.bearing.past) if (!named.has(id)) say('A3', a.place, id, 'replaces', `it is read through ${spoken(model, id)}, and what that is given as is no name this tool follows`, r);
+      for (const id of a.bearing.past) if (!named.has(id)) say('A3', a.place, id, 'replaces', `it is read through ${spoken(model, id)}, and what that is given as is no name this tool follows`, r, 'open');
       read.add(goal);
       // The same number of the same feature, said once more: a row that reads either has read both.
       const told = new Set([...read].flatMap((id) => { const v = model.get(id); return v !== undefined && isPlainNumber(v) && (a.bearing.facts.has(id) || a.bearing.givenWay.has(id)) ? [`${things.lineOf(id)} ${numberOf(v)}`] : []; }));
@@ -1155,7 +1156,7 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
         const by = its.ownerId === null ? undefined : model.get(its.ownerId);
         // An assertion of one thing, read by a symbol of every thing of the type. A check takes no value of one that gives none.
         if (asserted && !/(?<![<>!=])==(?!=)/.test(String(its.attrs.expression ?? ''))) continue;
-        if (rests.has(id) && isAsserted(its) && by !== undefined && isUsage(by.eClass) && things.generalsOf(by).length > 1) say('A3', a.place, id, 'replaces', `it rests on ${spoken(model, id)}, which is said of ${effectiveQualifiedName(model, by.id)} alone`, r, true);
+        if (rests.has(id) && isAsserted(its) && by !== undefined && isUsage(by.eClass) && things.generalsOf(by).length > 1) say('A3', a.place, id, 'replaces', `it rests on ${spoken(model, id)}, which is said of ${effectiveQualifiedName(model, by.id)} alone`, r, 'alone');
       }
       const others = [...got.refused].filter((q) => isOfAnother(model, things, a.bearing, q, written));
       if (others.length > 0) aside.set(r.element.id, others);

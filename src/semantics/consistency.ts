@@ -108,7 +108,7 @@ import { effectiveQualifiedName, generalizationsOf, subjectTypeOf } from './inhe
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
 import { listedNumberRows } from './listed-numbers';
-import { askedBack, asideSentence, counts, type Back } from './asked-back';
+import { askedBack, counts, type Back } from './asked-back';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
@@ -851,7 +851,7 @@ function prepare(model: Model, withValues: boolean, back?: Back): Prepared {
     : [...new Set(literalRows.map((r) => r.element.qualifiedName))].sort();
   // Each instance's value is its own once released, and what a special or a part asserts of it is of no other ({@link releasedRows}).
   const { model: reading, rows: filed, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
-  const asked = askedBack(askedRows(reading, filed), back);
+  const asked = askedBack(askedRows(reading, filed), back, released.length > 0);
   const rows = [...asked, ...listedNumberRows(reading, asked)];
   const releasedIds = new Set(withValues ? [] : literalRows.map((r) => r.element.id));
 
@@ -1214,8 +1214,8 @@ export async function checkConsistency(
   }
 
   // What reads something that is said of another part alone is asked again without that, and with all of it.
-  const held = new Map(back !== undefined ? [] : prepared.rows.flatMap((r) => (r.apart?.isHeld === true ? [[r.element.id, r.apart.said] as const] : [])));
-  const saidIn = (g: ConsistencyGroup): string => [...new Set(g.outcome === 'inconclusive' ? g.refused.flatMap((r) => held.get(r.id) ?? []) : [])].join(', ');
+  const held = new Map(back !== undefined ? [] : prepared.rows.flatMap((r) => (r.apart?.isHeld === true ? [[r.element.id, r.apart.note] as const] : [])));
+  const saidIn = (g: ConsistencyGroup): string => [...new Set(g.outcome === 'inconclusive' ? g.refused.flatMap((r) => held.get(r.id) ?? []) : [])].join('; ');
   if (out.some((g) => saidIn(g) !== '')) {
     const inFull = async (how: Back): Promise<Map<string, ConsistencyGroup>> => {
       const again = await checkConsistency(stated, opts, { ...asked, back: how });
@@ -1225,7 +1225,7 @@ export async function checkConsistency(
     const [without, all] = [await inFull('without'), await inFull('all')];
     for (const [i, g] of out.entries()) {
       const its = saidIn(g) === '' ? undefined : counts(without.get(keyOf(g)), all.get(keyOf(g)), (x) => x.outcome === 'inconsistent', (a, b) => a.outcome === b.outcome);
-      if (its !== undefined && its.outcome !== 'inconclusive') out[i] = keepClasses({ ...its, detail: `${its.detail}. ${asideSentence(saidIn(g))}` }, its);
+      if (its !== undefined && its.outcome !== 'inconclusive') out[i] = keepClasses({ ...its, detail: `${its.detail}. ${saidIn(g)}` }, its);
     }
   }
 

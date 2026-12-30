@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { attachEvidence, evidenceStatus } from '../../src/api/evidence';
-import { verifyModel, type VerifyReport } from '../../src/api/verification';
+import { boundsReport, verifyModel, type VerifyReport } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
 
 const load = async (body: string) => {
@@ -227,4 +227,32 @@ describe('every way something of a type gives a default another value', () => {
       expect(await claims(`part def S1 { ${T} part s : S { ${T} ${say} } }`), say).toEqual(['proved']);
     }
   }, 120_000);
+});
+
+describe('a default by which a condition chooses what a reference is', () => {
+  // r is two, 9 V, at an amp of 1; with one over 2 it is the lamp of 7 V.
+  const SHIP = `part def L { attribute v : Real default 1.0; } part def Ship { attribute g : Real default 5.0; attribute amp : Real default 1.0;
+    part lamp : L { attribute :>> v = 7.0; } part two : L { attribute :>> v = 9.0; } ref part r : L = if amp > 2.0 ? lamp else two; }`;
+  const OF_EVERY = 'requirement every { subject b : Ship; require constraint { b.r.v >= 8.0 } }';
+
+  it.each([
+    ['that nothing gives another value', '', ['every proved']],
+    ['that a special gives another', 'part def Big :> Ship { attribute :>> amp = 3.0; }', [`every ${DEFAULT} Ship::amp=1.0 not Big=3.0?`]],
+    ['that a part gives another', 'part big : Ship { attribute :>> amp = 3.0; }', [`every ${DEFAULT} Ship::amp=1.0 not big=3.0`, 'every in big refuted']],
+    ['beside one that is not read for it', 'part big : Ship { attribute :>> g = 3.0; }', ['every proved']],
+  ])('%s', async (_name, more, expected) => {
+    expect(await both(`${SHIP} ${more} ${OF_EVERY}`)).toEqual(expected);
+  }, 60_000);
+
+  it.each([
+    ['in a part', 'part b : Ship { flow from g to amp; }', 'inconclusive'],
+    ['from elsewhere', 'part b : Ship; part sea { attribute w : Real = 4.0; flow from w to b.amp; }', 'inconclusive'],
+    ['to another value', 'part b : Ship; part sea { attribute w : Real = 4.0; flow from w to b.g; }', 'proved'],
+  ])('and one that a flow gives another value once it has carried, %s', async (_name, parts, word) => {
+    const body = `${SHIP} ${parts} constraint one { b.r.v >= 8.0 }`;
+    const { results } = await verifyModel(await load(body), { engine: 'smt' });
+    expect(results.find((r) => r.clause.qualifiedName === 'P::one')!.claim).toBe(word);
+    const { bounds } = await boundsReport(await load(body), { measure: 'b.r.v', sense: 'both' });
+    expect(bounds.map((b) => b.value ?? b.outcome)).toEqual(word === 'proved' ? [9, 9] : [word, word]);
+  }, 60_000);
 });

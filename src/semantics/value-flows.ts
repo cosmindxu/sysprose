@@ -39,6 +39,7 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
       m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: { ...turned, carries: true } });
       withoutDefault(m, e.ownerId, f.target);
     }
+    chosenAgain(m, flows);
   });
   // A flow to `r.x`, where r is w, is one to `w.x`: no other name of a value is read on where a binding would hold it back.
   const reading = bound && readAsOneThing(bound);
@@ -86,6 +87,14 @@ function pathTo(model: Model, ownerId: string | null, id: string, chain: unknown
     if (at.ownerId !== null && isPackage(model.get(at.ownerId))) return [effectiveQualifiedName(model, at.ownerId), ...steps.slice(0, 1)].join('::') + steps.slice(1).map((x) => `.${x}`).join('');
   }
   return undefined;
+}
+
+/** A reference that a condition over what is given chose, `ref part r = if amp > 2.0 ? lamp else two;`, is what its text says: which one that is, is asked again. */
+function chosenAgain(m: Model, flows: readonly ValueFlow[]): void {
+  const given = new Set(flows.flatMap((f) => [f.target, ...redefinedClosure(m, m.require(f.target)).map((g) => g.id)]));
+  for (const e of m.all()) {
+    if (e.attrs.chosenBy !== undefined && Object.keys(e.attrs.chosenOn ?? {}).some((id) => given.has(id))) m.setAttrs(e.id, { value: e.attrs.chosenBy, chosenBy: undefined, chosenOn: undefined });
+  }
 }
 
 /** What a flow of its own type is to is given in each of that type: its `default` is that of none, once the flow has carried. */
@@ -180,6 +189,8 @@ function flowsReached(model: Model, flows: readonly ValueFlow[], { rows, all }: 
     for (const v of r.vars) symbols.add(v.qualifiedName);
   }
   const joined = flows.filter((f) => met.has(`${f.id}::equality`));
-  const near = anything ? [...flows] : flows.filter((f) => joined.includes(f) || [f.source, f.target].some((id) => lineOf(id).some((g) => features.has(g))));
+  // What a condition read to choose which thing a name is, no row reads.
+  const choosing = new Set(model.all().flatMap((e) => Object.keys(e.attrs.chosenOn ?? {})));
+  const near = anything ? [...flows] : flows.filter((f) => joined.includes(f) || lineOf(f.target).some((g) => choosing.has(g)) || [f.source, f.target].some((id) => lineOf(id).some((g) => features.has(g))));
   return { joined, near };
 }

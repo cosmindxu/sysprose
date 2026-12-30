@@ -53,8 +53,8 @@ async function compareSets(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
       const parts = d.places.filter((p) => !p.kinds.includes(p.name));
       // One that a part is said to satisfy is asked of that part alone (SysML 7.21.4), and one that nobody is, of each.
       const of = (p: Place, some: readonly Asked[]): Asked[] => some.filter((r) => r.by === undefined || r.by === p.name);
-      // At the values each part has its own, and what is asked of each is asked at these.
-      const things = [place, ...parts.filter((p) => members.some((r) => r.by === p.name || (withValues && r.by === undefined && p.kinds.includes(r.of))))];
+      // What is asked of each is asked of every part there is, by its own values and by what is said of it alone.
+      const things = [place, ...parts.filter((p) => members.some((r) => r.by === p.name || (r.by === undefined && p.kinds.includes(r.of))))];
       const all = (some: readonly Asked[], stands: Stands): Claim[] => things.map((p) => asked(p, of(p, some), stands));
       const stands: Stands = { given: withValues };
       const can = all(members, stands).every(mayHold);

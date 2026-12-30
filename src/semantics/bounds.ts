@@ -102,7 +102,7 @@ import { namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, joinedDefaultsOf, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
-import { askedBack, asideSentence, counts, type Back } from './asked-back';
+import { askedBack, counts, type Back } from './asked-back';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { before, isSign, textOf, tokensOf } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName } from './inheritance';
@@ -750,7 +750,7 @@ export function prepareBounds(
     const worklist = { whole, measured: opts.measureId };
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
     const reading = run?.model ?? asked.model;
-    const rows = askedBack(reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows, opts.back);
+    const rows = askedBack(reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows, opts.back, released.length > 0);
     const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
     // Nothing is asked for twice: without a place nothing is taken in, and what is asked for stays asked for.
@@ -1152,7 +1152,7 @@ async function checkBoundsBack(model: Model, opts: BoundsOptions, rollup: ClassR
     if (b.outcome !== 'inconclusive') return b;
     const [less, more] = [without, all].map((x) => x.bounds.find((c) => c.sense === b.sense));
     const its = counts(less, more, (x) => x.outcome === 'vacuous', isSameBound);
-    return its === undefined || its.outcome === 'inconclusive' ? b : { ...its, detail: `${its.detail}. ${asideSentence(apart)}` };
+    return its === undefined || its.outcome === 'inconclusive' ? b : { ...its, detail: `${its.detail}. ${apart}` };
   });
   return { ...found, bounds, checks: found.checks + without.checks + all.checks };
 }
@@ -1216,7 +1216,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     const why = status === 'unsat' ? `there can be no such \`${prepared.thing}\`: what is said of it cannot hold together (core ${core.length > 0 ? core.join(', ') : 'the solver named none'}). ${census}` : undefined;
     bounds = bounds.map((b) => (b.outcome !== 'vacuous' ? b : why === undefined ? open(b, `what is said of other things cannot hold together, and that says nothing of \`${prepared.thing}\``) : { ...b, detail: why }));
   }
-  return { ...result, bounds, checks, apart: [...new Set(prepared.relevantRefusedRows.flatMap(({ row }) => (row.apart?.isHeld === true ? [row.apart.said] : [])))].join(', ') };
+  return { ...result, bounds, checks, apart: [...new Set(prepared.relevantRefusedRows.flatMap(({ row }) => (row.apart?.isHeld === true ? [row.apart.note] : [])))].join(', ') };
 }
 
 /** What the solver says of what was prepared. */

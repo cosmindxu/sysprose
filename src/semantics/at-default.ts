@@ -67,13 +67,16 @@ export class DefaultsRestedOn {
     private readonly free: ReadonlySet<string>,
   ) {}
 
-  of(row: Obligation): readonly { feature: ElementId; said: AtDefault }[] {
+  /** `isChosen`: a condition reads the default and chooses which thing a name of the row is, so the row itself is another one without it. */
+  of(row: Obligation): readonly { feature: ElementId; said: AtDefault; isChosen: boolean }[] {
     const varied = this.typesOf(row).flatMap((t) => this.variedIn(t).map(([, v]) => [t, v] as const));
     // The rows of the same relation in other places: a part of a part that a binding gives another value has one, and is no special.
     const asked = this.rows.filter((r) => r.role === 'obligation' && r !== row && r.instance !== undefined && (r.instance.baseId === row.element.id || r.instance.baseId === row.instance?.baseId));
     if (varied.length === 0 && (asked.length === 0 || row.instance !== undefined)) return [];
     const kept = footprintOf(this.model, row, { rows: this.rows, free: this.free });
     const read = new Set(this.rows.filter((r) => r.source === 'feature-value' && kept.has(r.element.id)).map((r) => valueRowOf(r)));
+    const chosen = this.choosing(row, kept);
+    for (const id of chosen) read.add(id);
     const once = new Map<ElementId, Varied>();
     for (const [type, all] of varied) {
       if (!read.has(all.feature.id)) continue;
@@ -101,7 +104,21 @@ export class DefaultsRestedOn {
       }).filter((o) => o.asked || v.alone || !everywhere);
       return otherwise.length === 0 ? [] : [{ feature: v.feature.id, said: { feature: defs.qualifiedNameOf(v.feature.id), value: v.value, otherwise } }];
     });
-    return [...joined, ...stated];
+    return [...joined, ...stated].map((x) => ({ ...x, isChosen: chosen.has(x.feature) }));
+  }
+
+  /** What states the numbers of the conditions that chose what a reference is, `ref part r = if amp > 2.0 ? lamp else two;`, on the way of a name the row rests on. */
+  private choosing(row: Obligation, kept: ReadonlySet<ElementId>): ReadonlySet<ElementId> {
+    const out = new Set<ElementId>();
+    for (const r of [row, ...this.saidBeside(row), ...this.rows.filter((x) => kept.has(x.element.id))]) {
+      const at = r.instance?.contextId ?? this.model.get(r.element.id)?.ownerId;
+      if (at == null) continue;
+      const there = sharedDefinitions(this.model).denote(at);
+      for (const v of r.vars) v.path.split('.').forEach((_, k, steps) => {
+        for (const id of Object.keys(there.get(steps.slice(0, k).join('.'))?.feature.attrs.chosenOn ?? {})) out.add(id);
+      });
+    }
+    return out;
   }
 
   /** Does the default `f`, by whatever path the relation's owner has it, give way in the part `at` of another? */
@@ -166,8 +183,8 @@ export class DefaultsRestedOn {
 
   /** The row, and the other relations of its requirement. */
   private saidBeside(row: Obligation): Obligation[] {
-    const id = this.withSubject(row) ?? row.requirement!.id;
-    return this.rows.filter((r) => r.element.id === row.element.id || r.requirement?.id === id || this.model.ancestors(r.element.id).some((a) => a.id === id));
+    const id = this.withSubject(row) ?? row.requirement?.id;
+    return id === undefined ? [] : this.rows.filter((r) => r.element.id === row.element.id || r.requirement?.id === id || this.model.ancestors(r.element.id).some((a) => a.id === id));
   }
 
   /** Is this `satisfy`'s part one with the defaults as they stand, and without a row of its own? */

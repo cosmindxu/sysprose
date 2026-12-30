@@ -57,7 +57,7 @@ import {
   type ContractSubject,
   type Refusal,
 } from '../semantics/contracts';
-import { askedBack, asideSentence, counts, type Back } from '../semantics/asked-back';
+import { askedBack, counts, type Back } from '../semantics/asked-back';
 import { releasedRows } from '../semantics/released-values';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from '../semantics/value-flows';
 import { requirementStatement } from '../semantics/requirements';
@@ -2028,7 +2028,7 @@ async function judgeBack(how: typeof judge, input: Parameters<typeof judge>[0]):
   if (asked.size === 0) return judged;
   const found = new Map<ElementId, ObligationVerdict>();
   const again = async (back: Back, of: ReadonlySet<ElementId>): Promise<Map<ElementId, ObligationVerdict>> => {
-    const rows = askedBack(input.rows, back, of).filter((r) => r.role !== 'obligation' || of.has(r.element.id));
+    const rows = askedBack(input.rows, back, input.free.size > 0, of).filter((r) => r.role !== 'obligation' || of.has(r.element.id));
     return new Map((await how({ ...input, rows })).map((r) => [r.clause.id, r] as const));
   };
   const isProof = (r: ObligationVerdict): boolean => r.claim === 'proved' || r.claim === 'holds-at-default' || r.claim === 'vacuous';
@@ -2045,7 +2045,7 @@ async function judgeBack(how: typeof judge, input: Parameters<typeof judge>[0]):
   }
   return judged.map((r) => {
     const its = found.get(r.clause.id);
-    return its === undefined ? r : { ...its, detail: `${its.detail}; ${asideSentence(rowOf.get(r.clause.id)!.apart!.said)}` };
+    return its === undefined ? r : { ...its, detail: `${its.detail}; ${rowOf.get(r.clause.id)!.apart!.note}` };
   });
 }
 
@@ -2069,6 +2069,8 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
     const varied = r.discharged && !r.tautology && row !== undefined ? rests.of(row) : [];
     if (varied.length === 0) continue;
     resting.set(r.clause.id, varied.map((v) => v.said));
+    // Asked without the default, it would still be about what that chose.
+    if (varied.some((v) => v.isChosen)) continue;
     const without = varied.map((v) => v.feature).sort();
     const key = without.join(' ');
     const group = asked.get(key) ?? { without: new Set(without), rows: new Set<ElementId>() };

@@ -68,3 +68,31 @@ describe('what is said of another part alone', () => {
     expect(results.map((r) => `${r.clause.qualifiedName} ${r.claim}`)).toContain('P::r::q::«ConstraintUsage» in P::p vacuous');
   }, 60_000);
 });
+
+describe('what is read through a reference that is not followed', () => {
+  // Which of the two r is hangs on n, which nobody gives. Each says that its v is 1, and so does r of itself; its w is 6 by its type.
+  const boat = (said: string): string => `part def L { attribute v : Real; attribute w : Real = 6.0; }
+    part def Boat { attribute n : Real; part lamp : L { assert constraint { v == 1.0 } } part two : L { assert constraint { v == 1.0 } } ref part r : L = if n > 2.0 ? lamp else two${said} }`;
+  const asks = (relation: string): string => `requirement one { subject b : Boat; require constraint { ${relation} } }`;
+  const wordOf = async (says: string): Promise<string[]> => (await verifyModel(await load(says), { engine: 'smt' })).results.map((r) => r.claim);
+  const setsOf = async (says: string, withValues: boolean): Promise<string[]> => (await consistencyReport(await load(says), { withValues })).groups.map((g) => g.outcome);
+
+  it('what its own body and its type fix it has, whichever thing it is', async () => {
+    const body = boat(' { attribute :>> v = 1.0; }');
+    expect(await wordOf(`${body} ${asks('b.r.v <= 2.0')}`)).toEqual(['proved']);
+    expect(await wordOf(`${body} ${asks('b.r.v >= 2.0')}`)).toEqual(['refuted']);
+    expect(await wordOf(`${boat(';')} ${asks('b.r.w >= 5.0')}`)).toEqual(['proved']);
+    expect(await setsOf(`${body} ${asks('b.r.v >= 2.0')}`, true)).toEqual(['inconsistent']);
+    const { results } = await verifyModel(await load(`${body} ${asks('b.r.v <= 2.0')}`), { engine: 'smt' });
+    expect(results[0]!.detail).toContain('is not followed, and the answer is the same whichever it is');
+  }, 60_000);
+
+  it('but once its number is let go of, a design found is none: the thing it is says more', async () => {
+    // Of both v is 1: there is no r with 2.
+    expect(await setsOf(`${boat(' { attribute :>> v = 1.0; }')} ${asks('b.r.v >= 2.0')}`, false)).toEqual(['inconclusive']);
+  }, 60_000);
+
+  it('and what neither fixes is not read', async () => {
+    expect(await wordOf(`${boat(';')} ${asks('b.r.v <= 2.0')}`)).toEqual(['inconclusive']);
+  }, 60_000);
+});
