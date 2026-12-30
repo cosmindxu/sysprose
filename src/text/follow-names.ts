@@ -11,7 +11,7 @@ import { resolveFullName } from '@semantics/bind';
 import { after, before, isSign, partsOf, tokensOf, unitText, WORDS } from '@semantics/expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName } from '@semantics/inheritance';
 import { resolveInherited } from '@semantics/resolve-names';
-import { endText, featureCopied, importedText, isStaleCopy, pathTo, quoteName } from './serializer';
+import { endsByPath, featureCopied, importedText, isStaleCopy, pathTo, quoteName } from './serializer';
 
 /**
  * Where names are written, by the attribute that holds them, one text or a list of them, and from where each is looked up: from
@@ -192,8 +192,8 @@ interface Held {
   text: string;
 }
 
-/** Every text of `el` that names something. */
-function textsAt(model: Model, el: ElementRecord): Held[] {
+/** Every text of `el` that names something; with `asked`, no end whose copy has none of those names. */
+function textsAt(model: Model, el: ElementRecord, asked?: ReadonlySet<string>): Held[] {
   const out: Held[] = [];
   for (const field of Object.keys(HOLDS_NAMES)) {
     const held = el.attrs[field];
@@ -205,10 +205,13 @@ function textsAt(model: Model, el: ElementRecord): Held[] {
   if (saysByName(model, el)) out.push({ field: 'declaredName', text: el.attrs.assignsPath === true || /[.:]/.test(el.declaredName!) ? el.declaredName! : quoteName(el.declaredName!) });
   else if (filledByName(model, el) !== undefined) out.push({ field: 'filled', text: quoteName(el.declaredName!) });
   for (const which of ['source', 'target'] as const) {
-    // The path to a copy is made of names when it is written, so there is none to write anew.
-    const end = el[which]?.length === 1 ? model.get(el[which]![0]!) : undefined;
-    const text = end?.attrs.implicit === true ? endText(model, el, which) : undefined;
-    if (text !== undefined) out.push({ field: which, text });
+    // The path to a copy is made of names when it is written, so there is none to write anew: this one is to tell it by.
+    const end = el[which]?.length === 1 && endsByPath(el) ? model.get(el[which]![0]!) : undefined;
+    if (end?.attrs.implicit !== true) continue;
+    const [name, head] = [end.declaredName, end.attrs.endHead].map((n) => (typeof n === 'string' && n !== '' ? n : undefined));
+    if ((head ?? name) === undefined || (asked !== undefined && ![name, head].some((n) => n !== undefined && asked.has(n)))) continue;
+    const of = end.ownerId === null ? undefined : effectiveNameOf(model, model.require(end.ownerId));
+    out.push({ field: which, text: [of, head ?? name].filter((n) => n !== undefined).map((n) => quoteName(n!)).join('.') });
   }
   return out;
 }
@@ -257,7 +260,7 @@ function textsOf(model: Model, asked?: ReadonlySet<string>): Text[] {
   const out: Text[] = [];
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
-    for (const held of textsAt(model, el)) {
+    for (const held of textsAt(model, el, asked)) {
       const said = saidIn(model, el, held, asked);
       if (said.length > 0) out.push({ id: el.id, held, said });
     }
@@ -290,7 +293,7 @@ export function followNames(model: Model, change: () => void, renamed?: { id: El
     }
   }
   /** The copies that connections leave, each with what it copies, and which of the names of that it goes by. */
-  const copies = el === undefined ? [] : model.all().filter((c) => c.attrs.implicit === true && c.attrs.isLibrary !== true && !isStaleCopy(model, c)).flatMap((copy) => {
+  const copies = el === undefined ? [] : model.all().filter((c) => c.attrs.implicit === true && c.attrs.isLibrary !== true && [c.declaredName, c.attrs.endHead].some((n) => typeof n === 'string' && asked!.has(n)) && !isStaleCopy(model, c)).flatMap((copy) => {
     const of = featureCopied(model, copy);
     const called = of === undefined ? [] : namesOf(model, of);
     return of === undefined ? [] : [{ id: copy.id, of: of.id, name: called.indexOf(copy.declaredName), head: typeof copy.attrs.endHead === 'string' ? called.indexOf(copy.attrs.endHead) : -1 }];

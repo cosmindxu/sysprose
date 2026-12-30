@@ -2401,16 +2401,8 @@ export function featureCopied(model: Model, copy: ElementRecord): ElementRecord 
 /** The path that reads as `id` where `scope` is. */
 export const pathTo = (model: Model, id: ElementId, scope: ElementId | null, but?: ElementId): string => refTo(model, id, scope, (ref, at) => resolveFullName(model, ref, at, { exclude: but }));
 
-/** What the end of a connection, a binding or a flow is written as; `undefined` for another statement, and where nothing can be. */
-export function endText(model: Model, el: ElementRecord, which: 'source' | 'target'): string | undefined {
-  if (!CHAIN_STATEMENT_CLASSES.has(el.eClass) || (el[which]?.length ?? 0) === 0) return undefined;
-  try {
-    return endpoint(model, el, which);
-  } catch (err) {
-    if (err instanceof NoNameReachesEnd) return undefined;
-    throw err;
-  }
-}
+/** Is it a connection, a binding or a flow, whose ends are written as paths to what they reach? */
+export const endsByPath = (el: ElementRecord): boolean => CHAIN_STATEMENT_CLASSES.has(el.eClass);
 
 /** The most rounds {@link settleRedefinitions} makes: it stops at the first that moves nothing, so this only ends a cycle. */
 const MAX_SETTLE_ROUNDS = 64;
