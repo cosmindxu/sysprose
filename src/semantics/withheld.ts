@@ -6,9 +6,10 @@
  * Where a relation is asked in a place for what is said there alone (rule A2), and no value of it is worked out there, one line says so.
  */
 import { drain, type ElementId, type Model, type Steps } from '@core/index';
-import { misreadSteps } from './account';
+import { misreadRowsSteps, type Misread } from './account';
 import { checkConstraintsSteps, checkRowId, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { obligationsOf, obligationsSteps, type Obligation } from './obligations';
+import { readingFrom } from './path-values';
 import { flowSentence, flowsAsEqualities } from './value-flows';
 
 type Reading = NonNullable<ConstraintCheck['instances']>[number];
@@ -41,8 +42,9 @@ export type Undecided<R> = (row: R, why: string) => R;
 export function* withheldRowsSteps<R extends { id: string; result: ConstraintCheck['result'] }>(model: Model, rows: R[], again: (equal: Model) => Steps<R[]>, undecided: Undecided<R>): Steps<R[]> {
   if (!rows.some(isDecided)) return rows;
   try {
-    const why = yield* misreadSteps(model, yield* obligationsSteps(model, { places: true }, true), true);
+    const found = yield* misreadRowsSteps(model, yield* obligationsSteps(model, { places: true }, true), true);
     yield;
+    const { why } = yield* withoutOthers(model, found, new Map(rows.map((r) => [r.id, r])), function* (reading) { return new Map((yield* again(reading)).map((r) => [r.id, r])); });
     const its = why.size === 0 ? rows : rows.map((r) => (isDecided(r) && why.has(r.id) ? undecided(r, why.get(r.id)!) : r));
     const equal = flowsAsEqualities(model);
     if (equal === undefined || !its.some(isDecided)) return its;
@@ -58,14 +60,28 @@ export function* withheldRowsSteps<R extends { id: string; result: ConstraintChe
   }
 }
 
+/**
+ * `found`, without the rows that have the same word when what they read of another part alone is not said ({@link ./asked-back}): what is
+ * said of that one gives them no value.
+ */
+function* withoutOthers(model: Model, found: Misread, words: ReadonlyMap<string, Pick<ConstraintCheck, 'result'>>, again: (reading: Model) => Steps<ReadonlyMap<string, Pick<ConstraintCheck, 'result'>>>): Steps<Pick<Misread, 'why'>> {
+  const held = [...found.apart].filter(([id, a]) => a.isHeld && words.get(id) !== undefined && isDecided(words.get(id)!));
+  if (held.length === 0) return found;
+  const said = new Set(held.flatMap(([, a]) => a.statements));
+  const others = yield* again(readingFrom(model, (m) => { for (const id of said) if (m.has(id)) m.remove(id); }));
+  const same = new Set(held.flatMap(([id]) => (others.get(id)?.result === words.get(id)!.result ? [id] : [])));
+  return { why: new Map([...found.why].filter(([id]) => !same.has(id))) };
+}
+
 const notLookedAt = (e: unknown): string => `what may stand in the place of what this reads was not looked at (${e instanceof Error ? e.name : 'an error'}): a failure of this tool, reported, not dropped`;
 
 function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
   yield;
   const rows = yield* obligationsSteps(model, { places: true }, true);
   yield;
-  const why = yield* misreadSteps(model, rows, true);
+  const found = yield* misreadRowsSteps(model, rows, true);
   yield;
+  const { why } = yield* withoutOthers(model, found, checksByRow(checks), function* (reading) { return checksByRow(yield* checkConstraintsSteps(reading)); });
   const its = why.size === 0 ? checks : left(model, checks, (c) => why.get(c.id), (c, i) => why.get(checkRowId(c, i)) ?? (i.elementId === undefined ? undefined : why.get(`${c.id}@${i.elementId}`)));
   const equal = flowsAsEqualities(model);
   if (equal === undefined) return withPlaces(its, rows);

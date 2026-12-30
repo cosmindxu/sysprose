@@ -144,7 +144,8 @@ import { connectedTo, ofOneOfSeveral, overNamesOf } from './family-assertions';
 import { assertedByUsages, type InheritedAssertion } from './inherited-assertions';
 import { STEP_KINDS, unreadHere, writtenModel } from './path-values';
 import { askedElsewhere, type AskedElsewhere, type NotAsked } from './proof-contexts';
-import { accountOf, misread } from './account';
+import { accountOf, misreadRows, type Misread } from './account';
+import type { Apart } from './asked-back';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
@@ -294,6 +295,8 @@ export interface Obligation {
   ofPlace?: true;
   /** Why the relation is left undecided where another statement stands in the place of one it reads (rule A3): no engine decides it, by the values of the model either. */
   withheld?: string;
+  /** What it reads that is said of another part alone, where it reads nothing else that is not of its place: it is asked again without ({@link ./asked-back}). */
+  apart?: Apart;
   /**
    * Set on a row that reads a relation, or a binding, of a definition IN A
    * CONTEXT that specialises it — not where it is written. `baseId` is the
@@ -1109,7 +1112,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   if (!unrefused) {
     const whole = opts.scopeId === undefined ? out : obligationsOf(model, {}, true);
     refuseMeetingBounds(out, whole);
-    withhold(out, misread(model, whole));
+    withhold(out, misreadRows(model, whole));
   }
   if (opts.missing) return out.filter((o) => o.status === 'no-formal-clause' || o.status === 'not-encodable');
   if (opts.scopeId === undefined && !opts.fromKeywords && opts.maxInstanceGoals === undefined && opts.places !== true) {
@@ -1118,10 +1121,13 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   return out;
 }
 
-/** Leaves each goal undecided that reads something else than what stands in its place: `why`, by the id of its element ({@link misread}). */
-function withhold(rows: readonly Obligation[], why: ReadonlyMap<string, string>): void {
+/** Leaves each goal undecided that reads something else than what stands in its place: `why`, by the id of its element ({@link misreadRows}). */
+function withhold(rows: readonly Obligation[], { why, apart }: Misread): void {
   for (const o of rows) {
-    const detail = o.encodable === true ? why.get(o.element.id) : undefined;
+    if (o.encodable !== true) continue;
+    const other = apart.get(o.element.id);
+    if (other !== undefined) o.apart = other;
+    const detail = why.get(o.element.id);
     if (detail === undefined) continue;
     o.withheld = detail;
     o.encodable = { reason: 'unread-definition', detail };

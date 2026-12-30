@@ -57,6 +57,7 @@ import {
   type ContractSubject,
   type Refusal,
 } from '../semantics/contracts';
+import { askedBack, asideSentence, counts, type Back } from '../semantics/asked-back';
 import { releasedRows } from '../semantics/released-values';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from '../semantics/value-flows';
 import { requirementStatement } from '../semantics/requirements';
@@ -1668,7 +1669,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   const asStated = new Map(stated.map((r) => [r.element.id, r] as const));
 
   const judged: ObligationVerdict[] = (
-    await judgeOverDefaults({
+    await judgeBack(judgeOverDefaults, {
       model,
       rows,
       engine,
@@ -1684,7 +1685,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   const over = async (reading: Model, how = judge): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']>; words: readonly ObligationVerdict[] }> => {
     const { model: released, rows: filed, free } = releasedRows(reading, worklistOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
     const its = released === reading ? filed : withinBudget(released, askedRows(released, filed));
-    const words = await how({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
+    const words = await judgeBack(how, { model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
     return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])), words };
   };
   // What is asked of a part is not read where something else says more of it. What is proved of any one of the part's type, by what that
@@ -2009,6 +2010,43 @@ function caseFindings(c: VerificationCaseVerdict): Finding[] {
     });
   }
   return out;
+}
+
+/**
+ * `how`, and the rows it leaves undecided for what is said of another part alone asked again ({@link ../semantics/asked-back}): a proof
+ * without that counts, and a refutation that is one with all of it too. One that a check of the values confirms needs no more: what is
+ * not read of the other part is no value of this one.
+ */
+async function judgeBack(how: typeof judge, input: Parameters<typeof judge>[0]): Promise<ObligationVerdict[]> {
+  const judged = await how(input);
+  const rowOf = new Map(input.rows.map((r) => [r.element.id, r] as const));
+  const asked = new Map<string, Set<ElementId>>();
+  for (const r of judged) {
+    const apart = r.claim === 'inconclusive' ? rowOf.get(r.clause.id)?.apart : undefined;
+    if (apart !== undefined) asked.set(apart.rows.join(' '), (asked.get(apart.rows.join(' ')) ?? new Set()).add(r.clause.id));
+  }
+  if (asked.size === 0) return judged;
+  const found = new Map<ElementId, ObligationVerdict>();
+  const again = async (back: Back, of: ReadonlySet<ElementId>): Promise<Map<ElementId, ObligationVerdict>> => {
+    const rows = askedBack(input.rows, back, of).filter((r) => r.role !== 'obligation' || of.has(r.element.id));
+    return new Map((await how({ ...input, rows })).map((r) => [r.clause.id, r] as const));
+  };
+  const isProof = (r: ObligationVerdict): boolean => r.claim === 'proved' || r.claim === 'holds-at-default' || r.claim === 'vacuous';
+  for (const of of asked.values()) {
+    const without = await again('without', of);
+    const open = new Set([...of].filter((id) => { const r = without.get(id); return r !== undefined && r.claim !== 'inconclusive' && !isProof(r) && rowOf.get(id)!.apart!.isHeld; }));
+    const all = open.size === 0 ? undefined : await again('all', open);
+    for (const id of of) {
+      const its = without.get(id);
+      const atValues = its !== undefined && !rowOf.get(id)!.apart!.isHeld && input.free.size === 0 ? its : undefined;
+      const r = counts(its, all?.get(id) ?? atValues, isProof, (a, b) => a.claim === b.claim);
+      if (r !== undefined && r.claim !== 'inconclusive') found.set(id, r);
+    }
+  }
+  return judged.map((r) => {
+    const its = found.get(r.clause.id);
+    return its === undefined ? r : { ...its, detail: `${its.detail}; ${asideSentence(rowOf.get(r.clause.id)!.apart!.said)}` };
+  });
 }
 
 /** `r`, a relation of a type, with the word that it holds at the defaults named; `byFlow`: a flow may be what gives another value. */

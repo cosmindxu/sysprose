@@ -6730,8 +6730,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { v.M2 == 5.0 }
         constraint vM22 { v.M2 == 2.0 }
       }`, {
-      'RAQ::vM22': ['T/?/T/?', null],
-      'RAQ::vM25': ['F/?/F/?', null],
+      'RAQ::vM22': ['T/?/?/?', null],
+      'RAQ::vM25': ['F/?/?/?', null],
       'RAQ::vM5': ['T/T/T/T', 'T'],
       'RAQ::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -6744,8 +6744,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { 5.0 == v.M2 }
         constraint vM22 { 2.0 == v.M2 }
       }`, {
-      'RAQR::vM22': ['T/?/T/?', null],
-      'RAQR::vM25': ['F/?/F/?', null],
+      'RAQR::vM22': ['T/?/?/?', null],
+      'RAQR::vM25': ['F/?/?/?', null],
       'RAQR::vM5': ['T/T/T/T', 'T'],
       'RAQR::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -10660,7 +10660,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint t2 { q2.p.x <= 3.5 }
       }`, {
       'RBL4::P::c': ['?/?/?/X', null],
-      'RBL4::P::c in RBL4::Q::p': ['F/?/F/?', 'F'],
+      'RBL4::P::c in RBL4::Q::p': ['F/?/?/?', 'F'],
       'RBL4::P::c in RBL4::q1::p': ['-/?/-/X', null],
       'RBL4::P::c in RBL4::q1::«PartUsage»': ['?/-/?/-', null],
       'RBL4::Q::«BindingConnectorAsUsage» in RBL4::q1#bind': ['F/-/F/-', 'F'],

@@ -9,6 +9,7 @@ import { itemFlowsOf, type ItemFlowInfo } from './connectors';
 import { isPackage, isType, spelled as spelledName } from './asked-names';
 import { effectiveNameOf, effectiveQualifiedName, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
+import { readAsOneThing } from './one-thing';
 import { readingFrom } from './path-values';
 
 export type ValueFlow = ItemFlowInfo & { source: string; target: string };
@@ -30,7 +31,7 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
   const every = only ?? valueFlowsOf(model);
   // Asked of again, the flows of such a reading are said already.
   const flows = every.some((f) => model.has(`${f.id}::equality`)) ? [] : every;
-  const reading = flows.length === 0 ? undefined : readingFrom(model, (m) => {
+  const bound = flows.length === 0 ? undefined : readingFrom(model, (m) => {
     for (const f of flows) {
       const e = m.require(f.id);
       // As `bind b.u = a.y;` is held: what is given stands first, each end with what is said of it.
@@ -39,9 +40,14 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
       withoutDefault(m, e.ownerId, f.target);
     }
   });
+  // A flow to `r.x`, where r is w, is one to `w.x`: no other name of a value is read on where a binding would hold it back.
+  const reading = bound && readAsOneThing(bound);
+  if (reading !== undefined && reading !== bound) notCarried.add(reading);
   memo.readings.set(key, reading);
   return reading;
 }
+/** The readings with the flows as equalities where one gives a value that has another name by a reference. */
+const notCarried = new WeakSet<Model>();
 
 /**
  * The reading `model` with each of `flows` as `assert constraint { b.u == a.y }` where it is written: read wherever that is, where a
@@ -141,7 +147,8 @@ export async function changedByFlows<T>(model: Model, changed: readonly T[], ask
     const bound = flows.length === every.length ? undefined : flowsAsEqualities(model, flows);
     const same = bound === undefined ? () => false : await again(bound);
     const open = of.filter((t) => !same(t));
-    const asserted = open.length === 0 ? undefined : flowsAsserted(model, flows);
+    // An assertion says nothing of the other names of a value.
+    const asserted = open.length === 0 || notCarried.has(bound ?? flowsAsEqualities(model)!) ? undefined : flowsAsserted(model, flows);
     const holds = asserted === undefined ? () => false : await again(asserted.reading);
     out.push(...open.filter((t) => !holds(t) || (asserted!.overDefault && isOfNone(t))));
   }

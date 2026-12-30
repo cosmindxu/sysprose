@@ -119,6 +119,7 @@ import {
 import { lowerQualifiedLiterals, namesReadIn } from './relations';
 import {
   attachClasses,
+  keepClasses,
   classifyRow,
   ClassRollup,
   scriptClassOf,
@@ -151,6 +152,7 @@ import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizat
 import { featureNamed, STEP_KINDS } from './path-values';
 import { clausesSaidBy, isRequirementElement } from './requirement-clauses';
 import { isWholeRow, wholeContract } from './whole-contract';
+import { askedBack, asideSentence, counts, type Back } from './asked-back';
 import { flowsCounted } from './value-flows';
 import { asOne, doubted, featureAt, isOf, mayBeAbsent, partsMissing, promisedBeside, severalAmong, twoVariants, variantsRead, variationsIn, type Missing, type Several } from './whole-system';
 import { FactIndex, meeting, type Fact, type ReadName, type Says, type Stated } from './system-facts';
@@ -3355,8 +3357,8 @@ interface Prepared {
  * nothing dressed as a census of the model, and it is exactly how an absent
  * solver would read as a model with no architecture in it.
  */
-function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
-  const worklist = obligationsOf(model);
+function prepare(model: Model, connectionsAsEqualities: boolean, back?: Back): Prepared {
+  const worklist = [...askedBack(obligationsOf(model), back)];
   const rows = new Map<ElementId, EncodedRow[]>();
   const definitions = sharedDefinitions(model);
   for (const o of worklist) {
@@ -3698,9 +3700,25 @@ export async function checkRefinement(
   model: Model,
   opts: RefinementOptions,
 ): Promise<RefinementResult> {
+  const found = await checkRefinementOnce(model, opts);
+  // What reads something that is said of another part alone is asked again without that, and with all of it ({@link ./asked-back}).
+  const isOpen = (g: RefinementGroup): boolean => g.outcome === 'inconclusive' && g.refused.length > 0;
+  const held = found.groups.some(isOpen) ? new Map(obligationsOf(model).flatMap((r) => (r.apart?.isHeld === true ? [[r.element.id, r.apart.said] as const] : []))) : new Map<string, string>();
+  const saidIn = (g: RefinementGroup): string => (isOpen(g) ? [...new Set(g.refused.flatMap((r) => held.get(r.id) ?? []))].join(', ') : '');
+  if (held.size === 0 || !found.groups.some((g) => saidIn(g) !== '')) return found;
+  const keyOf = (g: RefinementGroup): string => [g.via, g.system.id, g.part?.qualifiedName ?? '', ...g.components.map((c) => c.contract.id)].join(' ');
+  const [without, all] = [await checkRefinementOnce(model, opts, 'without'), await checkRefinementOnce(model, opts, 'all')];
+  const [less, more] = [without, all].map((x) => new Map(x.groups.map((g) => [keyOf(g), g])));
+  const groups = found.groups.map((g) => {
+    const its = saidIn(g) === '' ? undefined : counts(less!.get(keyOf(g)), more!.get(keyOf(g)), (x) => x.outcome === 'refined' || x.outcome === 'vacuous', (a, b) => a.outcome === b.outcome);
+    return its === undefined || its.outcome === 'inconclusive' ? g : keepClasses({ ...its, detail: `${its.detail}. ${asideSentence(saidIn(g))}` }, its);
+  });
+  return keepClasses({ ...found, groups, checks: found.checks + without.checks + all.checks }, all);
+}
+async function checkRefinementOnce(model: Model, opts: RefinementOptions, back?: Back): Promise<RefinementResult> {
   const connectionsAsEqualities = opts.connectionsAsEqualities === true;
   const via = opts.via ?? 'composition';
-  const prepared = prepare(model, connectionsAsEqualities);
+  const prepared = prepare(model, connectionsAsEqualities, back);
   const groups: RefinementGroup[] = [];
   let checks = 0;
   let unreadEdges = 0;

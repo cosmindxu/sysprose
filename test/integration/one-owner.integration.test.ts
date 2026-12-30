@@ -62,9 +62,12 @@ describe('a binding in one part is of that part', () => {
     expect(await asked(`${C} ${IN_C} ${ANY} ${free} satisfy any by free;`)).toEqual({ 'any in free': 'refuted' });
   }, 60_000);
 
-  it('a set of requirements on the type has the designs the part has not', async () => {
+  it('a set of requirements on the type is met by all of them or not: a part that cannot is said, and with a part more there may be none of', async () => {
     const least = 'requirement low { subject o : C; require constraint { o.x <= 4.0 } }';
-    expect(await consistent(`${C} ${IN_C} ${least}`)).toEqual(['consistent']);
+    expect(await consistent(`${C} ${least}`)).toEqual(['consistent']);
+    expect(await consistent(`${C} ${IN_C} ${least.replace('4.0', '5.0')}`)).toEqual(['consistent']);
+    expect(await consistent(`${C} ${IN_C} ${least}`)).toEqual(['inconsistent']);
+    expect(await consistent(`${C} ${IN_C.replace('part c : C', 'part c : C[0..1]')} ${least}`)).toEqual(['inconclusive']);
   }, 60_000);
 });
 
@@ -399,6 +402,18 @@ describe('a flow between two values', () => {
     expect(await consistent(`${C} ${high}`, true)).toEqual(['inconclusive']);
     expect(await consistent(`${C} ${high}`)).toEqual(['consistent']);
     expect((await asked(`${C} ${low}`)).low).toBe('inconclusive');
+  }, 60_000);
+
+  // r is w: what comes to its x comes to that of w, 5 in place of 2.
+  it.each([
+    ['in the type', 'flow from g to r.x;', 'part s : S;'],
+    ['in the part', '', 'part s : S { flow from g to r.x; }'],
+    ['beside it', '', 'part s : S; flow from s.g to s.r.x;'],
+    ['in another part', '', 'part s : S; part t : S { flow from g to s.r.x; }'],
+    ['through another reference', '', 'part s : S; part t : S { ref part o : S = s; flow from g to o.w.x; }'],
+  ])('one that is given to what a reference names, %s', async (_name, inType, parts) => {
+    const S = `item def W { attribute x : Real default = 2.0; } part def S { attribute g : Real = 5.0; item w : W; ref item r : W = w; ${inType} }`;
+    expect(await asked(`${S} ${parts} constraint low { s.w.x <= 3.0 } constraint high { s.w.x >= 4.0 } constraint any { s.w.x >= 1.0 }`)).toMatchObject({ low: 'inconclusive', high: 'inconclusive' });
   }, 60_000);
 
   // u is 1 until something has come; what comes is not known, or is known by an equation, or in s alone. The c is given nothing.
