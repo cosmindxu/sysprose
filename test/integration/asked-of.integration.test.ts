@@ -359,6 +359,38 @@ describe('what is asked of two parts that a relation joins', () => {
   }, 60_000);
 });
 
+describe('what is asked of every one of a type, where more is said of its parts', () => {
+  // With the values released it was asked of any one C alone, and so it was "consistent" where no S can be built.
+  const C = (says: string): string => `part def C { attribute y : Real; } ${says} requirement p0 { subject x : C; require constraint { (x.y >= 0.5) and (x.y <= 1.0) } }`;
+  const S = (joins: string, d = 'part d : C;'): string => `part def S { part c : C; ${d} ${joins} } part s : S;`;
+  const ONE = 'assert constraint { c.y == d.y + 1.0 }';
+  it.each([
+    ['an assertion joins two', C(S(ONE)), 'inconsistent', 'inconsistent'],
+    ['in a type nothing is of', C(`part def S { part c : C; part d : C; ${ONE} }`), 'inconsistent', 'inconsistent'],
+    ['in a package', C(`part c : C; part d : C; ${ONE}`), 'inconsistent', 'inconsistent'],
+    ['one is of a special', C(`part def D :> C; ${S(ONE, 'part d : D;')}`), 'inconsistent', 'inconsistent'],
+    ['one is named by a reference', C(`part b : C; ${S('ref part r : C = b; assert constraint { r.y == d.y + 1.0 }')}`), 'inconsistent', 'inconsistent'],
+    ['one has its value by another name', C(S('assert constraint { e.z == d.y + 1.0 } part e : C { attribute z :>> y; }')), 'inconsistent', 'inconsistent'],
+    ['two assertions join them', C(S('attribute m : Real; assert constraint { c.y == m + 0.5 } assert constraint { m == d.y + 0.5 }')), 'inconsistent', 'inconsistent'],
+    ['one says more of itself', C(S('', 'part d : C { assert constraint { y >= 3.0 } }')), 'inconsistent', 'inconsistent'],
+    ['the assertion leaves room', C(S('assert constraint { c.y == d.y + 0.2 }')), 'consistent', 'consistent'],
+    ['a binding joins two', C(S('bind c.y = d.y;')), 'consistent', 'consistent'],
+    // A number is a value of the design, and released with the others.
+    ['by a number of the design', C(S('attribute k : Real = 1.0; assert constraint { c.y == d.y + k }')), 'consistent', 'inconsistent'],
+    ['one has a number', C(S('', 'part d : C { attribute :>> y = 5.0; }')), 'consistent', 'inconsistent'],
+    // There need be no d, and then there is no fault.
+    ['one that there need not be', C(S(ONE, 'part d : C [0..1];')), 'inconclusive', 'inconclusive'],
+    ['what joins them is not read', C(S('assert constraint { c.y == d.y.foo(3) }')), 'inconclusive', 'inconclusive'],
+  ])('%s', async (_name, says, released, atValues) => {
+    const model = await load(says);
+    for (const [withValues, outcome] of [[false, released], [true, atValues]] as const) {
+      const [group] = (await consistencyReport(model, { withValues })).groups;
+      expect(group!.outcome, `with values: ${withValues}`).toBe(outcome);
+      if (says.includes('[0..1]')) expect(group!.detail).toContain('`P::S::d` does not meet what is asked of it, and there need not be one');
+    }
+  }, 60_000);
+});
+
 describe('what is so of every one of a type is so of a part of it that is not read', () => {
   // `satisfy … by S0::c` is about the c of every S0, and a binding in S says more of the c there: neither is read by itself.
   const S0 = (c: string, inC = ''): string => `part def C { attribute y : Real; ${c} } part def S0 { attribute t : Real; part c : C ${inC === '' ? ';' : `{ ${inC} }`} } part def S :> S0 { bind t = c.y; } part s : S;`;
