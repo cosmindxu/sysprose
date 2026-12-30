@@ -3657,6 +3657,8 @@ describe('checkConstraints — a bound partner is read only where every instance
         const rows = await rowsOf(text);
         expect(rows).toEqual([
           { id: 'HD4S::P::ca', result: 'satisfied', instances: [['HD4S::P::ca in HD4S::P2', 'satisfied'], ['HD4S::P::ca in HD4S::Q::p', 'unknown']], messages: ['P2::load = 5 meets P::ca (load >= 0.0)', expect.stringContaining('load is not read in HD4S::Q::p')] },
+          // And the binding is judged where the part that holds it is, as the two above are: 5 is not 7.
+          { id: 'HD4S::Q::inner::«BindingConnectorAsUsage»#bind', result: 'violated', instances: [], messages: [] },
         ]);
       }
     });

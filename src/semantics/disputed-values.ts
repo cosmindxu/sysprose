@@ -416,7 +416,7 @@ class Joins {
       for (const c of model.children(holder.id)) {
         if (isBindingEdge(c)) {
           const [a, b] = [pathBelow(model, c.source?.[0], holder.id), pathBelow(model, c.target?.[0], holder.id)];
-          const up = (a === undefined) === (b === undefined) ? undefined : enclosedBindingFrame(model, c, holder, instance);
+          const up = a !== undefined && b !== undefined ? undefined : enclosedBindingFrame(model, c, holder, instance);
           if (up === undefined) this.join(c, readerId, instance, a, b);
           else this.join(c, up.reader, up.instance, up.ends[0], up.ends[1]);
         } else if (isAsserted(c) && typeof c.attrs.expression === 'string') this.asserted({ ...c, ownerId: readerId }, c.attrs.expression, instance);

@@ -2138,14 +2138,14 @@ function instanceBindingEquation(
 ): Equation | undefined {
   const definitions = sharedDefinitions(model);
   const plain = ends ?? [pathBelow(model, edge.source?.[0], holder.id), pathBelow(model, edge.target?.[0], holder.id)];
-  // An end of an instance enclosing the holder (R's `L` for r's q): the
+  // An end of an instance enclosing the holder (R's `L` for r's q), or both (S's `a.o` and `b.i` for s's harness): the
   // binding is read in that instance, over its own names (E3).
-  const up = ends === undefined && (plain[0] === undefined) !== (plain[1] === undefined) ? enclosedBindingFrame(model, edge, holder, instance) : undefined;
+  const up = ends === undefined && (plain[0] === undefined || plain[1] === undefined) ? enclosedBindingFrame(model, edge, holder, instance) : undefined;
   const at = (up !== undefined ? model.get(up.reader) : undefined) ?? reader;
   const inst = up !== undefined ? up.instance : instance;
   const below = up?.ends ?? plain;
   if (below[0] === undefined && below[1] === undefined) return undefined;
-  if ((below[0] === undefined || below[1] === undefined) && ends === undefined) return undefined;
+  if ((below[0] === undefined || below[1] === undefined) && ends === undefined && up === undefined) return undefined;
   // Read, never changed: the shared scope itself, not a copy of it.
   const scope = definitions.scope(at.id, 'all');
   // Each end as the reader spells it: q's `pp.load` where `part pp :>> p` renames Q's p (H5, E8).

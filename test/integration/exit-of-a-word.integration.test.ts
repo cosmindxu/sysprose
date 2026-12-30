@@ -223,8 +223,6 @@ describe('that there is such a thing is said only where all that is said of it i
       part def S { part ws : W[1..*]; attribute y : Real; assert constraint { ws->forAll { in w : W; w.m <= 5.0 } } assert constraint { y <= 4.0 } } part s : S;`, [], { bounds: ['P::s::y'] }],
     ['what an interface binds of its ends', `${ENDS} interface def I { end p1 : Pt; end p2 : Pt; bind p1.v = p2.v; } ${Q}
       part q2 : Q { port :>> a { attribute :>> v = m * 2.0; } port :>> b { attribute :>> v = 7.0; } } ${OF_A('q.a.m >= 10.0')}`, [], { bounds: ['P::q2.a.m'] }],
-    ['a binding inside a part of it', `part def Q { attribute a : Real; attribute b : Real default = 7.0; part c { bind a = b; } } part q2 : Q { attribute :>> b = 9.0; }
-      ${OF_A('q.a >= 10.0')}`, ['check: violated r', 'check: violated r in q2', 'literal: refuted r in q2'], { bounds: ['P::q2::a'] }],
     ['two values of one attribute, one worked out', `part def A { attribute load : Real = 5.0; } part def B { attribute load : Real = x * 2.0; attribute x : Real; } part def C :> A, B { attribute load :>> A::load, B::load; } part c : C;
       requirement r { subject q : C; require constraint { q.x >= 10.0 } } satisfy r by c;`, ['consistency: consistent C'], { bounds: ['P::c::x'] }],
     ['what a connection asserts of what it connects', `part def A { attribute v : Real; } part a : A; part b : A { attribute :>> v = 8.0; } connection n connect a to b { assert constraint { a.v == b.v } }

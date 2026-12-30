@@ -89,6 +89,7 @@ import {
   type VarSort,
 } from './contracts';
 import {
+  bindingHolder,
   carriedEnd,
   assertConjuncts,
   conjunctRecord,
@@ -2974,9 +2975,9 @@ function longLexemeOf(value: number | boolean, lexeme: unknown): string | undefi
 /**
  * The equality of the features `el` joins, `a` and `b` those its ends `from` and `to` are read as ({@link carriedEnd}).
  *
- * An end in a part below the owner (`bind t = c.y` in S) is that part's own y, as a relation over `c.y` there reads it: by
- * the one y of the type, `refine` proved S's bound from a promise of S's other part of the type, and `bounds` found none of
- * what the type asserts of c.
+ * An end in a part below the element it is read in ({@link bindingHolder}: `bind t = c.y` in S, and in a harness of S) is that
+ * part's own y, as a relation over `c.y` there reads it: by the one y of the type, `refine` proved S's bound from a promise of S's
+ * other part of the type, and `bounds` found none of what the type asserts of c.
  */
 export function joinedEquality(
   model: Model,
@@ -2985,8 +2986,9 @@ export function joinedEquality(
   [to, b]: readonly [ElementId | undefined, ElementId],
   memo: DerivationMemo,
 ): { reading: RelationReading; expression: string } {
+  const holder = bindingHolder(model, el)?.holder.id ?? el.ownerId;
   const below = (id: ElementId | undefined, symbol: string): Extract<ExprNode, { kind: 'ref' }> => {
-    const path = el.ownerId == null ? undefined : pathBelow(model, id, el.ownerId);
+    const path = holder == null ? undefined : pathBelow(model, id, holder);
     return { kind: 'ref', path: path !== undefined ? path.split('.') : [symbol] };
   };
   const [left, right] = [below(from, '__l'), below(to, '__r')];
@@ -2996,7 +2998,7 @@ export function joinedEquality(
     [r, b],
   ]);
   const node: ExprNode = { kind: 'binary', op: '==', left, right };
-  const reading = withInstances(model, el, gateRelation(model, node, nameToId, NO_MARKERS, false, memo, true, `${model.qualifiedName(a)} == ${model.qualifiedName(b)}`));
+  const reading = withInstances(model, { ...el, ownerId: holder }, gateRelation(model, node, nameToId, NO_MARKERS, false, memo, true, `${model.qualifiedName(a)} == ${model.qualifiedName(b)}`));
   const symbolAt = (path: string, id: ElementId): string => reading.variables.find((v) => v.path === path)?.qualifiedName ?? model.qualifiedName(id);
   return { reading, expression: `${symbolAt(l, a)} == ${symbolAt(r, b)}` };
 }
@@ -3016,8 +3018,9 @@ function bindAxiom(
   memo: DerivationMemo,
 ): Obligation | undefined {
   const [from, to] = [el.source?.[0], el.target?.[0]];
-  const a = carriedEnd(model, from, el.ownerId);
-  const b = carriedEnd(model, to, el.ownerId);
+  const holder = bindingHolder(model, el)?.holder.id ?? el.ownerId;
+  const a = carriedEnd(model, from, holder);
+  const b = carriedEnd(model, to, holder);
   if (a === undefined || b === undefined || !model.has(a) || !model.has(b)) return undefined;
   const { reading, expression } = joinedEquality(model, el, [from, a], [to, b], memo);
   return {
@@ -3730,25 +3733,23 @@ function instanceBindRow(
 ): Obligation | undefined {
   const [left, right] = ends ?? [pathBelow(model, el.source?.[0], holder.id), pathBelow(model, el.target?.[0], holder.id)];
   const definitions = sharedDefinitions(model);
-  // An end of an instance enclosing the holder (R's `L` for r's q): the
+  // An end of an instance enclosing the holder (R's `L` for r's q), or both (S's `a.o` and `b.i` for s's harness): the
   // binding is read in that instance, over its own names (E3).
-  const up = ends === undefined && (left === undefined) !== (right === undefined) ? enclosedBindingFrame(model, el, holder, path) : undefined;
+  const up = ends === undefined && (left === undefined || right === undefined) ? enclosedBindingFrame(model, el, holder, path) : undefined;
+  const at = up ?? { reader: context.id, instance: path, ends: [left, right] as const };
   let reading: RelationReading;
-  if (up !== undefined) {
-    const text = `${exprRef(spelledIn(definitions, up.reader, up.ends[0]))} == ${exprRef(spelledIn(definitions, up.reader, up.ends[1]))}`;
-    reading = readRelation(model, { ...el, ownerId: up.reader }, text, memo, undefined, undefined, up.instance);
-  } else if (left !== undefined && right !== undefined) {
+  if (at.ends[0] !== undefined && at.ends[1] !== undefined) {
     // Each end as the context spells it: q's `pp.load` where `part pp :>> p` renames Q's p (H5, E8).
-    const text = `${exprRef(spelledIn(definitions, context.id, left))} == ${exprRef(spelledIn(definitions, context.id, right))}`;
-    reading = readRelation(model, { ...el, ownerId: context.id }, text, memo, undefined, undefined, path);
+    const text = `${exprRef(spelledIn(definitions, at.reader, at.ends[0]))} == ${exprRef(spelledIn(definitions, at.reader, at.ends[1]))}`;
+    reading = readRelation(model, { ...el, ownerId: at.reader }, text, memo, undefined, undefined, at.instance);
   } else {
-    const own = left ?? right;
-    const one = carriedEnd(model, (left === undefined ? el.source : el.target)?.[0], null);
+    const own = at.ends[0] ?? at.ends[1];
+    const one = carriedEnd(model, (at.ends[0] === undefined ? el.source : el.target)?.[0], null);
     // A feature of the package, or of a part in one, is one thing: the binding as it is written says it already. And one an edit left
     // without a name is none of a type: no name reaches it, and no text says such a binding.
-    if (own === undefined || one === undefined || (!byType && (!isInDefinition(model, one) || effectiveNameOf(model, model.require(one)) === undefined))) return undefined;
-    const spelled = spelledIn(definitions, context.id, own);
-    const id = definitions.scope(context.id, 'all').get(spelled);
+    if (own === undefined || one === undefined || (up === undefined && !byType && (!isInDefinition(model, one) || effectiveNameOf(model, model.require(one)) === undefined))) return undefined;
+    const spelled = spelledIn(definitions, at.reader, own);
+    const id = definitions.scope(at.reader, 'all').get(spelled);
     if (id === undefined) return undefined;
     const nameToId = new Map<string, ElementId>([
       [spelled, id],
@@ -3761,8 +3762,8 @@ function instanceBindRow(
       right: { kind: 'ref', path: ['__r'] },
     };
     const expression = `${spelled} == ${model.qualifiedName(one)}`;
-    const read = { ...el, ownerId: context.id };
-    reading = withInstances(model, read, gateRelation(model, node, nameToId, NO_MARKERS, false, memo, true, expression), path);
+    const read = { ...el, ownerId: at.reader };
+    reading = withInstances(model, read, gateRelation(model, node, nameToId, NO_MARKERS, false, memo, true, expression), at.instance);
   }
   // A name the context declares anew without `:>>` (g8): refused, with the two ends' variables kept (G-mask).
   const hidden = up === undefined ? hiddenEndSentence(model, holder.id, context.id, [left, right]) : undefined;

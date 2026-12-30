@@ -92,7 +92,7 @@ import {
   type RefusalReason,
   type VarSort,
 } from './contracts';
-import { carriedEnd, pathBelow, readsContradictedDefinition, shadowedNamesOf, sharedDefinitions } from './defining-equation';
+import { bindingHolder, carriedEnd, pathBelow, readsContradictedDefinition, shadowedNamesOf, sharedDefinitions } from './defining-equation';
 import { evaluateFeatureValue } from './evaluate-model';
 import {
   affineRational,
@@ -870,7 +870,8 @@ function equalityRow(
 ): { row: RelationRow; left: string; right: string } | undefined {
   // Read as a binding's ends are ({@link carriedEnd}): `flow from battery.v to radio.s` carries what the contracts of
   // `battery` and `radio` read, not two copies no contract names, which left the flow out without a word.
-  const [l, r] = [carriedEnd(model, left, el.ownerId)!, carriedEnd(model, right, el.ownerId)!];
+  const holder = bindingHolder(model, el)?.holder.id ?? el.ownerId;
+  const [l, r] = [carriedEnd(model, left, holder)!, carriedEnd(model, right, holder)!];
   if (!model.has(l) || !model.has(r)) return undefined;
   const { reading, expression } = joinedEquality(model, el, [left, l], [right, r], memo);
   return {

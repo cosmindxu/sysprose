@@ -13851,36 +13851,39 @@ function endJoinedInItsDefinition(model: Model, end: ElementId, holder: ElementR
 
 /**
  * A binding `edge` written in `holder`, read for `instance` (an instance of
- * `holder` or of what it is a type of), whose one end is a feature of an
- * instance ENCLOSING `holder` ({@link endPlace}'s `enclosed`: R's `L` in `part
- * q : Q { bind p.load = L; }`): the enclosing instance it is read in — the
- * nearest frame above `instance` whose reader is that owner or specialises it
- * ({@link DefiningEquations.framesAbove}) — with each end, in the edge's
- * order, as a path below that frame's reader: `q.p.load` and `L` in r, for
- * r's q (E3). `undefined` for any other binding, or where no frame above
- * `instance` is such an instance (the end has no instance there).
+ * `holder` or of what it is a type of), whose one end, or both, are features of
+ * an instance ENCLOSING `holder` ({@link endPlace}'s `enclosed`: R's `L` in `part
+ * q : Q { bind p.load = L; }`, and S's `a.o` and `b.i` in `part harness { bind
+ * a.o = b.i; }`): the enclosing instance it is read in — for each end the nearest
+ * frame above `instance` whose reader is that owner or specialises it ({@link
+ * DefiningEquations.framesAbove}), and the outermost of the two — with each end,
+ * in the edge's order, as a path below that frame's reader: `q.p.load` and `L` in
+ * r, for r's q (E3). An end of no definition is one thing wherever it is read,
+ * and has no path there (`undefined`). `undefined` for any other binding, or where
+ * no frame above `instance` is such an instance (the end has no instance there).
  */
 export function enclosedBindingFrame(
   model: Model,
   edge: ElementRecord,
   holder: ElementRecord,
   instance: string,
-): { reader: ElementId; instance: string; ends: readonly [string, string] } | undefined {
+): { reader: ElementId; instance: string; ends: readonly [string | undefined, string | undefined] } | undefined {
   const pair = [edge.source?.[0], edge.target?.[0]] as const;
   if (pair[0] === undefined || pair[1] === undefined) return undefined;
   const places = [endPlace(model, pair[0], holder), endPlace(model, pair[1], holder)] as const;
-  const k = places[0].kind === 'enclosed' ? 0 : 1;
-  const up = places[k];
-  const down = places[1 - k]!;
-  if (up.kind !== 'enclosed' || down.kind !== 'below') return undefined;
+  if (!places.some((place) => place.kind === 'enclosed') || places.some((place) => place.kind === 'nowhere')) return undefined;
   const frames = sharedDefinitions(model).framesAbove(instance) ?? [];
-  for (let i = frames.length - 1; i >= 0; i--) {
-    const frame = frames[i]!;
-    if (!up.within.has(frame.reader) || !instance.startsWith(`${frame.instance}::`)) continue;
-    const below = `${instance.slice(frame.instance.length + 2).split('::').join('.')}.${down.path}`;
-    return { reader: frame.reader, instance: frame.instance, ends: k === 0 ? [up.path, below] : [below, up.path] };
-  }
-  return undefined;
+  // The instance each end is in, with its path there.
+  const at = places.map((place) => {
+    if (place.kind !== 'enclosed') return place.kind === 'below' ? { instance, reader: holder.id, path: place.path } : undefined;
+    const frame = [...frames].reverse().find((f) => place.within.has(f.reader) && instance.startsWith(`${f.instance}::`));
+    return frame === undefined ? undefined : { instance: frame.instance, reader: frame.reader, path: place.path };
+  });
+  if (places.some((place, k) => place.kind === 'enclosed' && at[k] === undefined)) return undefined;
+  const outer = at.filter((x) => x !== undefined).sort((a, b) => a.instance.length - b.instance.length)[0]!;
+  const below = (x: (typeof at)[number]): string | undefined =>
+    x === undefined || x.instance === outer.instance ? x?.path : `${x.instance.slice(outer.instance.length + 2).split('::').join('.')}.${x.path}`;
+  return { reader: outer.reader, instance: outer.instance, ends: [below(at[0]), below(at[1])] };
 }
 
 /**
@@ -15049,11 +15052,12 @@ function componentBindingWords(model: Model, root: ElementId, component: string)
 
 /**
  * The element a binding connector is read in — where it is written, or, where
- * one end is a feature of an instance enclosing that usage (R's `L` in `part q :
- * Q { bind p.load = L; }`), the nearest element around it below which both ends
- * lie (R, at `q.p.load` and `L`) — with each end's path there; an end with no
- * path there is `undefined`. Its own row (`#bind`) is read there, and in every
- * context that changes what it joins there.
+ * an end is a feature of an instance enclosing that usage (R's `L` in `part q :
+ * Q { bind p.load = L; }`, S's `a.o` and `b.i` in `part harness { bind a.o = b.i;
+ * }`), the nearest element around it below which both ends lie (R, at `q.p.load`
+ * and `L`) — with each end's path there; an end with no path there is
+ * `undefined`. Its own row (`#bind`) is read there, and in every context that
+ * changes what it joins there.
  */
 export function bindingHolder(
   model: Model,
@@ -15064,7 +15068,7 @@ export function bindingHolder(
   let left = bindingEndPath(model, b.source?.[0], holder.id);
   let right = bindingEndPath(model, b.target?.[0], holder.id);
   const seen = new Set<ElementId>();
-  while (isUsage(holder.eClass) && holder.ownerId != null && (left === undefined) !== (right === undefined) && !seen.has(holder.id)) {
+  while (isUsage(holder.eClass) && holder.ownerId != null && (left === undefined || right === undefined) && !seen.has(holder.id)) {
     seen.add(holder.id);
     const up = model.get(holder.ownerId);
     if (!up) break;
