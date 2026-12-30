@@ -5,8 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateFeatureValue } from '../../src/semantics/evaluate-model';
 import { modelOf, named } from '../support/calc-calls';
-import { drawUnitModel, type Said as Truth } from '../support/independent/unit-models';
-import { askAllEverywhere, askApplied, askReports } from '../support/one-reading';
+import { drawUnitModel } from '../support/independent/unit-models';
+import { askAllEverywhere, askApplied, askReports, type Truth } from '../support/one-reading';
 import { answersOf } from '../support/unit-answers';
 
 const CARS = `part def Car { attribute stop : LengthValue; attribute arm : LengthValue default 3 [m]; attribute twice : LengthValue = 2 * stop; attribute held : LengthValue; bind held = stop; }
@@ -94,6 +94,15 @@ describe('a stopping distance of 5 km, however the model gives it', () => {
     expect(answers.filter((a) => a.said !== '-')).toEqual([]);
   }, 60_000);
 
+  // The number a solver finds is 50 kg, of 2 times 25000 [g], in a feature that says no unit.
+  it.each(['', 'assert constraint { p.load >= 1000 }', 'assert constraint { p.load >= 10 [kg] }'])('a load of no unit that a binding gives it, beside `%s`', async (asserted) => {
+    const m = await modelOf(`part def P { attribute load default = 1.0; } part def Q { attribute k : MassValue default = 500 [g]; attribute l : MassValue = 2 * k; part p : P; bind p.load = l; }
+      part q : Q { attribute :>> k = 25000 [g]; ${asserted} } constraint a { q.p.load >= 40 } constraint b { q.p.load >= 1000 } part y { constraint c { q.p.load < 40 } }`);
+    const answers = (await answersOf(m)).filter((a) => /^[abc]$/.test(a.name));
+    expect(answers.length).toBeGreaterThanOrEqual(12);
+    expect(answers.filter((a) => a.said !== '-')).toEqual([]);
+  }, 60_000);
+
   it('one worked out from metres alone is read in metres', async () => {
     const answers = await answersOf(await modelOf(`${CAR} part car : Car; assert constraint { 2 * car.stop == 10 [m] } constraint a { car.stop <= 100 }`));
     expect(answers.find((a) => a.name === 'a' && a.reader === 'solver')?.said).toBe('T');
@@ -101,7 +110,8 @@ describe('a stopping distance of 5 km, however the model gives it', () => {
 });
 
 describe('drawn models that give one amount in several units', () => {
-  it.each([9500000, 9500001, 9500007, 9500010, 9500012, 9500022, 9500026])('seed %i: no reader says other than what was drawn', async (seed) => {
+  const GENERAL: Record<string, string> = { sp: 'Special', 'wag::rig': 'Wagon::rig' };
+  it.each([9500000, 9500001, 9500007, 9500010, 9500012, 9500022, 9500026, 9500069, 9500086])('seed %i: no reader says other than what was drawn', async (seed) => {
     const drawn = drawUnitModel(seed);
     const m = await modelOf(drawn.text);
     const answers = await answersOf(m);
@@ -113,9 +123,10 @@ describe('drawn models that give one amount in several units', () => {
         const at = new Map(of.filter((a) => a.reader === reader).map((a) => [a.where, a]));
         for (const [where, truth] of Object.entries(said)) {
           if (where === 'assumed') continue;
-          const a = at.get(where) ?? at.get('');
+          // What has no row of its own reads it as its type does, or as where it is written.
+          const a = at.get(where) ?? at.get(GENERAL[where] ?? '') ?? at.get('');
           const want = said.assumed !== undefined && (reader === 'smt' || reader === 'literal') ? said.assumed : truth;
-          if (a === undefined || a.said === '-') continue;
+          if (a === undefined || a.said === '-' || (want === '?' && reader === 'smt')) continue;
           if (a.said === want) right++;
           else wrong.push([reader, where, text, `${want}, said ${a.said}`]);
         }

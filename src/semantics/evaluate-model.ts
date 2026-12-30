@@ -332,8 +332,9 @@ interface ScalarAnswer {
    * What {@link value} is an amount of as it is written: the unit of the statement this reading took the number from, or of those it was
    * worked out from. What stands beside the name is judged by it ({@link mixedUnitsFault}), and by no second search for the name: one
    * that looked in the scope of the relation alone found no unit for `car.stop` read from a requirement, and called 5 [km] at most 100.
+   * `null` is a plain number, read in coherent SI where its feature is a quantity; absent, the reading does not say.
    */
-  unit?: Stored;
+  unit?: Stored | null;
 }
 
 /** {@link ScalarAnswer.carried}: the quantity a binding carries into one instance, and where. */
@@ -373,7 +374,7 @@ function note(reads: ScalarReads, a: ScalarAnswer): void {
 }
 
 /** The answer of a value expression (or of anything that reads definitions without being one) over `reads`. */
-function settled(value: unknown, reads: ScalarReads, exact?: Rational, unit?: Stored): ScalarAnswer {
+function settled(value: unknown, reads: ScalarReads, exact?: Rational, unit?: Stored | null): ScalarAnswer {
   return {
     value,
     ...(unit !== undefined && value !== undefined ? { unit } : {}),
@@ -440,7 +441,7 @@ function decidedScopeWith(
     if (a && reads) note(reads, a);
     return a;
   };
-  return { value: (name) => answer(name)?.value, exact: (name) => answer(name)?.exact, unit: (name) => answer(name)?.unit };
+  return { value: (name) => answer(name)?.value, exact: (name) => answer(name)?.exact, unit: (name) => answer(name)?.unit ?? undefined };
 }
 
 /**
@@ -498,9 +499,12 @@ function answerFor(
       }
       if (ea) {
         const where = effectiveQualifiedName(model, ea.frame);
+        // A solver finds the number a binding carries all the same, so what that number is an amount of is said here too.
+        const unit = valueBoundInInstance(model, contextId, name, pass, inst)?.unit;
         return {
           value: undefined,
           depth: 0,
+          ...(unit ? { unit } : {}),
           abstention: {
             kind: 'enclosing-assert',
             sentence:
@@ -649,7 +653,7 @@ function assertedAnswer(
     const scope = decidedScopeWith(model, frame.reader, pass, reads, frame.instance);
     const r = evaluateDecided(equation.definition, scope.value, scope.exact);
     const value = 'value' in r && (typeof r.value === 'number' || typeof r.value === 'boolean') ? r.value : undefined;
-    return settled(value, reads, 'value' in r && typeof value === 'number' ? r.exact : undefined, writtenIn(equation.definition, scope.unit));
+    return settled(value, reads, 'value' in r && typeof value === 'number' ? r.exact : undefined, writtenIn(equation.definition, scope.unit) ?? null);
   } catch {
     return { ...NO_ANSWER, contact: mergeContact(reads.contact, GUARD_CONTACT) };
   } finally {
@@ -707,8 +711,7 @@ function valueBoundTo(model: Model, contextId: ElementId, name: string, pass: Sc
   if (!d) return undefined;
   const value = d.q ? siValue(d.q) : d.b;
   const exact = d.q ? siExact(d.q) : undefined;
-  const unit = typeof value === 'number' ? storedAs(model, bound!.feature.id, name, pass.memo) : undefined;
-  return value === undefined ? undefined : { value, ...(exact ? { exact } : {}), depth: d.depth ?? 0, ...(unit ? { unit } : {}) };
+  return value === undefined ? undefined : { value, ...(exact ? { exact } : {}), depth: d.depth ?? 0, unit: inSi(storedAs(model, bound!.feature.id, name, pass.memo)) ?? null };
 }
 
 /**
@@ -914,19 +917,18 @@ function byEquation(
     if (d.reason === 'depth') return { value: undefined, depth, deep: true };
     const v = d.q ? siValue(d.q) : d.b;
     const exact = d.q ? siExact(d.q) : undefined;
-    const unit = d.q && convertedNumber(d.q.dimension, name);
-    return { value: v, ...(exact ? { exact } : {}), depth, ...(d.contact ? { contact: d.contact } : {}), ...(unit ? { unit } : {}) };
+    return { value: v, ...(exact ? { exact } : {}), depth, ...(d.contact ? { contact: d.contact } : {}), unit: (d.q && convertedNumber(d.q.dimension, name, d.q.absolute ? 1 : 0)) ?? null };
   }
   const reads: ScalarReads = { depth: 0 };
   let value: unknown;
   let exact: Rational | undefined;
-  let unit: Stored | undefined;
+  let unit: Stored | null | undefined;
   try {
     const scope = decidedScopeWith(model, contextId, pass, reads);
     const r = evaluateDecided(equation.definition, scope.value, scope.exact);
     value = 'value' in r && (typeof r.value === 'number' || typeof r.value === 'boolean') ? r.value : undefined;
     exact = 'value' in r ? r.exact : undefined;
-    unit = value === undefined ? undefined : writtenIn(equation.definition, scope.unit);
+    unit = value === undefined ? undefined : (writtenIn(equation.definition, scope.unit) ?? null);
   } catch {
     // The engine's own stack ran out: as much a depth limit as the guard.
     return { ...NO_ANSWER, contact: mergeContact(reads.contact, GUARD_CONTACT) };
@@ -935,7 +937,7 @@ function byEquation(
   const met = reads.contact ? { contact: reads.contact } : {};
   if (depth > MAX_DERIVATION_DEPTH) return { value: undefined, depth, deep: true, ...met };
   if (typeof value !== 'number') {
-    return { value, depth, ...met, ...(unit ? { unit } : {}), ...(value === undefined && reads.cause ? { cause: reads.cause } : {}) };
+    return { value, depth, ...met, ...(unit !== undefined ? { unit } : {}), ...(value === undefined && reads.cause ? { cause: reads.cause } : {}) };
   }
   // The equation must also hold as QUANTITIES, with the feature read as that
   // number in its declared kind: `t == d` across a duration and a length is a
@@ -954,7 +956,7 @@ function byEquation(
     memo: pass.memo,
   });
   const refused = isRefusalReason(judged.reason) && judged.reason !== 'tie';
-  return refused ? { value: undefined, depth, ...met } : { value, ...(exact ? { exact } : {}), depth, ...met, ...(unit ? { unit } : {}) };
+  return refused ? { value: undefined, depth, ...met } : { value, ...(exact ? { exact } : {}), depth, ...met, ...(unit !== undefined ? { unit } : {}) };
 }
 
 /**
@@ -997,8 +999,7 @@ export function featureIdsFor(
 /** A literal number a feature states, with its exact reading (`statedRational` of ./exact) and the unit it is stated in. */
 function literalAnswer(value: number, f: ElementRecord, pass: ScalarPass): ScalarAnswer {
   const exact = statedRational(value, f.attrs.valueText);
-  const unit = storedAs(pass.model, f.id, effectiveNameOf(pass.model, f) ?? f.id, pass.memo);
-  return { value, ...(exact ? { exact } : {}), depth: 0, ...(unit ? { unit } : {}) };
+  return { value, ...(exact ? { exact } : {}), depth: 0, unit: storedAs(pass.model, f.id, effectiveNameOf(pass.model, f) ?? f.id, pass.memo) ?? null };
 }
 
 /**
@@ -1115,7 +1116,7 @@ function expressionAnswer(
     const inner = where != null ? decidedScopeWith(model, where, pass, reads, inst) : undefined;
     if (node) {
       const r = evaluateDecided(node, inner?.value ?? (() => undefined), inner?.exact);
-      answer = 'value' in r ? settled(r.value, reads, r.exact, writtenIn(node, inner?.unit ?? (() => undefined))) : settled(undefined, reads);
+      answer = 'value' in r ? settled(r.value, reads, r.exact, writtenIn(node, inner?.unit ?? (() => undefined)) ?? null) : settled(undefined, reads);
     } else {
       for (const ref of refs!) inner?.value(ref);
       answer = settled(undefined, reads);
@@ -1356,16 +1357,20 @@ interface CarriedRead {
   unit?: Stored;
 }
 
+/** The unit of a number written in `unit`, once it is converted to coherent SI. */
+const inSi = (unit: Stored | undefined): Stored | undefined => (unit === undefined || isCoherent(unit) ? unit : convertedNumber(unit.dimension, unit.name, unit.offset));
+
 /** `answer` with what {@link carriedInto} made of it: the number in the declared unit (and only its exact reading), the quantity, the caveat. */
 function inDeclaredUnit(answer: ScalarAnswer, into: CarriedRead | undefined): ScalarAnswer {
   if (!into) return answer;
   const { exact: _written, ...rest } = answer;
   const converted = into.value !== undefined;
+  // A feature that declares a unit is read in it, whatever a binding carries; one that declares none, as what it carries is written.
+  const unit = into.unit ?? (converted && answer.unit ? inSi(answer.unit) : answer.unit);
   return {
     ...(converted ? rest : answer),
     ...(converted ? { value: into.value } : {}),
-    // A feature that declares a unit is read in it, whatever a binding carries; one that declares none, in the unit of what it carries.
-    ...(into.unit !== undefined ? { unit: into.unit } : {}),
+    ...(unit !== undefined ? { unit } : {}),
     ...(converted && into.exact !== undefined ? { exact: into.exact } : {}),
     ...(into.carried ? { carried: into.carried } : {}),
     ...(into.unconverted ? { unconverted: into.unconverted } : {}),
@@ -1491,7 +1496,7 @@ function featureAnswer(model: Model, featureId: ElementId, pass: ScalarPass): Sc
     const scope = decidedScopeWith(model, el.ownerId ?? featureId, pass, reads);
     const node = parseExpr(raw);
     const r = evaluateDecided(node, scope.value, scope.exact);
-    return 'value' in r ? settled(r.value, reads, r.exact, writtenIn(node, scope.unit)) : settled(undefined, reads);
+    return 'value' in r ? settled(r.value, reads, r.exact, writtenIn(node, scope.unit) ?? null) : settled(undefined, reads);
   } catch {
     return NO_ANSWER;
   }
@@ -4162,9 +4167,6 @@ function judgeBound(
       ? carriedVerdict(model, el, expr, pass, uaOpts, bindings, referencedNames(node), own, at, () => unreadRefusal(model, el, node, pass, bindings, NO_MARKERS, own))
       : undefined;
   if (carried !== undefined && 'result' in carried) return carried;
-  // What is left is read in the numbers as they are written, which two amounts in different units cannot be.
-  const apart = carried === undefined ? derivedBareLiteralRefusal(model, el, node, pass, bindings, NO_MARKERS, own, true) : undefined;
-  if (apart) return { result: 'unknown', message: apart, gap: false };
   const unscaled =
     carried?.undecided ??
     (at !== undefined ? referencedNames(node).map((n) => own(n)?.unconverted).find((u) => u !== undefined) : undefined);
@@ -4190,6 +4192,9 @@ function judgeBound(
       ...(abstain ? { abstentionSentence: abstain.sentence, cause: abstain.kind } : {}),
     };
   }
+  // This was read in the numbers as they are written, which two amounts in different units cannot be.
+  const apart = carried === undefined ? derivedBareLiteralRefusal(model, el, node, pass, bindings, NO_MARKERS, own, true) : undefined;
+  if (apart) return { result: 'unknown', message: apart, gap: false };
   if (unscaled !== undefined && (r.value === true || r.value === false)) {
     return { result: 'unknown', message: `Could not evaluate: ${unscaled}`, gap: false };
   }
@@ -5471,11 +5476,12 @@ function unitsRead(
 ): (name: string) => Stored | undefined {
   return (name) => {
     const read = asked(name) ? answer(name) : undefined;
-    if (read?.value !== undefined && read.unit !== undefined) return { ...read.unit, name };
+    if (read?.unit && (read.value !== undefined || read.abstention !== undefined)) return { ...read.unit, name };
     const own = storedAs(model, idOf(name), name, memo);
     if (own === undefined || !isCoherent(own)) return own;
     // A number of a quantity whose unit nothing says is in none: one the reading has, and one only a solver finds, in an equation over other units.
-    return typeof read?.value === 'number' || tiedToOtherUnits(model, memo).has(idOf(name)!) ? convertedNumber(own.dimension, name) : own;
+    const said = read?.value === undefined ? !tiedToOtherUnits(model, memo).has(idOf(name)!) : typeof read.value !== 'number' || read.unit === null;
+    return said ? own : convertedNumber(own.dimension, name);
   };
 }
 
@@ -5527,8 +5533,9 @@ export function readRefusalOf(
   }
   // After the operands: why a name has no value at all says more than what stands beside it.
   const unitOf = unitsRead(model, (n) => nameToId.get(n), memo, () => true, combinedAnswer(model, el, passFor(model, memo)));
-  const mixed = opts.binding || opts.unknownUnit || markers.size > 0 ? undefined : mixedUnitsFault(node, (n) => (skip.has(n) ? undefined : unitOf(n)));
-  if (mixed !== undefined) return { reason: 'unit', detail: mixed };
+  const units = (of: (n: string) => Stored | undefined): string | undefined => mixedUnitsFault(node, (n) => (skip.has(n) ? undefined : of(n)));
+  const mixed = opts.binding || opts.unknownUnit || markers.size > 0 ? undefined : units(unitOf);
+  if (mixed !== undefined && units((n) => storedAs(model, nameToId.get(n), n, memo)) !== undefined) return { reason: 'unit', detail: mixed };
   // An IDENTITY (`attribute t2 = t1`) states that two points are one, and
   // converts across the scale as a binding does ({@link relationRefused}).
   const offset = identity ? undefined : absoluteOperandFault(model, node, nameToId, markers, memo, skip);
@@ -5537,7 +5544,8 @@ export function readRefusalOf(
     ? undefined
     : derivedBareLiteral(model, node, relationVarsOf(node, nameToId), nameToId, markers, memo, skip, chains);
   if (bare) return { reason: 'derived-bare-literal', detail: bare };
-  return undefined;
+  // Of a value computed from quantities the sentence above says more.
+  return mixed === undefined ? undefined : { reason: 'unit', detail: mixed };
 }
 
 /**
@@ -6401,9 +6409,11 @@ function derivedBareLiteralRefusal(
     return id === undefined ? 'number' : foreignAmountOf(model, id, pass.memo);
   });
   if (foreign !== undefined) return `Could not evaluate: ${foreign}`;
-  const unitOf = unitsRead(model, idOf, pass.memo, (path) => bindings?.has(path) !== true, answer);
+  const read = unitsRead(model, idOf, pass.memo, (path) => bindings?.has(path) !== true, answer);
+  // A number a binding carries into a feature of no unit and no kind is read in none, and that is said where it is ({@link ScalarAnswer.unconverted}).
+  const unitOf = (path: string): Stored | undefined => (bindings?.has(path) !== true && answer(path)?.unconverted !== undefined ? undefined : read(path));
   const mixed = markers.size > 0 ? undefined : mixedUnitsFault(node, unitOf, inMagnitudes);
-  if (mixed !== undefined) return `Could not evaluate: ${mixed}`;
+  if (mixed !== undefined && mixedUnitsFault(node, (path) => storedAs(model, idOf(path), path, pass.memo)) !== undefined) return `Could not evaluate: ${mixed}`;
   const refusal = bareLiteralRefusal(
     node,
     (path) => {
@@ -6421,7 +6431,9 @@ function derivedBareLiteralRefusal(
       return { ...(derived ? { derived } : {}), ...(valueFault ? { valueFault } : {}) };
     },
   );
-  return refusal && `Could not evaluate: ${refusal}`;
+  // Of a value computed from quantities that sentence says more.
+  const why = refusal ?? mixed;
+  return why && `Could not evaluate: ${why}`;
 }
 
 /**

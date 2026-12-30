@@ -5,11 +5,13 @@
  * Nothing in this folder may import from `src/` (`test/unit/independent-imports.test.ts` checks it).
  *
  * A number with no unit beside a quantity counts only where every value the quantity comes from is written in coherent SI, or where it
- * is 0. Beside any other the relation says no one thing, and the only right answer is that it is undecided.
+ * is 0. Beside any other the relation says no one thing, and the only right answer is that it is undecided. A feature that writes a
+ * `default` of its own is read in the unit of that, also where a binding gives it another value; one bound to it is not.
  */
 import { Draw } from './draw';
 
-export type Said = 'T' | 'F' | '-';
+/** `?`: a value it reads is given nowhere. A reading has no answer; only a proof over every value may have one. */
+export type Said = 'T' | 'F' | '-' | '?';
 type Kind = 'Length' | 'Mass' | 'Duration' | 'Real';
 const UNITS: Record<Kind, Record<string, number>> = {
   Length: { m: 1, km: 1000, cm: 0.01, mm: 0.001 },
@@ -60,6 +62,7 @@ export function drawUnitModel(seed: number): UnitModel {
   const workedText = worked === 'twice' ? '2 * len' : worked === 'copied' ? 'len' : 'len + wide';
   const reachOf = d.of(worked === undefined ? ['rail.len'] : ['rail.len', 'rail.len', 'rail.worked']);
   const reachHow = d.of(['bind', 'bind', 'bind back', 'value', 'half', 'bind over'] as const);
+  const over = reachHow === 'bind over' && len ? { n: 7, unit: new Draw(seed * 31 + 7).of(units) } : undefined;
   const further = d.chance(0.4);
   const arm = literal(0.4);
   const inRig = !fixed && d.chance(0.25) ? literal(0.3) : undefined;
@@ -77,8 +80,9 @@ export function drawUnitModel(seed: number): UnitModel {
   const rig = (given: Given, at: string, below = inRig): Thing => {
     const r = rail(given, `${at}rail.`, below);
     const from = r.values[reachOf.slice(5)];
-    const reach = scaled(from, reachHow === 'half' ? 0.5 : 1);
-    return { values: { arm: amountOf(given.get(`${at}arm`) ?? arm, kind), reach, ...(further ? { further: reach } : {}) }, parts: { rail: r } };
+    const brought = scaled(from, reachHow === 'half' ? 0.5 : 1);
+    const reach = brought && over ? { ...brought, coherent: UNITS[kind][over.unit] === 1 } : brought;
+    return { values: { arm: amountOf(given.get(`${at}arm`) ?? arm, kind), reach, ...(further ? { further: brought } : {}) }, parts: { rail: r } };
   };
   const wagon = (given: Given): Thing => {
     const r = rig(given, 'rig.');
@@ -165,7 +169,7 @@ export function drawUnitModel(seed: number): UnitModel {
       l = a!.si / b!.si;
       coherent = true;
     }
-    if (l === undefined || x === undefined) return '-';
+    if (l === undefined || x === undefined) return '?';
     if (bare && quantity && !coherent) return '-';
     const holds = r.op === '<' ? l < x : r.op === '<=' ? l <= x : r.op === '>' ? l > x : l >= x;
     return holds ? 'T' : 'F';
@@ -228,7 +232,7 @@ export function drawUnitModel(seed: number): UnitModel {
     const [a, b] = [relation(farPaths, far), relation(farPaths, far)];
     const [x, y] = [saidOf(a, far), saidOf(b, far)];
     const name = next();
-    asks.push({ name: `${name}a`, said: { '': x }, text: textOf(a) }, { name: `${name}b`, said: { '': y, assumed: x === 'F' || y === 'T' ? 'T' : x === 'T' ? y : '-' }, text: textOf(b) });
+    asks.push({ name: `${name}a`, said: { '': x }, text: textOf(a) }, { name: `${name}b`, said: { '': y, assumed: x === 'F' || y === 'T' ? 'T' : x === 'T' ? y : x === '?' ? '?' : '-' }, text: textOf(b) });
     place.push(`requirement r${name} { assume constraint ${name}a { ${asks.at(-2)!.text} } require constraint ${name}b { ${asks.at(-1)!.text} } }`);
   }
   const ofThings = (r: Relation, names: readonly string[]): Record<string, Said> => Object.fromEntries(names.map((n) => [n, saidOf(r, (p) => (p in pack ? pack[p] : valueAt(things[n], p)))]));
@@ -260,7 +264,7 @@ export function drawUnitModel(seed: number): UnitModel {
   const reachText =
     reachHow === 'value' ? `attribute reach : ${type} = ${reachOf};`
     : reachHow === 'half' ? `attribute reach : ${type} = 0.5 * ${reachOf};`
-    : `attribute reach : ${type}${reachHow === 'bind over' ? ` default ${literalText(literal())}` : ''}; bind ${reachHow === 'bind back' ? `${reachOf} = reach` : `reach = ${reachOf}`};`;
+    : `attribute reach : ${type}${over ? ` default ${literalText(over)}` : ''}; bind ${reachHow === 'bind back' ? `${reachOf} = reach` : `reach = ${reachOf}`};`;
   const declarations = [
     `part def Rail { attribute len : ${type}${len ? ` ${len.how} ${literalText(len.is)}` : ''};${wide ? ` attribute wide : ${type} default ${literalText(wide)};` : ''}${worked ? ` attribute worked : ${type} = ${workedText};` : ''} }`,
     `part def Rig { part rail : Rail${inRig ? ` { attribute :>> len default = ${literalText(inRig)}; }` : ''}; attribute arm : ${type} default ${literalText(arm)}; ${reachText}${further ? ` attribute further : ${type}; bind further = reach;` : ''} DEF }`.replace('};', '}'),

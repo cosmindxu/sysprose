@@ -3488,7 +3488,8 @@ export class DefiningEquations {
   clashesIn(contextId: ElementId): ReadonlyMap<string, NameClash> {
     let out = this.clashes.get(contextId);
     if (!out) {
-      out = new Map(this.inheritedClashes(contextId));
+      const inherited = this.inheritedClashes(contextId);
+      out = inherited.size > 0 ? new Map(inherited) : new Map();
       const own = this.byName(contextId);
       const transparent = (f: ElementRecord): boolean => f.ownerId === contextId && statesNothing(this.model, f);
       if ([...own.values()].some(transparent)) {

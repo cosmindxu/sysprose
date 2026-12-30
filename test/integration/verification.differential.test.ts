@@ -7156,9 +7156,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     // E9's unit-blind binding (UB4): an untyped `load` filled through `bind p.load = L` with q's `2.0 * K` over
     // `K = 25000.0 [g]` — 50000 as written, 50 kg in SI. The check read the 50000 against a bare number where
     // the numeric surface and the SMT engine read 50: `cX` F/F/T/? and `dX` T/T/F/?, T against F. Nothing the
-    // model declares says what unit the bare number is in, so the check and the literal engine abstain, in a
-    // sentence of their own; the numeric surface and the SMT engine read SI as they always did (refs null: the
-    // bare number has no declared unit to be read in, gate (e)'s case through a binding).
+    // model declares says what unit the bare number is in, so every surface abstains: the unit of a name is that
+    // of the reading that gives its value, and this one is not written in SI (2026-12-30; the numeric surface
+    // and the SMT engine compared in SI until then).
     'unit-blind-bind': probe(`package UB4 {
         part def P { attribute load default = 1.0; }
         part def Q {
@@ -7172,12 +7172,13 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint cX { q.p.load <= 1000.0 }
         constraint dX { q.p.load >= 1000.0 }
       }`, {
-      'UB4::bT': ['?/?/T/T', null],
-      'UB4::cX': ['?/?/T/T', null],
-      'UB4::dX': ['?/?/F/?', null],
+      'UB4::bT': ['?/?/?/?', null],
+      'UB4::cX': ['?/?/?/?', null],
+      'UB4::dX': ['?/?/?/?', null],
     }),
     // UB4 with q's own `assert constraint big { p.load >= 1000.0 }`: T on the check (50000), F on the numeric
-    // surface (50), and SMT's axioms inconsistent in SI. The assert now abstains on the check, as UB4's rows do.
+    // surface (50), and SMT's axioms inconsistent in SI. The assert now abstains on every surface, as UB4's rows do,
+    // so nothing contradicts it, and the engines say no more than that they could not read it.
     'unit-blind-assert': probe(`package UB6 {
         part def P { attribute load default = 1.0; }
         part def Q {
@@ -7193,9 +7194,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint bT { q.p.load >= 40.0 }
         constraint cT { q.K >= 1.0 [SI::kg] }
       }`, {
-      'UB6::bT': ['?/?/T/X', null],
-      'UB6::cT': ['T/T/T/X', 'T'],
-      'UB6::q::big': ['?/-/F/-', null],
+      'UB6::bT': ['?/?/?/?', null],
+      'UB6::cT': ['T/?/T/?', 'T'],
+      'UB6::q::big': ['?/-/?/-', null],
     }),
     // Found by the F1 reviews. A binding in a usage body whose partner is a feature of the ENCLOSING
     // definition (R's L): read only where it is written, its partner was R's own 1 for r's q, whose K
@@ -20472,13 +20473,6 @@ assert constraint t0 { x - x == 0.0 }
       'd1plain-own | M7Y::Q::c',
       'Q’s own `load = 1.0` meets the bound `L = 2.0 * K` at Q’s own K (0.5), and not at q2’s (25): q2 makes the model contradict itself, which the SMT engine reports, and the literal engine too (D1: the binding the check reports violated in q2 joins the load Q’s c reads); the check reads Q’s own instance’s one value, 1, true there (as LE), and q2’s neither',
     ],
-    ...['UB6::bT', 'UB6::cT'].map(
-      (row) =>
-        [
-          `unit-blind-assert | ${row}`,
-          'q’s asserted `p.load >= 1000.0` reads the 50 kg a binding carries into an untyped load as 50 in SI, where it fails: the SMT engine’s axioms are inconsistent; q’s K is 25 kg wherever it is read, and the numeric surface reads p’s load in SI',
-        ] as const,
-    ),
     [
       'h5-le | LE::P::c',
       'P’s asserted `x == 3.0` and q1’s `p.x == 50.0` are both checked against x’s default 2, which no assertion replaces (decision 14 amended 2026-10-22): a self-contradictory model (ref null), which the SMT engine reports; every x reads its 2',

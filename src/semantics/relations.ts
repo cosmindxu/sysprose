@@ -550,13 +550,15 @@ export interface Stored {
   factor: number;
   offset: number;
   name: string;
+  /** The number is in coherent SI, and what it was converted from is not written so: no bare number beside it is any clearer. */
+  converted?: true;
 }
 
 /** The number zero as it is written: the same amount in every unit whose origin is that of the coherent one. */
 const ZERO = 'zero';
 
 /** Is a bare number beside this quantity the same whatever unit the quantity is written in? Only where it is in coherent SI. */
-export const isCoherent = (q: Stored): boolean => sameFactor(q.factor, 1) && q.offset === 0;
+export const isCoherent = (q: Stored): boolean => sameFactor(q.factor, 1) && q.offset === 0 && q.converted !== true;
 
 /**
  * GATE (g): does this relation body hold a bare number that says no one thing? The sentence it is refused with, or `undefined`.
@@ -577,7 +579,7 @@ export const isCoherent = (q: Stored): boolean => sameFactor(q.factor, 1) && q.o
  */
 export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stored | undefined, inMagnitudes = false): string | undefined {
   const { bare, beside, apart, mixed } = amountsMet(node, storedOf);
-  if (mixed !== undefined && inMagnitudes) return `the number of \`${mixed}\` is worked out from numbers in different units as they are written, so it is an amount in no one unit`;
+  if (mixed !== undefined && inMagnitudes) return `\`${mixed}\` is worked out from numbers in different units as they are written, so it says no one thing`;
   if (apart !== undefined && !bare && inMagnitudes) return `\`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body cannot be read in their bare numbers`;
   if (bare && apart !== undefined) return `a bare number stands beside a quantity, and \`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body has no one unit to be read in; give the number its unit`;
   return beside === undefined
@@ -589,8 +591,9 @@ export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stor
 const inNoUnit = (dimension: Dimension, name: string): Stored => ({ dimension, factor: Number.NaN, offset: 0, name });
 const isInNoUnit = (q: Stored): boolean => Number.isNaN(q.factor);
 
-/** The {@link Stored} of a number in coherent SI beside numbers read as they are written. */
-export const convertedNumber = (dimension: Dimension, name: string): Stored | undefined => (dimEqual(dimension, DIMENSIONLESS) ? undefined : inNoUnit(dimension, name));
+/** The {@link Stored} of a number in coherent SI that is written in another unit, or in one nothing says; `offset` is that of such a scale. */
+export const convertedNumber = (dimension: Dimension, name: string, offset = 0): Stored | undefined =>
+  dimEqual(dimension, DIMENSIONLESS) ? undefined : { dimension, factor: 1, offset, name, converted: true };
 
 /**
  * What the number `node` comes to is an amount of, worked out from the numbers its names are written as; `undefined` for a plain one.
@@ -632,7 +635,7 @@ function amountsMet(node: ExprNode, storedOf: (path: string) => Stored | undefin
       return q;
     }
     if (dimEqual(l.dimension, r.dimension) && (l.offset !== r.offset || !sameFactor(l.factor, r.factor))) apart ??= [l.name, r.name];
-    return l;
+    return r.converted ? r : l;
   };
   const walk = (n: ExprNode): Read => {
     switch (n.kind) {
@@ -658,7 +661,7 @@ function amountsMet(node: ExprNode, storedOf: (path: string) => Stored | undefin
         const [l, r] = [quantity(left), quantity(right)];
         if (n.op === '^') {
           const k = literalExponent(n.right);
-          return l === undefined || k === undefined ? undefined : amount(powDim(l.dimension, k), l.factor ** k, l.name);
+          return l === undefined || k === undefined ? undefined : amount(powDim(l.dimension, k), l.factor ** k, l.name, l.converted);
         }
         if (n.op !== '*' && n.op !== '/') return undefined;
         if (r === undefined) return l;
@@ -666,7 +669,7 @@ function amountsMet(node: ExprNode, storedOf: (path: string) => Stored | undefin
         const factor = n.op === '*' ? (l?.factor ?? 1) * r.factor : (l?.factor ?? 1) / r.factor;
         // A quotient of grams by kilograms is a number, and its bare magnitude is not that number.
         if (l !== undefined && dimEqual(by, DIMENSIONLESS) && !sameFactor(factor, 1)) apart ??= [l.name, r.name];
-        return amount(by, factor, l?.name ?? r.name);
+        return amount(by, factor, l?.name ?? r.name, l?.converted ?? r.converted);
       }
       default:
         return undefined;
@@ -676,8 +679,8 @@ function amountsMet(node: ExprNode, storedOf: (path: string) => Stored | undefin
   return { read, bare, ...(beside !== undefined ? { beside } : {}), ...(apart !== undefined ? { apart } : {}), ...(mixed !== undefined ? { mixed } : {}) };
 }
 
-function amount(dimension: Dimension, factor: number, name: string): Stored | undefined {
-  return dimEqual(dimension, DIMENSIONLESS) ? undefined : { dimension, factor, offset: 0, name };
+function amount(dimension: Dimension, factor: number, name: string, converted?: true): Stored | undefined {
+  return dimEqual(dimension, DIMENSIONLESS) ? undefined : { dimension, factor, offset: 0, name, ...(converted ? { converted } : {}) };
 }
 
 /** Two factors to SI that differ by no more than their rounding (`km/h` by `h` is `km`). */

@@ -2,6 +2,7 @@
 import type { Model } from '../../src/core';
 import { ModelApi } from '../../src/api/sdk';
 import { verifyModel } from '../../src/api/verification';
+import { effectiveQualifiedName } from '../../src/semantics/inheritance';
 import { checkConstraintsNumeric } from '../../src/semantics/solver';
 import type { Truth } from './one-reading';
 
@@ -23,7 +24,12 @@ export async function answersOf(m: Model): Promise<Said[]> {
   const nameOf = (id: string): string => m.get(id)?.declaredName ?? '';
   /** The satisfier a `satisfy` reads a requirement for, by its id. */
   const satisfiers = new Map<string, string>();
-  const placeOf = (id: string): string => satisfiers.get(id) ?? inPackage(m.get(id) !== undefined ? m.qualifiedName(id) : id);
+  /** A place a value written by a path adds (`attribute :>> rig.rail.len = 20 [m];` in `wag`) is `scope::path::step`, and in no model the caller has. */
+  const placeOf = (id: string): string => {
+    const at = m.get(id) === undefined ? id.lastIndexOf('::path::') : -1;
+    if (at >= 0) return `${placeOf(id.slice(0, at))}::${nameOf(id.slice(at + '::path::'.length))}`;
+    return satisfiers.get(id) ?? inPackage(m.get(id) !== undefined ? effectiveQualifiedName(m, id) : id);
+  };
   for (const c of new ModelApi(m).checkConstraints()) {
     out.push({ reader: 'check', name: nameOf(c.id), where: '', said: truthOf(c.result), why: c.message });
     for (const i of c.instances ?? []) {
