@@ -31,6 +31,7 @@
  */
 
 import { pathValuesNested } from '@semantics/path-values';
+import { reportedValue } from '@semantics/run-value';
 import { type ElementId, type Model } from '@core/index';
 import { solve } from '@semantics/index';
 import { valueTurnsOn } from '@semantics/solver';
@@ -77,6 +78,8 @@ export interface CoSimSample {
   ok: boolean;
   /** instanceName → (variableName → value). */
   values: Record<string, Record<string, number>>;
+  /** The values above that are no finite number, in words by instance and variable: JSON writes `null` for each. Absent where there is none. */
+  notFinite?: Record<string, Record<string, string>>;
 }
 
 export interface CoSimTrace {
@@ -88,7 +91,7 @@ export interface CoSimTrace {
 function cloneSample(s: CoSimSample): CoSimSample {
   const values: Record<string, Record<string, number>> = {};
   for (const k of Object.keys(s.values)) values[k] = { ...s.values[k] };
-  return { step: s.step, clock: s.clock, ok: s.ok, values };
+  return { ...s, values, ...(s.notFinite === undefined ? {} : { notFinite: Object.fromEntries(Object.entries(s.notFinite).map(([k, v]) => [k, { ...v }])) }) };
 }
 
 /**
@@ -216,14 +219,17 @@ export class CoSimMaster {
 
   private capture(): CoSimSample {
     const values: Record<string, Record<string, number>> = {};
+    const notFinite: Record<string, Record<string, string>> = {};
     let ok = true;
     for (const inst of this.instances.values()) {
       const row: Record<string, number> = {};
       for (const v of inst.variables) row[v.name] = inst.getReal(v.valueReference);
       values[inst.name] = row;
+      const words = Object.entries(row).filter(([, v]) => !Number.isFinite(v));
+      if (words.length > 0) notFinite[inst.name] = Object.fromEntries(words.map(([name, v]) => [name, String(reportedValue(v))]));
       if (inst.converged && !inst.converged()) ok = false;
     }
-    const sample: CoSimSample = { step: this.stepCount, clock: this.clockT, ok, values };
+    const sample: CoSimSample = { step: this.stepCount, clock: this.clockT, ok, values, ...(Object.keys(notFinite).length === 0 ? {} : { notFinite }) };
     this.samples.push(sample);
     return cloneSample(sample);
   }
