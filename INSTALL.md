@@ -96,6 +96,7 @@ curl -H "Authorization: Bearer choose-a-secret" http://localhost:5178/openapi.js
 - With Docker, keep `127.0.0.1:` in `-p`; without it the port is open to your network.
 - There is one token for everyone, and no HTTPS. For use over a network, put it behind a reverse proxy that adds HTTPS.
 - It keeps its data in memory: a restart empties it.
+- What it cannot read it refuses with 400 and a reason; an unknown id gives 404.
 
 ### The collaboration relay (optional)
 
@@ -108,7 +109,8 @@ npm run collab     # ws://127.0.0.1:1234
 It takes pages of this computer only. For the app at another address, such as the public website, start it with
 `COLLAB_ALLOW_ORIGIN=https://cosmindxu.github.io`. Only the pages you list are then let in; separate several with commas.
 
-In an app on the same computer, choose **Collaborate**, enter a room name and connect. For a relay elsewhere, open the app with its
+In an app on the same computer, choose **Collaborate**, enter a room name and connect. If the room has a model, it opens in place of
+yours; the app asks first if yours is not saved. An empty room gets your model. For a relay elsewhere, open the app with its
 address: `?collabUrl=wss://relay.example.org`. Connect then names that relay and asks before anything is sent to it. A page opened over `https` needs `wss://`, so put a reverse proxy with HTTPS
 before the relay.
 
@@ -127,6 +129,8 @@ npm run check -- path/to/model.sysml                 # does it load, and is it w
 npm run sysprose -- verify path/to/model.sysml       # are its requirements met?
 npm run sysprose -- --help                           # everything else
 ```
+
+What is different from the version before is in [CHANGES.md](docs/CHANGES.md).
 
 | Exit code | `check` | `verify` |
 |---|---|---|
