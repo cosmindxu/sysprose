@@ -660,20 +660,45 @@ export function plainReadingFault(node: ExprNode, quantities: ReadonlyMap<string
 }
 
 /**
- * The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. A feature that declares neither unit nor kind
- * and is bound to a quantity (`attribute x; bind x = m;`) holds what m holds, in the unit of m.
+ * The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}: that of the feature, or, where any value it comes
+ * from is written in one that is not the SI unit of its kind, that one ({@link comesFrom}). `attribute a : LengthValue; bind a = d;`
+ * with d at 70 [cm] is d, so a bare 50 beside a says as little as beside d.
  */
 export function storedAs(model: Model, id: ElementId | undefined, name: string, memo: DerivationMemo): Stored | undefined {
   if (id === undefined) return undefined;
-  const facets = declaredFacetsOf(model, id);
-  if (facets.unit === undefined && facets.kindDimension === undefined) {
-    for (const partner of boundTo(model, id, memo)) {
-      const s = declaredFacetsOf(model, partner).unit === undefined ? undefined : storageScaleOf(model, partner, memo);
-      if (s !== undefined && isDimensioned(s) && !isCoherent({ ...s, name })) return { ...s, name };
+  const own = storageScaleOf(model, id, memo);
+  const isQuantity = own !== undefined && isDimensioned(own);
+  // A number is no quantity, whatever it is computed from: `d / 1 [m]`.
+  if (own === undefined || isQuantity || declaredFacetsOf(model, id).kindDimension === undefined) {
+    for (const from of comesFrom(model, id, memo, own !== undefined && !isQuantity)) {
+      const s = declaredFacetsOf(model, from).unit === undefined ? undefined : storageScaleOf(model, from, memo);
+      if (s !== undefined && isDimensioned(s) && !isCoherent({ ...s, name })) return { ...s, dimension: isQuantity ? own.dimension : s.dimension, name };
     }
   }
-  const s = storageScaleOf(model, id, memo);
-  return s === undefined || !isDimensioned(s) ? undefined : { ...s, name };
+  return own === undefined || !isQuantity ? undefined : { ...own, name };
+}
+
+/**
+ * The features the value of `id` comes from, itself first: what a binding makes one with it, in its own definition or in a part that
+ * says more of it, and what the value of each is computed from (not where `isBoundOnly`).
+ */
+function* comesFrom(model: Model, id: ElementId, memo: DerivationMemo, isBoundOnly: boolean): Generator<ElementId> {
+  const seen = new Set<ElementId>([id]);
+  for (const at of seen) {
+    yield at;
+    const f = model.require(at);
+    const saysOver = model.relationshipsTo(at).filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.source ?? []);
+    const isOfReference = (g: ElementId): boolean => model.get(model.get(g)?.ownerId ?? '')?.attrs.isRef === true;
+    for (const g of [at, ...redefinedClosure(model, f).map((x) => x.id), ...saysOver.filter(isOfReference)]) for (const partner of boundTo(model, g, memo)) seen.add(partner);
+    // What the binding of a definition ends at is, in a part, what that says in its place.
+    if (at !== id) for (const g of saysOver) seen.add(g);
+    if (isBoundOnly || typeof f.attrs.value !== 'string') continue;
+    const value = valueBodyOf(model, at, operandDerivation(model, at, memo)?.derivation);
+    for (const n of value === undefined ? [] : namesReadIn(value.node)) {
+      const read = value!.nameToId.get(n);
+      if (read !== undefined && !value!.markers.has(n) && model.has(read)) seen.add(read);
+    }
+  }
 }
 
 const FOREIGN = new WeakMap<DerivationMemo, Map<ElementId, Amount | string | null>>();
