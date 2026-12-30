@@ -932,14 +932,14 @@ export const ABSENCE_CLAIMS: readonly AbsenceClaim[] = [
     // promised byte-identical across two runs over an unchanged file, so nothing
     // derived from the core may be stored. The footprint is the encoder's own
     // read-closure computed from the MODEL, it is what the core is a subset of,
-    // and it is reproducible. The last two conjuncts are the GOAL, which no
+    // and it is reproducible. The two conjuncts after the premises are the GOAL, which no
     // digest of the proof's CONTEXT reaches: measured, editing the clause
     // itself left all four of the plan's conjuncts unmoved. They are two
     // because the record's own key digest is blind to units by design — so a
     // relabelled clause stays matchable to its record — and relabelling the
     // feature a clause reads from `[kg]` to `[t]` turns `proved` into
     // `refuted`. Every row digest in the scope therefore carries the relation
-    // AND the scale it is read at.
+    // AND the scale it is read at. The last is WHO WAS ASKED: a `satisfy` is no axiom.
     alsoRequires: [
       'footprint content digest unmoved',
       'footprint membership unmoved',
@@ -947,6 +947,7 @@ export const ABSENCE_CLAIMS: readonly AbsenceClaim[] = [
       'premise-row digest unmoved',
       'the clause’s own obligation digest unmoved',
       'the clause read at the same scale',
+      'the parts a `satisfy` names for the requirement the same, where the record says them',
     ],
     otherwise: '`stale`, naming every part that moved',
     producedBy: { file: 'src/api/evidence.ts', symbol: 'scopedStaleness' },

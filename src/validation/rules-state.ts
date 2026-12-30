@@ -181,7 +181,7 @@ export const guardNotBoolean: ValidationRule = {
         }
         continue;
       }
-      names ??= namesInModel(model);
+      names ??= namesInModel(reading);
       // A qualified name (`Mode::on`, `P::limit`) is read segment by segment: every `::` segment must be declared
       // somewhere in the model (§7.5 resolves a qualified name through its qualifying namespaces), and of a feature
       // chain only the head is looked up, as before.
@@ -197,7 +197,7 @@ export const guardNotBoolean: ValidationRule = {
         );
         continue;
       }
-      const part = nonBooleanPart(model, node, tr.id);
+      const part = nonBooleanPart(reading, node, tr.id);
       if (part !== undefined) {
         out.push(mk(`The guard \`${g.trim()}\` of transition "${nameOf(tr)}" is not a Boolean expression: it reads ${part}; a guard is a Boolean-valued expression (SysML v2 §7.18.3).`, tr.id));
       }

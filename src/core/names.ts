@@ -66,6 +66,23 @@ export function splitQualified(ref: string): string[] {
   return segs;
 }
 
+/**
+ * The names of a qualified name, without quotes: `A::'x::y'` is A and `x::y`. Only `::` separates here, and only a segment that is
+ * one quoted name whole is taken as one, so a name kept without its quotes (`it's`) is read as it stands.
+ */
+export function qualifiedSegments(ref: string): string[] {
+  if (!ref.includes("'")) return ref.split('::').map((s) => s.trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const m of ref.matchAll(/\s*('(?:\\.|[^'\\])*'(?=\s*(?:::|$))|(?:(?!::)[^])+)\s*(?:::|$)/g)) {
+    const name = unquoteName(m[1]!.trim());
+    if (name) out.push(name);
+  }
+  return out;
+}
+
+/** `name` as a segment of a qualified name shown to a reader: in quotes where it holds `::`, which would read as two names. */
+export const asSegment = (name: string): string => (name.includes('::') ? `'${name.replace(/[\\']/g, '\\$&')}'` : name);
+
 /** Split a (possibly quoted) qualified/dotted ref into clean name segments. */
 export function refSegments(ref: string): string[] {
   return splitQualified(ref)

@@ -53,7 +53,7 @@ import {
 import { namesOne } from './constraint-generals';
 import { generalizationsWithImplicit, kindBaseOf } from './featuring';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure, effectiveFeatures } from './inheritance';
-import { importedAnswers, isPublic, referencedFeatures, resolveExportedMember, resolveInherited, resolveName, resolveSegment } from './resolve-names';
+import { importedAnswers, isPublic, referencedFeatures, resolveExportedMember, resolveInherited, resolveMember, resolveSegment } from './resolve-names';
 
 /** Options for {@link resolveFullName}. */
 export interface ResolveFullNameOptions {
@@ -314,9 +314,9 @@ export function resolveFullName(
   // (1) Local resolution at each namespace, walking outward.
   for (const scope of scopes) {
     // `call.start`, of `flow call from a.o to b.i;` beside it: a flow with its ends is a relationship here, and has a flow's features.
-    let local = resolveName(model, scope, head, allowNonPublicImports) ?? (rest.length > 0 && scope !== null ? model.children(scope).find((c) => c.eClass === 'Flow' && c.declaredName === head) : undefined);
+    let local = resolveMember(model, scope, head, allowNonPublicImports) ?? (rest.length > 0 && scope !== null ? model.children(scope).find((c) => c.eClass === 'Flow' && c.declaredName === head) : undefined);
     // `perform x :>> V::x { … }`: the name an unnamed redefinition goes by is that of the feature it takes the place of.
-    if (local !== undefined && local.id === exclude && scope !== null && !named(local, head)) local = resolveInherited(model, scope, head);
+    if (exclude !== undefined && scope !== null && scope === model.get(exclude)?.ownerId && (local === undefined || (local.id === exclude && !named(local, head)))) local = resolveInherited(model, scope, head, undefined, exclude);
     const hit = fromAnchor(opts.current === true && scope !== null ? currentFeature(model, scope, local, exclude) : local);
     if (hit) return hit;
   }
@@ -333,7 +333,7 @@ export function resolveFullName(
     // its insider view (a library namespace excepted, as in descendFrom).
     const hit = fromAnchor(
       ns && ns.attrs.isLibrary === true
-        ? resolveName(model, nsId, head, allowNonPublicImports)
+        ? resolveMember(model, nsId, head, allowNonPublicImports)
         : resolveExportedMember(model, nsId, head, allowNonPublicImports),
     );
     if (hit) return hit;
@@ -714,7 +714,7 @@ function redefinitionHits(
       for (const general of generals) {
         if (seen.has(general.id)) continue;
         seen.add(general.id);
-        let anchor = resolveName(model, general.id, head);
+        let anchor = resolveMember(model, general.id, head);
         // Which of the line a `:>> c` redefines is the rule's to say, from the feature that declares the name.
         if (anchor && rest.length === 0 && !named(anchor, head)) anchor = redefinedClosure(model, anchor).find((g) => named(g, head)) ?? anchor;
         if (anchor && explicit && anchor.attrs.implicit === true) anchor = resolveWithoutCopies(model, general.id, head);
@@ -1130,7 +1130,8 @@ export function findTypeFeature(model: Model, el: ElementRecord, seg: string, un
   const hits: ElementRecord[] = [];
   for (const t of typeClosure(model, el)) {
     const hit = childNamed(model, t.id, seg);
-    if (hit && !hits.includes(hit)) hits.push(hit);
+    // A private feature is the type's own, and nothing of that type has it by its name (KerML 8.3.3.1.10).
+    if (hit && isPublic(hit) && !hits.includes(hit)) hits.push(hit);
   }
   const most = hits.filter((h) => !hits.some((o) => o !== h && redefinedClosure(model, o).includes(h)));
   // `unique`: none where two types each redefine it and neither the other (Q2's and Q3's `:>> L`, both general to Q23)

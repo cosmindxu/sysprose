@@ -92,8 +92,9 @@
  * which bounds.
  */
 
+import { hasOtherNames } from '../reading-names';
+import { pathValuesNested, inItsNames } from '../path-values';
 import { answerCounts, answered, answerOfMachine, answerOfMachineNotWalked, type AnswerCounts, type Answered } from '../answer';
-import { pathValuesNested } from '../path-values';
 import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -163,6 +164,7 @@ import {
   walkIsExact,
   type Exactness,
   type FailedClause,
+  EVENT_IN_A_CHASE,
 } from './publishable';
 // The component arithmetic, over the relation the walk retained. It answers
 // what it is asked about the graph it is given; whether the answer may be
@@ -1806,6 +1808,7 @@ export function exploreMachine(
   machineId: ElementId,
   opts: ExploreOptions = {},
 ): ExploreResult {
+  if (hasOtherNames(model)) return inItsNames(model, exploreMachine, machineId, opts);
   model = pathValuesNested(model);
   const key = [
     machineId,
@@ -4377,6 +4380,7 @@ export function instanceContextsOf(model: Model, machine: ElementRecord, asked: 
 const OF_ITS_VALUES: ReadonlySet<string> = new Set([DEADLOCK_CODE, UNRECOVERABLE_MODE_CODE, COMPLETION_LIVELOCK_CODE, NONDETERMINISTIC_CHOICE_CODE]);
 
 export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport {
+  if (hasOtherNames(model)) return inItsNames(model, reachReport, opts);
   model = pathValuesNested(model);
   const { scopeId, ...explore } = opts;
   const roots = stateMachinesIn(model, scopeId);
@@ -4594,7 +4598,7 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
       hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
     });
 
-  const said = answered(machines, answerOfMachine);
+  const said = answered(machines, (m) => answerOfMachine(m, EVENT_IN_A_CHASE));
   const named = answered(
     notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
     answerOfMachineNotWalked,

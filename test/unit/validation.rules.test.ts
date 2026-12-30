@@ -28,8 +28,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 87 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(87);
+  it('exposes all 90 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(90);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -837,6 +837,8 @@ describe('rule 11 — orphan-relationship', () => {
     const p = f.pkg('P');
     const a = f.part('a', p.id);
     const b = f.part('b', p.id);
+    m.create('Subsetting', { ownerId: null, source: [a.id], target: [b.id] });
+    // A dependency may stand at the root of a file, which is a namespace too.
     m.create('Dependency', { ownerId: null, source: [a.id], target: [b.id] });
     const diags = runRule(m, 'orphan-relationship');
     expect(diags).toHaveLength(1);
@@ -3009,4 +3011,24 @@ describe('a validation pass in steps', () => {
       expect(validate(m, asked), `cut after step ${cut}`).toEqual(validate(m.clone(), asked));
     }
   }, 240_000);
+});
+
+describe('what a requirement is about, and what is satisfied', () => {
+  const found = (body: string, rule: string): string[] => runRule(parseModel(`package P { part def A; part a : A; ${body} }`).model, rule).map((d) => d.message);
+
+  it('one-subject: a requirement or a case declares one at most, and one that is inherited is no second', () => {
+    expect(found('requirement def R { subject s : A; } requirement r : R { subject s : A; } use case u { subject a : A; actor b : A; }', 'one-subject')).toEqual([]);
+    expect(found('requirement r { subject s : A; subject t : A; } use case def U { subject x : A; subject y : A; }', 'one-subject')).toEqual([
+      'P::r declares 2 subjects (`s`, `t`), and it may have one.',
+      'P::U declares 2 subjects (`x`, `y`), and it may have one.',
+    ]);
+  });
+
+  it('satisfy-no-requirement: a part or a constraint is none', () => {
+    expect(found('requirement r; requirement def R; concern c; viewpoint v; satisfy r by a; satisfy c by a; satisfy v by a;', 'satisfy-no-requirement')).toEqual([]);
+    expect(found('requirement r; constraint k { 1 < 2 } satisfy a by r; satisfy k by a;', 'satisfy-no-requirement')).toEqual([
+      '`P::a` is no requirement, so nothing is satisfied by this statement.',
+      '`P::k` is no requirement, so nothing is satisfied by this statement.',
+    ]);
+  });
 });

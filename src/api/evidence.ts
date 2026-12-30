@@ -48,6 +48,7 @@ import { resolveFullName } from '../semantics/bind';
 import { headText } from '../semantics/calculation-kinds';
 import { refOf } from '../semantics/expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../semantics/inheritance';
+import { linksToRequirement } from '../semantics/requirement-links';
 import { releasedRows } from '../semantics/released-values';
 import {
   axiomsOf,
@@ -709,6 +710,33 @@ export interface ProofScope {
    * costs the honest ones too.
    */
   free: string[];
+  /**
+   * Of a requirement: who it was asked of by a `satisfy`, each by the name of the part, sorted; `[]` where nobody says so.
+   *
+   * WHO IS ASKED IS PART OF THE QUESTION and in none of the other parts, as a `satisfy` is no axiom. With `satisfy lit by fast` the
+   * requirement was proved of fast, at the default fast has; without it, it is one about every Boat, and one of those has another
+   * value. The row in one part has its own `satisfy` alone: another one, by another part, asks nothing of it. Absent on a record of
+   * no requirement, and on one written before this existed, of which nothing is said.
+   */
+  askedBy?: string[];
+}
+
+/** Who a `satisfy` asks the requirement of `row` of ({@link ProofScope.askedBy}). */
+function askedByOf(model: Model, row: Obligation): string[] | undefined {
+  if (row.requirement === null) return undefined;
+  const written = writtenModel(model);
+  const at = row.instance?.contextId;
+  // Read at a `satisfy`, or in a part: the requirement is the one that is satisfied there, or the one the clause is written in.
+  const there = at === undefined ? undefined : sharedDefinitions(pathValuesNested(written)).satisfaction(at);
+  const place = there?.satisfier.id ?? at;
+  const isOfThis = (l: { by: ElementId; statement: ElementId }): boolean =>
+    at === undefined || l.statement === at || l.by === place || (written.has(place!) && generalizationsOf(written, place!).some((g) => g.id === l.by));
+  const writtenIn = row.instance === undefined ? undefined : written.ancestors(row.instance.baseId).find((a) => isRequirement(a.eClass));
+  const asked = [...new Set([row.requirement.id, at, there?.requirement.id, writtenIn?.id])].filter((id): id is ElementId => id !== undefined && written.has(id));
+  return [...new Set(asked.flatMap((id) => linksToRequirement(written, id, ['Satisfy', 'SatisfyRequirementUsage']).filter((l) => id === at || isOfThis(l)).map((l) => {
+    const chain = written.get(l.statement)?.attrs.sourceChain;
+    return `${effectiveQualifiedName(written, l.by)}${typeof chain === 'string' ? ` as ${chain.replace(/\s+/g, '')}` : ''}`;
+  })))].sort();
 }
 
 /** A digest over a set of rows in normal form: identity and content, sorted. */
@@ -819,12 +847,14 @@ export function proofScopeOf(
     .filter((r) => inFootprint.has(r.element.id))
     .map((r) => ({ ...digest(r) }))
     .sort((a, b) => (a.axiom < b.axiom ? -1 : a.axiom > b.axiom ? 1 : 0));
+  const askedBy = askedByOf(model, obligation);
   return {
     footprint,
     axiomSet: set.axiomSet,
     premises: rowSetDigest(premisesOf(obligation, rows).map(digest)),
     goal: scopeRowDigest(obligation),
     free: [...(opts.asked ?? free)].sort(),
+    ...(askedBy === undefined ? {} : { askedBy }),
   };
 }
 
@@ -854,7 +884,7 @@ export function proofScopePass(): ProofScopePass {
 /**
  * What a scoped comparison found, and the sentence that goes with it.
  *
- * The five `…Moved` booleans are the conjuncts of absence claim **A9**
+ * The six `…Moved` booleans are the conjuncts of absence claim **A9**
  * (`src/semantics/mc/publishable.ts`); `wholeModelMoved` is the number beside
  * them, and it is the one this feature exists to stop being the whole answer.
  * They are published per record in the `--json` check payload, because a
@@ -868,7 +898,7 @@ export function proofScopePass(): ProofScopePass {
  * so `footprintContentMoved` implies `axiomSetMoved`; and a member can only
  * enter or leave the read-closure if some axiom, premise or goal digest already
  * moved, so `footprintMembershipMoved` implies one of the other three. `stale`
- * reduces to `axiomSetMoved || premisesMoved || obligationMoved`. The footprint
+ * reduces to `axiomSetMoved || premisesMoved || obligationMoved || askedByMoved`. The footprint
  * booleans are what let a finding NAME the axiom a reader has to re-read rather
  * than say only that something in the file changed, and the narrowing this
  * feature buys comes from the edits that touch no axiom at all.
@@ -927,7 +957,9 @@ export interface ScopedStaleness {
    * obligation `refuted`.
    */
   obligationMoved: boolean;
-  /** Any of the five. A record whose scope did not move is not re-verified. */
+  /** Another `satisfy` asks the requirement now, or one that did is gone ({@link ProofScope.askedBy}). */
+  askedByMoved: boolean;
+  /** Any of the six. A record whose scope did not move is not re-verified. */
   stale: boolean;
   /** The sentence, from §3.3b's vocabulary. Never the bare word `current`. */
   sentence: string;
@@ -980,7 +1012,8 @@ function readableScope(record: EvidenceRecord): ProofScope | undefined {
     typeof scope.premises !== 'string' ||
     typeof scope.goal !== 'string' ||
     !Array.isArray(scope.free) ||
-    !scope.free.every((f: unknown) => typeof f === 'string')
+    !scope.free.every((f: unknown) => typeof f === 'string') ||
+    (scope.askedBy !== undefined && !(Array.isArray(scope.askedBy) && scope.askedBy.every((f: unknown) => typeof f === 'string')))
   ) {
     return undefined;
   }
@@ -990,8 +1023,8 @@ function readableScope(record: EvidenceRecord): ProofScope | undefined {
 /**
  * Is this record still about a proof the model would still reach?
  *
- * SIX CONJUNCTS — the four recorded parts, the clause's own key digest and the
- * scale it is read at — AND A VERDICT FROM ANY SUBSET OF THEM IS FORBIDDEN:
+ * SEVEN CONJUNCTS — the four recorded parts, the clause's own key digest, the
+ * scale it is read at and who a `satisfy` asks it of — AND A VERDICT FROM ANY SUBSET OF THEM IS FORBIDDEN:
  * §3.3b's MUST-NEVER list says so of the four, and the last two are there
  * because none of the four is about the goal (see
  * {@link ScopedStaleness.obligationMoved}). The sentence names every part that
@@ -1024,6 +1057,7 @@ export function scopedStaleness(
     axiomSetMoved: false,
     premisesMoved: false,
     obligationMoved: false,
+    askedByMoved: false,
   };
   if (recorded === undefined) {
     return {
@@ -1118,6 +1152,8 @@ export function scopedStaleness(
   const obligationMoved =
     record.obligation.obligationDigest !== obligationDigest(obligation) ||
     recorded.goal !== now.goal;
+  // One written before the field existed says nothing of who was asked.
+  const askedByMoved = recorded.askedBy !== undefined && canonicalJson([...recorded.askedBy].sort()) !== canonicalJson(now.askedBy ?? []);
   const reasons: string[] = [];
   // A finding that wraps for forty lines is a finding nobody finishes: the
   // named members are truncated the way the slice is, and the count that
@@ -1152,6 +1188,10 @@ export function scopedStaleness(
         '`proved` from `vacuous` was not the one that ran',
     );
   }
+  if (askedByMoved) {
+    const said = (list: readonly string[]): string => (list.length === 0 ? 'none' : list.map((n) => `\`${n}\``).join(', '));
+    reasons.push(`the parts a \`satisfy\` names for the requirement are others now: ${said(now.askedBy ?? [])}, where the record was made with ${said(recorded.askedBy!)}`);
+  }
   return {
     scoped: true,
     matched: true,
@@ -1161,6 +1201,7 @@ export function scopedStaleness(
     axiomSetMoved,
     premisesMoved,
     obligationMoved,
+    askedByMoved,
     stale: reasons.length > 0,
     sentence: reasons.length === 0 ? CURRENT_IN_SCOPE : `stale — ${reasons.join('; ')}`,
   };
@@ -1183,6 +1224,7 @@ export interface EvidenceScopeCensusRow {
   axiomSetMoved: boolean;
   premisesMoved: boolean;
   obligationMoved: boolean;
+  askedByMoved: boolean;
   /** The sentence the rule would print, or the whole-model reading for a
    *  record that carries no scope. */
   sentence: string;
@@ -1234,6 +1276,7 @@ export function evidenceScopeCensus(model: Model): EvidenceScopeCensusRow[] {
         axiomSetMoved: s.axiomSetMoved,
         premisesMoved: s.premisesMoved,
         obligationMoved: s.obligationMoved,
+        askedByMoved: s.askedByMoved,
         // The unscoped sentences are the whole-model reading in the words
         // `evidence-status` uses for it, and they say WHICH comparison ran —
         // `current` unqualified is the answer to a question about the FILE, and
