@@ -127,3 +127,14 @@ describe('a part of which there is none', () => {
   });
   it('and it is not told where the number is left open', () => holds(`attribute n : Positive; ${BAD} part def C { part g : Bad [n]; attribute x : Real; assert constraint { x <= 6.0 } } part c : C;`, ['c.x', OPEN]));
 });
+
+describe('what an interface reads is of what holds the interface', () => {
+  const JOINED = `port def O { attribute v : Real; } port def I { attribute v : Real; } interface def L { end port x : O; end port y : I; assert constraint { y.v == x.v + 6.0 } }
+    part def E { port o : O; port k : I; interface l : L connect o to k; } part def F :> E { port :>> o { attribute :>> v = 3.5; } } part p : F;`;
+  // Looked up from where the interface is defined, o is another of that name: a unit, or a part that cannot be.
+  it.each([
+    ['and no unit of that name', 'private import SI::*;'],
+    ['and no part of the package of that name', 'part def X { attribute v : Real; assert constraint { v >= 2.0 } } part o : X { attribute :>> v = 1.0; }'],
+  ])('%s', (_name, beside) => holds(`${beside} ${JOINED}`, ['p.k.v', [9.5, 9.5]], ['p.o.v', [3.5, 3.5]], ['P::F::k::v', [9.5, 9.5]]));
+  it('while one that cannot be itself has no ends', () => holds(`${JOINED} part q : F { port :>> k { attribute :>> v = 1.0; } }`, ['q.o.v', NEVER], ['p.o.v', [3.5, 3.5]]));
+});
