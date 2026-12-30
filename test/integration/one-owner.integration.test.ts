@@ -223,6 +223,29 @@ describe('what is asked of every one of a type is asked of each part that has a 
     expect(rows(2).map((r) => r.element.qualifiedName.replace(/.* in /, ''))).toEqual(['P::s1', 'P::s2', '3 more places']);
     expect(rows(2).at(-1)).toMatchObject({ status: 'not-encodable', encodable: { detail: expect.stringMatching(/^3 places not asked: P::s3, P::s4, P::s5\. /) } });
   }, 60_000);
+
+  // An E has 4 unless it says another number, and p says 3: at least 3.5 is asked, which holds at the 4 and not in p.
+  const CAP = 'requirement def Cap { attribute x : Real; attribute top : Real; require constraint { x >= top } }';
+  const FOUR = 'part def E { attribute b : Real default 4.0; }';
+  it.each([
+    ['by a requirement in the one asked', 'requirement r { subject e : E; requirement q { require constraint { e.b >= 3.5 } } }', { 'r::q': 'holds-at-default', 'r::q in r': 'holds-at-default', 'r::q in p': 'refuted' }],
+    ['by the definition of the one asked', `${CAP} requirement r : Cap { subject e : E; attribute :>> x = e.b; attribute :>> top = 3.5; }`, { 'Cap in r': 'holds-at-default', 'Cap in p': 'refuted' }],
+    ['by the definition of one in it', `${CAP} requirement r { subject e : E; requirement q : Cap { attribute :>> x = e.b; attribute :>> top = 3.5; } }`, { 'Cap in r::q': 'holds-at-default', 'Cap in r': 'holds-at-default', 'Cap in p': 'refuted' }],
+  ])('%s: the type at its default, and the part by its number', async (_name, r, words) => {
+    expect(await asked(`${FOUR} part p : E { attribute :>> b = 3.0; } ${r}`)).toMatchObject(words);
+    // Where no part says another number it is so of every E there is.
+    const same = Object.entries(await asked(`${FOUR} part p : E; ${r}`)).filter(([name]) => name in words);
+    expect([...new Set(same.map(([, word]) => word))]).toEqual(['proved']);
+  }, 60_000);
+
+  it.each(['auto', 'literal'] as const)('one that a `satisfy` names is answered by what holds in its type, where it reads nothing otherwise (%s)', async (engine) => {
+    // c is 2 b + 2, and 13 in every F. That p has a number of its own beside it changes nothing of that.
+    const model = await load(`part def E { attribute b : Real default 1.0; attribute c : Real = 2.0 * b + 2.0; } part def F :> E { attribute :>> b = 5.5; } part p : F { attribute a : Real = 6.0; }
+      requirement r { subject e : F; require constraint { e.c == 1.0 } } requirement t { subject e : F; require constraint { e.c == 13.0 } } satisfy r by p; satisfy t by p;`);
+    const { results, exitCode } = await verifyModel(model, { engine });
+    expect(results.map((r) => [r.clause.qualifiedName.replace('::«ConstraintUsage»', ''), r.claim])).toEqual([['P::r in P::p', 'refuted'], ['P::t in P::p', engine === 'auto' ? 'proved' : 'holds-at-values']]);
+    expect(exitCode).toBe(1);
+  }, 60_000);
 });
 
 describe('a relation that reads a statement another one takes the place of is undecided, and names both', () => {
