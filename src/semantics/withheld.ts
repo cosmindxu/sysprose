@@ -87,9 +87,10 @@ function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintChe
   if (equal === undefined) return withPlaces(its, rows);
   const others = checksByRow(yield* checkConstraintsSteps(equal));
   let all: readonly Obligation[] | undefined;
-  // One that has no row of its own there reads as the relation does where it is written.
+  const has = checksByRow(its);
+  // One that has no row of its own there reads as the relation does where it is written; and a place that has one there alone reads so here.
   const differs = (id: string, c: Pick<ConstraintCheck, 'result'>, of = id): string | undefined => {
-    if ((others.get(id) ?? others.get(of))?.result === c.result) return undefined;
+    if ((others.get(id) ?? others.get(of))?.result === c.result && (id !== of || [...others].every(([x, o]) => !x.startsWith(`${id}@`) || has.has(x) || o.result === c.result))) return undefined;
     all ??= obligationsOf(equal);
     return flowSentence(model, { all, rows: all.filter((r) => r.element.id === id) });
   };

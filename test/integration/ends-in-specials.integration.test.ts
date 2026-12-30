@@ -296,10 +296,12 @@ describe('what the readers say in place of a number', () => {
     expect(report.rows.map((r) => [r.link, r.verdict])).toEqual(expect.arrayContaining([['P::lk', 'proved'], ['P::l2', 'undecided']]));
   }, 60_000);
 
-  it('an FMU says that its start is no value of the model, and a block of it starts at none', async () => {
+  it('an FMU gives no start and says so, and a block of it starts at none', async () => {
     const { model, named } = await load(`${BOAT} part h { ${HOT} attribute x : ElectricPotentialValue = hot.w.load.voltage; attribute y : ElectricPotentialValue = hot.lamp.in1.voltage; }`);
     const lines = exportFmu(model, named('h').id).description.xml.split('\n');
-    expect(lines.find((l) => l.includes('name="x"'))).toContain('start is the type default, not a model value');
+    // It is worked out from the lamp's: nothing to set, so no start is made up for it.
+    expect(lines.find((l) => l.includes('name="x"'))).toMatch(/causality="calculatedParameter".*no start: /);
+    expect(lines.find((l) => l.includes('name="x"'))).not.toContain(' start="');
     expect(lines.find((l) => l.includes('name="y"'))).toMatch(/start="24"/);
     const block = sysmlBlockInstance(model, named('h').id);
     block.initialize();

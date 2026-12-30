@@ -280,8 +280,8 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
   const ends = (thing: string, type: string, value: string, requirements: boolean): Pick<AskedEnd, 'is' | 'unread'> => {
     const all = (name: string, of: string, v: string): ReturnType<typeof endsWith>[] => Array.from({ length: things.length ** 2 }, (_, nth) => endsWith(nth, name, of, v, requirements));
     const each = all(thing, type, value);
-    // By the types a binding names from outside; the first of one that is written in it is each one's own.
-    const named = statements.flatMap(({ joins }) => (joins === undefined ? [] : [joins.right[0], ...(joins.within ? [] : [joins.left[0]])])).filter((t) => thing.startsWith('any ') && isA(type, t));
+    // By the types a binding names from outside; the first of one that is written in it is each one's own, and nobody's where there is none.
+    const named = statements.flatMap(({ joins }) => (joins === undefined || (joins.within && ofType(joins.left[0]).length === 0) ? [] : [joins.right[0], ...(joins.within ? [] : [joins.left[0]])])).filter((t) => thing.startsWith('any ') && isA(type, t));
     if (each[0]!.is !== 'none' && things.some((t) => named.some((of) => isA(t.type, of)) && all(t.name, t.type, types[t.type]!.values[0]!).some((e) => e.is === 'none'))) return { is: [], unread: true };
     return { is: new Set(each.map((e) => JSON.stringify(e.is))).size === 1 ? [each[0]!.is] : [], unread: each.some((e) => e.unread || JSON.stringify(e.is) !== JSON.stringify(each[0]!.is)) };
   };

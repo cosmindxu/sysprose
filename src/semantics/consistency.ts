@@ -90,7 +90,7 @@
  * solver is `verification/tool-absent` rather than a fallback to anything.
  */
 
-import { type ElementId, type Model } from '@core/index';
+import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { conforms } from './conformance';
 import {
   contractsOf,
@@ -104,10 +104,11 @@ import { askedOfAny, askedOfEach, askedOfSpare, askedRows, askedSets, requiredIn
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
-import { effectiveQualifiedName, generalizationsOf, subjectTypeOf } from './inheritance';
+import { sharedDefinitions } from './defining-equation';
+import { effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
-import { listedNumberRows } from './listed-numbers';
+import { isListedNumber, listedNumberRows } from './listed-numbers';
 import { askedBack, counts, type Back } from './asked-back';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
@@ -147,6 +148,8 @@ import {
   type RowClass,
   type ScriptClass,
 } from './smt/classes';
+import { atDefaultSentence, DefaultsRestedOn, statingOf, type AtDefault } from './at-default';
+import { whyNotKnown, type Asked } from './there-is';
 import { aboutOf } from './unread-reach';
 
 /**
@@ -1174,9 +1177,11 @@ export async function checkConsistency(
   };
   const keyOf = (g: ConsistencyGroup): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
   const out: ConsistencyGroup[] = [];
+  /** By group, what each of its sets is asked of. */
+  const askedAbout: { things: readonly Asked[]; requirements: ReadonlySet<ElementId> }[][] = [];
   /** The groups at `at` that are undecided for a clause not read in a part, and the sets asked there. */
   const unread: { at: number; type: ElementId; sets: ReadonlySet<ElementId>[] }[] = [];
-  for (const { group, sets, joint, same, untold } of askedOf(model, groups, prepared, withValues, back)) {
+  for (const { group, sets, joint, same, whose, untold } of askedOf(model, groups, prepared, withValues, back)) {
     const inputOf = (set: AskedSet): JudgeInput => {
       const { contracts, asked, own, at } = set;
       if (!atValues.has(asked)) atValues.set(asked, readAtValues(asked, own.rows));
@@ -1205,6 +1210,10 @@ export async function checkConsistency(
     checks += judged.checks;
     out.push(judged);
     const type = group.subject?.typeId;
+    askedAbout.push(sets.map((set) => ({
+      things: set.at !== undefined || whose !== undefined ? (set.at?.names ?? whose!).map((name) => ({ name })) : type == null ? [] : [{ id: type }],
+      requirements: new Set(set.contracts.map((c) => c.id)),
+    })));
     const mine = same ? sets : sets.filter((s) => s.at !== undefined);
     if (among !== undefined || judged.outcome !== 'inconclusive' || judged.refused.length === 0 || type == null || mine.length === 0) continue;
     unread.push({
@@ -1323,6 +1332,71 @@ export async function checkConsistency(
       const r = g.outcome === 'consistent' ? g.requirements.map((x) => elsewhere.get(x.id)).find((x) => x !== undefined) : undefined;
       if (r === undefined) continue;
       out[i] = undecided(g, `\`${effectiveQualifiedName(model, r.by.id)}\` requires \`${effectiveQualifiedName(model, r.requirement)}\` of \`${r.subject}\`, and it is not read at the values that has`);
+    }
+  }
+
+  // A question about some of the parts, or some of the requirements, is asked to weigh another one, and is weighed there: it has no exit.
+  const isWhole = !needed && !each && among === undefined && back === undefined;
+  // THE EXIT, of a proof. That no design of a type meets a set stands on no default that one of the type has otherwise ({@link ./at-default}):
+  // it is asked again of each there is.
+  if (isWhole) {
+    const defaults = new DefaultsRestedOn(stated, [], new Set());
+    const restsOn = (g: ConsistencyGroup, i: number): AtDefault[] => {
+      const types = askedAbout[i]!.flatMap((a) => a.things.flatMap((t) => ('id' in t ? [stated.require(t.id)] : [])));
+      const isDefault = (id: ElementId): [ElementId, ElementRecord][] => { const f = statingOf(stated, id); return f?.attrs.defaultValue === true ? [[f.id, f]] : []; };
+      const used = new Map(g.core.flatMap((c) => isDefault(c.id.split('@')[0]!)));
+      // And what a part is by default, on the way to what the set reads: `ref part r : L default = lampA;`.
+      const its = new Set(g.requirements.map((r) => r.id));
+      const paths = types.length === 0 ? [] : prepared.rows.filter((r) => its.has(r.requirement?.id ?? '')).flatMap((r) => r.vars.map((v) => v.path.split('.').slice(1, -1)));
+      for (const type of types) for (const steps of paths) steps.forEach((_, k) => { const d = sharedDefinitions(stated).denote(type.id).get(steps.slice(0, k + 1).join('.')); for (const [id, f] of d === undefined ? [] : isDefault(d.feature.id)) used.set(id, f); });
+      return types.flatMap((type) => [...used.values()].flatMap((f) => defaults.ofType(type, f) ?? []));
+    };
+    const resting = out.map((g, i) => (g.outcome === 'inconsistent' ? restsOn(g, i) : []));
+    if (resting.some((r) => r.length > 0)) {
+      // It asks each part, which asks no more, and at values the same with the numbers released, which asks each part at most. The second
+      // is a whole question with an exit of its own: that none can meet the set with no number stated may rest on a default as well.
+      const ask = async (values: boolean, how: { needed?: boolean; each?: boolean }): Promise<Map<string, ConsistencyGroup>> => {
+        const again = await checkConsistency(stated, { ...opts, withValues: values }, how);
+        checks += again.checks;
+        return new Map(again.groups.map((g) => [keyOf(g), g]));
+      };
+      // What no numbers at all can meet, these cannot.
+      const loose = withValues ? await ask(false, {}) : undefined;
+      const isNever = (g: ConsistencyGroup): boolean => loose?.get(keyOf(g))?.outcome === 'inconsistent';
+      const its = resting.some((r, i) => r.length > 0 && !isNever(out[i]!)) ? await ask(withValues, { needed: true, each: true }) : undefined;
+      for (const [i, rests] of resting.entries()) {
+        if (rests.length === 0 || isNever(out[i]!)) continue;
+        const there = its?.get(keyOf(out[i]!));
+        out[i] = there?.outcome === 'inconsistent' && restsOn(there, i).length === 0 ? there : undecided(out[i]!, `none meets them that has the defaults they ${atDefaultSentence(rests).replace(/^holds at/, 'are read at:')}; whether one of the others does is not decided`);
+      }
+    }
+  }
+
+  // THE EXIT. That the requirements can hold together is said of a thing, and all that is said of that one has to be read ({@link ./there-is}).
+  if (isWhole) {
+    let swept: ReadonlyMap<ElementId, ConstraintCheck> | undefined;
+    let open: ReadonlySet<ElementId> | undefined;
+    const filed = obligationsOf(stated);
+    /** The check holds it true at the values the model states, and none of those it reads is released here. */
+    const isMet = (id: ElementId): boolean => {
+      // Which numbers a value of an enumeration may be, a set asserts itself.
+      const el = stated.get(id);
+      if (el !== undefined && isListedNumber(stated, el)) return true;
+      if ((swept ??= checksByRow(checkConstraints(stated))).get(id)?.result !== 'satisfied') return false;
+      if (withValues) return true;
+      open ??= new Set(filed.filter((r) => isDesignValueAxiom(stated, r)).map((r) => r.instance?.baseId ?? r.element.id));
+      const its = filed.find((r) => r.element.id === id);
+      return its !== undefined && ![...its.vars.map((v) => v.featureId), ...(its.unreadDeps ?? [])].some((f) => [f, ...redefinedClosure(stated, stated.require(f)).map((g) => g.id)].some((g) => open!.has(g)));
+    };
+    for (const [i, g] of out.entries()) {
+      if (g.outcome !== 'consistent') continue;
+      for (const { thing, requirements } of askedAbout[i]!.flatMap((a) => a.things.map((thing) => ({ thing, requirements: a.requirements })))) {
+        const found = await whyNotKnown(stated, thing, { freeAll: !withValues, among: requirements, isMet }, opts.backend, timeoutMs);
+        checks += found.checks;
+        if (found.why === undefined) continue;
+        out[i] = undecided(g, found.why);
+        break;
+      }
     }
   }
 
@@ -1456,7 +1530,7 @@ interface AskedSet {
  *
  * What a `satisfy` names a part for is asked of that part, with what is asked of any one of its type, and read there ({@link askedSets}).
  */
-function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepared, withValues: boolean, back?: Back): { group: SubjectGroup; sets: AskedSet[]; joint?: AskedSet; same: boolean; untold: ReadonlyMap<ElementId, string> }[] {
+function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepared, withValues: boolean, back?: Back): { group: SubjectGroup; sets: AskedSet[]; joint?: AskedSet; same: boolean; whose?: readonly string[]; untold: ReadonlyMap<ElementId, string> }[] {
   const readings = readOf(model, groups.map((g) => ({ requirements: g.contracts.map((c) => c.id), of: g.subject?.typeId })));
   const made = new Map<Model, Prepared>([[model, prepared]]);
   const preparedOf = (asked: Model): Prepared => {
@@ -1468,7 +1542,7 @@ function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepar
   return groups.map((group, i) => {
     const sets = split.of[i];
     const asWritten = (contracts: readonly Contract[]): AskedSet => ({ contracts, asked: readings[i]!, own: preparedOf(readings[i]!) });
-    if (sets === undefined) return { group, sets: [asWritten(group.contracts)], same: split.same[i] === true, untold: split.untold };
+    if (sets === undefined) return { group, sets: [asWritten(group.contracts)], same: split.same[i] === true, ...(split.whose[i] === undefined ? {} : { whose: split.whose[i] }), untold: split.untold };
     // What a definition says is asked by the requirements of it: it is there with them.
     const listed = (ids: ReadonlySet<ElementId>): Contract[] => [...known.values()].filter((c) => ids.has(c.id) || (!ids.has(c.id) && [...ids].some((id) => model.has(id) && isOnlyAskedBy(model, id, c.id))));
     const asked = ({ requirements, at }: AskedTogether): AskedSet => (at === undefined ? asWritten(group.contracts.filter((c) => requirements.has(c.id))) : { contracts: listed(requirements), asked: split.model, own: preparedOf(split.model), at });

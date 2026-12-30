@@ -479,6 +479,8 @@ export interface AskedSets {
   joint: readonly (AskedTogether | undefined)[];
   /** By group: is all of it asked of the same named parts, and so as it is written? */
   same: readonly boolean[];
+  /** By group, where it is: these parts, by name. */
+  whose: readonly (readonly string[] | undefined)[];
   /** Requirements of which it is not told who they are asked of: why. */
   untold: ReadonlyMap<ElementId, string>;
 }
@@ -490,7 +492,7 @@ export interface AskedSets {
 export function askedSets(model: Model, groups: readonly { typeId: ElementId | null | undefined; contracts: readonly Contract[]; isOfSpecial?: boolean }[]): AskedSets {
   const byName = askedByName(model, true);
   const satisfies = satisfyNaming(model);
-  const none = { model, of: groups.map(() => undefined), joint: [], same: [], untold: new Map<ElementId, string>() };
+  const none = { model, of: groups.map(() => undefined), joint: [], same: [], whose: [], untold: new Map<ElementId, string>() };
   const places = new Map(byName.places().map((p) => [JSON.stringify([p.holder.id, ...p.place]), p]));
   if (places.size === 0) return none;
   const contracts = contractsOf(model);
@@ -525,6 +527,8 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
   });
   const joint: (AskedTogether | undefined)[] = groups.map(() => undefined);
   const same = groups.map(() => false);
+  const whose: (readonly string[] | undefined)[] = groups.map(() => undefined);
+  const nameOfSpot = (s: Spot): string => [effectiveQualifiedName(model, s.holder.id), ...s.place].join('::');
   const of = groups.map(({ typeId, contracts: members, isOfSpecial }, group): AskedTogether[] | undefined => {
     const ids = new Set(members.map((c) => c.id));
     const named = members.filter((c) => isNamed(c.id));
@@ -536,14 +540,14 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
     // One set, asked as it is written: of the same parts, all of it, and of nobody else. What a requirement on a more general type asks
     // is written of any one of this one, and not of the part.
     if (asked.length === 0 && ofAny.length === 0) return undefined;
-    if (isOfSpecial !== true && ofAny.length === 0 && asked.length === mine.length && asked.every((s) => [...s.bodies.values()].every((by) => by.length < 2) && named.every((c) => s.asked.includes(c.id)) && s.asked.every((id) => ids.has(id)))) { same[group] = true; return undefined; }
+    if (isOfSpecial !== true && ofAny.length === 0 && asked.length === mine.length && asked.every((s) => [...s.bodies.values()].every((by) => by.length < 2) && named.every((c) => s.asked.includes(c.id)) && s.asked.every((id) => ids.has(id)))) { same[group] = true; whose[group] = asked.map(nameOfSpot); return undefined; }
     const sets = new Map<string, { requirements: Set<ElementId>; names: string[]; contexts: Set<ElementId> }>();
     for (const s of asked) {
       const requirements = [...new Set(asked === near ? s.asked : s.asked.filter((id) => ids.has(id)))].sort();
       const key = requirements.join(' ');
       const set = sets.get(key) ?? { requirements: new Set(requirements), names: [], contexts: new Set() };
       sets.set(key, set);
-      set.names.push([effectiveQualifiedName(model, s.holder.id), ...s.place].join('::'));
+      set.names.push(nameOfSpot(s));
       for (const id of requirements) for (const context of contextsOf(s, id, s.bodies.get(id) ?? [undefined])) set.contexts.add(context);
     }
     if (sets.size > 1) {
@@ -557,7 +561,7 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
     }
     return [...(ofAny.length === 0 ? [] : [{ requirements: new Set(ofAny.map((c) => c.id)) }]), ...[...sets.values()].map(({ requirements, names, contexts }) => ({ requirements, at: { names, contexts } }))];
   });
-  return { model: readingBeside(model, [...more.values()]), of, joint, same, untold };
+  return { model: readingBeside(model, [...more.values()]), of, joint, same, whose, untold };
 }
 
 /**

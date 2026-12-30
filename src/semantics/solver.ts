@@ -59,6 +59,8 @@
 import { isStringLiteral } from '@core/strings';
 import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
+import { isOfItsType, leastOfItsType } from './contracts';
+import { isMoreSaid } from './there-is';
 import { withheldRowsSteps } from './withheld';
 import { heldBack, statedBy } from './connected-ends';
 import { AGAIN } from './one-thing';
@@ -6511,7 +6513,25 @@ function normalizeBounds(
 export function solveFeasible(model: Model, opts: FeasibilityOptions = {}): FeasibilityResult {
   if (hasOtherNames(model)) return inItsNames(model, solveFeasible, opts);
   model = pathValuesNested(model);
-  return leftOpen(model, opts, feasibleFrom(model, opts, solveCore(model, opts)));
+  return leftOpen(model, opts, inItsTypes(model, opts, feasibleFrom(model, opts, solveCore(model, opts))));
+}
+
+/**
+ * `found`, with no answer where its point has a value that the type of a feature has not: the search moves every number as a real one.
+ * The whole numbers beside those are asked first.
+ */
+function inItsTypes(model: Model, opts: FeasibilityOptions, found: FeasibilityResult): FeasibilityResult {
+  const outside = (r: FeasibilityResult): [ElementId, number][] => [...r.values].filter(([id, v]) => model.has(id) && !isOfItsType(model, id, v));
+  const none = found.feasible && found.decided ? outside(found) : [];
+  if (none.length === 0) return found;
+  const given = opts.fixed instanceof Map ? [...opts.fixed] : Object.entries(opts.fixed ?? {});
+  for (const by of [0, 1, -1]) {
+    const beside = none.map(([id, v]) => [id, Math.max(Math.round(v) + by, leastOfItsType(model, id))] as const);
+    const whole = { ...opts, fixed: new Map([...given, ...beside]) };
+    const again = feasibleFrom(model, whole, solveCore(model, whole));
+    if (again.feasible && again.decided && outside(again).length === 0) return again;
+  }
+  return { ...found, decided: false };
 }
 
 /**
@@ -6530,7 +6550,8 @@ function leftOpen(model: Model, opts: FeasibilityOptions, found: FeasibilityResu
   };
   const rows = drain(withheldRowsSteps(model, rowsOf(found), function* (equal) { return rowsOf(feasibleFrom(equal, opts, solveCore(equal, opts))); }, (r): Row => ({ ...r, result: 'unknown' })));
   const open = new Set(rows.flatMap((r) => (r.result === 'unknown' ? [r.id] : [])));
-  if (open.size === 0) return found;
+  // A point is one of a design that is there: what is said of its things and read by no relation may rule it out.
+  if (open.size === 0) return found.feasible && isMoreSaid(model, inScope) ? { ...found, decided: false } : found;
   const violations = found.violations.filter((v) => !open.has(v.id));
   return { ...found, violations, decided: violations.length > 0 };
 }

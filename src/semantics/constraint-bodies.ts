@@ -33,6 +33,7 @@ import { exprRef } from './expr';
 import { after, argumentsOf, before, closing, headOf, isLiteral, isSign, namesOf, notRead, operandOf, partsOf, readable, refOf, resultText, shown, textOf, tokensOf, trimmed, Unread, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { boundTo, givenElsewhere } from './other-values';
+import { isAnother } from './reference-bodies';
 import { blockEnd, FOR_ALL, isListFunction, isSum, nameIn, SUM, testOf, unvalued, withLists, type Needs } from './written-lists';
 
 const bodyOf = (e: ElementRecord): string | undefined => (e.attrs.isLibrary !== true && typeof e.attrs.expression === 'string' && e.attrs.expression.trim() !== '' ? e.attrs.expression : undefined);
@@ -342,8 +343,8 @@ class Bodies {
     }
     const here = nameIn(model, name, level.e.id, u.el.ownerId, level.place);
     if (here === undefined) throw new No(notRead(name) ?? (meant === undefined ? `\`${name}\` names nothing` : `\`${name}\` means something else where \`${nameOf(u.el) ?? 'it'}\` stands`));
-    // `h.most` in h is its own `most`.
-    if (rest !== '' && meant?.id === u.el.ownerId) {
+    // `h.most` in h is its own `most`, unless h is another thing, whose `most` it is then.
+    if (rest !== '' && meant?.id === u.el.ownerId && !isAnother(model, meant)) {
       const [long, short] = [here, rest.replace(/^\s*\.\s*/, '')].map((t) => this.lastOf(u, t));
       if (long !== undefined && long === short) return tokensOf(rest.replace(/^\s*\.\s*/, ''));
     }

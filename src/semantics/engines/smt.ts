@@ -93,6 +93,7 @@ import { type ContractVariable, type Refusal, type VarSort } from '../contracts'
 import { idScopeFor, mergeMaps } from '../relations';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../inheritance';
 import { atTheStartSentence, onlyAtTheStart } from '../mc/outside';
+import { waysRead } from '../read-paths';
 import { dimToString } from '../units';
 import { evaluateConstraintQuantityDetailed, sidesText, type DerivationMemo } from '../units-eval';
 import {
@@ -1402,7 +1403,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
     // A VALUE THE FEATURE ONLY STARTS WITH, and that the model's own behaviour
     // changes, was an axiom of this proof, which then says nothing of the
     // values after it.
-    const start = onlyAtTheStart(model, contextReach(row, axioms, input.premises, reached).features);
+    const start = onlyAtTheStart(model, contextReach(row, axioms, input.premises, reached).features, () => waysRead(model, [row, ...input.premises, ...axioms].map((e) => e.row)));
     if (start !== undefined) {
       return {
         ...base,
