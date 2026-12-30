@@ -1810,7 +1810,7 @@ async function judgeGroup(run: ClassRollup, members: readonly Contract[], untold
   const asked = asking.length > 0 ? asking : judged;
   // Each part can meet what is asked of it, and a relation may join two of them: all of it is asked of one design as well.
   const whole = joint === undefined || asked.some((x) => x.group.outcome !== 'consistent') ? undefined : { input: joint, group: await judgeGroupInner({ ...joint, rollup, appliesElsewhere: appliedIn(judged.filter((x) => x.input.at === undefined)) }) };
-  const joined = sets.length === 1 && sets[0]!.at === undefined ? judged[0]!.group : together(asked, judged.filter((x) => !asked.includes(x)), members, untold, whole);
+  const joined = withUntold(sets.length === 1 && sets[0]!.at === undefined ? judged[0]!.group : together(asked, judged.filter((x) => !asked.includes(x)), members, untold, whole), members, untold, sets);
   const group = joined.outcome === 'consistent' && idle.length > 0 ? { ...joined, detail: `${joined.detail}.${idle.join('')}` } : joined;
   return attachClasses(
     group,
@@ -1820,6 +1820,28 @@ async function judgeGroup(run: ClassRollup, members: readonly Contract[], untold
       z3: sets[0]!.backend.version,
     }),
   );
+}
+
+/**
+ * `group` with the requirements of it that are in none of its `sets`: a `satisfy` names something they are not about, and it is not told who
+ * is to meet them. One in words alone is named and counted with the others; one that states a relation leaves open what they can meet together.
+ */
+function withUntold(group: ConsistencyGroup, members: readonly Contract[], untold: ReadonlyMap<ElementId, string>, sets: readonly JudgeInput[]): ConsistencyGroup {
+  const inOne = new Set(sets.flatMap((x) => x.contracts.map((c) => c.id)));
+  const left = members.filter((c) => untold.has(c.id) && !inOne.has(c.id));
+  if (left.length === 0) return group;
+  const refused = left.map((c) => {
+    const rows = new Map((sets[0]!.clausesOf.get(c.id) ?? []).map((e) => [e.row.element.id.split('@')[0]!, e]));
+    return [...rows.values()].map((e): RefusedRelation => ({ ...refusalOf(e, c.qualifiedName), reason: 'unread-definition', detail: untold.get(c.id)! }));
+  });
+  const named = left.map((c, i): ConsistencyRequirement => ({ id: c.id, qualifiedName: c.qualifiedName, shortId: c.shortId, ...(c.declaredName !== undefined ? { declaredName: c.declaredName } : {}), asserted: 0, refused: refused[i]!.length }));
+  const place = (id: ElementId): number => { const i = members.findIndex((c) => c.id === id); return i < 0 ? members.length : i; };
+  const inWords = named.filter((r) => r.refused === 0).length;
+  const all = { ...group, requirements: [...group.requirements, ...named].sort((a, b) => place(a.id) - place(b.id)), refused: [...group.refused, ...refused.flat()], noFormalClause: group.noFormalClause + inWords };
+  const open = left.filter((_, i) => refused[i]!.length > 0).map((c) => untold.get(c.id)!);
+  if (group.outcome !== 'consistent') return all;
+  if (open.length === 0) return { ...all, detail: `${group.detail}. ${inWords}${group.noFormalClause > 0 ? ' more' : ''} requirement(s) state no relation at all and were not part of the question` };
+  return { ...all, outcome: 'inconclusive', code: 'verification/not-evaluable', witnessConfirmed: false, detail: `${[...new Set(open)].join('; ')}, so the set has not been shown consistent. ${refusedSentence(all.refused)}` };
 }
 
 const whom = ({ at }: JudgeInput): string => (at === undefined ? 'any other' : listed(at.map((name) => `\`${name}\``)));

@@ -302,6 +302,21 @@ describe('what is asserted is a fact of those that say it', () => {
 });
 
 describe('a set of requirements that is asked of several', () => {
+  // b is no A, so it is not told who r is asked of. The set was "consistent" by q alone, and r was not named at all.
+  it('names a requirement that is said to be satisfied by something it is not about, and is open where that states a relation', async () => {
+    const said = async (r: string, q: string) => {
+      const m = await load(`part def A { attribute x : Real; } part def B; part a : A; part b : B; requirement r { subject s : A; ${r} } requirement q { subject s : A; ${q} } satisfy r by b;`);
+      const both = [];
+      for (const withValues of [false, true]) both.push((await consistencyReport(m, { withValues })).groups.map((g) => [g.outcome, g.requirements.map((x) => x.declaredName), g.noFormalClause]));
+      expect(both[1]).toEqual(both[0]);
+      return both[0];
+    };
+    expect(await said('require constraint { s.x <= 5.0 }', 'require constraint { s.x >= 7.0 }')).toEqual([['inconclusive', ['r', 'q'], 0]]);
+    expect(await said('doc /* words */', 'require constraint { s.x >= 7.0 }')).toEqual([['consistent', ['r', 'q'], 1]]);
+    // What nobody could meet is so whatever r asks.
+    expect(await said('require constraint { s.x <= 5.0 }', 'require constraint { s.x >= 7.0 } require constraint { s.x <= 6.0 }')).toEqual([['inconsistent', ['r', 'q'], 0]]);
+  }, 60_000);
+
   // It gave the numbers of what is asked of any D, with a v of p's that p's own requirement forbids.
   it('is met by a design in which each has its own numbers', async () => {
     const m = await load(`${D} part p : D; part q : D; requirement r1 { subject d : D; require constraint { d.m <= 4.5 } } requirement r2 { subject d : D; require constraint { d.m >= 1.0 } } requirement r3 { subject d : D; require constraint { d.m >= 2.0 } } satisfy r2 by p; satisfy r3 by q;`);
