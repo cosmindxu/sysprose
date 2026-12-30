@@ -84,6 +84,20 @@ describe('an assertion that is not read is about the thing whose type, or whose 
   each([['by a body that is read', 'part def Boat { attribute load : Real; assert constraint { load <= 10.0 } } part b2 : Boat;', ['bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: unbounded min', 'bounds asked: optimum max 10'], asks]]);
 });
 
+/** K says what it reads by what its parameters are given, and by its own body. The A of the question is any A, so b too. */
+describe('an assertion whose body is that of its definition is about what is given to it, and what the definition reads', () => {
+  const W = 'private import NumericalFunctions::sum; part def W { attribute m : Real; } constraint def K { in u : Real; in v : Real; u >= v } part def A { attribute y : Real; }';
+  const r = 'requirement r { subject s : A; require constraint { s.y <= 4.0 } }';
+  const ask = { bounds: ['P::A::y'] };
+  each([
+    ['of another type, it is of that one', `${W} ${r} part def E { part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = 5.5; } } part def F :> E; part f : F;`,
+      ['consistency: consistent A', 'at values: consistent A', 'bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: optimum max 4'], ask],
+    ['given a value of one of them', `${W} ${r} part b : A; part def E { part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = b.y; } } part e : E;`, []],
+    ['given one through a reference', `${W} ${r} part b : A; part def E { ref part g : A = b; part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = g.y; } } part e : E;`, []],
+    ['which reads one itself', `${W} ${r} part b : A; constraint def L { in u : Real; u >= b.y } part def E { part w : W[3]; assert constraint k : L { in u = sum(w.m); } } part e : E;`, []],
+  ]);
+});
+
 describe('what redefines or subsets an asserted constraint is asserted', () => {
   const model = (own: string): string => `part def Boat { attribute load : Real; assert constraint c { load <= 100.0 } } part b2 : Boat { ${own} } requirement r { subject b : Boat; require constraint { b.load >= 20.0 } } satisfy r by b2;`;
   const AT_MOST_10 = ['consistency: inconsistent Boat', 'at values: inconsistent Boat', 'bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: vacuous min', 'bounds asked: vacuous max'];
