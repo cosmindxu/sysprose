@@ -25,8 +25,9 @@
  * exportFmu} packages it into the `.fmu` zip.
  */
 
+import { isStringLiteral } from '@core/strings';
 import { hasOtherNames } from '@semantics/reading-names';
-import { pathValuesNested, inItsNames } from '@semantics/path-values';
+import { pathValuesNested, inItsNames, writtenModel } from '@semantics/path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { propagateValues } from '@semantics/connectors';
 import { readsContradictedDefinition, relationNamesOf } from '@semantics/defining-equation';
@@ -141,7 +142,7 @@ function writesLiteral(feat: ElementRecord): boolean {
   return (
     typeof written === 'number' ||
     typeof written === 'boolean' ||
-    (typeof written === 'string' && /^"[^"]*"$/.test(written.trim()))
+    (typeof written === 'string' && isStringLiteral(written))
   );
 }
 
@@ -261,13 +262,16 @@ function workedOutFrom(model: Model, feat: ElementRecord, features: readonly Ele
 export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] {
   if (hasOtherNames(model)) return inItsNames(model, fmiVariablesOf, blockId);
   model = pathValuesNested(model);
+  const written = writtenModel(model);
   const out: FmiVariable[] = [];
   const features = interfaceFeatures(model, blockId);
   const memo: DerivationMemo = new Map();
   let vr = 0;
   const seen = new Set<string>();
   for (const feat of features) {
-    const rawName = effectiveNameOf(model, feat)?.trim() || feat.declaredShortName?.trim();
+    // By its name in the model: the reading calls a private feature another way, where one that is not that one has its name.
+    const inModel = written.get(feat.id);
+    const rawName = (inModel === undefined ? effectiveNameOf(model, feat) : effectiveNameOf(written, inModel))?.trim() || feat.declaredShortName?.trim();
     if (!rawName || isStructured(model, feat)) continue;
     // FMI variable names must be unique; suffix collisions deterministically.
     let name = rawName;
@@ -325,7 +329,9 @@ function xmlEscape(s: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    // A line end or a tab as it stands is read back as a space.
+    .replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 /** A valid C identifier for the FMI modelIdentifier (used as the binary name). */

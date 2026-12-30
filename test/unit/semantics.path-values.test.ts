@@ -34,6 +34,16 @@ describe('a value given by a path', () => {
     expect(verdicts('part car { part engine : Engine; attribute :>> engine.mass = 100.0; assert constraint e { engine.mass >= 200.0 } }').e).toBe('violated');
   });
 
+  it('and `:>> m` is no path where the type that has m is declared in the owner itself', () => {
+    const own = 'attribute :>> m = 9.0; assert constraint nine { m == 9 } assert constraint five { m == 5 }';
+    const base = 'part def Base { attribute m : ScalarValues::Real default = 5.0; }';
+    const right = { nine: 'satisfied', five: 'violated', outside: 'satisfied' };
+    expect(verdicts('part b : B; assert constraint outside { b.m == 9 }', `part def B :> B::Base { ${base} ${own} }`)).toEqual(right);
+    expect(verdicts(`part b : b::Base { ${base} ${own} } assert constraint outside { b.m == 9 }`, '')).toEqual(right);
+    const root = pathValuesNested(parseModel(`part b : b::Base { ${base} ${own} } assert constraint outside { b.m == 9 }`).model);
+    expect(Object.fromEntries(checkConstraints(root).map((c) => [root.get(c.id)!.declaredName, c.result]))).toEqual(right);
+  });
+
   // Where the nested form would say something else, or a name in the value would be looked up elsewhere, nothing is decided.
   const e = 'assert constraint e { engine.mass >= 200.0 }';
   it.each([

@@ -6,6 +6,7 @@
  * a check. Here a name has the value and the unit the check gives it ({@link readingsIn}), and a value the run set is in
  * the unit of the feature it was set on.
  */
+import { isStringLiteral } from '@core/strings';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
@@ -594,7 +595,7 @@ function restingOn(model: Model, id: ElementId, kept: Kept): Rests {
     const from: Named[] = line.flatMap((g) => (kept.bound.has(g.id) ? [{ ids: kept.bound.get(g.id)!, open: false }] : []));
     const g = statedBy(model, f);
     if (g === undefined) from.push(...line.flatMap((x) => kept.equations.get(x.id) ?? []));
-    else if (typeof g.attrs.value === 'string' && g.attrs.initialValue !== true && g.ownerId !== null && !/^\s*"[^"]*"\s*$/.test(g.attrs.value)) from.push(namedIn(model, g.attrs.value, g.ownerId));
+    else if (typeof g.attrs.value === 'string' && g.attrs.initialValue !== true && g.ownerId !== null && !isStringLiteral(g.attrs.value)) from.push(namedIn(model, g.attrs.value, g.ownerId));
     // No value written, no binding, no equation: if it has a value all the same, where from is not known here.
     if (g === undefined && from.length === 0) open = true;
     for (const n of from) {

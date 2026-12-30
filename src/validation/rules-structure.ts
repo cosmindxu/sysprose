@@ -2331,6 +2331,15 @@ export function headNamesOf(text: string): string[] {
   return out;
 }
 
+/** What `name`, the name of a feature that `el` or what it stands in would inherit, is called there: `cc` after `attribute cc :>> c;`. */
+function calledOtherwise(model: Model, el: ElementRecord, name: string): string | undefined {
+  for (const at of model.ancestors(el.id)) {
+    const f = effectiveFeatures(model, at.id).find((x) => [...redefinedClosure(model, x)].some((g) => g.declaredName === name && g.attrs.visibility !== 'private'));
+    if (f !== undefined) return effectiveNameOf(model, f);
+  }
+  return undefined;
+}
+
 /**
  * `value-name-unresolved` — a feature value reads a name nothing in scope or in the library has (`attribute e : Real =
  * nosuch + 1;`). KerML §8.2.3.5: a feature reference in an expression is resolved in the feature's scope. Only the first
@@ -2370,11 +2379,12 @@ export const valueNameUnresolved: ValidationRule = {
         }
         if (namesStatementLocal(model, plain, el.ownerId) || namedInContext(model, head, el.ownerId, el.id) !== undefined) continue;
         if (holed(el.id)) continue;
+        const now = calledOtherwise(model, el, plain);
         out.push({
           id: `value-name-unresolved#${out.length}`,
           ruleId: 'value-name-unresolved',
           severity: 'warning',
-          message: `The value \`${el.attrs.value}\` of ${qualifiedLabel(model, el)} reads \`${head}\`, which names nothing in scope, so the value is not determined.`,
+          message: `The value \`${el.attrs.value}\` of ${qualifiedLabel(model, el)} reads \`${head}\`, ${now === undefined ? 'which names nothing in scope, so the value is not determined' : `which a redefinition calls \`${now}\` here. This tool reads it as that one; the standard finds it by the new name alone, so write \`${now}\``}.`,
           elementId: el.id,
         });
       }

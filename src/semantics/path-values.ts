@@ -29,6 +29,7 @@
  * variant gives another value than the variation has is unread at the variation ({@link withholdVariations}). One every
  * variant leaves as it is keeps its value, a variant its own, and what a configuration selects ({@link familyReading}) too.
  */
+import { unescaped } from '@core/strings';
 import type { AttrValue, ElementId, ElementRecord } from '@core/index';
 import { isDefinition, isTypingSpecialization, isUsage, Model } from '@core/index';
 import { callsNotedAs, callsPutIn, noted, putInTexts, unreadText, type Need } from './calculation-calls';
@@ -437,12 +438,15 @@ function pathValuesOf(model: Model): PathValue[] {
 /**
  * The names from `owner` down to the feature `id` in a part of it, `undefined` where it is in none. A path that ends at a
  * feature the part declares itself (`part e { attribute z; } attribute :>> e.z = 5;`) names one feature of the model, and is
- * kept as a redefinition of that, with no chain.
+ * kept as a redefinition of that, with no chain. A feature the owner inherits is redefined by its name, wherever its type is
+ * declared, in the owner itself too (`part def B :> B::Base { part def Base { attribute m; } attribute :>> m = 9; }`).
  */
 function stepsDown(model: Model, owner: ElementId, id: ElementId | undefined): string[] | undefined {
   const steps: string[] = [];
   let at = id === undefined ? undefined : model.get(id);
+  if (at !== undefined && generalizationsOf(model, owner).some((g) => g.id === at!.ownerId)) return undefined;
   for (; at !== undefined && at.id !== owner; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
+    if (!isUsage(at.eClass)) return undefined;
     const name = effectiveNameOf(model, at);
     if (name === undefined) return undefined;
     steps.unshift(name);
@@ -468,7 +472,7 @@ function movable(model: Model, leaf: ElementRecord, rel: ElementRecord): boolean
 export function segmentsOf(chain: string): string[] | undefined {
   const text = chain.trim();
   if (!/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)(?:\s*\.\s*(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*))+$/.test(text)) return undefined;
-  return (text.match(/'(?:\\.|[^'\\])*'|[A-Za-z_]\w*/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
+  return (text.match(/'(?:\\.|[^'\\])*'|[A-Za-z_]\w*/g) ?? []).map((s) => (s.startsWith("'") ? unescaped(s.slice(1, -1)) : s));
 }
 
 /** That of a feature the variants of `variation` give values of their own. */

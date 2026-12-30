@@ -31,6 +31,7 @@ import {
 } from '@core/index';
 import { childNamed, definitionNotPackage, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
 import { refSegments } from '@core/names';
+import { escaped } from '@core/strings';
 import { NAME } from '@semantics/expression-tokens';
 import { effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
 import { isKindOf } from '@semantics/metaclasses';
@@ -397,7 +398,7 @@ const RESERVED_WORDS = new Set<string>([
 ]);
 export function quoteName(name: string): string {
   if (PLAIN_IDENT.test(name) && !RESERVED_WORDS.has(name)) return name;
-  return `'${name.replace(/([\\'])/g, '\\$1')}'`;
+  return `'${escaped(name, "'")}'`;
 }
 
 /** What an import names, as written while that still reads what it imports, and else as the path to it: `Lib::Sub::*`. */

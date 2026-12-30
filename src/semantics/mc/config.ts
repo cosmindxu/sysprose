@@ -34,6 +34,7 @@
  * (the two type imports below are erased), so there is no module cycle.
  */
 
+import { stringValue } from '@core/strings';
 import { noteText } from '../run-value';
 import { evaluateHeld, statedRational, type DecidedResult } from '../exact';
 import { errOf, exactOf, kept as keptNumber, plainOf } from '../run-number';
@@ -1148,9 +1149,8 @@ export function literalValueOf(feat: ElementRecord | undefined): unknown {
   if (typeof raw === 'boolean') return raw;
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return s.slice(1, -1);
-  }
+  const string = stringValue(s);
+  if (string !== undefined) return string;
   // A self-contained literal expression (e.g. "5", "true") with no references.
   try {
     return keptOf(evaluateHeld(parseExpr(s), () => undefined, () => undefined, {}));

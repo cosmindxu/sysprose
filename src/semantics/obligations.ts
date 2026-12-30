@@ -66,6 +66,7 @@
  * arguments.
  */
 
+import { isStringLiteral } from '@core/strings';
 import { type ElementId, type ElementRecord, type Model, isRequirement, isUsage } from '@core/index';
 import { isBindingEdge } from './connectors';
 import {
@@ -1473,7 +1474,7 @@ function featureValueAxiom(
   if (typeof raw !== 'string') return undefined;
   const text = raw.trim();
   if (text === '') return undefined;
-  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+  if (isStringLiteral(text)) {
     return undefined;
   }
   // `(k * 2.0) [GiB]` is `k * 2.0` in GiB: the unit beside the expression is
@@ -2581,7 +2582,7 @@ function bindingRows(model: Model, el: ElementRecord, memo: DerivationMemo): Obl
     const nameToId = new Map<string, ElementId>([[keySegment(name), el.id]]);
     reading = gateRelation(model, node, nameToId, NO_MARKERS, false, memo, true, `${keySegment(name)} == ${text ?? String(raw)}`);
     verbatim = true;
-  } else if (typeof raw === 'string' && raw.trim() !== '' && !/^".*"$/s.test(raw.trim())) {
+  } else if (typeof raw === 'string' && raw.trim() !== '' && !isStringLiteral(raw)) {
     reading = readRelation(model, { ...el, ownerId: context.id }, raw.trim(), memo, name, binding);
   } else {
     return [];
@@ -2985,7 +2986,7 @@ function redefinedValueAxiom(model: Model, el: ElementRecord, memo: DerivationMe
   const read = definitions.redefinedValueOf(el);
   if (name === undefined || !read) return undefined;
   const text = statedValueOf(model, read.target);
-  if (typeof text !== 'string' || text.trim() === '' || /^".*"$/s.test(text.trim())) return undefined;
+  if (typeof text !== 'string' || text.trim() === '' || isStringLiteral(text)) return undefined;
   // Read as the copy's own value: the copy is the feature the equality names.
   const reading = readRelation(model, { ...read.target, id: el.id, ownerId: el.ownerId }, text.trim(), memo, name, read.target);
   const encodable = unreadAxiom('axiom', reading.encodable, reading.unread);
@@ -3355,7 +3356,7 @@ function instanceValueRow(
   if (source.eClass === 'CalculationUsage' && isParameterisedCalculation(model, source)) return undefined;
   let valueSource = source;
   let text = statedValueOf(model, source);
-  if (typeof text !== 'string' || text.trim() === '' || /^".*"$/s.test(text.trim())) {
+  if (typeof text !== 'string' || text.trim() === '' || isStringLiteral(text)) {
     // A numeric or boolean literal stated directly (a `default` this instance
     // reads, no binding reaching it) is the instance variable's value too.
     const literal = source.attrs.value;

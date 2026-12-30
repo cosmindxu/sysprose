@@ -35,6 +35,7 @@
  * known-answer test beside it is the smaller price.
  */
 
+import { storedText } from '@core/strings';
 import type { AtDefault } from '../semantics/at-default';
 import { pathValuesNested, writtenModel } from '@semantics/path-values';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -1654,17 +1655,7 @@ export function evidenceCarriers(model: Model, id: ElementId): ElementRecord[] {
 /** The text a carrier cell holds, unquoted — the same lexeme shape facets use. */
 function cellText(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
-  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed === 'string') return parsed;
-    } catch {
-      // A malformed literal is still text somebody wrote; hand it back unquoted
-      // rather than dropping the carrier it is on.
-    }
-    return raw.slice(1, -1);
-  }
-  return raw;
+  return storedText(raw);
 }
 
 /**

@@ -10,6 +10,7 @@
  *    family (via `attrs.type` or a FeatureTyping relationship).
  */
 
+import { stringValue } from '@core/strings';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { generalizationsOf, redefinedClosure } from './inheritance';
 
@@ -127,9 +128,8 @@ function interpretLiteral(raw: unknown): Literal {
   if (typeof raw === 'boolean') return { kind: 'boolean', value: raw };
   if (typeof raw === 'string') {
     const s = raw.trim();
-    if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-      return { kind: 'string', value: s.slice(1, -1) };
-    }
+    const string = stringValue(s);
+    if (string !== undefined) return { kind: 'string', value: string };
     if (s === 'true' || s === 'false') return { kind: 'boolean', value: s === 'true' };
     if (s !== '' && !Number.isNaN(Number(s))) return { kind: 'number', value: Number(s) };
     // A non-literal expression string — not judged here.

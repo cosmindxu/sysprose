@@ -18,6 +18,7 @@
  * `modelDescription.xml` directly (this tool's own FMUs are STORED and read fine).
  */
 
+import { escaped } from '@core/strings';
 import { type AttrValue, type ElementId, type Model } from '@core/index';
 import { START_DEFAULTED_NOTE, START_WITHHELD_NOTE, type FmiType } from './model-description';
 import { unzipStored } from './zip';
@@ -187,7 +188,7 @@ const SYSML_TYPE: Record<FmiType, string> = {
 function startValue(type: FmiType, start: string): number | boolean | string | undefined {
   if (type === 'Boolean') return /^\s*(?:true|1)\s*$/.test(start) ? true : /^\s*(?:false|0)\s*$/.test(start) ? false : undefined;
   // A text is a literal in its quotes: without them it is an expression that reads names.
-  if (type === 'String') return `"${start.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`;
+  if (type === 'String') return `"${escaped(start, '"')}"`;
   const s = start.trim();
   if (s === '') return undefined; // Number('') is 0 — don't invent a value
   // `INF` and `NaN` are no numbers the notation can write; kept as they are they would read as names.

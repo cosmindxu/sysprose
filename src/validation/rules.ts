@@ -11,6 +11,7 @@
  * Because every rule id is unique, diagnostic ids are unique model-wide.
  */
 
+import { isStringLiteral as isString } from '@core/strings';
 import { ownUnitsPutIn, ownUnitWritten } from '@semantics/own-units';
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { said, withWritten } from '@semantics/written-text';
@@ -1576,7 +1577,7 @@ const numberNotKept: ValidationRule = {
       .ofKind('AttributeUsage', 'AttributeDefinition', 'EnumerationUsage')
       .filter((el) => !isLibraryElement(el) && isNotKept(el))
       .map((el) =>
-        mk(`The number ${asString(el.attrs.valueText) ?? ''} of ${label(model, el)} is too ${Math.abs(Number(el.attrs.value)) > 1 ? 'large' : 'small'} for this tool to calculate with. It is kept in the file, and nothing is worked out from it.`, el.id),
+        mk(`The number ${asString(el.attrs.valueText) ?? String(el.attrs.value)} of ${label(model, el)} is too ${Math.abs(Number(el.attrs.value)) > 1 ? 'large' : 'small'} for this tool to calculate with. It is kept in the file, and nothing is worked out from it.`, el.id),
       );
   },
 };
@@ -2094,9 +2095,7 @@ const unknownUnit: ValidationRule = {
       // (`"see table [3]"`, `"R-UAV-001 [rev A]"`): never a unit reference.
       const value = asString(el.attrs.value)?.trim();
       const isStringLiteral =
-        value !== undefined &&
-        value.length >= 2 &&
-        (value.startsWith('"') && value.endsWith('"'));
+        value !== undefined && isString(value);
       if (
         value &&
         !isStringLiteral &&
