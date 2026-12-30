@@ -29,6 +29,7 @@ import {
   equationRecord,
   equationText,
   MAX_DERIVATION_DEPTH,
+  nestsWithoutEnd,
   chooseDefinition,
   definedSide,
   definingEquationFor,
@@ -1037,6 +1038,7 @@ function valueOfFeature(
   if (string !== undefined) return { value: string, depth: 0 };
   const key = valueKey(id, inst, at);
   if (pass.inFlight.has(key)) return cameBackTo(returnTo(pass.inFlight, key));
+  if (nestsWithoutEnd(pass.inFlight, key)) return { value: undefined, depth: MAX_DERIVATION_DEPTH + 1, contact: GUARD_CONTACT, deep: true };
   const hit = pass.answers.get(key);
   if (hit) {
     if (inst !== undefined) replayLookups(pass.asked.get(key));

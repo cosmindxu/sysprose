@@ -149,6 +149,9 @@ import {
  */
 export const FREE_DOMAIN_BOUND = 1e12;
 
+/** What a proof says of a goal that is one on its own. */
+export const TAUTOLOGY_SAID = '. TAUTOLOGY: the goal is unsat when negated on its own, so it is true of every model and says nothing about this one';
+
 /**
  * The sentence that has to stand beside every printed unsat core, and the
  * reason the core is worth printing at all only with it.
@@ -1506,10 +1509,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
         `A ∧ P ∧ ¬G unsat, ${logic}, ` +
         `${variables.length - countFree(variables)} fixed / ${countFree(variables)} free, ` +
         `timeout ${negation.timeoutMs} ms; assumptions satisfiable` +
-        (tautology
-          ? '. TAUTOLOGY: the goal is unsat when negated on its own, so it is true of every model and ' +
-            'says nothing about this one'
-          : ''),
+        (tautology ? TAUTOLOGY_SAID : ''),
       ...bound(
         countFree(variables) === 0 ? 'model-values' : 'free-variables',
         (countFree(variables) === 0

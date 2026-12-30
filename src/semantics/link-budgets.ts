@@ -41,7 +41,9 @@ import { relationScope } from './relations';
 import { propagateValues } from './connectors';
 import { evaluate, mapExpr, parseExpr, refText, type ExprNode } from './expr';
 import { parseRelationBody } from './unit-literals';
+import { misread } from './account';
 import { obligationsOf, type Obligation } from './obligations';
+import { flowSentence, flowsAsEqualities } from './value-flows';
 import { judgeBySmt, type SmtJudgement } from './engines/smt';
 import {
   checkConstraints,
@@ -188,6 +190,8 @@ interface SymbolicBudget {
   carrier: ElementRecord;
   obligation: Obligation;
   check: ConstraintCheck;
+  /** What the cells write, each with the link or the exchange it is of. */
+  cells: { of: ElementRecord; text: string }[];
 }
 
 type Base = { link: string; capacity: null; sum: null; unit: null; demands: never[]; witness: never[] };
@@ -909,7 +913,18 @@ function buildSymbolic(
     capacityExpr,
     goal: goalText,
   };
-  return { row, symbolic: { carrier, obligation, check }, negative };
+  return { row, symbolic: { carrier, obligation, check, cells: [{ of: link, text: capacityExpr }, ...demandSides.map((s) => ({ of: s.flow, text: s.expression }))] }, negative };
+}
+
+/** Why a cell of a budget is read otherwise than what it names is ({@link misread}): asked as a relation where the link or the exchange stands. */
+function misreadCell(model: Model, cells: SymbolicBudget['cells']): string | undefined {
+  // A model of its own: what is asked is a statement of it.
+  const reading = model.clone();
+  for (const [i, { of, text }] of cells.entries()) reading.create('ConstraintUsage', { ownerId: of.ownerId, declaredName: `the cell ${i}`, attrs: { declares: 'constraint', expression: `(${text}) == (${text})` } });
+  const isNew = (r: Obligation): boolean => !model.has(r.instance?.baseId ?? r.element.id);
+  const its = obligationsOf(reading, {}, true);
+  const why = misread(reading, its);
+  return its.filter(isNew).map((r) => why.get(r.element.id)).find((w) => w !== undefined);
 }
 
 function symbolicRow(row: LinkBudgetRow, judgement: SmtJudgement, timeoutMs: number): LinkBudgetRow {
@@ -1811,9 +1826,26 @@ function verdictOf(rows: readonly LinkBudgetRow[], allowInconclusive: boolean): 
  */
 export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {}): Promise<AnsweredLinkBudgetReport> {
   const reading = familyReading(model);
-  const report = await budgetsRead(reading, opts);
+  const report = await withFlows(reading, opts, await budgetsRead(reading, opts));
   const rows = report.rows.map((r) => (r.configurations === undefined ? r : { ...r, configurations: answered(r.configurations, answerOfLink) }));
   return asReported(reading, { ...report, ...withAnswers('links', 'rows', rows, answerOfLink) });
+}
+
+/** `report`, and each word in it that is another one, or none, with the flows between values as equalities ({@link flowsAsEqualities}) left undecided. */
+async function withFlows(model: Model, opts: LinkBudgetOptions, report: LinkBudgetReport): Promise<LinkBudgetReport> {
+  const told = (r: { verdict: LinkBudgetVerdict }): boolean => r.verdict === 'proved' || r.verdict === 'refuted';
+  const equal = report.rows.some((r) => told(r) || (r.configurations ?? []).some(told)) ? flowsAsEqualities(model) : undefined;
+  if (equal === undefined) return report;
+  const others = (await budgetsRead(equal, opts)).rows;
+  const open = { verdict: 'undecided' as const, code: CODE_NOT_EVALUABLE };
+  const rows = report.rows.map((r, i): LinkBudgetRow => {
+    const other = others.length === report.rows.length ? others[i] : others.find((o) => o.link === r.link);
+    const configurations = r.configurations?.map((c, k) => (told(c) && other?.configurations?.[k]?.verdict !== c.verdict ? { ...c, ...open } : c));
+    const changed = told(r) && other?.verdict !== r.verdict;
+    if (!changed && (configurations ?? []).every((c, k) => c === r.configurations![k])) return r;
+    return { ...r, ...(configurations === undefined ? {} : { configurations }), ...(changed ? { ...open, witness: [], detail: flowSentence(model, { rows: [], all: [] }) } : {}) };
+  });
+  return { ...report, rows, verdict: verdictOf(rows, opts.allowInconclusive === true) };
 }
 
 async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
@@ -1909,7 +1941,9 @@ async function reportOf(model: Model, opts: LinkBudgetOptions): Promise<LinkBudg
           const judgedRows = [...modelRows, ...round.map((i) => prepared[i]!.symbolic!.obligation)];
           const results = await judgeBySmt(model, judgedRows, { backend: z3, timeoutMs, pointChecks });
           round.forEach((i, k) => {
-            rows[i] = symbolicRow(rows[i]!, results[k]!.judgement, timeoutMs);
+            const its = symbolicRow(rows[i]!, results[k]!.judgement, timeoutMs);
+            const other = its.verdict === 'undecided' ? undefined : misreadCell(model, prepared[i]!.symbolic!.cells);
+            rows[i] = other === undefined ? its : { ...its, verdict: 'undecided', code: CODE_NOT_EVALUABLE, detail: other, witness: [] };
           });
         }
       }

@@ -6,9 +6,10 @@
  * Where a relation is asked in a place for what is said there alone (rule A2), and no value of it is worked out there, one line says so.
  */
 import { drain, type ElementId, type Model, type Steps } from '@core/index';
-import { misreadSteps } from './account';
+import { misreadRowsSteps, type Misread } from './account';
 import { checkConstraintsSteps, checkRowId, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { obligationsOf, obligationsSteps, type Obligation } from './obligations';
+import { readingFrom } from './path-values';
 import { flowSentence, flowsAsEqualities } from './value-flows';
 
 type Reading = NonNullable<ConstraintCheck['instances']>[number];
@@ -25,29 +26,74 @@ export function* withheldChecksSteps(model: Model, checks: ConstraintCheck[]): S
     return yield* withheld(model, checks);
   } catch (e) {
     // What is broken is still said; that something holds is not, where this was not looked at.
-    const why = `what may stand in the place of what this reads was not looked at (${e instanceof Error ? e.name : 'an error'}): a failure of this tool, reported, not dropped`;
+    const why = notLookedAt(e);
     const holds = (c: Pick<ConstraintCheck, 'result'>): string | undefined => (c.result === 'satisfied' ? why : undefined);
     return left(model, checks, holds, (_, i) => holds(i));
   }
 }
 
+/** `row`, undecided, for the reason given. */
+export type Undecided<R> = (row: R, why: string) => R;
+
+/**
+ * The rows of a reader that solves for values, by the same rule: undecided where it is misread, and where it reads otherwise with the
+ * flows as equalities. `again`: its rows over another reading, by the same ids. A row that is undecided stays as it is.
+ */
+export function* withheldRowsSteps<R extends { id: string; result: ConstraintCheck['result'] }>(model: Model, rows: R[], again: (equal: Model) => Steps<R[]>, undecided: Undecided<R>): Steps<R[]> {
+  if (!rows.some(isDecided)) return rows;
+  try {
+    const found = yield* misreadRowsSteps(model, yield* obligationsSteps(model, { places: true }, true), true);
+    yield;
+    const { why } = yield* withoutOthers(model, found, new Map(rows.map((r) => [r.id, r])), function* (reading) { return new Map((yield* again(reading)).map((r) => [r.id, r])); });
+    const its = why.size === 0 ? rows : rows.map((r) => (isDecided(r) && why.has(r.id) ? undecided(r, why.get(r.id)!) : r));
+    const equal = flowsAsEqualities(model);
+    if (equal === undefined || !its.some(isDecided)) return its;
+    const others = new Map((yield* again(equal)).map((r) => [r.id, r.result]));
+    let all: readonly Obligation[] | undefined;
+    return its.map((r) => {
+      if (!isDecided(r) || others.get(r.id) === r.result) return r;
+      all ??= obligationsOf(equal);
+      return undecided(r, flowSentence(model, { all, rows: all.filter((o) => o.element.id === r.id) }));
+    });
+  } catch (e) {
+    return rows.map((r) => (r.result === 'satisfied' ? undecided(r, notLookedAt(e)) : r));
+  }
+}
+
+/**
+ * `found`, without the rows that have the same word when what they read of another part alone is not said ({@link ./asked-back}): what is
+ * said of that one gives them no value.
+ */
+function* withoutOthers(model: Model, found: Misread, words: ReadonlyMap<string, Pick<ConstraintCheck, 'result'>>, again: (reading: Model) => Steps<ReadonlyMap<string, Pick<ConstraintCheck, 'result'>>>): Steps<Pick<Misread, 'why'>> {
+  const held = [...found.apart].filter(([id, a]) => a.isHeld && words.get(id) !== undefined && isDecided(words.get(id)!));
+  if (held.length === 0) return found;
+  const said = new Set(held.flatMap(([, a]) => a.statements));
+  const others = yield* again(readingFrom(model, (m) => { for (const id of said) if (m.has(id)) m.remove(id); }));
+  const same = new Set(held.flatMap(([id]) => (others.get(id)?.result === words.get(id)!.result ? [id] : [])));
+  return { why: new Map([...found.why].filter(([id]) => !same.has(id))) };
+}
+
+const notLookedAt = (e: unknown): string => `what may stand in the place of what this reads was not looked at (${e instanceof Error ? e.name : 'an error'}): a failure of this tool, reported, not dropped`;
+
 function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
   yield;
   const rows = yield* obligationsSteps(model, { places: true }, true);
   yield;
-  const why = yield* misreadSteps(model, rows, true);
+  const found = yield* misreadRowsSteps(model, rows, true);
   yield;
+  const { why } = yield* withoutOthers(model, found, checksByRow(checks), function* (reading) { return checksByRow(yield* checkConstraintsSteps(reading)); });
   const its = why.size === 0 ? checks : left(model, checks, (c) => why.get(c.id), (c, i) => why.get(checkRowId(c, i)) ?? (i.elementId === undefined ? undefined : why.get(`${c.id}@${i.elementId}`)));
   const equal = flowsAsEqualities(model);
   if (equal === undefined) return withPlaces(its, rows);
   const others = checksByRow(yield* checkConstraintsSteps(equal));
   let all: readonly Obligation[] | undefined;
-  const differs = (id: string, c: Pick<ConstraintCheck, 'result'>): string | undefined => {
-    if (others.get(id)?.result === c.result) return undefined;
+  // One that has no row of its own there reads as the relation does where it is written.
+  const differs = (id: string, c: Pick<ConstraintCheck, 'result'>, of = id): string | undefined => {
+    if ((others.get(id) ?? others.get(of))?.result === c.result) return undefined;
     all ??= obligationsOf(equal);
     return flowSentence(model, { all, rows: all.filter((r) => r.element.id === id) });
   };
-  return withPlaces(left(model, its, (c) => (c.conflict === undefined ? differs(c.id, c) : undefined), (c, i) => differs(checkRowId(c, i), i)), rows);
+  return withPlaces(left(model, its, (c) => (c.conflict === undefined ? differs(c.id, c) : undefined), (c, i) => differs(checkRowId(c, i), i, c.id)), rows);
 }
 
 /** `checks`, and with each that is decided the places it is asked in and not worked out: in one line, however many. A place that reads as another one does is said there. */

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
-import { consistencyReport, obligationsReport, refinementReport, verifyModel } from '../../src/api/verification';
+import { boundsReport, consistencyReport, obligationsReport, refinementReport, verifyModel } from '../../src/api/verification';
 import { obligationsOf } from '../../src/semantics/obligations';
 import { pathValuesNested } from '../../src/semantics/path-values';
 import { loadModelText } from '../../src/text/load';
@@ -62,9 +62,12 @@ describe('a binding in one part is of that part', () => {
     expect(await asked(`${C} ${IN_C} ${ANY} ${free} satisfy any by free;`)).toEqual({ 'any in free': 'refuted' });
   }, 60_000);
 
-  it('a set of requirements on the type has the designs the part has not', async () => {
+  it('a set of requirements on the type is met by all of them or not: a part that cannot is said, and with a part more there may be none of', async () => {
     const least = 'requirement low { subject o : C; require constraint { o.x <= 4.0 } }';
-    expect(await consistent(`${C} ${IN_C} ${least}`)).toEqual(['consistent']);
+    expect(await consistent(`${C} ${least}`)).toEqual(['consistent']);
+    expect(await consistent(`${C} ${IN_C} ${least.replace('4.0', '5.0')}`)).toEqual(['consistent']);
+    expect(await consistent(`${C} ${IN_C} ${least}`)).toEqual(['inconsistent']);
+    expect(await consistent(`${C} ${IN_C.replace('part c : C', 'part c : C[0..1]')} ${least}`)).toEqual(['inconclusive']);
   }, 60_000);
 });
 
@@ -399,6 +402,46 @@ describe('a flow between two values', () => {
     expect(await consistent(`${C} ${high}`, true)).toEqual(['inconclusive']);
     expect(await consistent(`${C} ${high}`)).toEqual(['consistent']);
     expect((await asked(`${C} ${low}`)).low).toBe('inconclusive');
+  }, 60_000);
+
+  // r is w: what comes to its x comes to that of w, 5 in place of 2.
+  it.each([
+    ['in the type', 'flow from g to r.x;', 'part s : S;'],
+    ['in the part', '', 'part s : S { flow from g to r.x; }'],
+    ['beside it', '', 'part s : S; flow from s.g to s.r.x;'],
+    ['in another part', '', 'part s : S; part t : S { flow from g to s.r.x; }'],
+    ['through another reference', '', 'part s : S; part t : S { ref part o : S = s; flow from g to o.w.x; }'],
+  ])('one that is given to what a reference names, %s', async (_name, inType, parts) => {
+    const S = `item def W { attribute x : Real default = 2.0; } part def S { attribute g : Real = 5.0; item w : W; ref item r : W = w; ${inType} }`;
+    expect(await asked(`${S} ${parts} constraint low { s.w.x <= 3.0 } constraint high { s.w.x >= 4.0 } constraint any { s.w.x >= 1.0 }`)).toMatchObject({ low: 'inconclusive', high: 'inconclusive' });
+  }, 60_000);
+
+  // u is 1 until something has come; what comes is not known, or is known by an equation, or in s alone. The c is given nothing.
+  it.each([
+    ['no value', 'attribute y : Real;', ''],
+    ['a value that rests on another', 'attribute z : Real; attribute y : Real = z + 1.0;', ''],
+    ['an asserted equation', 'attribute y : Real; assert constraint { y == 3.0 }', ''],
+    ['a default', 'attribute y : Real default = 3.0;', ''],
+    ['a value in one part alone', 'attribute y : Real;', 'part :>> a { attribute :>> y = 3.0; }'],
+  ])('from a source with %s: the default of what it is given to says nothing any more', async (_name, y, inS) => {
+    const parts = `part def A { ${y} } part def B { attribute u : Real default = 1.0; } part def S { part a : A; part b : B; part c : B; flow from a.y to b.u; } part s : S { ${inS} }`;
+    const of = (name: string, says: string): string => `requirement ${name} { subject x : S; require constraint { ${says} } }`;
+    const text = `${parts} ${of('low', 'x.b.u <= 2.0')} ${of('other', 'x.c.u <= 2.0')} requirement own { require constraint { s.b.u <= 2.0 } }`;
+    expect(await asked(text)).toMatchObject({ low: 'inconclusive', other: 'proved', own: 'inconclusive' });
+    expect(await checked(text)).toMatchObject({ low: 'unknown', other: 'satisfied', own: 'unknown' });
+    const between = async (measure: string): Promise<unknown[]> => (await boundsReport(await load(text), { measure, sense: 'both' })).bounds.map((b) => (b.outcome === 'inconclusive' ? b.detail.includes(NAMED) : b.value));
+    expect(await between('P::s.b.u')).toEqual([true, true]);
+    expect(await between('P::s.c.u')).toEqual([1, 1]);
+  }, 60_000);
+
+  it('`bounds` gives none that is another one with it, and those it leaves as they are', async () => {
+    const between = async (text: string, measure: string): Promise<unknown[]> => (await boundsReport(await load(text), { measure, sense: 'both' })).bounds.map((b) => (b.outcome === 'inconclusive' ? b.detail.includes(NAMED) : b.value));
+    expect(await between(`${FLOW} part s : S;`, 'P::s.b.u')).toEqual([true, true]);
+    expect(await between(`${FLOW} part s : S;`, 'P::s.a.y')).toEqual([3, 3]);
+    expect(await between(`${FLOW} part b : B;`, 'P::b.u')).toEqual([1, 1]);
+    // As an equality 5 = 7 in T: that says nothing of S.
+    const odd = 'part def C { attribute p : Real = 5.0; } part def D { attribute q : Real = 7.0; } part def T { part c : C; part d : D; flow from c.p to d.q; }';
+    expect(await between(`${FLOW} ${odd} part s : S;`, 'P::s.a.y')).toEqual([3, 3]);
   }, 60_000);
 
   it('`refine` says that it takes one as an equality', async () => {
