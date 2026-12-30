@@ -1696,7 +1696,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     return r.claim === 'inconclusive' && row !== undefined && row.encodable !== true && row.instance?.requirementId !== undefined && satisfied.has(row.instance.requirementId)
       ? [{ i, base: row.instance.baseId, requirement: row.instance.requirementId }] : [];
   });
-  const ofAny = unread.length === 0 ? undefined : askedOfAny(model, new Set(unread.map((x) => x.requirement)));
+  const ofAny = unread.length === 0 ? undefined : askedOfAny(model, [new Set(unread.map((x) => x.requirement))])?.reading;
   if (ofAny !== undefined) {
     // A default is what a part may have otherwise: without one.
     const isFixed = (r: Obligation): boolean => r.source !== 'feature-value' || model.get(valueRowOf(r))?.attrs.defaultValue !== true;

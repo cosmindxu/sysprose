@@ -384,6 +384,35 @@ describe('what is so of every one of a type is so of a part of it that is not re
     expect(await words(`${zero} ${zero.includes('other') ? '' : LOW}`)).not.toContain('proved');
     expect((await consistencyReport(await load(`${zero} ${zero.includes('other') ? 'satisfy far by x;' : ''} ${FAR}`), { withValues: true })).groups.map((g) => g.outcome)).not.toContain('inconsistent');
   }, 60_000);
+
+  // Several types are asked in one run, here T, which is open for `odd`, and U. `far` is on every G and is said of the u alone: asked of a T
+  // as well, no T would meet it.
+  it('and what is asked of a part of one type is not asked of another type', async () => {
+    const says = `part def G { attribute y : Real; } part def T :> G { assert constraint { y <= 1.0 } } part def U :> G { assert constraint { y >= 5.0 } }
+      part def S0 { attribute a : Real; attribute b : Real; part t : T; part u : U; } part def S :> S0 { bind a = t.y; bind b = u.y; } part s : S;
+      requirement far { subject o : G; require constraint { o.y >= 3.0 } } satisfy far by S0::u;
+      requirement two { subject o : T; require constraint { o.y <= 2.0 } } satisfy two by S0::t;
+      requirement low { subject o : U; require constraint { o.y <= 2.0 } } satisfy low by S0::u;
+      requirement odd { subject o : T; require constraint { o.nowhere <= 1.0 } } satisfy odd by S0::t;`;
+    for (const withValues of [false, true]) {
+      const { groups } = await consistencyReport(await load(says), { withValues });
+      expect(Object.fromEntries(groups.map((g) => [g.subject!.typeQualifiedName, g.outcome]))).toEqual({ 'P::G': 'inconclusive', 'P::T': 'inconclusive', 'P::U': 'inconsistent' });
+    }
+  }, 60_000);
+
+  // Each undecided set was asked again in a run of its own over the whole model: of so many types, that many runs.
+  it('in as many runs however many types there are', async () => {
+    const more = async (n: number): Promise<number> => {
+      const one = (i: number): string => `part def C${i} { attribute y : Real; assert constraint { y >= 0.0 } } part def A${i} { attribute t : Real; part c : C${i}; } part def B${i} :> A${i} { bind t = c.y; } part b${i} : B${i};
+        requirement q${i} { subject o : C${i}; require constraint { o.y <= 1.0 } } satisfy q${i} by A${i}::c;`;
+      const { groups, checks } = await consistencyReport(await load(Array.from({ length: n }, (_, i) => one(i)).join(' ')), {});
+      expect(groups.map((g) => g.outcome)).toEqual(Array.from({ length: n }, () => 'inconclusive'));
+      return checks;
+    };
+    const [two, six] = [await more(2), await more(6)];
+    // One check of each type, and no run more.
+    expect(six - two).toBe(4);
+  }, 60_000);
 });
 
 describe('what is not read of a requirement is not left out where it is asked of a part', () => {

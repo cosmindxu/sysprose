@@ -476,21 +476,26 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
 }
 
 /**
- * The reading `model` with the requirements `ids` asked of any one of their subject's type, as if no `satisfy` named a part for them. What
- * can be met by none of a type, or is proved of each, is so of each part of it: a part adds to what its type says. `undefined` where an
- * assertion is written that takes the place of another one, for then the part may say less; where one of them is said to be satisfied by
- * something that is not of that type; and where none is said to be satisfied, or one names its subject itself.
+ * The reading `model` with the requirements of the `sets` asked of any one of their subject's type, as if no `satisfy` named a part for them.
+ * What can be met by none of a type, or is proved of each, is so of each part of it: a part adds to what its type says. `of` has the sets
+ * that can be asked so. None where an assertion is written that takes the place of another one, for then the part may say less; and not one
+ * of which a requirement is said to be satisfied by something that is not of that type, or names its subject itself, or that no `satisfy` names.
  */
-export function askedOfAny(model: Model, ids: ReadonlySet<ElementId>): Model | undefined {
+export function askedOfAny(model: Model, sets: readonly ReadonlySet<ElementId>[]): { reading: Model; of: readonly ReadonlySet<ElementId>[] } | undefined {
   const isAsserted = (e: ElementRecord | undefined): boolean => e !== undefined && e.attrs.isLibrary !== true && /^(?:Assert)?ConstraintUsage$/.test(e.eClass);
   if (model.ofKind('Redefinition').some((r) => isAsserted(model.get(r.source?.[0] ?? r.ownerId ?? '')))) return undefined;
-  const named = model.ofKind('Satisfy').filter((s) => s.attrs.isLibrary !== true && (s.target ?? []).some((id) => ids.has(id)));
-  const isOfType = (s: ElementRecord): boolean => (s.target ?? []).every((id) => {
+  const satisfies = model.ofKind('Satisfy').filter((s) => s.attrs.isLibrary !== true);
+  const isOfType = (s: ElementRecord, ids: ReadonlySet<ElementId>): boolean => (s.target ?? []).every((id) => {
     const [part, type] = [model.get(s.source?.[0] ?? ''), typeOfSubject(model, id)];
     return !ids.has(id) || (part !== undefined && type !== undefined && conforms(model, part.id, type.id));
   });
-  if (named.length === 0 || !named.every(isOfType) || [...ids].some((id) => model.get(id)?.eClass === 'RequirementUsage' && aboutOneNamed(model, id))) return undefined;
-  return readingFrom(model, (m) => { for (const s of named) m.remove(s.id); });
+  const names = (s: ElementRecord, ids: ReadonlySet<ElementId>): boolean => (s.target ?? []).some((id) => ids.has(id));
+  const of = sets.filter((ids) => {
+    const named = satisfies.filter((s) => names(s, ids));
+    return named.length > 0 && named.every((s) => isOfType(s, ids)) && ![...ids].some((id) => model.get(id)?.eClass === 'RequirementUsage' && aboutOneNamed(model, id));
+  });
+  if (of.length === 0) return undefined;
+  return { of, reading: readingFrom(model, (m) => { for (const s of satisfies) if (of.some((ids) => names(s, ids))) m.remove(s.id); }) };
 }
 
 /**

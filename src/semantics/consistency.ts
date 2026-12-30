@@ -1158,6 +1158,8 @@ export async function checkConsistency(
     return classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
   };
   const out: ConsistencyGroup[] = [];
+  /** The groups at `at` that are undecided for a clause not read in a part, and the sets asked there. */
+  const unread: { at: number; type: ElementId; sets: ReadonlySet<ElementId>[] }[] = [];
   for (const { group, sets, joint, same, untold } of askedOf(model, groups, prepared, withValues)) {
     const inputOf = (set: AskedSet): JudgeInput => {
       const { contracts, asked, own, at } = set;
@@ -1186,18 +1188,32 @@ export async function checkConsistency(
     const judged = await judgeGroup(run, group.contracts, untold, sets.map(inputOf), joint && inputOf(joint));
     checks += judged.checks;
     out.push(judged);
-    // What is asked of a part is not read where something else says more of it. Where none of the type meets it, by what the type says,
-    // that part does not.
-    if (among !== undefined || judged.outcome !== 'inconclusive' || judged.refused.length === 0) continue;
-    for (const set of same ? sets : sets.filter((s) => s.at !== undefined)) {
-      const ids = new Set(set.contracts.flatMap((c) => [c.id, ...(model.has(c.id) ? generalizationsOf(model, c.id).map((g) => g.id) : [])]));
-      const any = askedOfAny(model, ids);
-      const again = any && await checkConsistency(any, opts, { needed: true, among: ids });
-      checks += again?.checks ?? 0;
-      const none = again?.groups.find((g) => g.subject?.typeId === group.subject?.typeId);
+    const type = group.subject?.typeId;
+    const mine = same ? sets : sets.filter((s) => s.at !== undefined);
+    if (among !== undefined || judged.outcome !== 'inconclusive' || judged.refused.length === 0 || type == null || mine.length === 0) continue;
+    unread.push({
+      at: out.length - 1, type,
+      sets: mine.map((set) => new Set(set.contracts.flatMap((c) => [c.id, ...(model.has(c.id) ? generalizationsOf(model, c.id).map((g) => g.id) : [])]))),
+    });
+  }
+
+  // What is asked of a part is not read where something else says more of it. Where none of the type meets it, by what the type says, that
+  // part does not. A run asks one set of each of several types, if nothing in the one would be asked of the type of the other as well.
+  const adds = (from: ReadonlySet<ElementId>, to: ReadonlySet<ElementId>, type: ElementId): boolean =>
+    prepared.contracts.some((c) => from.has(c.id) && !to.has(c.id) && c.subject?.typeId != null && conforms(model, type, c.subject.typeId));
+  for (let left = unread; left.length > 0; left = left.filter((u) => u.sets.length > 0)) {
+    const together: typeof unread = [];
+    for (const u of left) if (!together.some((x) => adds(x.sets[0]!, u.sets[0]!, u.type) || adds(u.sets[0]!, x.sets[0]!, x.type))) together.push(u);
+    const round = together.map((u) => ({ u, ids: u.sets.shift()! }));
+    const any = askedOfAny(model, round.map((x) => x.ids));
+    if (any === undefined) continue;
+    const again = await checkConsistency(any.reading, opts, { needed: true, among: new Set(any.of.flatMap((ids) => [...ids])) });
+    checks += again.checks;
+    for (const { u } of round.filter((x) => any.of.includes(x.ids))) {
+      const none = again.groups.find((g) => g.subject?.typeId === u.type);
       if (none?.outcome !== 'inconsistent' || none.core.some((c) => model.get(c.id.split('@')[0]!)?.attrs.defaultValue === true)) continue;
-      out[out.length - 1] = { ...none, requirements: judged.requirements, detail: `no \`${group.subject?.typeRef ?? ''}\` at all meets it: ${none.detail}` };
-      break;
+      out[u.at] = { ...none, requirements: out[u.at]!.requirements, detail: `no \`${out[u.at]!.subject?.typeRef ?? ''}\` at all meets it: ${none.detail}` };
+      u.sets.length = 0;
     }
   }
 
