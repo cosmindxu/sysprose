@@ -99,7 +99,7 @@
  */
 import { answerCounts, answered, answerOfConfiguration, answerOfEvaluation, answerOfEvaluationIn, answerOfFamily, type AnswerCounts, type Answered } from './answer';
 import { familyReading } from './path-values';
-import { withWritten } from './written-text';
+import { asReported } from './written-text';
 import { unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { unreadCall } from './calculation-calls';
 import { resolveFullName } from './bind';
@@ -2682,7 +2682,7 @@ export function variabilityReport(model: Model): AnsweredVariabilityReport {
     ...answerOfFamily(o),
   }));
   const rows = owners.flatMap((o) => [o, ...o.configurations, ...o.evaluations]);
-  return withWritten(reading, { ...report, owners, answers: answerCounts('variability', rows) });
+  return asReported(reading, { ...report, owners, answers: answerCounts('variability', rows) });
 }
 
 function variabilityRead(model: Model): VariabilityReport {

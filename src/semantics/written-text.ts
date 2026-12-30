@@ -10,6 +10,7 @@
  * the words of the file alone, for they are read as nothing else.
  */
 import type { ElementRecord, Model } from '@core/index';
+import { elementsBack } from './path-values';
 import { namesBack } from './reading-names';
 import { formulasByHand, putInTexts, unreadCalls, unreadText, type PutInText } from './calculation-calls';
 
@@ -33,6 +34,9 @@ export function withWritten<T>(model: Model, report: T): T {
   const texts = textsOf(model);
   return namesBack(model, texts.length === 0 ? report : (rewritten(report, { of: byElement(texts), sure: surely(model, texts) }, new Map()) as T));
 }
+
+/** {@link withWritten}, of elements of the written model only ({@link elementsBack}): what a report outside the checks is given as. */
+export const asReported = <T>(reading: Model, report: T): T => elementsBack(reading, withWritten(reading, report));
 
 /** A text of a reading, with whether it is what stands where nothing is read. */
 interface Text extends PutInText {

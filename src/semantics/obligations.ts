@@ -1462,8 +1462,8 @@ function featureValueAxiom(
   // Nor is one the reading leaves unread for its variants to give, which is a fact of each of them all the same: what reads
   // through it is bounded by none of what this lane is given.
   const unread = unreadHere(el);
-  // A `default` a binding overrides is no fact: the binding's axiom is.
-  if (unread === undefined && defaultGivesWay(model, el)) return undefined;
+  // A `default` a binding overrides is no fact: the binding's axiom is. So where the reading holds it back for the binding (./one-thing).
+  if ((unread === undefined || el.attrs.heldBack !== undefined) && defaultGivesWay(model, el)) return undefined;
   // One quantity stated twice in different units: the lane pins a symbol to each stored magnitude ({@link literalAxiom}).
   if (sharedDefinitions(model).statedInOtherUnits(el)) return undefined;
 

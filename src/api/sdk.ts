@@ -10,7 +10,7 @@
  */
 
 import { pathValuesNested } from '@semantics/path-values';
-import { withWritten } from '@semantics/written-text';
+import { asReported } from '@semantics/written-text';
 import { withTypedValue } from '../text/value-text';
 import {
   type AttrValue,
@@ -303,7 +303,7 @@ export class ModelApi {
    */
   checkConstraints(): ConstraintCheck[] {
     const reading = pathValuesNested(this.model);
-    return withWritten(reading, semCheckConstraints(reading));
+    return asReported(reading, semCheckConstraints(reading));
   }
 
   /**

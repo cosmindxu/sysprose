@@ -14,7 +14,7 @@
  */
 
 import { propagatedValue } from './connectors';
-import { heldBack } from './connected-ends';
+import { heldBack, isPackage, usagesDownTo } from './connected-ends';
 import { unreadHere, pathValuesNested, writtenModel } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { scopesOf } from './constraint-generals';
@@ -2952,6 +2952,33 @@ function contradictions(model: Model, pass: ScalarPass): ConstraintCheck[] {
 }
 
 /**
+ * The conflict of a binding that a package writes of a feature of another one (`bind P::top.L = x;` in Q), where the two ends state
+ * values written with `=` that differ: each is one feature of the model, had by a usage of a package, and the way to it leads past no
+ * reference. The binding is in no element that has both, so no row of its own reads it.
+ */
+function boundAcrossPackages(model: Model, b: ElementRecord): ConstraintCheck | undefined {
+  if (b.ownerId === null || !isPackage(model.require(b.ownerId))) return undefined;
+  const ends = [b.source?.[0], b.target?.[0]].map((id) => (id === undefined ? [] : usagesDownTo(model, id)));
+  const isOne = ([top, ...below]: ElementRecord[]): boolean =>
+    top?.ownerId != null && isPackage(model.require(top.ownerId)) && ![top, ...below].some((f) => f.attrs.isRef === true || f.attrs.isEnd === true || f.attrs.requirementRole !== undefined);
+  const [left, right] = ends;
+  if (!ends.every(isOne) || !bindsDifferingWrittenValues(model, left!.at(-1)!, right!.at(-1)!)) return undefined;
+  const name = ([top, ...below]: ElementRecord[]): string =>
+    [top!.ownerId === b.ownerId ? effectiveNameOf(model, top!) ?? '' : effectiveQualifiedName(model, top!.id), ...below.map((f) => effectiveNameOf(model, f) ?? '')].join('.');
+  const [l, r] = [name(left!), name(right!)];
+  return {
+    id: b.id,
+    ownerId: b.ownerId,
+    expression: `${l} == ${r}`,
+    result: 'violated',
+    message:
+      `Constraint violated: ${effectiveQualifiedName(model, b.ownerId)} binds ${l} to ${r} (\`bind ${l} = ${r}\`), and the model states different values for the ` +
+      'two — a binding holds as a value written with `=` does, so the model states both values',
+    conflict: 'bind',
+  };
+}
+
+/**
  * One check per binding connector whose two ends, read in a context the
  * binding holds in — where it is written, and every context that specialises
  * its owner and reads an end differently ({@link
@@ -2993,7 +3020,11 @@ function bindingConflicts(model: Model, pass: ScalarPass): ConstraintCheck[] {
     const owner = read?.holder;
     const left = read?.left;
     const right = read?.right;
-    if (!owner || left === undefined || right === undefined || left === right) continue;
+    if (!owner || left === undefined || right === undefined || left === right) {
+      const apart = boundAcrossPackages(model, b);
+      if (apart !== undefined) out.push(apart);
+      continue;
+    }
     const expr = `${exprRef(left)} == ${exprRef(right)}`;
     const at: ElementRecord = owner.id === b.ownerId ? b : { ...b, ownerId: owner.id };
     // A throw in the binding's own context walk (A.2.9): which other contexts read it is unknown, so one row says
