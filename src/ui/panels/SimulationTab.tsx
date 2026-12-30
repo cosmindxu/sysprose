@@ -85,20 +85,19 @@ export function SimulationTab(): JSX.Element {
     );
   }, [allKeys]);
 
-  // Auto-play: tick advance(1) until the run is at rest — complete, cut off, or
-  // stopped at a step it does not take — or the sample cap stops growth.
+  // Auto-play: go on from the end of one wait to the end of the next until none is
+  // open, the run is at rest — complete, cut off, or stopped at a step it does not
+  // take — or the sample cap stops growth.
   useEffect(() => {
     if (!playing || !session) return;
     const timer = setInterval(() => {
       const st = useAppStore.getState();
-      const before = st.simTrace.length;
-      const last = st.simTrace[before - 1];
+      const last = st.simTrace.at(-1);
       if (last && simulationAtRest(last)) {
         st.simSetPlaying(false);
         return;
       }
-      st.simAdvance(1);
-      if (useAppStore.getState().simTrace.length === before) st.simSetPlaying(false); // cap
+      if (!st.simToNextWait()) st.simSetPlaying(false);
     }, PLAY_MS);
     return () => clearInterval(timer);
   }, [playing, session]);
@@ -175,8 +174,8 @@ export function SimulationTab(): JSX.Element {
                 hasTimed
                   ? playing
                     ? 'Pause'
-                    : 'Play (auto-advance the clock)'
-                  : 'Event-driven machine — use Inject (Play only advances the clock, which has no timed transition to fire)'
+                    : 'Play (go on from the end of one wait to the end of the next)'
+                  : 'Event-driven machine — use Inject (Play only goes on to the end of a wait, and the machine has none)'
               }
               onClick={() => simSetPlaying(!playing)}
             >
@@ -225,6 +224,8 @@ export function SimulationTab(): JSX.Element {
             <span className="sim-cursor-label">
               sample <b data-testid="sim-index">{index}</b> / {trace.length - 1} · clock{' '}
               <b data-testid="sim-clock">{sample?.clock ?? 0}</b>
+              {session.clockStep !== undefined && <span data-testid="sim-clock-step"> (steps of {session.clockStep})</span>}
+              {index === trace.length - 1 && session.nextWait !== undefined && <span data-testid="sim-next-wait"> · next wait over at {session.nextWait}</span>}
               {sample?.complete && (
                 <span className="sim-badge sim-badge-done" data-testid="sim-complete">
                   complete
@@ -305,6 +306,15 @@ export function SimulationTab(): JSX.Element {
                 <span className="sim-k">Not plotted</span>
                 <span className="sim-v" data-testid="sim-not-finite">
                   {sample.notFinite.map((k) => `${k} is ${sample.values[k]}`).join('; ')}
+                </span>
+              </div>
+            )}
+            {/* The plot and the values hold the nearest double. */}
+            {sample?.exact && (
+              <div className="sim-line">
+                <span className="sim-k">Exactly</span>
+                <span className="sim-v" data-testid="sim-exact">
+                  {Object.entries(sample.exact).map(([k, v]) => `${k} is ${v}`).join('; ')}
                 </span>
               </div>
             )}

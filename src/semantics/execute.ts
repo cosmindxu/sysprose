@@ -1952,6 +1952,9 @@ export interface TimedStep {
   advance: number;
 }
 
+/** The most times at which a wait is over that a run of a report goes through, where nobody drives it. */
+export const REPORTED_WAITS = 50;
+
 /**
  * One driving step of {@link runStateMachine}: either a NAMED trigger (a plain
  * string) or a {@link TimedStep} time advance. `string[]` is assignable to
@@ -1963,6 +1966,12 @@ export type StateStep = string | TimedStep;
 export interface RunStateOptions {
   /** Initial value-store bindings (feature name → value), applied last. */
   store?: Map<string, unknown> | Record<string, unknown>;
+  /**
+   * After its steps the run goes on in time by itself, from the end of one wait to the end of the next: always to the earliest that is
+   * open in the states it is in, each counted from the entry of its state, until none is open or so many times have been gone
+   * through ({@link StateRunResult.nextWait} is then the one still open). By default it stays where its steps end.
+   */
+  goOn?: number;
   /** The most steps without an event one after the other. By default as many as the machine takes to come to rest; one that goes on for ever is cut off after 64. */
   maxCompletion?: number;
   /**
@@ -2076,6 +2085,8 @@ export interface StateRunResult {
    * machine alone. Absent where every guard was decided and every order of the regions gives the same.
    */
   undecided?: string[];
+  /** When the first wait is over that is open in the states the run ended in, by its clock. Absent where none is open. */
+  nextWait?: number;
 }
 
 /** The most transitions that need no event a run takes one after the other, where its caller gives no other bound. */
@@ -2083,6 +2094,9 @@ export const MAX_COMPLETION = 64;
 
 /** The most it takes where it does not come to rest within {@link MAX_COMPLETION}: as many as the walk of `reach` has configurations. */
 const LONGEST_CHASE = 10_000;
+
+/** What a surface says of a run that nobody drives and that was stopped with a wait still open. */
+export const waitsLeftSentence = (nextWait: number): string => `the run was stopped after ${REPORTED_WAITS} ends of waits, and goes on: the next wait is over at t=${nextWait}`;
 
 /** What a surface says of a run whose chase was cut off ({@link StateRunResult.completionBudgetHit}), beside the values it shows. */
 export function cutOffSentence(maxCompletion: number = MAX_COMPLETION): string {
@@ -2224,9 +2238,10 @@ function runStateMachineChecked(
   // carries timed steps. Otherwise use the (unchanged) flat path so existing
   // behavior is preserved exactly.
   const timed = triggers.some(isTimedStep);
-  const timeTriggers = machineRegion(model, container.id).descendants.some((e) => typeof e.attrs.timeTrigger === 'string' && e.attrs.timeTrigger);
-  if (rootParallel || timed || timeTriggers || needsHierarchical(model, container)) {
-    return runHierMachine(model, container, triggers, valueStore, performed, maxCompletion, rootParallel, tie);
+  // A machine that waits is run by the clock whether or not its steps move it: only so is it told when a wait is over.
+  const waits = machineRegion(model, container.id).descendants.some((e) => afterDuration(e) !== undefined);
+  if (rootParallel || timed || waits || needsHierarchical(model, container)) {
+    return runHierMachine(model, container, triggers, valueStore, performed, maxCompletion, rootParallel, tie, opts.goOn ?? 0);
   }
 
   const stringTriggers = triggers.filter((t): t is string => typeof t === 'string');
@@ -2762,6 +2777,7 @@ function runHierMachine(
   maxCompletion: number,
   rootParallel: boolean,
   tie: TieBreak,
+  goOn: number,
 ): StateRunResult {
   const visited: ElementId[] = [];
   const fired: StateFire[] = [];
@@ -2770,7 +2786,7 @@ function runHierMachine(
 
   // One region run: the machine itself. A parallel machine root is opened AS the parallel state (`runHierRegion`),
   // which holds the machine's regions and performs them together.
-  const r = runHierRegion(model, container.id, container.id, steps, store, performed, visited, fired, history, clockRef, maxCompletion, tie, rootParallel);
+  const r = runHierRegion(model, container.id, container.id, steps, store, performed, visited, fired, history, clockRef, maxCompletion, tie, rootParallel, goOn);
   const leaves = r.leaves ?? [r.leaf];
   const complete = r.complete && r.refused === undefined;
 
@@ -2784,6 +2800,7 @@ function runHierMachine(
     clock: clockRef.clock,
     complete,
     completionBudgetHit: r.completionBudgetHit,
+    ...(r.nextWait === undefined ? {} : { nextWait: r.nextWait }),
     ...undecidedOf(tie),
     ...(r.refused === undefined ? {} : { refused: r.refused, refusals: [r.refused], regionCount: 1 }),
   };
@@ -2825,8 +2842,9 @@ function runHierRegion(
   clockRef: { clock: number },
   maxCompletion: number,
   tie: TieBreak,
-  rootParallel = false,
-): { leaf: ElementId | null; leaves?: ElementId[]; complete: boolean; completionBudgetHit: boolean; refused?: StateFire } {
+  rootParallel: boolean,
+  goOn: number,
+): { leaf: ElementId | null; leaves?: ElementId[]; complete: boolean; completionBudgetHit: boolean; refused?: StateFire; nextWait?: number } {
   const COMPLETION: StepInput = { kind: 'completion' };
   const TIMEOUT: StepInput = { kind: 'timeout' };
   let refused: StateFire | undefined;
@@ -3258,15 +3276,24 @@ function runHierRegion(
     }
   }
 
+  for (let waits = 0; waits < goOn && refused === undefined && !completionBudgetHit; waits++) {
+    const next = firstDue();
+    if (next === undefined) break;
+    cfg = { ...cfg, clock: next };
+    clockRef.clock = next;
+    expire();
+  }
+  const due = refused === undefined && !completionBudgetHit ? firstDue() : undefined;
+  const nextWait = due === undefined ? {} : { nextWait: due };
   const ended = machineEnded(model, machineId, cfg.stack, par !== null && rootParallel ? nodeShapes(par) : undefined);
   if (ended && refused === undefined) endRoot(model, machineId, store, performed);
   if (par !== null) {
     const leavesOf = (n: ParNode): ElementId[] => n.regs.flatMap((rg) => (rg.par !== null ? leavesOf(rg.par) : [leafOf(rg.cfg) ?? rg.id]));
     const leaves = leavesOf(par);
-    return { leaf: leaves[0] ?? null, leaves, complete: ended, completionBudgetHit, ...(refused === undefined ? {} : { refused }) };
+    return { leaf: leaves[0] ?? null, leaves, complete: ended, completionBudgetHit, ...nextWait, ...(refused === undefined ? {} : { refused }) };
   }
   const leaf = leafOf(cfg);
-  return { leaf, complete: ended, completionBudgetHit, ...(refused === undefined ? {} : { refused }) };
+  return { leaf, complete: ended, completionBudgetHit, ...nextWait, ...(refused === undefined ? {} : { refused }) };
 }
 
 /* ─────────────────────────── binding propagation ─────────────────────── */
@@ -3414,8 +3441,9 @@ export interface BehaviorExecution {
 export interface ExecuteBehaviorOptions extends RunActionOptions {
   /**
    * Driving steps for a state machine (named triggers and/or {@link TimedStep}
-   * time advances). When omitted, the machine is exercised against the distinct
-   * trigger alphabet discovered on its transitions.
+   * time advances). When omitted, the machine is offered each distinct trigger of
+   * its transitions once, before any time passes, and then goes on from wait to
+   * wait ({@link RunStateOptions.goOn}, at most {@link REPORTED_WAITS} times).
    */
   triggers?: StateStep[];
   /** Completion-transition chasing bound (state kind). */
@@ -3451,10 +3479,11 @@ export function executeBehavior(
 
   const runAsState = stateLike || (!actionLike && hasStateMachine(model, el));
   if (runAsState) {
-    const triggers = opts.triggers ?? discoverMachineTriggers(model, id);
+    const triggers = opts.triggers ?? discoverTriggers(model, id);
     const res = runStateMachine(model, id, triggers, {
       store: opts.store,
       maxCompletion: opts.maxCompletion,
+      ...(opts.triggers === undefined ? { goOn: REPORTED_WAITS } : {}),
     });
     const steps: BehaviorStep[] = [];
     res.visited.forEach((sid, i) => {
@@ -3484,6 +3513,7 @@ export function executeBehavior(
         ...(res.refusals ?? []).map((f) => refusedStepSentence(model, id, f.transitionId, { stopped: res.refusals!.length, of: res.regionCount ?? 1 })),
         ...(res.completionBudgetHit === true ? [cutOffSentence(Math.max(0, opts.maxCompletion ?? MAX_COMPLETION))] : []),
         ...(res.undecided ?? []),
+        ...(opts.triggers === undefined && res.nextWait !== undefined ? [waitsLeftSentence(res.nextWait)] : []),
       ]),
       state: res,
     };
@@ -3503,18 +3533,17 @@ export function executeBehavior(
 }
 
 /**
- * Distinct, non-empty transition triggers of a machine, in declaration order —
- * its own region's (`machineRegion`), the transitions `runRegion` steps
- * by: a nested `state def`'s triggers are no event of the outer machine's run.
+ * The distinct events a machine's transitions wait for, in the order they are written: what every run nobody drives offers it.
+ * Its own region's (`machineRegion`): a nested `state def`'s are no event of the outer machine's run. A wait is none: time ends it.
  */
-function discoverMachineTriggers(model: Model, stateId: ElementId): string[] {
+export function discoverTriggers(model: Model, stateId: ElementId): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const e of machineRegion(model, stateId).descendants) {
     if (e.eClass !== 'TransitionUsage') continue;
     const t = e.attrs.trigger;
-    if (typeof t !== 'string' || t === '' || seen.has(t)) continue;
-    if (afterDuration(e) !== undefined) continue; // timed transitions need clock steps
+    if (typeof t !== 'string' || t.trim() === '' || seen.has(t)) continue;
+    if (afterDuration(e) !== undefined || /^\s*after\s*\(/.test(t)) continue;
     seen.add(t);
     out.push(t);
   }

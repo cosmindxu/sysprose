@@ -59,6 +59,7 @@ import {
 } from '../semantics/contracts';
 import { askedBack, counts, type Back } from '../semantics/asked-back';
 import { releasedRows } from '../semantics/released-values';
+import { sidesText } from '../semantics/units-eval';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from '../semantics/value-flows';
 import { requirementStatement } from '../semantics/requirements';
 import {
@@ -2268,6 +2269,7 @@ function boundOf(judgement: {
   bindings: readonly ValueBinding[];
   lhsSI?: number;
   rhsSI?: number;
+  exactSides?: readonly [string, string];
   dimension?: string;
 }): EvidenceBound {
   const si =
@@ -2283,7 +2285,7 @@ function boundOf(judgement: {
     detail:
       `the model’s own feature values, ${judgement.bindings.length} of them; 0 free variables` +
       (si !== undefined
-        ? `; compared as ${si.lhs} vs ${si.rhs}${si.dimension !== undefined ? ` in ${si.dimension}` : ''}, coherent SI`
+        ? `; compared as ${sidesText(judgement)}${si.dimension !== undefined ? ` in ${si.dimension}` : ''}, coherent SI`
         : ''),
     ...(si !== undefined ? { si } : {}),
   };

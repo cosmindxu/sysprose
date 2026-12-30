@@ -200,6 +200,7 @@ import {
 } from '@persistence/index';
 import {
   SimulationSession,
+  waitsLeftSentence,
   UNWRITABLE_NOTE_BODY_REFUSAL,
   claimedVerdictOf,
   clearStatementKind as semClearStatementKind,
@@ -430,7 +431,7 @@ export interface AppState extends DriveActions {
   simIndex: number;
   /** Active state ids at the current cursor — drives `.rf-sim-active` on the canvas. */
   simActiveStates: ElementId[];
-  /** Whether auto-play is running (the UI ticks `simAdvance`). */
+  /** Whether auto-play is running (the UI goes on with `simToNextWait`). */
   simPlaying: boolean;
   /** Whether to solve the parametric/constraint network each step (Phase 3). */
   simSolve: boolean;
@@ -724,11 +725,13 @@ export interface AppState extends DriveActions {
   simInject(event: string): void;
   /** Advance the running session's clock by `dt` (default 1) and move the cursor forward. */
   simAdvance(dt?: number): void;
+  /** Let the run go on to the end of the first wait open in the states it is in; false where none is, or the trace is full. */
+  simToNextWait(): boolean;
   /** Move the view cursor over the captured trace WITHOUT driving the machine. */
   simSeek(index: number): void;
   /** Reset the running session to its initial sample. */
   simReset(): void;
-  /** Toggle auto-play (the UI ticks `simAdvance`). */
+  /** Toggle auto-play (the UI goes on with `simToNextWait`). */
   simSetPlaying(playing: boolean): void;
   /** Toggle per-step parametric solving; restarts a live session with the new mode. */
   simSetSolve(on: boolean): void;
@@ -1258,7 +1261,7 @@ function stateMachineDiagnostics(model: Model, machine: StateMachineRun): Diagno
     severity: 'info',
     message: `State machine "${name}": triggers [${machine.triggers.join(', ')}] → ${machine.firedCount} transition(s) fired${
       active ? `; active: ${active}` : ''
-    }${machine.clock ? `; clock ${machine.clock}` : ''}${machine.complete ? '; complete' : ''}.${machine.unopened ? ` Not started: ${machine.unopened}` : ''}${machine.refused ? ` Stopped: ${[machine.refused, ...(machine.refused.others ?? [])].map((r) => r.sentence).join(' ')}` : ''}`,
+    }${machine.clock ? `; clock ${machine.clock}${machine.clockStep === undefined ? '' : ` (steps of ${machine.clockStep})`}` : ''}${machine.complete ? '; complete' : ''}.${machine.unopened ? ` Not started: ${machine.unopened}` : ''}${machine.refused ? ` Stopped: ${[machine.refused, ...(machine.refused.others ?? [])].map((r) => r.sentence).join(' ')}` : ''}`,
     elementId: machine.stateMachine.id,
   };
   const states: Diagnostic[] = machine.visited.map((sid, i) => ({
@@ -1290,6 +1293,8 @@ function stateMachineDiagnostics(model: Model, machine: StateMachineRun): Diagno
     machine.cutOff === undefined
       ? []
       : [{ id: 'simulate#cut', ruleId: 'simulate', severity: 'warning', message: `Not run to its end — ${machine.cutOff}.`, elementId: machine.stateMachine.id }];
+  if (machine.nextWait !== undefined)
+    cut.push({ id: 'simulate#waits', ruleId: 'simulate', severity: 'info', message: `Not run to its end — ${waitsLeftSentence(machine.nextWait)}.`, elementId: machine.stateMachine.id });
   (machine.undecided ?? []).forEach((why, i) =>
     cut.push({ id: `simulate#undecided#${i}`, ruleId: 'simulate', severity: 'warning', message: `Not decided — ${why}.`, elementId: machine.stateMachine.id }),
   );
@@ -4290,6 +4295,16 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!simTargetId || !model.has(simTargetId)) return void get().simStop(); // target gone
       const sample = s.advance(dt);
       set({ simTrace: s.trace.slice(), simIndex: sample.index, simActiveStates: sample.activeStates.slice() });
+    },
+
+    simToNextWait() {
+      const { simSession: s, simTargetId, model } = get();
+      if (!s) return false;
+      if (!simTargetId || !model.has(simTargetId)) return (get().simStop(), false); // target gone
+      const sample = s.toNextWait();
+      if (sample === undefined) return false;
+      set({ simTrace: s.trace.slice(), simIndex: sample.index, simActiveStates: sample.activeStates.slice() });
+      return true;
     },
 
     simSeek(index) {

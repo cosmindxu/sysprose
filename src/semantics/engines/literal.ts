@@ -79,7 +79,7 @@ import { withinTolerance } from '../exact';
 import { atTheStartSentence, onlyAtTheStart } from '../mc/outside';
 import { refText } from '../expr';
 import { dimToString } from '../units';
-import { evaluateConstraintQuantityDetailed, type DerivationMemo } from '../units-eval';
+import { evaluateConstraintQuantityDetailed, sidesText, type DerivationMemo } from '../units-eval';
 
 /**
  * What the literal engine concluded about one obligation.
@@ -312,6 +312,8 @@ export interface LiteralJudgement {
   /** The two sides in coherent SI, when the root was a comparison both sides of which evaluated. */
   lhsSI?: number;
   rhsSI?: number;
+  /** Both to their last digit, where the two above print alike and are not ({@link sidesText}). */
+  exactSides?: readonly [string, string];
   /** The dimension the comparison was made in, printed as the registry writes it. */
   dimension?: string;
   /** The model's own values for the features the relation reads — the witness at this point. */
@@ -1073,7 +1075,7 @@ function judgeOne(
       detail:
         `refuted with every feature at its model value: \`${row.expression}\` is false here` +
         (detailed.lhsSI !== undefined && detailed.rhsSI !== undefined
-          ? ` (${detailed.lhsSI} vs ${detailed.rhsSI}${detailed.dimension ? ` in ${detailed.dimension}` : ''}, ` +
+          ? ` (${sidesText(detailed)}${detailed.dimension ? ` in ${detailed.dimension}` : ''}, ` +
             'coherent SI' +
             // Two doubles within the tolerance say nothing on their own — `0.1
             // + 0.2 > 0.3` is 0.30000000000000004 vs 0.3 — so the sentence
@@ -1119,13 +1121,21 @@ function judgeOne(
   return { ...base, outcome: 'not-evaluable', detail: `not evaluable at the model's values: ${why}` };
 }
 
+/** What {@link quantities} gives. */
+interface Sides {
+  lhsSI?: number;
+  rhsSI?: number;
+  exactSides?: readonly [string, string];
+  dimension?: string;
+}
+
 /** The two SI magnitudes and the dimension, when the unit-aware evaluator has them. */
 function quantities(
   model: Model,
   row: Obligation,
   memo: DerivationMemo = new Map(),
   check?: ConstraintCheck,
-): { lhsSI?: number; rhsSI?: number; dimension?: string } {
+): Sides {
   // A value a binding carried in was compared as the quantity it is: those are the sides.
   if (check?.sides) return check.sides;
   const el = rowElement(model, row);
@@ -1138,6 +1148,7 @@ function quantities(
   return {
     ...(q.lhsSI !== undefined ? { lhsSI: q.lhsSI } : {}),
     ...(q.rhsSI !== undefined ? { rhsSI: q.rhsSI } : {}),
+    ...(q.exactSides !== undefined ? { exactSides: q.exactSides } : {}),
     ...(q.dimension !== undefined ? { dimension: dimToString(q.dimension) } : {}),
   };
 }

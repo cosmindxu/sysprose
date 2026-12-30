@@ -117,6 +117,7 @@ import {
   type Rational,
 } from './exact';
 import { lexicalPackageOf, statedByQualifiedName } from './relations';
+import { digitsOf } from './run-number';
 import { resolveQualifiedNameFull } from './resolve-names';
 import {
   AMOUNT_UNIT,
@@ -3302,8 +3303,15 @@ export interface ConstraintQuantityResult {
   /** SI values of the two sides when the root is a comparison and both evaluated. */
   lhsSI?: number;
   rhsSI?: number;
+  /** The two sides to their last digit, where they differ and the doubles above print alike: 9007199254740993 beside ...992. */
+  exactSides?: readonly [string, string];
   /** The dimension the comparison was made in. */
   dimension?: Dimension;
+}
+
+/** The two sides of a comparison as a sentence shows them. */
+export function sidesText(s: Pick<ConstraintQuantityResult, 'lhsSI' | 'rhsSI' | 'exactSides'>): string {
+  return s.exactSides === undefined ? `${s.lhsSI} vs ${s.rhsSI}` : s.exactSides.join(' vs ');
 }
 
 const COMPARISONS = new Set<QBinOp>(['<', '<=', '>', '>=', '==', '!=', '=']);
@@ -3559,7 +3567,7 @@ export function evaluateConstraintQuantityDetailed(
   const tol: DecideOptions = { absTol: opts.absTol ?? 0, searched: opts.searched === true };
 
   let r: QEval;
-  const sides: Pick<ConstraintQuantityResult, 'lhsSI' | 'rhsSI' | 'dimension'> = {};
+  const sides: Pick<ConstraintQuantityResult, 'lhsSI' | 'rhsSI' | 'exactSides' | 'dimension'> = {};
   if (node.kind === 'binary' && COMPARISONS.has(node.op)) {
     const l = evalQ(node.left, scope, tol);
     const rr = evalQ(node.right, scope, tol);
@@ -3572,6 +3580,8 @@ export function evaluateConstraintQuantityDetailed(
       const rs = siValue(rr.q);
       if (ls !== undefined) sides.lhsSI = ls;
       if (rs !== undefined) sides.rhsSI = rs;
+      const [le, re] = [siExact(l.q), siExact(rr.q)];
+      if (ls !== undefined && ls === rs && le !== undefined && re !== undefined && compareRationals(le, re) !== 0) sides.exactSides = [digitsOf(le), digitsOf(re)];
       sides.dimension = l.q.dimension;
     }
     r = combineQ(node.op, l, rr, tol);
