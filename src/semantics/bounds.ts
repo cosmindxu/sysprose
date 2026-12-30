@@ -1003,7 +1003,9 @@ function gather(
     // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
     const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);
     // The one more of a type that is put there for the question is known to that reading alone.
-    const carried = equatedPartsMeasureRefusal(read.named === undefined ? model : read.model, measureId, measureName, opts.measureSpelling);
+    // The same part by its path and by its name: `P::w.r.load` is `P::w::r::load`, and what one is read through the other is.
+    const spellings = opts.measureSpelling === undefined ? [undefined] : [...new Set([opts.measureSpelling, namesIn(opts.measureSpelling).join('::')])];
+    const carried = spellings.map((name) => equatedPartsMeasureRefusal(read.named === undefined ? model : read.model, measureId, measureName, name)).find((it) => it !== undefined);
     const equated =
       carried?.why ??
       (value !== undefined ? refusalSentence(value.derivation, measureName, value.byDefinition) : undefined) ??

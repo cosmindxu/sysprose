@@ -151,7 +151,9 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   if (!m) throw new Error(`${pkg} produced no model`);
   // A `satisfy` of a type is asked of each part of it: a context the questions alone have, named by that part as `verify` names it.
   const asked = askedReading(m);
-  const isOfQuestion = (id: string): boolean => !m.has(id as ElementId) && asked.has(id as ElementId);
+  // A part the prepared reading writes again is of no question: it is there whoever asks.
+  const reading = pathValuesNested(m);
+  const isOfQuestion = (id: string): boolean => !m.has(id as ElementId) && !reading.has(id as ElementId) && asked.has(id as ElementId);
   const qn = (id: string) => (isOfQuestion(id) ? sharedDefinitions(asked).contextName(id as ElementId) : m.qualifiedName(id as ElementId) || id);
   const key = (id: string) => {
     const [base, ctx] = id.split('@');
@@ -175,7 +177,6 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   };
   // I10: each per-instance row the check files, by its id, with the check it belongs to.
   const filedBy = new Map<string, { check: ConstraintCheck; inst: SpecialisationInstance }>();
-  const reading = pathValuesNested(m);
   const checks = checkConstraints(reading);
   // Where a row stands: an instance by its path, and so a part that the reading alone writes again.
   const placeOf = (i: SpecialisationInstance) => i.instance ?? writtenContext(reading, i.contextId).path ?? qn(i.contextId);
@@ -209,7 +210,7 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   }
   // `sysml-check` asks there as well: the row of each such part, beside the relation as it is written.
   const askedAnew = new Set<ConstraintCheck>();
-  if (asked !== m)
+  if (asked !== m && asked !== reading)
     for (const c of askedChecks(asked, checkConstraints(asked)))
       for (const i of c.instances ?? []) {
         if (!isOfQuestion(i.contextId) || i.instance !== undefined || asked.get(i.contextId)?.attrs.ofEvery === true) continue;
