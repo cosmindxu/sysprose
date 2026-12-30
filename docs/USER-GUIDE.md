@@ -3043,21 +3043,21 @@ the question, since a yes to one command is not a yes to another:
 |---|---|---|
 | **`check`** | Does the constraint hold at the values the model gives? | not evaluated, not read, not asked for |
 | **`verify`** | Does the requirement hold for what the row names? | no solver, a value released, an assumption that never holds, true of every model |
-| `verify`, verification cases | Does the design pass this case? | not performed by this tool |
+| **`verify`**, verification cases | Does the design pass this case? | not performed by this tool |
 | **`consistency`** | Can the requirements on this subject hold together? | a relation that is not encoded |
 | **`refine`** | Do the contracts of the parts give what the whole promises? | an assumption that never holds |
 | **`bounds`** | Is the bound decided? | not decided |
-| `fault-tree` | Is it shown that no single failure breaks the top requirement? | any check left open |
-| `contracts --compose` | Do the connected parts give this assumption? | an assumption on the surroundings |
+| **`fault-tree`** | Is it shown that no single failure breaks the top requirement? | any check left open |
+| **`contracts --compose`** | Do the connected parts give this assumption? | an assumption on the surroundings |
 | **`links`** | Does the link carry what is allocated to it? | no capacity stated |
 | **`icd`** | Is every exchange allocated to a connection that carries it? | nothing allocated to it |
 | **`reach`** | Is every state reached and every transition taken in some run? | a walk that is not whole |
-| `check-behaviour` | Does the machine have this property? | never triggered, or a walk that is not whole |
+| **`check-behaviour`** | Does the machine have this property? | never triggered, or a walk that is not whole |
 | **`simulate`** | Does the constraint hold at this step of this run? | not evaluated |
 | **`variability`** | Is the family or the configuration valid? | a choice left open |
 | **`requirements`** | Does a `satisfy` name something that is said to meet it? | |
 | **`connectivity`** | Is the port connected in at least one place? | not read |
-| `evidence-status` | Does a record made of this very model say that the requirement holds? | stale, or none |
+| **`evidence-status`** | Does a record made of this very model say that the requirement holds? | stale, or none |
 
 The answers follow the exit code: a run that ends with 0 has no `no`, and no `undecided`
 that a flag did not forgive, with these exceptions. `icd` and `contracts --compose` end with 0 over
