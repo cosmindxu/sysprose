@@ -286,6 +286,8 @@ headings.
       literal engine abstain since S2, but the numeric surface and the SMT engine still read SI (UB4
       `cX` ?/?/T/T, `dX` ?/?/F/?; UB6 `bT`/`cT` pinned in I7_ALLOWED). Gate (e) on all four surfaces
       is the remaining step (optional). [O6, per-instance-rest S2]
+      2026-12-30: a bare number beside a quantity that a binding carries (`m = 2.0 [t]`, `bind x = m`, `x <= 5.0`) was `proved`; it is
+      undecided in every reader (`test/unit/units-of-the-model.test.ts`). What is left here is only weaker.
 - [ ] **Read the name-scope shapes S3 left abstaining.** per-instance-rest S3 reads NX1/NX3/NX4 as
       KerML resolves them. It files R22B's and R27F's `c in q2` (F, `constraint-by-instance`) and
       R38's (`constraint-by-instance` info at q2's `ld :>> load`, since 1a8f9ca). It holds
@@ -441,6 +443,8 @@ headings.
       rows only): the F side is liftable by reading an instance's refuting F onto its
       definition's row.
       [numeric2-pass; solver2-pass; closing-readings P-pin]
+      2026-12-30: a value that is one root of several is marked, in the text and as `severalRoots`
+      (`test/unit/solve-says-what-it-found.test.ts`).
 - [ ] **Give the specialisers of a usage-owned group one canonical order (optional).** The
       group-order fence of fence-readings S1 is a stable sort by usage-ancestor count in
       `contextsUncached`; `specialisersOf` itself and the context-key dedup have no canonical order,
@@ -748,6 +752,7 @@ true values. What follows is what that branch and the review of it left open; en
       method; both spellings, including `about` naming the owner itself). When it lands, lift that
       blanket refusal. A keyword annotation's `about` targets are raw qualified names no consumer
       resolves. [small-defaults S2, review]
+      2026-12-30: read for `LinkBudget` and `LinkFailure` (`links`); the others are refused with the message, as before.
 - [ ] **Resolve a dotted path to a package-level usage from inside a usage body.** A dotted path
       to a package's usage (`q2.p.x` in q1's `assert` or `constraint`) now resolves on all four
       surfaces [names-pass S1]. Still unread (abstains, `unresolved-name`): (1) a path through an
@@ -1110,6 +1115,7 @@ true values. What follows is what that branch and the review of it left open; en
       numeric and SMT read the entailed value (`a5-gh2-same` cM ?/?/T/T). A disagreement in the sound
       direction, not a false verdict. The HDF family is closed: gen-head, gen-f3 and gen-f3b read 0
       WRONG in both text orders (rows a5-gh2, a5-gh2r, a5-gh2-same). [a5-fences3 GH2]
+      2026-12-30: where only the required term divides by zero, the row says so and no longer `vacuous`.
 
 - [x] **Abstentions left (parallel machines and Simulate) (rollup; sound, only weaker).** (1) On a
       parallel machine where one region refuses and the others simply come to rest without refusing,
@@ -1394,6 +1400,9 @@ true values. What follows is what that branch and the review of it left open; en
       app keeps back a text with a syntax error, so only the API/SDK path (L6) reaches these.
       Probes small2-pass-scratch/gen1.mts, gen1-mine2.json (rows with e1>0 and e2==0);
       text-pass-scratch/review/rt.mts. [text-pass; small2-pass S1]
+      2026-12-30: the saved text of a file with a syntax error begins with a note that lists the lines left out
+      (`test/unit/saved-text-tells.test.ts`). Left: of `abstract def X; abstract def Y; abstract def Z;` the first is kept as written and
+      the others are saved as `abstract ref; Y;`, without the note.
 - [ ] **Abstentions left in renames and name clashes (rollup; sound, only weaker).** fence-rename:
       (1) names unrelated to the clash inside a flagged scope are withheld along with it (e.g.
       `w.p.x`, or an unrelated `a = 15.0` beside a clash on `b`), because the fence is the whole
@@ -1916,6 +1925,7 @@ and §21.4–21.11.
       as `endCrossMult` (against the part and the definition end), and the wave 13 next-sibling fence is gone (an unrelated
       `end a [2] : A; ref r : R;` is flagged again). Still open: the implied cross features of ends that write none (no check
       without a stated multiplicity); an owned cross feature carrying its own typing or specialization (`end c : T ref e`).
+      2026-12-30: `end c : T1 ref e : U;` is saved as it was written.
 [if-compat]
 - [x] **Compare the undirected features and the nested ports of two connected ports.** Done: `portMismatches`
       descends into nested ports (depth 6, pair cycle guard, conjugation composed along the path) and checks
@@ -2417,14 +2427,16 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       values that read each other never loaded; and `v` in a requirement was the `v` of a part inside it where the package has one.
 - [ ] **A proof reads no value of the package by its bare name** (`attribute v = 500;` beside a requirement over `v`): it is
       undecided, where the checks and a run read it.
-- [ ] **A default that raises to a power, bound to a feature an equation defines** (`u default = 100.0 ** 3`, `bind f.w = f.f.u`, `assert
+- [x] **A default that raises to a power, bound to a feature an equation defines** (`u default = 100.0 ** 3`, `bind f.w = f.f.u`, `assert
       w == r / r`): every reader takes the equation's 1 and none says that the model states two values. With `100.0 * 3.0` they do.
-- [ ] **Open after them**: an `exhibit state` has no report of its simulation; a feature a path and a declaration contest can be read by
-      its own path; `x = m + 5.0` over a mass is without a value where `x > 5004` is decided; a value that is infinite in a run
-      is `null` in JSON; `:>> q = 7.0` over a `default = 5 [km]` is 7 as a number and decides no relation; the bounds report
-      takes the asserts of a definition nothing uses.
-- [ ] **A binding of another package that contradicts a written value** (`part def T { attribute L = 1.0; }`, `bind top.L = x` over
+      DONE 2026-12-30: `check` says that the binding joins two values, and nothing is judged by either.
+- [ ] **Open after them**: an `exhibit state` has no report of its simulation; a feature a path and a declaration contest can be
+      read by its own path; a value that is infinite in a run is `null` in JSON; `:>> q = 7.0` over a `default = 5 [km]` decides no
+      relation; the bounds report takes the asserts of a definition nothing uses. (`x = m + 5.0` over a mass: since 2026-12-30 one rule
+      for a bare number in every reader.)
+- [x] **A binding of another package that contradicts a written value** (`part def T { attribute L = 1.0; }`, `bind top.L = x` over
       50) leaves the feature without a value, and the check still judges `top.L < 5` by the 1.0 and does not report the two.
+      DONE 2026-12-30: the binding is reported and neither number is read (`test/integration/one-thing-many-names`).
 - [x] **Each of the 156 requirements and constraints in them is decided (1) or says rightly why not** (each kind of reason read beside
       its model, 2026-12-24). 90 have no formula: they are text, hold neither, or take in others that are judged by themselves.
       14 compare values the model leaves open. Of the rest, 32 read a value two features could give, 7 are typed by a constraint
@@ -2474,51 +2486,66 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [x] **Nested ports of one type in two ports neither of which is conjugated** are reported, though by SysML v2 §8.4.8.1 a nested port
       has no direction, so by the letter they fit. Decided 2026-12-27: the warning stays, because `out` against `out` is usually a
       mistake, and it says that the standard allows it. It names the two ends, too; it had named the nested port they share.
-- [ ] **Guards are computed with rounding.** `reach` and the run of `simulate` compute a guard in floating point, so with
+- [x] **Guards are computed with rounding.** `reach` and the run of `simulate` compute a guard in floating point, so with
       `now = 1700000000.1` and `started = 1700000000.0` the guard `now - started >= 0.1` is false, and the state behind it is called
       unreachable, "exhaustive". By the numbers written it is reached; `check` reads the same relation exactly. Must-fix of the
       review of the foundation, 2026-12-27. The cure for this and the next two: every number carries its exact value, or a bound
       on its error, and a comparison inside that bound is undecided.
-- [ ] **A root beside values of very different size is decided by rounding**: `(a ^ 0.5) ^ 2.0 - b >= 0.1` with the same two numbers
+      DONE 2026-12-30: numbers in runs and walks are exact ratios; a root too close to call is undecided.
+- [x] **A root beside values of very different size is decided by rounding**: `(a ^ 0.5) ^ 2.0 - b >= 0.1` with the same two numbers
       is called violated by `check` and refuted by `verify --engine literal`.
-- [ ] **A number too long, too large or too small for the storage becomes another one, silently**: `n : Integer = 9007199254740993`
+      DONE 2026-12-30: undecided in every reader.
+- [x] **A number too long, too large or too small for the storage becomes another one, silently**: `n : Integer = 9007199254740993`
       equals 9007199254740992, `1e400 > 1e399` and `1e-400 > 0.0` are violated.
-- [ ] **Renaming a feature in the editor leaves the old name in the constraints that read it.** Where an enclosing package has a feature
+      DONE 2026-12-30: long numbers are exact; what a double cannot hold is kept in the file, named (`number-not-kept`) and not calculated
+      with (`test/unit/numbers-as-written.test.ts`).
+- [x] **Renaming a feature in the editor leaves the old name in the constraints that read it.** Where an enclosing package has a feature
       of the old name, the constraint then reads that one: a violated limit is shown as satisfied, without a message. Without such a
       feature it can no longer be evaluated, which is visible. The rename has to write the new name, or say what the constraint
       reads now; the same question for a move and a delete.
-- [ ] **A save to Google Drive can replace another person's save without a word**, when that one arrives between the check and the end
+      DONE 2026-12-30: a rename, a move and a deletion are followed, or told (`test/unit/names-follow-every-place.test.ts`).
+- [x] **A save to Google Drive can replace another person's save without a word**, when that one arrives between the check and the end
       of the upload. Drive offers no conditional write, but the answer shows that another version came between; the older text stays
       in Drive's version history. Say so after the save, and say it in the user guide. Shown on the fake drive only.
+      DONE 2026-12-30: said after the save, with the name and time of the other. On the fake drive.
 - [ ] **The second readers of the tests draw their numbers from short lists**, none longer than four digits, and machines compute with whole
       numbers only. That is why the rounding above stayed unseen. Draw long, very large and very small numbers too.
-- [ ] **`check` ends with exit 0 and `"ok": true` over a violated requirement or `assert constraint`** (its summary line says so since
-      2026-12-28; the exit code and the JSON are to be settled); `--strict` fails on that,
-      and not on a requirement that could not be judged. "OK" means that the file loads. A pipeline that runs `check` alone, as in the
-      install guide, passes a design that breaks a requirement. Say on that line what is violated and what is not judged, and
-      decide which exit code each has.
-- [ ] **`where-used` and `impact` do not follow the names in formulas**, and say "nothing references it", "complete" of a value a formula
-      and a requirement read.
+- [ ] **`check` ends with exit 0 and `"ok": true` over a violated requirement or `assert constraint`.** Decided 2026-12-29: they
+      stay, for "ok" means that the file loads. Since 2026-12-30 the last line says what is violated and what is not judged, and the JSON
+      has `verdict` for each file. Open: which exit code a requirement that could not be judged has under `--strict`.
+- [ ] **`where-used` does not list a connection to the port of a part when asked for the port of its type**, and says "complete":
+      `port def Pt; part def W { port p : Pt; }`, `connect a1.p to b1.p`, asked for `P::W::p`. (Names in formulas, triggers and metadata
+      are followed since 2026-12-30.)
 - [ ] **What a `satisfy` says in its own body is not read**: `satisfy r by p { attribute :>> lim = 3; }` is judged with the limit of `r`, and
       proved by `verify`. `refine`, `compose` and `fault-tree` leave it undecided and say so (2026-12-28).
 - [ ] **A `satisfy` by a part that is not of the subject's type is neither judged nor mentioned.** The standard states no rule on the type.
-- [ ] **"Proved" is said over an initial value (`:=`) the model's own behaviour changes.** The load names it; the row of `verify`, its record
+- [x] **"Proved" is said over an initial value (`:=`) the model's own behaviour changes.** The load names it; the row of `verify`, its record
       and the exit code do not. `bounds` gives no end over such a value.
-- [ ] **The old name of a feature a redefinition renames is still read inside**, where an outer feature may have that name now.
-- [ ] **A plain `constraint` that is false is "violated" and "refuted"**, though the standard does not assert it. The guide says so; the
+      DONE 2026-12-30: no proof where an action or a machine of the model assigns the value; the row names it, exit 2.
+- [x] **The old name of a feature a redefinition renames is still read inside**, where an outer feature may have that name now.
+      DONE 2026-12-30: not read; the message names the new name.
+- [x] **A plain `constraint` that is false is "violated" and "refuted"**, though the standard does not assert it. The guide says so; the
       list of deviations in docs/CONFORMANCE.md does not.
-- [ ] **Two people who change one value at once in a shared room can get a value neither wrote**: of `500 [g]` and `6 [kg]` the room keeps
+      DONE 2026-12-30: it stays "violated" (decided 2026-12-29) and is in the list of deviations, docs/CONFORMANCE.md §8.1.
+- [x] **Two people who change one value at once in a shared room can get a value neither wrote**: of `500 [g]` and `6 [kg]` the room keeps
       `6 [g]`, for the number and its unit are merged apart. They have to be one.
-- [ ] **A malformed element in a shared room stops a page from sending its own edits, without a message**; a page that joins then fails with
+      DONE 2026-12-30: the room keeps the whole value of one of them (`test/unit/room-honest.test.ts`).
+- [x] **A malformed element in a shared room stops a page from sending its own edits, without a message**; a page that joins then fails with
       a line in the console alone.
-- [ ] **A page that joins a room adds its own model to the room**, so a file two people opened is there twice.
-- [ ] **The FMI import**: the start value of a text becomes a name (`= eco`), the export's placeholder becomes a value of the model, an FMI 2.0
+      DONE 2026-12-30: left out by every page alike, with the number of them said.
+- [x] **A page that joins a room adds its own model to the room**, so a file two people opened is there twice.
+      DONE 2026-12-30: the room's model opens in place of the page's own; an empty room gets the page's (`test/unit/room-honest.test.ts`).
+- [x] **The FMI import**: the start value of a text becomes a name (`= eco`), the export's placeholder becomes a value of the model, an FMI 2.0
       file becomes an empty block, and the variables of FMI 3.0 it does not know are left out, all without a message.
-- [ ] **The server's older routes and OSLC answer from the model it started with**, after a commit too, with status 200.
+      DONE 2026-12-30: texts stay texts, placeholders are no values, FMI 2.0 is refused with its version, what is left out is named
+      (`test/unit/fmi-import.test.ts`).
+- [x] **The server's older routes and OSLC answer from the model it started with**, after a commit too, with status 200.
+      DONE 2026-12-30: they answer from the latest commit of the project asked (`test/unit/api.head-and-refusals.test.ts`).
 - [ ] **A stored query can stall the server**: the guard against slow patterns lets `(a|a)*` through, and each letter doubles the time.
 - [ ] **Loading and committing take more than their share**: a chain of 1,000 specialisations 32 s, a cycle of 300 lines 39 s, a commit of one
       element at 40,000 elements over 9 s, by the review of 2026-12-28. Part of faster loading.
-- [ ] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
+- [x] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
+      DONE 2026-12-30: it is worked out (`test/unit/semantics.execute-full.test.ts`).
 - [x] **A constraint that calls a `calc def`** was undecided. A call of a calculation of the model is read as its result with the
       arguments in it, by every reader alike; the reports show the words of the file and the formula. One that is not read says why.
 - [ ] **Calls that are not read**: of a calculation that specialises another (a usage that gives every parameter a value is read),
@@ -2564,50 +2591,64 @@ every reader, which is why comparing the readers never showed them.
       `accept e1 if g == 0 do assign g := 1` beside `accept e1 if g == 0 do assign g := 2`. DONE 2026-12-27.
 - [x] **A promise left out of a composition**: `contracts --compose` reads only the promises that name a feature the assumption is bound to.
       With `y > 3` and `u > y` promised and `u > 2.5` assumed it says "refuted", at `y = -1`. DONE 2026-12-27.
-- [ ] **Links and interfaces** (a third search, 2026-12-26). Fixed: ports conjugated again, links of two instances, redefined
+- [x] **Links and interfaces** (a third search, 2026-12-26). Fixed: ports conjugated again, links of two instances, redefined
       connections, one instance by two names, one flow of several parts. Left: `variability` says nothing of a flow at a port nested in
       one typed both `PD` and `~PD`, which `check` and `icd` report; a demand above the capacity by less than a double can hold is `proved` where the
       capacity is read through a feature (`capacity = bw`, `bw = 0.3`, demand 0.3000000000000000001). Fault trees, requirement
       coverage and nested ports were searched on 2026-12-27 (`test/integration/one-of-several`, `independent-*`).
-- [ ] **Solve calls a relation in a definition satisfied that the other readers leave undecided**, in one combination (2026-12-28, in the
+      DONE 2026-12-30: a flow at such a port is said to be not decided (`test/integration/names-and-links`); demand and capacity are
+      compared as written.
+- [x] **Solve calls a relation in a definition satisfied that the other readers leave undecided**, in one combination (2026-12-28, in the
       published version too): `part def S { attribute g : Real default = 5.0; ref part r : W; bind r.dia = g; constraint k { r.dia == 1.0 } }`
       where `dia` has the default 1.0 and a usage of `S` redefines `r` as another part. Without such a usage it is undecided, as it should be.
       The random models draw neither a binding over a reference nor a part of two definitions that disagree: add both.
+      DONE 2026-12-30: undecided, as in the other readers; the random models draw such bindings and parts
+      (`test/support/independent/name-models.ts`).
 - [x] **A recorded proof was called current after two parameters or two interface ends had changed places** (2026-12-28, found by review):
       the digest of the model listed its elements by name. It now holds the place of parameters, ends and steps with no name, and what
       each of several redefinitions with no name holds (`:>> x = 2.0;` and `:>> y = 1.0;` could change values unseen). Records taken
       of a model with two of these beside each other read `stale` once: run `verify --record` again.
-- [ ] **The app in a real browser: work replaced without a word** (review of 2026-12-28, each run twice there; run again before fixing). Save
+- [x] **The app in a real browser: work replaced without a word** (review of 2026-12-28, each run twice there; run again before fixing). Save
       replaces another stored project whose top package has the same name (every new draft is `NewModel`); with two tabs on one project the
       second Save puts an older copy over the first; one click on Undo, or placing a box, throws away text typed and not applied; a change
       in Properties made while a text with an error stands is taken back by the later Apply. Nothing shows whether the model is saved.
-- [ ] **The app in a real browser: what is not said.** Simulate takes the violated requirements out of Problems until the next Validate; the
+      DONE 2026-12-30: Save asks, typed text goes into the model first, a word says what is saved (`test/unit/work-replaced.test.ts`,
+      `test/e2e/work-not-replaced.spec.ts`).
+- [x] **The app in a real browser: what is not said.** Simulate takes the violated requirements out of Problems until the next Validate; the
       only field for a constraint's expression writes `constraint = …;`, which no check reads, so a requirement made with the buttons alone
       is never judged; a page cut off from its room says "Connected" for about 30 s; names with right-to-left or look-alike letters get no
       warning; Problems rows cannot be reached by keyboard, and the fields and the text editor have no name for a screen reader.
-- [ ] **A missing `;` is accepted without a message**, and docs/CONFORMANCE.md does not say so.
-- [ ] **`orphans` calls a definition unused** that is only accepted by a transition, applied as metadata, or called in a formula.
-- [ ] **What the rebuild of `refine` and fault trees left** (2026-12-28). What is asserted in the type of a connection, or of a part with
-      `ref` ends, is not read for each use, so a few right answers in a hundred random systems stay open. `part def B :> C { attribute yy :
-      Real :>> y = 1.0; attribute y : Real = 5.0; }` reads `c.y` of a `B` as 1, and 5 is right. The general row of a nested requirement is
-      judged without the assumptions of the one around it. Save still writes `S0::c` for an `S::c` that is gone, and `compose` names `S0::n`
-      for `S::n`. Undecided: `require other;`, `ref requirement`, `[0..1]` or another subject on a nested requirement, `frame`, `assume
-      requirement`, a requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
-- [ ] **A part's own number proves in one spelling, refutes in a second and is undecided in a third** (`refine`, 2026-12-28):
+      DONE 2026-12-30: `test/unit/ui.formula-and-names.test.ts`, `room-honest.test.ts`, `names-look-alike.test.ts`.
+- [x] **A missing `;` is accepted without a message**, and docs/CONFORMANCE.md does not say so.
+      DONE 2026-12-30: a warning, `mapper/no-semicolon` (`test/unit/no-semicolon.test.ts`).
+- [x] **`orphans` calls a definition unused** that is only accepted by a transition, applied as metadata, or called in a formula.
+      DONE 2026-12-30: `test/unit/reports-follow-names.test.ts`.
+- [ ] **`compose` names `S0::n` for `S::n`** (2026-12-28). The rest of what the rebuild of `refine` and fault trees left is read
+      since 2026-12-30, or undecided: see "Answers left undecided".
+- [x] **A part's own number proves in one spelling, refutes in a second and is undecided in a third** (`refine`, 2026-12-28):
       `attribute y : Real = 3.0;` in the type leaves `d.y <= 4.0` refuted, `y = k * 1.0` with `k = 3.0` undecided, and in `y = u * k`
       the `k = 2.0` is used in a proof. One rule for a number with `=` that every part of the type has, and the guide by it.
-- [ ] **`refine` says "refined" where the system's own number makes a promise impossible** (2026-12-28), and does not name it:
+      DONE 2026-12-30: one rule: a number of a part's own is a choice of this design. It refutes nothing and proves nothing alone, and
+      `refine` names it (`test/integration/refine-own-numbers`).
+- [x] **`refine` says "refined" where the system's own number makes a promise impossible** (2026-12-28), and does not name it:
       `attribute t : Real = 9.0; bind t = c.y;` beside a promised `c.y <= 4.0`. With an `assert` it is `vacuous`.
-- [ ] **A line of `refine` that no test and no model reaches** (2026-12-28): in `endPlace`, the end of a joint found in a general of the
+      DONE 2026-12-30: `vacuous`, exit 2.
+- [x] **A line of `refine` that no test and no model reaches** (2026-12-28): in `endPlace`, the end of a joint found in a general of the
       part that holds it. Find a model for it, or take it out.
-- [ ] **The last line of `check` counts findings that are none** (2026-12-28; the findings are older than the line): a constraint of an
+      DONE 2026-12-30: six more models written for it did not reach it; taken out.
+- [x] **The last line of `check` counts findings that are none** (2026-12-28; the findings are older than the line): a constraint of an
       abstract definition at a default that every special replaces, and an `assume` that is false with the `require` beside it, are listed
       as violated.
-- [ ] **`check` warns of a port inside a conjugated port where `icd` leaves its direction undecided.** One of the two should give way.
-- [ ] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
+      DONE 2026-12-30: such rows are counted as "holds only where given" or not at all (`verdict.onlyWhereGiven`).
+- [x] **`check` warns of a port inside a conjugated port where `icd` leaves its direction undecided.** One of the two should give way.
+      DONE 2026-12-30: both stay: `check` warns that no check can say which way it goes, and `icd` leaves it undecided for that reason.
+- [x] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
       refine` does not know `#refinement dependency from p to a;`. `verify` refutes a requirement definition nobody satisfies at its default.
-- [ ] **What the reading of references and of two definitions left** (2026-12-28). In part types that contain themselves, places beyond the
-      first 1,000 are not examined.
+      DONE 2026-12-30: `refine` prints "Not read, as no constraint says it"; `trace` knows `#refinement`.
+- [ ] **"Proved" for a type whose default a part replaces through a reference**: `part def Cart { part w : Wheel; ref part r : Wheel
+      = w; } part cart : Cart { bind r.dia = big; attribute big = 3.0; }`, with `dia default 1.0` and a requirement `s.w.dia <= 2.0` on
+      every Cart. Right is "holds at its default"; with `bind w.dia = big` the tool says so. (Places beyond the first 1,000 of a type that
+      contains itself: undecided since 2026-12-30, and said.)
 - [ ] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
       undecided, before they were wrong): `assert constraint { levelOk and heatOk }`, `plant.pump == cooling.pump`. A constraint
       definition with no body asserted over a part still leaves an end in `bounds`.
@@ -2617,9 +2658,12 @@ every reader, which is why comparing the readers never showed them.
       connected-ends.ts (three refusals), evaluate-model.ts and defining-equation.ts (default or fixed value, twice each),
       units-eval.ts (the tolerance of two bound values), obligations.ts (assumptions of a nested clause). Look at each: a test, or
       take the line away.
-- [ ] **The comparison of a saved file does not look at order** (`src/text/save-roundtrip.ts`). Order matters for parameters and ends.
-- [ ] **`evidence-attach` takes a record of a model that has changed since**, without a word; `evidence-status` says `stale` afterwards.
-- [ ] **A usage of an `abstract` definition is judged at the definition's default** without a remark.
+- [x] **The comparison of a saved file does not look at order** (`src/text/save-roundtrip.ts`). Order matters for parameters and ends.
+      DONE 2026-12-30: it does.
+- [x] **`evidence-attach` takes a record of a model that has changed since**, without a word; `evidence-status` says `stale` afterwards.
+      DONE 2026-12-30: each such record is named and counted.
+- [x] **A usage of an `abstract` definition is judged at the definition's default** without a remark.
+      DONE 2026-12-30: an info, `validation/modifier-not-read`, names the features.
 - [x] **`bounds` gives a wrong end where a reference makes its part one of a narrower type** (2026-12-28, published version too;
       DONE the same day: undecided, and the row names the reference, `referencesTo` in src/semantics/asked-names.ts):
       `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
@@ -2666,40 +2710,55 @@ every reader, which is why comparing the readers never showed them.
       reading for each variant the ends would be the widest of theirs, and a value beside it (`car.z`) would keep its own.
 - [ ] **`bounds` gives no end for a usage that specialises a usage** (2026-12-29, published version too): `part base : E { assert constraint {
       x <= 3.0 } } part one :> base { assert constraint { x >= 1.0 } }`: `one.x` is from 1 to 3. The answer is undecided, and says so.
-- [ ] **A name at the root of a file, in no package, is not read in the relations there** (2026-12-29): with `part p : E;` and `attribute
+- [x] **A name at the root of a file, in no package, is not read in the relations there** (2026-12-29): with `part p : E;` and `attribute
       top : Real = 7.0;` in no package, `assert constraint { p.x <= top }` is `unresolved-name` in `verify`. `bounds` reads such a file as
       if it stood in one package (`inOnePackage` in src/semantics/bounds.ts), which the other commands could do as well.
-- [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
+      DONE 2026-12-30: read, by `verify` and `check` too (`test/unit/root-of-a-file.test.ts`).
+- [x] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
       release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
       src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.
-- [ ] **The palette's Bind and Include lines are saved as a bare word** (`BindingConnector;`), and the relation is gone at the next load.
+      DONE 2026-12-30: `test/unit/names-follow-an-edit.test.ts`.
+- [x] **The palette's Bind and Include lines are saved as a bare word** (`BindingConnector;`), and the relation is gone at the next load.
       `connect` in src/ui/store.ts makes a kind the writer does not know; the other eleven lines are saved right. With the item above.
-- [ ] **A quoted name that holds `::` is read as a path**: with `'x::y'` beside `x::y`, `part s : 'x::y'` takes the wrong one, and `check`
+      DONE 2026-12-30: `test/unit/palette-lines-saved.test.ts`.
+- [x] **A quoted name that holds `::` is read as a path**: with `'x::y'` beside `x::y`, `part s : 'x::y'` takes the wrong one, and `check`
       judges with it. The quotes are gone after the mapper.
-- [ ] **The services take too much** (`serve`): a commit over REST may delete the standard library; an OSLC query that is not understood
+      DONE 2026-12-30: `test/unit/names-as-written.test.ts`.
+- [x] **The services take too much** (`serve`): a commit over REST may delete the standard library; an OSLC query that is not understood
       answers nothing or everything where it should be refused, and counts the library.
-- [ ] **The Sequence view draws messages in the order of the text** where successions say another. **A run goes on past an `accept`** that
+      DONE 2026-12-30: refused with 400 and a reason; the library is left out of the count (`test/unit/api.head-and-refusals.test.ts`).
+- [x] **The Sequence view draws messages in the order of the text** where successions say another. **A run goes on past an `accept`** that
       nobody sends to, and calls itself complete (`runActionFlow`).
-- [ ] **Five long names of SI units are read with the wrong dimension** (2026-12-28): `['joule per kilogram kelvin']` as (J/kg)·K. A true
+      DONE 2026-12-30: the order is that of the successions; a run stops at an `accept` nobody answers and says so
+      (`test/unit/diagram.sequence.test.ts`, `waits-in-a-run.test.ts`).
+- [x] **Five long names of SI units are read with the wrong dimension** (2026-12-28): `['joule per kilogram kelvin']` as (J/kg)·K. A true
       relation is refused, and one that is never true can be satisfied. `wordFormExpr` in src/semantics/units.ts writes `a/b*c`; the
       others are per kilogram second, per mole kelvin, per volt second and per metre kelvin.
-- [ ] **A comparison of two numbers in units that are not converted** (`2.0 [bar] == 2.0 [Btu]`) is "satisfied" for the numeric reader alone
+      DONE 2026-12-30: every long name is held against the library's own definitions by a test.
+- [x] **A comparison of two numbers in units that are not converted** (`2.0 [bar] == 2.0 [Btu]`) is "satisfied" for the numeric reader alone
       (`checkConstraintsNumeric`); `check` and both engines leave it open.
-- [ ] **`variability` leaves out a limit on a total worked out from a variation** (`total <= 150.0` with `total = eng.mass + …`) as one that
+      DONE 2026-12-30: undecided in every reader.
+- [x] **`variability` leaves out a limit on a total worked out from a variation** (`total <= 150.0` with `total = eng.mass + …`) as one that
       mentions no variation point, where `check` says that it reads one.
+      DONE 2026-12-30: limits are read with the values of each configuration.
 - [ ] **`requirement h :> g` in one package is left undecided** by `consistency` and `verify`.
 - [ ] **What a set of requirements asks of one named thing** (2026-12-28): `requirement g : G { subject e = tank; … }` with a limit of its own
       leaves its set undecided, as does one with a typed subject and a value. To be asked with the others of that thing.
-- [ ] **A unit the model declares itself under a symbol this tool knows is read as this tool's** (2026-12-28): with `<gal>` as the imperial
+- [x] **A unit the model declares itself under a symbol this tool knows is read as this tool's** (2026-12-28): with `<gal>` as the imperial
       gallon, `1.0 [gal] == 4.54609 [L]` is violated; `<nm>` as a nautical mile is a nanometre. src/semantics/units.ts asks no model.
-- [ ] **`variability`: a `satisfy` of a part inside a configuration, written beside it**, is passed over with no word, and the configuration
+      DONE 2026-12-30: undecided with the reason, or read where the declaration says what the tool knows.
+- [x] **`variability`: a `satisfy` of a part inside a configuration, written beside it**, is passed over with no word, and the configuration
       "HOLDS" where the requirement is broken. Written in the configuration it is judged.
-- [ ] **`variability`: two constraints on values in one family** each count the other as not read, so a violated configuration is a warning
+      DONE 2026-12-30: judged wherever it is written.
+- [x] **`variability`: two constraints on values in one family** each count the other as not read, so a violated configuration is a warning
       and exit 2. **Two families whose points have one name** spoil each other's answer the same way.
-- [ ] **A state reached after more than 64 steps without an event is called unreachable** (2026-12-28; first of the next release), and
+      DONE 2026-12-30: each is judged, and two families may use one name.
+- [x] **A state reached after more than 64 steps without an event is called unreachable** (2026-12-28; first of the next release), and
       `absence` of it passes: the walk ends where the interpreter's budget does and is told exhaustive, where `simulate` says "cut off".
-- [ ] **A state whose name is `final` is read as an end**, said nowhere; and a composite with no end of its own is taken as ended when a
+      DONE 2026-12-30: a chain is walked to its end (`test/unit/what-ends-a-state.test.ts`, `independent-long-runs`).
+- [x] **A state whose name is `final` is read as an end**, said nowhere; and a composite with no end of its own is taken as ended when a
       composite inside it is (src/semantics/mc/config.ts).
+      DONE 2026-12-30: a state like another; the end is `then done`.
 - [ ] **Speed on large models** (2026-12-28): `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this
       release. `cleanSubsetting` in src/semantics/defining-equation.ts goes over the whole model for each part that is one of another.
       Values that are asserted to be equal, each to every other, cost many times more with each one (published version too): six of them
@@ -2718,34 +2777,40 @@ every reader, which is why comparing the readers never showed them.
       definition of which a special connects the interface to another port; over a part that another one is as well (`part b1 :> ba {
       … }`); and for a special where the interface reads a constant that is worked out, a `default`, or a number in another unit than
       the ports have (`1000 [mV]` beside volts).
-- [ ] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
+- [x] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
       wrong answer was found.
-- [ ] **A `private` feature of a general is read as inherited** (2026-12-28; first of the next release, a wrong answer): in a special, a
+      DONE 2026-12-30: gone through; `refine` and the diagrams answered otherwise and were changed.
+- [x] **A `private` feature of a general is read as inherited** (2026-12-28; first of the next release, a wrong answer): in a special, a
       name is taken for the general's private feature where it means the package's (KerML 8.3.3.1.10), and `check` and `verify` judge
       with it. src/semantics/bind.ts asks no visibility of features. A special with a feature of the same name is warned about wrongly.
-- [ ] **A value followed by a word with no `;` between is read as two statements** (2026-12-28): `attribute load : MassValue = 2 t;` is
+      DONE 2026-12-30: not inherited; a name in the special means the outer one.
+- [x] **A value followed by a word with no `;` between is read as two statements** (2026-12-28): `attribute load : MassValue = 2 t;` is
       2, not 2 tonnes, with no message, and `verify` proves with it. The unit is written `2 [t]`. A warning is owed.
-- [ ] **32 words are refused as names that SysML does not reserve** (2026-12-28), such as `class`, `initial`, `trace`, `subset`; in quotes
-      they are read, and no message says so. Others that are reserved are accepted. One grammar serves both languages.
-- [ ] **Small faults of the reading** (2026-12-28): a `//` note inside a relation over several lines leaves it unread; `comment <c1> Note
+      DONE 2026-12-30: `mapper/no-semicolon` says so and names the unit form.
+- [ ] **32 words are refused as names that SysML does not reserve** (2026-12-28), such as `class`, `initial`, `trace`, `subset`.
+      Since 2026-12-30 a message gives the quoted form, `'class'` (`mapper/keyword-as-name`). Others that are reserved are accepted. One
+      grammar serves both languages.
+- [x] **Small faults of the reading** (2026-12-28): a `//` note inside a relation over several lines leaves it unread; `comment <c1> Note
       about A` is refused; two subjects, or a `satisfy` of what is no requirement, get no word.
-- [ ] **What a run cannot repeat** (2026-12-28): the solver's limit is time, so an undecided answer can depend on the PC, and
-      `consistency` and `bounds` have no `--timeout`. A record says neither the version of Node nor what the library held; and a
-      relation true of every model is recorded as `pass`, though the run that made the record ends with exit 2.
-- [ ] **The FMI export leaves out what a block inherits** (2026-12-28), with no message: `part def BigPump :> Pump { … }` exports only
+      DONE 2026-12-30: all three; two subjects and a `satisfy` of no requirement are warnings (`test/unit/notes-in-a-statement.test.ts`).
+- [ ] **What a run cannot repeat** (2026-12-28): the solver's limit is time, so an undecided answer can depend on the PC. A record
+      does not say what the library held; the commit of the tool settles it only where one is recorded. (`--timeout`, the version of Node,
+      and `inconclusive` for a relation true of every model: done 2026-12-30.)
+- [x] **The FMI export leaves out what a block inherits** (2026-12-28), with no message: `part def BigPump :> Pump { … }` exports only
       what it adds, and `part p : Pump;` nothing. Ports become one local number each. `interfaceFeatures` in
       src/interop/fmi/model-description.ts reads own children only. A value worked out from an input is exported as a parameter of its
       own. A text start value is written as an attribute, where FMI 3.0 has a child `<Start>` (from memory, not held to the schema).
-- [ ] **`optimize` of the SDK** (2026-12-28) stops short of the best point of a plain trade-off and does not say that its point is local;
+      DONE 2026-12-30: `test/unit/fmi-inherited.test.ts`. The form of a text's start value is still from memory, not held to the schema.
+- [x] **`optimize` of the SDK** (2026-12-28) stops short of the best point of a plain trade-off and does not say that its point is local;
       at a limit it returns a point just outside and calls it not feasible; with no bounds it searches 0 to 1 without saying so.
-- [ ] **Small faults of the reports** (2026-12-28): `links --budget` adds a NO-BUDGET row beside the right one for `connection :>> l { … }`;
+      DONE 2026-12-30: it stays within the limit, and `isProved` and `notes` say what is not certain. It still finds only a local best.
+- [x] **Small faults of the reports** (2026-12-28): `links --budget` adds a NO-BUDGET row beside the right one for `connection :>> l { … }`;
       `requirements` rounds 199 of 200 to 100 %; `links --element` of a part says 0 links where an instance under it has one;
       `flow f connect a to b;` is accepted and saved as another kind; an evidence row does not say that another build made it.
-- [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
-      require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
-      connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
-      "complete". `satisfy r by s.c`, where the type of s redefines `c`, links to the general's `c`. `impact` and the diagrams do not use
-      the reading of links the checks use.
+      DONE 2026-12-30: `test/unit/reports-follow-names.test.ts`. `flow f connect a to b;` is still saved in another form, and `check` says
+      so.
+- [ ] **`objective { verify requirement q : R; }` gives q no row of its own** (2026-12-27). The case is inconclusive for it. The
+      rest of what the search of fault trees, coverage and nested ports left is done 2026-12-30.
 - [x] **Machines and runs that begin later, or in a part that gives a value anew**: the row of a definition's machine called a state
       unreachable that a part reaches; a state definition used only inside a state was walked from the values at the start; a run of an
       action showed a value from before an inherited step that was stated anew. DONE 2026-12-27 (`test/unit/values-of-another.test.ts`).
@@ -2754,68 +2819,128 @@ every reader, which is why comparing the readers never showed them.
       parts once values are released, or in `refine`; "every part is at most 5, so every part is at most 6" with no stated value; a
       constraint of another part named by a path (`assert eng.c;`); a fixed value in one general beside a default in an unrelated one.
       `reach` prints a guard with the body of the calculation put in, not as it is written.
-- [ ] **What is left of machines and runs** (2026-12-27). (1) `t1` is called dead, but a completion in another region may come first: `item
+- [x] **What is left of machines and runs** (2026-12-27). (1) `t1` is called dead, but a completion in another region may come first: `item
       def e2; part h { attribute g : Integer := 0; exhibit state st parallel { state s1 { entry; then a; state a; state b; transition t1
       first a if g == 1 then b; transition t2 first a accept e2 then b; } state s4 { entry; then c; state c; transition t3 first c accept
       e2 if g == 0 do assign g := 1 then c; } } }`. The tool's stated reading puts completions after the event, and the standard (SysML
       §7.18.2) can be read either way. (2) `check` warns that `action :>> s1 { assign o := 5; }` owns a feature `o`; it is an assignment.
       (3) `simulate` shows the attributes of a `@PropertyPattern` as values, and says "nothing to simulate" of a machine whose steps all
       come from definitions. (4) The note "gives `g` anew" also stands where a binding gives the same number.
+      DONE 2026-12-30: (1) one event goes to one region, and an event between two steps is undecided; (2) and (3) are gone; (4) the note
+      "gives `g` anew" can still stand where a binding gives the same number.
 - [ ] **Machines and runs left undecided though they have one answer**: one that always starts from another value, or from a few (one walk
       for each would do); one whose start value a change could alter that can never happen; states given by a definition in which
       something moves; `b.q` of a loop's body read after the loop; an `if` whose two branches have a feature of one name. Of 3,833 right
       answers about such machines in 1,000 random models, 1,217 were given up for this. They cannot be told from the wrong ones without
       those walks.
-- [ ] **A path to a feature a type has redefined away is read as the general's.** With `part def S :> S0 { part c2 :>> c; }`, S has
+- [x] **A path to a feature a type has redefined away is read as the general's.** With `part def S :> S0 { part c2 :>> c; }`, S has
       no `c` (KerML 7.3.4.5: a redefined feature is not inherited), but `satisfy Sub by S::c;` is a promise of S0's c, so of every S0,
       and `refine` says "refined" of `satisfy Top by S0;`. The same with `private part :>> c;`, and with `part :>> c :>> d;` and `S::d`.
       `resolveInherited` in `src/semantics/resolve-names.ts` asks the generals for a name without asking whether the type redefines
       it. To answer nothing there changes what files load with a warning, and what Save writes.
-- [ ] **`refine`, `fault-tree` and `compose` read promises, bindings and flows, and no assert of a type and no derived value.** With
+      DONE 2026-12-30: undecided; the name is not found (`ref/unresolved-requirement`).
+- [x] **`refine`, `fault-tree` and `compose` read promises, bindings and flows, and no assert of a type and no derived value.** With
       `attribute t : Real = c.y + d.y;`, `s.t >= 4.0` is "not refined" by two promises of `y >= 2.0`; with `bind t = …` it is refined.
-- [ ] **A port has the number of its own type where something else says what it is** (2026-12-29, published version too). A lamp's `port in1`
+      DONE 2026-12-30: values worked out are read; an assert of a type leaves the answer undecided, with the reason.
+- [x] **A port has the number of its own type where something else says what it is** (2026-12-29, published version too). A lamp's `port in1`
       has 9 V by default, and in a boat b it is 24 V: by `part spare :> lamp { port :>> in1 { attribute :>> voltage = 24 [V]; } }`, by `bind
       lamp.in1 = spare.in1;`, or in b alone, asked through a reference in a part of the definition (`part inner { ref port z : Socket =
       lamp.in1; }`, `b.inner.z`). Every reader of values says 9 V; `check` says undecided. The ends of a connection are asked
       `referenceRefusal` (src/semantics/defining-equation.ts) by the reading and have no value there. Ports and references are not asked.
-- [ ] **A part that another one of the same thing is as well does not have its value** (2026-12-28, published version too; the same as the
+      DONE 2026-12-30: read from the statement that gives the value, else undecided with the name of the reference or part
+      (`test/integration/one-thing-many-names`).
+- [x] **A part that another one of the same thing is as well does not have its value** (2026-12-28, published version too; the same as the
       item above, of a part): `part def Boat { part ba : Ba; part b1 :> ba { attribute :>> v = 10.0; } attribute z : Real; assert
       constraint { z == ba.v } }`, where `v` has the default 12.0: ba is one part and b1 is it, so z is 10. `check` and both engines say
       12; `bounds` is right. `equatedPartsRefusal` is asked of what is to be proved and, since this release, of what an interface or a
       reference asserts, and not of what is asserted directly (src/semantics/obligations.ts).
-- [ ] **A reference whose value is no plain name is read at its type's values** (2026-12-28, published version too): `part def Pump {
+      DONE 2026-12-30: read from the statement that gives the value, else undecided with the name of the reference or part
+      (`test/integration/one-thing-many-names`).
+- [x] **A reference whose value is no plain name is read at its type's values** (2026-12-28, published version too): `part def Pump {
       attribute flow : Real default = 1.0; }`, `part left : Pump { attribute :>> flow = 3.0; }`, `ref part r : Pump = (left);`: `check` and
       both engines say that `r.flow == 1.0` holds and `r.flow == 3.0` does not, and it is the other way round. The same with `left as
       Pump`, `if … ? left else right`, `left ?? right`, `left#(1)`, a call, and a `ref port`; `consistency` leaves such a value free.
       The loop over references in src/semantics/connected-ends.ts follows a plain path and passes over the rest without a word.
-- [ ] **A binding between two references is not followed to what they are given** (2026-12-28, published version too): `part def S { part w :
+      DONE 2026-12-30: read from the statement that gives the value, else undecided with the name of the reference or part
+      (`test/integration/one-thing-many-names`).
+- [x] **A binding between two references is not followed to what they are given** (2026-12-28, published version too): `part def S { part w :
       W; ref part r : W = w; }`, `part a : S;`, `part b : S { part :>> w { attribute :>> dia = 5.0; } }` and `bind a.r.dia = b.r.dia;`,
       where `dia` has the default 1.0: `a.w.dia` is 5, and `check` and both engines say 1. The same for the whole (`bind r.h = q.h;`);
       with one reference `check` alone is wrong. `saidThroughReferences` (src/semantics/connected-ends.ts) asks the other side for the
       value of its type, so 1.0 and 1.0 look equal.
+      DONE 2026-12-30: read from the statement that gives the value, else undecided with the name of the reference or part
+      (`test/integration/one-thing-many-names`).
 - [ ] **A constraint named in a value or a binding, and two parts said equal in a requirement, say nothing** (2026-12-28, published version
       too). `constraint levelOk { level <= 4.0 } attribute ok : Boolean = levelOk; assert constraint { ok }` in a tank and a requirement
       `t.level >= 60.0`: `consistency` says "consistent", `verify --free` "design-admitted", and there is no such tank. The same with
       `bind ok = levelOk;`, and with `require constraint { p.pump == p.cooling }` beside `cooling.flow <= 4.0` and a required `p.pump.flow
       >= 60.0`. Asserted, both are held back: the loop of `isReadByNameOnly` in src/semantics/obligations.ts passes over values,
       bindings and what is required.
-- [ ] **What an asserted constraint redefines is asked only where it is asserted itself** (2026-12-28, published version too): `constraint k
+- [x] **What an asserted constraint redefines is asked only where it is asserted itself** (2026-12-28, published version too): `constraint k
       { m >= 5.0 }` in G, `assert constraint :>> k { m >= 1.0 }` in a special, and a variant with m = 2: `variability` says HOLDS, where
       `check` finds that the variant breaks `G::k`. `consistency` finds a design that breaks one in the same way. `isAssertion(g)` in
       src/semantics/family-assertions.ts.
-- [ ] **`check` ends with `OK` over what it did not judge** (2026-12-28, published version too): `require g { subject t = p.tank; }` in a
+      DONE 2026-12-30: asked wherever the assertion is (`test/integration/asserted-redefinitions`).
+- [x] **`check` ends with `OK` over what it did not judge** (2026-12-28, published version too): `require g { subject t = p.tank; }` in a
       requirement that a part satisfies and breaks (no finding at all; `verify` leaves it undecided), `assert not bad;` where `bad` holds,
       and `not satisfy r by tank;` (a warning says that the negation is not read). The last line counts the findings of three rules
       (`JUDGES` in scripts/sysml-check.ts), and a requirement with no formula of its own has none.
-- [ ] **A sound model is said to contradict itself where a special reads its own value through a reference** (2026-12-28, published version
+      DONE 2026-12-30: each of the three is named and counted.
+- [x] **A sound model is said to contradict itself where a special reads its own value through a reference** (2026-12-28, published version
       too): `part w : W { ref part :>> x = o; }` in Boat, whose o has `v default 12.0`, and a special with `v = 10.0` and `assert
       constraint { w.x.v <= 11.0 }`: `verify` and `consistency --with-values` say that the axioms are unsatisfiable and answer nothing.
       The assertion is written over the `v` of Boat's o, whose 12.0 stays a fact beside it.
+      DONE 2026-12-30: `test/integration/one-thing-many-names`.
 - [x] **Keep the comparisons as tests.** `test/integration/independent-*` hold the tool to readers written from the standard alone, over
       random models; what they find and is not fixed yet is in `test/support/compared/known-faults.ts`.
 
 Every open item of this section is a wrong answer: the dashboard and `npm run metrics` count them as such
 (`scripts/todo-dashboard/severity.py`). An item may name several.
+
+## Answers left undecided, and other points after the fifth release (2026-12-30)
+
+No item here is a known wrong answer.
+
+- [ ] **What the rebuild of `refine` left undecided** (2026-12-28): what is asserted in the type of a connection, for each use;
+      `require other;`, `ref requirement`, `[0..1]` or another subject on a nested requirement, `frame`, `assume requirement`, a
+      requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
+- [ ] **`verify` refutes a requirement definition that nobody satisfies**, at its default. No part of the model breaks it.
+- [ ] **A reference that a condition chooses** (`if heavy ? left else right`) is not followed in a definition, nor where the
+      condition has a truth value or a unit; one given by a call is not followed either.
+- [ ] **A part of a package without a multiplicity** (`part ba : Ba; part b1 :> ba { … }`) is read at its own default, for the text
+      does not say that there is only one. With `[1]` it is undecided. To decide: whether a part without a multiplicity is one.
+- [ ] **One answer for a requirement whose assumption is false**: `variability` says yes, `verify` undecided.
+- [ ] **A name with `::` beside a unit is not read** (`Pump::Tank::level <= 60 [min]`), so the repair the message asks for does not
+      help there.
+- [ ] **A rename through the REST or OSLC service** does not reach the names in formulas, paths and connections. The app and
+      `window.sysml` do it.
+- [ ] **Moving a feature away leaves `:>> P::Q::m`** in what redefines it, without a note. After any move, names in formulas are
+      told and not rewritten.
+- [ ] **A redefinition with a new name** (`cc :>> c`): `c` is still read as `cc`, with a message. By the standard only `cc` is a
+      name there.
+- [ ] **The simulation tab of the app** shows neither the clock step nor whether a number is exact; the command line does.
+- [ ] **`simulate` with a wait of 10 s and a later one of 1 min**: the clock counts in steps of the shorter one, and time advances
+      once, by the longest wait. The second state is not reached in the run, though `reach` walks it.
+- [ ] **An action that assigns `null`** lists the value as `undefined`. No value is right, the word is not.
+- [ ] **Inner before outer for one event** is our declared reading; the standard gives no order.
+- [ ] **A part or a transition called `done`** around a machine takes `then done` for itself; the machine is then not walked. Saving
+      a model in which an element was renamed to `done` changes what it says.
+- [ ] **A refutation can print two numbers that look equal** (`9007199254740992 vs 9007199254740992`), where they differ in a digit
+      a double cannot hold.
+- [ ] **The co-simulation rounds whole numbers** past 2^53.
+- [ ] **The OpenAPI document names no 400 answer** for any route.
+- [ ] **A limit in °C in a contract** (`31 ['°C']` in `refine`, `compose`, `fault-tree`) is undecided; in kelvin it is decided.
+- [ ] **A limit with a unit and another with a bare number in one relation** (`m < 6000.0 [g] and c < 12.0`, c in kg) is undecided
+      in a family.
+- [ ] **`evidence-status` says that it cannot tell which value moved**, where `check` names it from the same record.
+- [ ] **A record made before a requirement's parts were recorded** stays current when its `satisfy` is deleted.
+- [ ] **In a shared room**, Apply, Undo and Redo put the whole model over everyone's, which is said and not prevented; the two ends
+      of a connection are merged apart; two pages that join an empty room at one moment can both put their model in.
+- [ ] **A fault while a panel is drawn leaves a white page.**
+- [ ] **`require constraint c = m < 4.0;`** is read as `c` with no condition and a nameless feature. A warning says that the `=` is
+      not judged.
+- [ ] **`Actions.sysml` of the library**: `ref var[0..1]` is misread, `var` being taken for a keyword.
+- [ ] **`VehicleUsages.sysml` of the OMG**, loaded without the files it imports, loses the ends of one flow on a save.
 
 ## Speed (2026-12-26)
 
@@ -2863,13 +2988,15 @@ the faults were), a proof checker of our own, and a list of changes no requireme
 - [ ] **`consistency --with-values` asks the type of the subject, not the part that is said to satisfy the requirements**: it says the set
       "cannot be satisfied" by the numbers of `Boat`, though the one part named in the `satisfy` meets each. The design is to be asked of
       each part a requirement is promised by, as `verify` does.
-- [ ] **`solveFeasible` of the package for programs calls a constraint violated that holds** (2026-12-29, published version too): a default
+- [x] **`solveFeasible` of the package for programs calls a constraint violated that holds** (2026-12-29, published version too): a default
       that gives way in one part, by a binding there, is dropped for every part of the type. Every command says it right. It is to be
       asked at each place.
+      DONE 2026-12-30: each part is read at its own values.
 - [ ] **`bounds` takes 80 seconds and more for two parts that refer to each other** (2026-12-29, published version slower): where the types A
       and B each refer to the other, each level of A's b's a is read again. It ends, undecided.
-- [ ] **Words of `variability` and `refine`**: `variability` says a constraint over an interface is not read and treated as absent, and then
+- [x] **Words of `variability` and `refine`**: `variability` says a constraint over an interface is not read and treated as absent, and then
       decides it for each configuration; `refine` calls the part written `part :>> boat { … }` `P::f::«PartUsage»`.
+      DONE 2026-12-30: both.
 - [ ] **Tests that pass with the feature taken out** (2026-12-29): of the tests on ends in specials 128 of 215 do, since they ask only that
       nothing is claimed. Each such model gets a twin that has to be decided.
 - [ ] **Five decisions in the code no test needs**: `proof-contexts.ts` (what a bind tells, the premises followed, the names on the way, the
@@ -2878,12 +3005,14 @@ the faults were), a proof checker of our own, and a list of changes no requireme
 - [ ] **Newer versions of the libraries** (2026-12-29): langium 3 to 4, the parser, which brings a repaired lodash-es with it; vitest 2 to 5 and
       vite, for tests and the build; the smaller ones `npm audit fix` names. The grammar and the time to build the parser are to be
       measured again with langium 4.
-- [ ] **Paths cut at a dot that is in a name** (2026-12-29, published version too): `part 'b.1'`. `refine` and `fault-tree` read such a name as
+- [x] **Paths cut at a dot that is in a name** (2026-12-29, published version too): `part 'b.1'`. `refine` and `fault-tree` read such a name as
       one; about 150 other places in src/semantics still do `path.split('.')`, most of them in defining-equation.ts. No wrong answer is
       known from those, but `refine` gave one ("not refined") for this reason. To use `refSegments` everywhere, and let the random models
       have such names.
-- [ ] **Random models have no two parts of one name at different levels** (2026-12-29): a lamp in the package and one in the boat, and a path
+      DONE 2026-12-30: `test/unit/names-as-written.test.ts`.
+- [x] **Random models have no two parts of one name at different levels** (2026-12-29): a lamp in the package and one in the boat, and a path
       that names either. Two wrong proofs of that kind were found by hand and repaired; `../support/independent` never draws one.
+      DONE 2026-12-30: drawn by `test/support/independent/name-models.ts`.
 
 ## Easier to get and to run (2026-12-28, agreed order; after the fourth release)
 
@@ -2962,9 +3091,10 @@ Small additions that rest on what exists:
 
 ## Runs and their values (wt2-runs, 2026-12-26)
 
-- [ ] **A number too large to hold is still `Infinity` or `null` outside a run** (*ran*). `obligations` prints `x == Infinity` for
+- [x] **A number too large to hold is still `Infinity` or `null` outside a run** (*ran*). `obligations` prints `x == Infinity` for
       `attribute x : Real = 1e400;`, with `null` in the node of its JSON, and the check of a declared type says "Value null of … is
       inconsistent". The reports of runs and the witness of `verify` say it in words (`src/semantics/run-value.ts`).
+      DONE 2026-12-30: named by `validation/number-not-kept`; nothing is worked out from it.
 - [ ] **There is no REST route for a simulation.** `GET /analytics/execution` runs every behaviour once; `simulationReport` is
       reached from the API in process and from `sysprose simulate` only.
 - [x] **The `do` of a composite state is performed at once on entry**, though its substates may overlap it (StatePerformances:
@@ -3003,8 +3133,9 @@ Small additions that rest on what exists:
 - [ ] **`bounds` says "there can be none" of a thing where one sentence says something of it and of another that cannot be**
       (`assert constraint { s.n <= top and k.a + 5.0 + top < 1.0 }`), or where the type of the other reads the shared constant. As two sentences, the first has its bounds. So it is where the other cannot be for what it says
       of a third that this one reads too (`a <= g.w` in k, `n >= g.w` in s).
-- [ ] **A state usage that has a value of its own of the name a guard of its definition reads** (`state st1 : Q::M { attribute x = 9.0; }`, where Q has the `x`
+- [x] **A state usage that has a value of its own of the name a guard of its definition reads** (`state st1 : Q::M { attribute x = 9.0; }`, where Q has the `x`
       the guard means) takes its own.
+      DONE 2026-12-30: the machine is not walked and says why (`test/unit/own-name-of-a-machine.test.ts`).
 - [ ] **A lost answer: `bounds --measure P::Q::lamp.w`** where Q has `lamp` by a public import, and an end of a thing that contradicts itself where another cannot be either.
 - [ ] **Lost answers: `bounds --with-requirements` is inconclusive where a requirement names what it is about in a way that is not followed**:
   `subject = w;` with no name, one that specialises another usage (`requirement a :> base { subject q = w; }`), one inside another
