@@ -51,7 +51,8 @@ async function ask(model: Model): Promise<{ said: Said[]; contradicted: string[]
     if (owner === undefined) continue;
     said.push({ reader: 'check', owner, expr: squash(c.expression), place: null, truth: word(c.result), raw: c.result });
     for (const i of c.instances ?? []) {
-      places.set(i.contextId, i.context);
+      // `P::h (sub2)`: h, asked sub2.
+      places.set(i.contextId, i.context.replace(/ \([^()]*\)$/, ''));
       said.push({ reader: 'check', owner, expr: squash(c.expression), place: `~${i.context}`, truth: word(i.result), raw: i.result });
     }
   }
