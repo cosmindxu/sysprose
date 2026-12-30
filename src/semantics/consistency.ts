@@ -151,7 +151,7 @@ import {
   type ScriptClass,
 } from './smt/classes';
 import { atDefaultSentence, DefaultsRestedOn, statingOf, type AtDefault } from './at-default';
-import { whyNotKnown, type Asked } from './there-is';
+import { preparedFor, whyNotKnown, type Asked } from './there-is';
 import { aboutOf } from './unread-reach';
 
 /**
@@ -1441,10 +1441,12 @@ export async function checkConsistency(
       const read = [...its, ...asWritten];
       return read.length > 0 && !read.flatMap((r) => [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? [])]).some((f) => [f, ...redefinedClosure(stated, stated.require(f)).map((g) => g.id)].some((g) => open!.has(g)));
     };
+    const asks = out.map((g, i) => (g.outcome !== 'consistent' ? [] : askedAbout[i]!.flatMap((a) => a.things.map((thing) => ({ thing, how: { freeAll: !withValues, among: a.requirements, isMet } })))));
+    const prepared = preparedFor(stated, asks.flat());
     for (const [i, g] of out.entries()) {
-      if (g.outcome !== 'consistent') continue;
-      for (const { thing, requirements } of askedAbout[i]!.flatMap((a) => a.things.map((thing) => ({ thing, requirements: a.requirements })))) {
-        const found = await whyNotKnown(stated, thing, { freeAll: !withValues, among: requirements, isMet }, opts.backend, timeoutMs);
+      const its = prepared.splice(0, asks[i]!.length);
+      for (const [k, { thing, how }] of asks[i]!.entries()) {
+        const found = await whyNotKnown(stated, thing, how, opts.backend, timeoutMs, its[k]);
         checks += found.checks;
         if (found.why === undefined) continue;
         out[i] = undecided(g, found.why);

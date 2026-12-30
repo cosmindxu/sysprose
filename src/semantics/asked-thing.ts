@@ -6,7 +6,7 @@
  *
  *  - THE THING is the usage written in a package, or in none, that the name begins with, with all that is in it: for `P::s::e::b` the
  *    part s. A name that begins with one is never answered with what its type says. For the name of a type it is one more of that type,
- *    put beside the model's own for the question ({@link askedReading}): nothing else is said of it, and whatever is found of it holds of
+ *    put beside the model's own for the question ({@link askedReadings}): nothing else is said of it, and whatever is found of it holds of
  *    every one of which no more is said. `P::f::r::v` and `f.r.v` are two spellings of one name, and where `part f = g;` they are those
  *    of `g.r.v`, as they are by `bind f = g;` where f says nothing of its own. A value whose place is not read has no end.
  *  - WHAT HOLDS OF IT is read for it, in its own context and with its own values where they override the type's: what its types and it
@@ -201,35 +201,51 @@ export interface AskedReading {
   named?: { one: string; type: string };
 }
 
+/** What is asked: `root` and `others`, which it is found to have to do with, and `read`, of which it reads a number; with each of
+ * `requirements` asked of every one of these things and of every part in them that its subject may be, and what is asked by name asked
+ * where it is (`named`, {@link ./asked-of}). */
+export interface AskedQuestion {
+  root: ElementRecord;
+  others: readonly ElementId[];
+  read: readonly ElementId[];
+  requirements: readonly Contract[];
+  named?: Pick<AskedByName, 'of' | 'isPlaced'>;
+}
+
 /**
- * The reading `model` for a question about `root` and `others`, which it is found to have to do with, and `read`, of which it reads a
- * number: with one more of a type, and with each of `requirements` asked of every one of these things and of every part in them that
- * its subject may be, and what is asked by name asked where it is (`named`, {@link ./asked-of}).
+ * The reading of `model` for `questions`: with one more of each type that is asked about, and with what is asked of each of the things
+ * beside it. It is one model for all of them, and each question has its own things in it.
  */
-export function askedReading(model: Model, root: ElementRecord, others: readonly ElementId[], read: readonly ElementId[], requirements: readonly Contract[], named?: Pick<AskedByName, 'of' | 'isPlaced'>): AskedReading {
-  const more: ElementRecord[] = [];
-  let first: { id: ElementId; name: string; ownerId: ElementId | null; from: ElementId; kinds: readonly ElementId[] } = { id: root.id, name: effectiveNameOf(model, root) ?? '', ownerId: root.ownerId, from: root.id, kinds: [root.id] };
-  let one: AskedReading['named'];
-  const eClass = USAGE_OF[root.eClass];
-  if (eClass !== undefined) {
-    const ownerId = model.ancestors(root.id).find((a) => isPackage(a))?.id ?? null;
-    const taken = new Set(model.all().map((e) => e.declaredName));
-    let name = `one_of_${(root.declaredName ?? '').replace(/\W/g, '_')}`;
-    while (taken.has(name)) name += '_';
-    const id = `asked::${root.id}`;
-    more.push({ id, eClass, declaredName: name, ownerId, attrs: { asked: true } } as ElementRecord);
-    more.push({ id: `${id}::type`, eClass: 'FeatureTyping', ownerId: id, source: [id], target: [root.id], attrs: { asked: true } } as ElementRecord);
-    first = { ...first, id, name, ownerId };
-    const at = ownerId === null ? '' : `${effectiveQualifiedName(model, ownerId)}::`;
-    one = { one: `${at}${name}`, type: effectiveQualifiedName(model, root.id) };
-  }
-  const things = [first, ...[...others, ...read].map((id) => { const el = model.require(id); return { id, name: effectiveNameOf(model, el) ?? '', ownerId: el.ownerId, from: id, kinds: [id] }; })];
-  const asked = new Map<ElementId, ElementId>();
-  const askedOf = new Set<ElementId>();
-  const open: { requirement: ElementId; name?: string; why: string }[] = [];
-  if (requirements.length > 0 || named !== undefined) {
-    const definitions = sharedDefinitions(model);
-    for (const thing of things) {
+export function askedReadings(model: Model, questions: readonly AskedQuestion[]): AskedReading[] {
+  const more = new Map<ElementId, ElementRecord>();
+  const put = (el: Pick<ElementRecord, 'id'> & Partial<ElementRecord>): void => { if (!more.has(el.id)) more.set(el.id, el as ElementRecord); };
+  const definitions = sharedDefinitions(model);
+  let taken: Set<string | undefined> | undefined;
+  const readings = questions.map(({ root, others, read, requirements, named }): Omit<AskedReading, 'model'> => {
+    let first: { id: ElementId; name: string; ownerId: ElementId | null; from: ElementId } = { id: root.id, name: effectiveNameOf(model, root) ?? '', ownerId: root.ownerId, from: root.id };
+    let one: AskedReading['named'];
+    const eClass = USAGE_OF[root.eClass];
+    if (eClass !== undefined) {
+      const ownerId = model.ancestors(root.id).find((a) => isPackage(a))?.id ?? null;
+      const id = `asked::${root.id}`;
+      let name = more.get(id)?.declaredName;
+      if (name === undefined) {
+        taken ??= new Set(model.all().map((e) => e.declaredName));
+        name = `one_of_${(root.declaredName ?? '').replace(/\W/g, '_')}`;
+        while (taken.has(name)) name += '_';
+        taken.add(name);
+      }
+      put({ id, eClass, declaredName: name, ownerId, attrs: { asked: true } } as ElementRecord);
+      put({ id: `${id}::type`, eClass: 'FeatureTyping', ownerId: id, source: [id], target: [root.id], attrs: { asked: true } } as ElementRecord);
+      first = { ...first, id, name, ownerId };
+      const at = ownerId === null ? '' : `${effectiveQualifiedName(model, ownerId)}::`;
+      one = { one: `${at}${name}`, type: effectiveQualifiedName(model, root.id) };
+    }
+    const things = [first, ...[...others, ...read].map((id) => { const el = model.require(id); return { id, name: effectiveNameOf(model, el) ?? '', ownerId: el.ownerId, from: id }; })];
+    const asked = new Map<ElementId, ElementId>();
+    const askedOf = new Set<ElementId>();
+    const open: { requirement: ElementId; name?: string; why: string }[] = [];
+    for (const thing of requirements.length > 0 || named !== undefined ? things : []) {
       // A type of a kind that is not made by itself is read as it is written, and so is what is asked of it.
       if (thing.id === thing.from && isType(model.require(thing.from))) continue;
       const parts = partsOfThing(model, thing.from);
@@ -249,13 +265,15 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
           if (type === undefined ? at !== path : !conforms(model, of, type)) continue;
           const id = `asked::${r.id}::${thing.id}::${path}${said.id}`;
           const attrs: Record<string, AttrValue> = { asked: true, askedThing: thing.id, ...said.attrs, ...(path === '' ? {} : { sourceChain: [thing.name, ...stepsOf(path)].map(spelled).join('.') }) };
-          more.push({ id, eClass: 'Satisfy', ownerId: thing.ownerId, source: [path === '' ? thing.id : of], target: [r.id], attrs } as ElementRecord);
+          put({ id, eClass: 'Satisfy', ownerId: thing.ownerId, source: [path === '' ? thing.id : of], target: [r.id], attrs } as ElementRecord);
           asked.set(id, thing.id);
         }
       }
     }
-  }
-  return { model: readingBeside(model, more), roots: things.map((t) => t.id), read: new Set(read), asked, askedOf, onEvery: new Set(requirements.map((r) => r.id)), open, isPlaced: named?.isPlaced ?? (() => false), ...(one === undefined ? {} : { named: one }) };
+    return { roots: things.map((t) => t.id), read: new Set(read), asked, askedOf, onEvery: new Set(requirements.map((r) => r.id)), open, isPlaced: named?.isPlaced ?? (() => false), ...(one === undefined ? {} : { named: one }) };
+  });
+  const reading = readingBeside(model, [...more.values()]);
+  return readings.map((r) => ({ ...r, model: reading }));
 }
 
 /** The part or type `root` itself, by no path, and by the path to it each part in it that is one of its own, and no other one it is given. */
