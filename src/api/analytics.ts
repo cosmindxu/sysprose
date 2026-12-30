@@ -57,7 +57,6 @@ import {
 // `@library/resolve` and NOT the `@library` barrel: the barrel statically
 // imports the multi-MB standard-library JSON, and this module is on the app's
 // synchronous entry graph (see the note at the top of `src/library/index.ts`).
-import { resolveDeclaredTypeName } from '@library/resolve';
 // The ONE correct reading of a port's direction in this tree — declared or
 // inherited, with net conjugation — imported rather than re-derived: a second
 // reading is how two commands come to disagree about what an `in` port is.
@@ -69,7 +68,7 @@ import { resolveFullName } from '@semantics/bind';
 import { valuesOf } from '@semantics/link-instances';
 import { elementsBack, pathValuesNested } from '@semantics/path-values';
 import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
-import { endsThroughReferences, textReferencesTo } from '@semantics/text-references';
+import { originalOf, standInsFor, usersBy, whereNamed, type NameUnread } from '@text/where-named';
 import { withWritten } from '@semantics/written-text';
 import { answerCounts, answered, answerOfConstraint, answerOfCoverage, answerOfPort, withAnswers, type AnswerCounts, type Answered } from '@semantics/answer';
 import { answerOfCheck, asAsked, notAskedRows } from '@semantics/constraint-standing';
@@ -182,34 +181,6 @@ export function countUnfollowedTypings(model: Model, ids: Iterable<ElementId>): 
     if (el && hasUnfollowedTyping(model, el)) n++;
   }
   return n;
-}
-
-/**
- * Every element that names `id` as its type IN TEXT with no edge to show for it.
- *
- * WHY A REPORT ABOUT `id` NEEDS THIS DIRECTION. `whereUsed` and `impactClosure`
- * both answer "what depends on this element", and for the query that matters —
- * a type — the blindness is INCOMING: the three attributes written
- * `attribute … : ISQ::MassValue` in the shipped UAV example carry no
- * `FeatureTyping`, so the edge walk finds nothing and a counter that looked only
- * at what the walk STOOD ON printed 0 exactly where the report is most blind.
- *
- * The name is resolved by the binder's own chain
- * ({@link resolveDeclaredTypeName}) rather than by matching text against
- * `qualifiedName`: the two are not the same string for a member re-exported
- * through a package import (`ISQ::MassValue` is written, `ISQBase::MassValue` is
- * contained), and a report that re-derived its own answer could disagree with
- * the model it is reporting on.
- */
-function incomingUnfollowedTypings(model: Model, id: ElementId): ElementId[] {
-  const out: ElementId[] = [];
-  for (const el of model.all()) {
-    if (el.id === id || isLibrary(el)) continue;
-    const declared = unfollowedTypeNameOf(model, el);
-    if (declared === undefined) continue;
-    if (resolveDeclaredTypeName(model, declared, el.ownerId, el.id)?.id === id) out.push(el.id);
-  }
-  return out;
 }
 
 /** Number of elements per metaclass, e.g. `{ PartUsage: 3, Package: 1 }`. */
@@ -478,14 +449,17 @@ export function traceabilityMatrix(
 export interface UsageRef {
   /**
    * The relationship/edge metaclass doing the referencing, or what the text is that names the element where no edge does
-   * (`Expression`, `Trigger`, `Metadata`, … of ../semantics/text-references).
+   * (`Expression`, `Trigger`, `Metadata`, … of ../text/where-named).
    */
   via: string;
   /** The relationship, or the element that holds the text. */
   relationshipId: string;
   /** Whether the queried id sits on the `source` or `target` end of the edge. */
   role: 'source' | 'target';
-  /** The element(s) at the opposite end(s) of the edge. */
+  /**
+   * The element(s) at the opposite end(s) of the edge, a copy a connection makes given as the feature it stands for. Where the
+   * element is named by a path or in a text, also what holds it: of `connect a.p to b.p` in H, H, and the connection where it has a name.
+   */
   relatedElements: ElementRef[];
   /** True when `via` is a specialization-family relationship (typing/generalization). */
   isTyping: boolean;
@@ -497,33 +471,28 @@ export interface WhereUsedReport {
   references: UsageRef[];
   /** Distinct elements that reference the queried element (deduplicated). */
   usedBy: ElementRef[];
-  /**
-   * Declared types this report cannot follow, in BOTH directions: the queried
-   * element's own, plus every element that names it as a type in text without
-   * an edge to show for it.
-   *
-   * See {@link incomingUnfollowedTypings}. `references` is built from
-   * `model.edgesOf`, so a typing that lives only as a string on `attrs`
-   * produces no row here and an empty report reads as "nothing uses it" — a
-   * different statement from "this report cannot see what uses it". Asking
-   * where `ISQBase::MassValue` is used in the shipped UAV example is the case:
-   * three attributes name it (as `ISQ::MassValue`) and none of them is an edge.
-   */
+  /** 1 where the type the element declares is known by name only, so that this report does not go on to it ({@link hasUnfollowedTyping}). */
   unresolvedTypings: number;
   /** Texts that hold a name of the element where this tool finds nothing by that name: any of them may mean it. */
   unresolvedNames: number;
+  /** Those names, with where each stands. */
+  notFollowed: NameNotFollowed[];
 }
+/** A name in a text that may mean the element asked about, and that this tool finds nothing by. */
+export interface NameNotFollowed {
+  in: ElementRef;
+  name: string;
+}
+const notFollowed = (model: Model, unread: readonly NameUnread[]): NameNotFollowed[] => unread.map((u) => ({ in: ref(model, u.by), name: u.name }));
 
 /** How much of the requirements a `satisfy` names, for a reader: 100 is said of all of them only, and 0 of none, so 199 of 200 is 99. */
 export const coveragePercent = (r: Pick<SatisfactionReport, 'satisfied' | 'total'>): number =>
   r.satisfied === 0 || r.total === 0 ? 0 : Math.max(1, Math.floor((r.satisfied * 100) / r.total));
 
 /**
- * Find everything that references `id` via typing, any relationship/edge, or a
- * name in a text (a formula, a guard, a trigger, an annotation) — the basis of
- * impact analysis. For each edge touching `id`, reports the edge kind,
- * the role `id` plays, and the elements at the far end, in the order of the text
- * ({@link Model.edgesInTextOrder}).
+ * Everything that uses `id`: each place of the text that bears its name ({@link whereNamed}, over the list a rename follows), and
+ * each edge that has it, or a copy a connection makes of it, at an end. An edge and the path it is written by are one reference. They
+ * come in the order of the text ({@link Model.edgesInTextOrder}), the edges first.
  */
 export function whereUsed(model: Model, id: string): WhereUsedReport {
   const el = model.get(id);
@@ -533,30 +502,35 @@ export function whereUsed(model: Model, id: string): WhereUsedReport {
   const references: UsageRef[] = [];
   const usedByMap = new Map<string, ElementRef>();
 
-  // Its own edges, and those at an end written through a reference to what has it; the tie of such an end to what it copies is
-  // the tool's.
-  const edges = new Map(model.edgesOf(id).map((e) => [e.id, { e, at: id }]));
-  for (const end of endsThroughReferences(model, id)) {
-    for (const e of model.edgesOf(end.id)) if (!edges.has(e.id) && isUserElement(model, e)) edges.set(e.id, { e, at: end.id });
+  const standIns = new Set(standInsFor(model, id).map((e) => e.id));
+  const edges = new Map(model.edgesOf(id).map((e) => [e.id, { e, at: id as ElementId | undefined }]));
+  for (const end of standIns) {
+    for (const e of model.edgesOf(end)) if (!edges.has(e.id) && isUserElement(model, e)) edges.set(e.id, { e, at: end });
+  }
+  const named = whereNamed(model, id);
+  for (const use of named.uses) {
+    if (use.joins && !edges.has(use.holder.id)) edges.set(use.holder.id, { e: use.holder, at: use.end === undefined ? undefined : use.holder[use.end]?.[0] });
   }
   for (const { id: edgeId } of model.edgesInTextOrder([...edges.values()].map(({ e }) => e))) {
     const { e, at } = edges.get(edgeId)!;
-    if (e.id === id) continue;
-    const onSource = (e.source ?? []).includes(at);
+    // The tie of a copy to what it copies is the tool's.
+    if (e.id === id || (e.ownerId !== null && standIns.has(e.ownerId) && !isUserElement(model, model.require(e.ownerId)))) continue;
+    const onSource = at !== undefined && (e.source ?? []).includes(at);
     const role: 'source' | 'target' = onSource ? 'source' : 'target';
-    const written = (onSource ? e.target : e.source) ?? [];
+    const far = (onSource ? e.target : e.source) ?? [];
     // `satisfy R;` with no `by` is said of the part it stands in.
-    const otherIds = written.length === 0 && e.eClass === 'Satisfy' && e.ownerId != null ? [e.ownerId] : written;
-    const relatedElements: ElementRef[] = [];
-    for (const oid of otherIds) {
-      if (oid === id) continue;
-      const oe = model.get(oid);
-      if (oe) {
-        const r = ref(model, oe);
-        relatedElements.push(r);
-        usedByMap.set(oid, r);
+    const otherIds = far.length === 0 && e.eClass === 'Satisfy' && e.ownerId != null ? [e.ownerId] : far;
+    const related = new Map<ElementId, ElementRecord>();
+    const relate = (others: readonly (ElementRecord | undefined)[]): void => {
+      for (const other of others) {
+        const o = other === undefined ? undefined : originalOf(model, other);
+        if (o !== undefined && o.id !== id) related.set(o.id, o);
       }
-    }
+    };
+    relate(otherIds.map((o) => model.get(o)));
+    if (at !== id || related.size === 0) relate(usersBy(model, e));
+    const relatedElements = [...related.values()].map((o) => ref(model, o));
+    for (const o of relatedElements) usedByMap.set(o.id, o);
     references.push({
       via: e.eClass,
       relationshipId: e.id,
@@ -565,25 +539,22 @@ export function whereUsed(model: Model, id: string): WhereUsedReport {
       isTyping: isTypingSpecialization(e.eClass),
     });
   }
-  const named = textReferencesTo(model, id);
-  for (const { by, holder, via } of named.references) {
-    // A connection's path is said by its edge.
-    if (edges.has(holder)) continue;
-    const r = ref(model, by);
-    usedByMap.set(by.id, r);
-    references.push({ via, relationshipId: holder, role: 'target', relatedElements: [r], isTyping: false });
+  for (const { holder, via, by, joins, to } of named.uses) {
+    // `part x : T` keeps the word beside its edge: one of them is enough.
+    if (joins || by.length === 0 || (isTypingSpecialization(via) && to.every((t) => model.edgesFrom(holder.id).some((e) => e.target?.includes(t ?? '') === true)))) continue;
+    const relatedElements = by.map((b) => ref(model, b));
+    for (const b of relatedElements) usedByMap.set(b.id, b);
+    references.push({ via, relationshipId: holder.id, role: 'target', relatedElements, isTyping: isTypingSpecialization(via) });
   }
   return {
     element,
     references,
     usedBy: [...usedByMap.values()],
-    unresolvedNames: named.unread,
-    unresolvedTypings: el
-      ? countUnfollowedTypings(model, [el.id, ...incomingUnfollowedTypings(model, el.id)])
-      : 0,
+    unresolvedNames: named.unread.length,
+    notFollowed: notFollowed(model, named.unread),
+    unresolvedTypings: el ? countUnfollowedTypings(model, [el.id]) : 0,
   };
 }
-
 /* ─────────────────── Impact closure & orphan inventory ──────────────────── */
 
 /** One element reached by an impact closure, with how it was reached. */
@@ -600,33 +571,7 @@ export interface ImpactedElement {
    * not provenance.
    */
   from: ElementRef;
-  /**
-   * Metaclass of the edge that carried the walk here from `from`.
-   *
-   * Normally the edge of the last hop. When the path crossed one of the tool's
-   * implicit copies and went across exactly ONE cable — a
-   * {@link CONNECTION_KINDS} edge — it is that cable instead, and `from` names
-   * the reader's element on the near side, so the pair reads as "reached from
-   * here, across a wire of this kind" rather than as a single edge between the
-   * two.
-   *
-   * The distinction is the whole point of the crossing. A copy is tied to the
-   * feature it stands for by a `Redefinition` the tool materialised, so the
-   * literal last edge of `port --Redefinition--> copy --ConnectionUsage-->
-   * copy --Redefinition--> far port` is a redefinition: reporting that labelled
-   * a WIRE crossing with the one edge on the path that is not in the reader's
-   * file, and answered "what breaks if I change this port" with the word
-   * `Redefinition` about a part on the other end of a cable.
-   *
-   * Only a cable is lifted, and only one. A crossing that meets no cable — a
-   * copy of a copy of one declaration, or a reader's `Dependency` hung off an
-   * implicit element — keeps its literal last edge, which is then the truth;
-   * lifting "the first edge that is not the copy tie" instead would have put
-   * the tool's own `FeatureTyping` on that second case. And a crossing that
-   * runs straight through a HUB copy wired by two different connections keeps
-   * its literal last edge too, because naming the first cable there says two
-   * ports on different wires are wired to each other.
-   */
+  /** Metaclass of the edge the last hop went by, or what the text is that names the element there. */
   via: string;
 }
 
@@ -658,49 +603,21 @@ export interface ImpactReport {
   truncated: boolean;
   /** Bundled standard-library elements dropped from the frontier. */
   libraryExcluded: number;
-  /** Implicit (re-derived) elements walked through but never reported. */
+  /** Copies that connections make of a feature, met on the walk: each is given as the feature it stands for. */
   implicitExcluded: number;
-  /**
-   * Declared types this closure cannot follow — the elements it STOOD ON, plus
-   * the elements that name the queried element as a type in text.
-   *
-   * See {@link hasUnfollowedTyping} and {@link incomingUnfollowedTypings}.
-   * Includes the element asked about, unlike the two exclusion counters — it is
-   * the one whose blindness the caller is most likely to mistake for an answer,
-   * because a closure that reports nothing about a feature reads as "changing
-   * it reaches nothing", and one asked about a TYPE reads the same way while
-   * the attributes that name it sit right there in the file.
-   */
+  /** Elements of the walk whose declared type is known by name only, so that it does not go on to the type ({@link hasUnfollowedTyping}). */
   unresolvedTypings: number;
   /** Texts that hold a name of an element of the walk where this tool finds nothing by it: the walk may go on there. */
   unresolvedNames: number;
+  /** Those names, with where each stands. */
+  notFollowed: NameNotFollowed[];
 }
-
-/**
- * The edge that ties one of the tool's implicit copies to the feature it stands for.
- *
- * `connect a.p to b.q` materialises a usage-scoped copy of each port and links
- * it to the declaration with a `Redefinition`. It is the tool's own
- * bookkeeping, so it is never something a reader can be told they wrote; both
- * places that must know the tie — {@link liftImplicitEndpoint}, which follows
- * it to lift a connection endpoint onto the declared port, and the crossing in
- * {@link impactClosure}, which walks along it — read it from here, so that
- * widening it (to `Subsetting`, say) is one edit and not a hunt for a literal.
- */
-const COPY_TIE = 'Redefinition';
 
 /**
  * The metaclasses that are a WIRE: an edge a reader drew between two features.
  *
- * Declared here rather than beside {@link connectivityReport}, its other
- * reader, because the impact closure needs the same list to answer a different
- * question, and two lists would drift: the closure labels a crossing by the
- * cable it went across, and the pin that says no crossing happens on the
- * shipped examples asserts the absence of exactly these kinds. Exported so a
- * test cannot re-guess the set with a substring match — `Connector`,
- * `BindingConnectorAsUsage` and `Allocation` contain none of the words a
- * hand-written `/Connection|Flow|Interface/` looks for, so such a pin passes
- * vacuously on the three kinds it forgot.
+ * Exported so that a test cannot guess the set again with a substring match: `Connector`, `BindingConnectorAsUsage` and
+ * `Allocation` contain none of the words a hand-written `/Connection|Flow|Interface/` looks for.
  */
 export const CONNECTION_KINDS: ReadonlySet<string> = new Set([
   'ConnectionUsage',
@@ -759,51 +676,17 @@ function impactNeighbours(model: Model, fromId: ElementId): Array<{ id: ElementI
  * library type — `usableEnergyFraction` on the shipped UAV example — reaches
  * 3,721 elements instead of none.
  *
- * The tool's own implicit copies are treated differently from the library: they
- * are walked THROUGH — never reported, counted in `implicitExcluded`, and
- * costing the hop they take — rather than dropped. Dropping them was the same
- * trap the connectivity report fell into: `connect a.p to b.q` wires the
- * CONNECTION to usage-scoped copies of the two ports, so a walk that stops at a
- * copy cannot cross a wire at all, and "what breaks if I change this port"
- * answers with the port's own type and nothing on the other end. They are
- * conduits, not destinations, so the walk crosses them and the report stays
- * free of ids the reader cannot find in their file — labelled by the cable, as
- * {@link ImpactedElement.via} describes, and not by the tie at its far end.
+ * A connection is one hop. `connect a.p to b.q` joins copies of the two ports in
+ * the model, and {@link whereUsed} gives each as the feature it stands for, so
+ * from p the walk is at q and at what holds the connection. What the tool made
+ * and copies nothing is walked through and not reported.
  *
- * Three limits worth knowing before reading a result. The walk is UNDIRECTED,
- * because `whereUsed` is: it follows every edge from both ends, so a hop up a
- * typing edge and back down reaches the SIBLINGS of the query — the other ports
- * of the same port definition — which reference it in no direction. And the
- * relationship elements themselves are never destinations: an edge appears as
- * the `via` of the hop it made, so a `ConnectionUsage` or a `Satisfy` is how
- * the walk got somewhere and never a member of `impacted`.
- *
- * The third is what those two do TOGETHER, and it is the one that decides
- * whether this report can answer a wiring question. It depends on the SHAPE of
- * the connection's ends, not on the ports' types. A connection written on the
- * declarations it joins — `connection c connect a to b` inside the `part def`
- * that owns `a` and `b` — binds to those declarations, so the wire is a single
- * hop and always labels the far end, whatever the two ports are typed by. A
- * connection written under a part USAGE, or through a feature chain
- * (`connect engine.fuelOut to fuelIn`), instead binds to usage-scoped COPIES,
- * and then the wire costs three hops: out to the near copy, across, back down
- * to the far declaration. Two ports of the same port definition are two hops
- * apart up and down that definition, so on that shape the undirected typing
- * detour reaches the far port first, the visited set closes it, and the wire
- * never gets to label anything: the report names the far port at depth 2
- * `via: 'FeatureTyping'`, mixed in with every other port of that definition,
- * wired or not.
- *
- * That combination — copied ends, one shared port definition — is not a corner
- * case. It is every connection of both shipped examples, where NO reported
- * element is reached across a wire at any depth, a measurement pinned over
- * `examples/uav-isr.sysml` in `test/integration/uav-example.test.ts` and over
- * `examples/vehicle.sysml` in `test/integration/pipeline.api.test.ts`. The
- * crossing does show in the report when the copies' ports have different port
- * definitions, which `test/unit/api.analytics.test.ts` pins on parsed text in
- * turn. Ask this report what a change REACHES; ask
- * {@link connectivityReport}, which lifts each endpoint to the port it stands
- * for, what is wired to what.
+ * Two limits worth knowing before reading a result. The walk is UNDIRECTED: it
+ * follows every edge from both ends, so a hop up a typing edge and back down
+ * reaches the SIBLINGS of the query — the other ports of the same port
+ * definition — which reference it in no direction. And the relationship
+ * elements themselves are never destinations: an edge appears as the `via` of
+ * the hop it made.
  */
 export function impactClosure(model: Model, id: ElementId, depth = 1): ImpactReport {
   const el = model.get(id);
@@ -829,35 +712,9 @@ export function impactClosure(model: Model, id: ElementId, depth = 1): ImpactRep
   /** A frontier entry, and the nearest REPORTED element on the path to it. */
   interface Step {
     node: ElementRef;
-    /** `node` itself, unless the path crossed implicit copies to get here. */
     provenance: ElementRef;
-    /**
-     * The ONE cable the crossing in progress went across, if there is exactly one.
-     *
-     * `undefined` on every step that is one of the reader's own elements, on a
-     * crossing that has met no wire yet, and on a crossing that has met more
-     * than one. Only a {@link CONNECTION_KINDS} edge sets it — a whitelist, not
-     * "anything that is not the copy tie", because every other edge incident to
-     * a copy is bookkeeping the tool materialised too, and letting one of those
-     * label the landing is the same defect one edge family over: a reader's
-     * `Dependency` onto an implicit element would be reported as the
-     * `FeatureTyping` the tool wrote.
-     */
-    crossingVia?: string;
-    /**
-     * Cables this crossing has already gone across.
-     *
-     * Counted, not flagged, because ONE is the only count that can be named. A
-     * hub copy wired by two different connections lets a crossing continue
-     * straight through it, and carrying the first cable's label to that landing
-     * says "these two ports are wired together" about two ports on different
-     * cables — a false statement, where the unlabelled crossing was merely an
-     * uninformative one. Past one, the carry is dropped and the landing falls
-     * back to the literal last edge.
-     */
-    cables: number;
   }
-  let frontier: Step[] = el ? [{ node: element, provenance: element, cables: 0 }] : [];
+  let frontier: Step[] = el ? [{ node: element, provenance: element }] : [];
   let deepest = 0;
   let hops = 0;
   while (hops < maxDepth && frontier.length > 0) {
@@ -879,30 +736,12 @@ export function impactClosure(model: Model, id: ElementId, depth = 1): ImpactRep
         const reached = ref(model, target);
         if (!isUserElement(model, target)) {
           implicitCrossed.add(nextId);
-          // Exactly one cable is nameable. `??` and not a reassignment because
-          // the FIRST cable of a crossing is the one that describes it — a wire
-          // between two copies is `Redefinition, ConnectionUsage,
-          // Redefinition`, and letting the far tie overwrite it puts the
-          // bookkeeping back on the label. `cables === 1` and not a truthy
-          // check because a second cable makes the label a lie rather than
-          // merely stale, and must silence it rather than pick a winner.
-          const cables = from.cables + (CONNECTION_KINDS.has(via) ? 1 : 0);
-          next.push({
-            node: reached,
-            provenance: from.provenance,
-            crossingVia: cables === 1 ? (from.crossingVia ?? via) : undefined,
-            cables,
-          });
+          next.push({ node: reached, provenance: from.provenance });
           continue;
         }
-        impacted.push({
-          element: reached,
-          depth: hops,
-          from: from.provenance,
-          via: from.crossingVia ?? via,
-        });
+        impacted.push({ element: reached, depth: hops, from: from.provenance, via });
         deepest = hops;
-        next.push({ node: reached, provenance: reached, cables: 0 });
+        next.push({ node: reached, provenance: reached });
       }
     }
     frontier = next;
@@ -932,6 +771,8 @@ export function impactClosure(model: Model, id: ElementId, depth = 1): ImpactRep
     return false;
   };
   const truncated = hops === maxDepth && frontier.length > 0 && reachesMore();
+  const unread = [...seen].flatMap((at) => whereNamed(model, at).unread);
+  for (const at of seen) for (const copy of standInsFor(model, at)) if (!isUserElement(model, copy)) implicitCrossed.add(copy.id);
 
   return {
     element,
@@ -940,17 +781,11 @@ export function impactClosure(model: Model, id: ElementId, depth = 1): ImpactRep
     truncated,
     libraryExcluded: libraryDropped.size,
     implicitExcluded: implicitCrossed.size,
-    // `seen` is every element the walk stood on: the query, the impacted
-    // elements, and the re-derived copies it crossed on the way (it is marked
-    // BEFORE the user-element test, so those are in). Library elements never
-    // enter it — they are dropped at the frontier — which is the right axis: a
-    // library type the walk declined to follow is already the
-    // `libraryExcluded` story.
-    unresolvedTypings: countUnfollowedTypings(model, [
-      ...seen,
-      ...incomingUnfollowedTypings(model, id),
-    ]),
-    unresolvedNames: [...seen].reduce((n, at) => n + textReferencesTo(model, at).unread, 0),
+    // `seen` is every element the walk stood on. A library type it declined to
+    // follow is already the `libraryExcluded` story.
+    unresolvedTypings: countUnfollowedTypings(model, seen),
+    unresolvedNames: unread.length,
+    notFollowed: notFollowed(model, unread),
   };
 }
 
@@ -1326,7 +1161,7 @@ export function orphanReport(model: Model): OrphanReport {
       }),
     );
     const isWithin = (id: ElementId): boolean => id === el.id || model.ancestors(id).some((a) => a.id === el.id);
-    if (!usedHere && textReferencesTo(model, el.id).references.every((r) => isWithin(r.holder))) orphans.push(ref(model, el));
+    if (!usedHere && whereNamed(model, el.id).uses.every((u) => isWithin(u.holder.id))) orphans.push(ref(model, el));
   }
 
   return { orphans, definitionsExamined, packagesSkipped, libraryExcluded, implicitExcluded };
@@ -1487,19 +1322,8 @@ export interface ConnectivityReport {
  * Callers keep both ends of the mapping.
  */
 function liftImplicitEndpoint(model: Model, id: ElementId): ElementId {
-  const seen = new Set<ElementId>([id]);
-  let current = id;
-  for (;;) {
-    const el = model.get(current);
-    if (!el || el.attrs.implicit !== true) return current;
-    const redefined = model
-      .edgesOf(current)
-      .find((e) => e.eClass === COPY_TIE && (e.source ?? []).includes(current))
-      ?.target?.[0];
-    if (redefined == null || seen.has(redefined) || !model.get(redefined)) return current;
-    seen.add(redefined);
-    current = redefined;
-  }
+  const el = model.get(id);
+  return el === undefined ? id : originalOf(model, el).id;
 }
 
 /**

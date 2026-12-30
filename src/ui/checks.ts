@@ -411,10 +411,16 @@ export const CHECKS: readonly CheckSpec[] = [
     run: (ctx) => {
       if (!ctx.selectionId) return { verdict: 'not-run', summary: 'Select an element first — this check reads the selection.', rows: [] };
       const r = whereUsed(ctx.model, ctx.selectionId);
-      return holds(
-        `${ctx.selectionName ?? 'the selection'}: used by ${r.usedBy.length} element(s), ${r.references.length} reference(s)`,
-        r.usedBy.slice(0, 50).map((u) => ({ code: 'where-used/used-by', message: `${u.declaredName ?? u.qualifiedName} (${u.eClass})`, elementId: u.id, severity: 'info' })),
-      );
+      const said = `${ctx.selectionName ?? 'the selection'}: used by ${r.usedBy.length} element(s), ${r.references.length} reference(s)`;
+      const users: CheckRow[] = r.usedBy.slice(0, 50).map((u) => ({ code: 'where-used/used-by', message: `${u.declaredName ?? u.qualifiedName} (${u.eClass})`, elementId: u.id, severity: 'info' }));
+      if (r.notFollowed.length > 0) {
+        return {
+          verdict: 'undecided',
+          summary: `${said}; not complete: ${r.notFollowed.length} text(s) hold its name where this tool finds nothing by it`,
+          rows: [...r.notFollowed.slice(0, 50).map((n): CheckRow => ({ code: 'where-used/not-followed', message: `\`${n.name}\` in ${n.in.qualifiedName} names nothing this tool finds`, elementId: n.in.id, severity: 'info' })), ...users],
+        };
+      }
+      return holds(said, users);
     },
   },
   {

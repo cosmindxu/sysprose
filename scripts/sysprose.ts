@@ -1256,7 +1256,8 @@ function reportWhereUsed(model: Model, name: string, args: ParsedArgs): Report {
     report.truncated
       ? `  truncated: one more hop has somewhere to go — raise --depth`
       : report.unresolvedNames > 0
-        ? `  not complete: ${report.unresolvedNames} text(s) hold a name of one of these where this tool finds nothing by it`
+        ? `  not complete: ${report.unresolvedNames} text(s) hold a name of one of these where this tool finds nothing by it: ` +
+          `${report.notFollowed.slice(0, 3).map((n) => `\`${n.name}\` in ${n.in.qualifiedName || n.in.id}`).join(', ')}${report.notFollowed.length > 3 ? `, and ${report.notFollowed.length - 3} more` : ''}`
         : '  complete: nothing further to reach',
     `  ${report.libraryExcluded} library element(s) dropped from the walk; ` +
       `${report.implicitExcluded} re-derived element(s) crossed but not reported; ` +

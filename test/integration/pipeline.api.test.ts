@@ -21,7 +21,6 @@ import {
   orphanReport,
   requirementSatisfaction,
   whereUsed,
-  CONNECTION_KINDS,
 } from '@api/index';
 import { readVehicleSource } from './_shared';
 
@@ -165,19 +164,16 @@ describe('pipeline: Parse → orphan inventory', () => {
 });
 
 describe('pipeline: Parse → impact closure across a wire', () => {
-  it('never reports an element of this example as reached across a wire', () => {
-    // The other half of the limit `impactClosure` documents. Its doc comment
-    // names BOTH shipped examples, and the UAV half is pinned in
-    // `uav-example.test.ts`; this is the `vehicle.sysml` half, which was prose.
-    // Both of its connections are written under the `vehicle` part usage, so
-    // both ends are usage-scoped copies and the wire costs three hops, while
-    // the ports it joins share `FuelPort` / `TorquePort` and are two apart.
-    const own = model.all().filter((e) => isUserElement(model, e));
-    const reached = own.flatMap(
-      (e) => impactClosure(model, e.id, Number.POSITIVE_INFINITY).impacted,
-    );
-    expect(reached.length).toBeGreaterThan(0);
-    expect(reached.filter((i) => CONNECTION_KINDS.has(i.via))).toEqual([]);
+  it('reaches what a connection of this example joins, in one hop', () => {
+    // `connect engine.fuelOut to fuelIn` in `part vehicle : Vehicle`: both ends are copies the tool makes, of the ports of the types.
+    const fuelOut = model.all().find((e) => e.declaredName === 'fuelOut' && isUserElement(model, e))!;
+    const closure = impactClosure(model, fuelOut.id);
+    expect(closure.impacted.map((i) => `${i.via} ${i.element.qualifiedName}`)).toEqual([
+      'FeatureTyping VehicleModel::FuelPort',
+      'ConnectionUsage VehicleModel::Vehicle::fuelIn',
+      'ConnectionUsage VehicleModel::vehicle::fuelLine',
+      'ConnectionUsage VehicleModel::vehicle',
+    ]);
   });
 
   it('names the cable when the copies’ ports have different definitions', () => {
@@ -201,10 +197,9 @@ describe('pipeline: Parse → impact closure across a wire', () => {
     const pwr = byName('pwr');
     const closure = impactClosure(m, pwr.id, Number.POSITIVE_INFINITY);
     const far = closure.impacted.find((i) => i.element.id === byName('data').id)!;
-    // Three hops — out to the near copy, across, back down to the far
-    // declaration — labelled by the CABLE, and provenanced to the reader's own
-    // near-side port rather than to a copy id they cannot find in their file.
-    expect(far.depth).toBe(3);
+    // One hop, from the reader's own near-side port rather than from a copy id
+    // they cannot find in their file.
+    expect(far.depth).toBe(1);
     expect(far.via).toBe('ConnectionUsage');
     expect(far.from.id).toBe(pwr.id);
     expect(closure.implicitExcluded).toBe(2);
@@ -212,11 +207,8 @@ describe('pipeline: Parse → impact closure across a wire', () => {
   });
 
   it('names the cable at ONE hop when the connection binds the declarations', () => {
-    // The shape the limit does NOT apply to, and the reason the limit is about
-    // endpoint shape rather than about port definitions: a connection written
-    // inside the `part def` that owns both ports binds to the DECLARATIONS —
-    // no copies, no three-hop crossing — so the wire is a single hop and beats
-    // the typing detour even though both ends share one port definition.
+    // A connection written inside the `part def` that owns both ports binds to
+    // the DECLARATIONS: no copies.
     const { model: m } = parseModel(
       `package Q { port def PP; part def T { in port a : PP; out port b : PP; connection c connect a to b; } }`,
     );

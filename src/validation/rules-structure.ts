@@ -51,7 +51,7 @@ import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedBy, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
-import { textReferencesTo } from '../semantics/text-references';
+import { whereNamed } from '../text/where-named';
 import type { Diagnostic, ValidationRule } from './types';
 
 /** A feature's declared type element (a name in `attrs.type`/`typeRef`, else its FeatureTyping), `undefined` when absent or unresolved. */
@@ -2041,7 +2041,7 @@ export const modifierNotRead: ValidationRule = {
       if (el.attrs.isAbstract === true && el.attrs.isVariation !== true) say('abstract', 'its values are those of features that subset it, §7.6.3', 'the checks read it as they read one that is not');
       else if (['PartUsage', 'ItemUsage', 'PortUsage'].includes(el.eClass)) {
         const of = definitionsAbove(model, el).find((d) => d.attrs.isAbstract === true && d.attrs.isVariation !== true && isUserElement(d));
-        const at = of === undefined ? [] : effectiveFeatures(model, el.id).filter((f) => f.attrs.defaultValue === true && isUserElement(f) && textReferencesTo(model, f.id).references.length > 0);
+        const at = of === undefined ? [] : effectiveFeatures(model, el.id).filter((f) => f.attrs.defaultValue === true && isUserElement(f) && whereNamed(model, f.id).uses.some((u) => !u.joins && u.by.length > 0));
         if (of !== undefined && at.length > 0) {
           const names = at.map((f) => `\`${effectiveNameOf(model, f)}\``);
           const named = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
