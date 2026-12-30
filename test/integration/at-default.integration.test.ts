@@ -92,8 +92,9 @@ describe('a default that another place gives another value', () => {
     }
     const AT = `r ${DEFAULT} Ba::v=12.0 not left=10.0`;
     for (const what of ['b.b1.v >= 9.0', 'b.b1.w >= 9.0', 'b.sum >= 9.0', 'b.b2.v + b.b1.v >= 9.0']) {
-      expect(await both(asks(what)), what).toEqual([`${AT}?`]);
-      expect(await both(`${asks(what)} satisfy r by left;`), what).toEqual([AT, 'r in left proved']);
+      // Of any Boat where nothing is named, and of the part that has a value of its own; where that part is named, of it alone.
+      expect(await both(asks(what)), what).toEqual([AT, 'r in left proved']);
+      expect(await both(`${asks(what)} satisfy r by left;`), what).toEqual(['r in left proved']);
     }
     const bound = `${two.replace('part left : Boat { part :>> b1 { attribute :>> v = 10.0; } }', 'part left : Boat; part src { attribute w : Real = 10.0; } bind left.b1.v = src.w;')}`;
     expect((await both(`${bound} requirement r { subject b : Boat; require constraint { b.b1.v >= 9.0 } }`))[0]).toContain(DEFAULT);
