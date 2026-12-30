@@ -10,12 +10,12 @@ import { isStringLiteral } from '@core/strings';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
-import { checkedRead, scopeFor, type Scope } from './evaluate-model';
+import { checkedRead, scopeFor, unitReadIn, type Scope } from './evaluate-model';
 import { isMeantElsewhere } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { parseExpr } from './expr';
-import { mixedUnitsFault, statedByQualifiedName, storedAs, type Stored } from './relations';
+import { isCoherent, mixedUnitsFault, statedByQualifiedName, storedAs, type Stored } from './relations';
 import { evaluateHeld, rationalValue, statedRational, withinTolerance, type Rational } from './exact';
 import { errOf, exactOf, kept, plainOf, sameHeldValue } from './run-number';
 import { unreadHere } from './path-values';
@@ -65,6 +65,8 @@ export interface RunScope extends Scope {
   facetsOf(f: ElementRecord): Facets;
   /** The unit the magnitude of `f` is written in ({@link storedAs}, `./relations`). */
   storedOf(f: ElementRecord): Stored | undefined;
+  /** The unit the number is written in that the checks read for the name ({@link unitReadIn}, `./evaluate-model`). */
+  unitRead(name: string): Stored | undefined;
   /** The names that stand for a loop's item or a parameter here ({@link withNames}). */
   readonly locals?: ReadonlySet<string>;
 }
@@ -263,6 +265,8 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     single: (f: ElementRecord) => !model.ancestors(f.id).some((a) => a.eClass.endsWith('Definition')),
     facetsOf: (f: ElementRecord) => declaredFacetsOf(model, f.id),
     storedOf,
+    // One that starts further out is read there, as its number is ({@link outer}).
+    unitRead: (name: string) => unitReadIn(model, (feature(name) ?? inside(name)) === undefined ? (ownerWith(model, contextId, name.split('.')[0]!) ?? contextId) : contextId, name),
   });
 }
 
@@ -686,6 +690,7 @@ export function scopeOver(first: RunScope, then: RunScope | undefined, elsewhere
     single: first.single,
     facetsOf: first.facetsOf,
     storedOf: first.storedOf,
+    unitRead: (name: string) => (first.feature(name) === undefined && its(name) !== undefined ? then.unitRead(name) : first.unitRead(name)),
   });
 }
 
@@ -721,6 +726,7 @@ export function withNames(scope: RunScope, names: ReadonlyMap<string, ElementRec
       const f = names.get(name);
       return f === undefined ? undefined : scope.facetsOf(f);
     },
+    unitRead: (name: string) => (own(name) ? undefined : scope.unitRead(name)),
     locals: new Set([...(scope.locals ?? []), ...names.keys()]),
   });
 }
@@ -969,7 +975,10 @@ export function bareNumberFault(text: string, scope: RunScope, into?: string, as
   return mixedUnitsFault(into === undefined ? node : { kind: 'binary', op: '==', left: { kind: 'ref', path: [INTO] }, right: node }, (written) => {
     const name = into !== undefined && written === INTO ? into : as(written);
     const f = scope.feature(name) ?? scope.inside(name) ?? scope.around(name);
-    const s = f === undefined ? undefined : scope.storedOf(f);
+    if (f === undefined) return undefined;
+    // What the feature is written in, and where that is SI or nothing, what the number it is read from here is.
+    const own = scope.storedOf(f);
+    const s = own === undefined || isCoherent(own) ? (scope.unitRead(name) ?? own) : own;
     return s === undefined ? undefined : { ...s, name };
   });
 }
@@ -991,9 +1000,10 @@ export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, sc
   };
   const target = into === undefined ? undefined : scope.facets(into);
   const units = unitRefsIn(text).length > 0;
+  // First of all: a name that declares no unit and no kind of its own (`:>> stop = u;`) is no plainer beside a bare number than what it is read from.
+  if (bareNumberFault(text, scope, into, as) !== undefined) return undefined;
   const withUnits = (names ?? []).filter((n) => dimensioned(scope.facets(n), holds(n) ? undefined : scope.reading(n)));
   if (!units && withUnits.length === 0 && !dimensioned(target, undefined)) return plainly();
-  if (bareNumberFault(text, scope, into, as) !== undefined) return undefined;
   if (!units && withUnits.length === 0) return plainly();
   const r = readText(text, (name) => (holds(as(name)) ? heldReading(held(as(name)), scope.facets(as(name))) : scope.reading(as(name))));
   if (r !== undefined && 'b' in r) return r.b;

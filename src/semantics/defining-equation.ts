@@ -3490,7 +3490,8 @@ export class DefiningEquations {
   clashesIn(contextId: ElementId): ReadonlyMap<string, NameClash> {
     let out = this.clashes.get(contextId);
     if (!out) {
-      out = new Map(this.inheritedClashes(contextId));
+      const inherited = this.inheritedClashes(contextId);
+      out = inherited.size > 0 ? new Map(inherited) : new Map();
       const own = this.byName(contextId);
       const transparent = (f: ElementRecord): boolean => f.ownerId === contextId && statesNothing(this.model, f);
       if ([...own.values()].some(transparent)) {
@@ -4334,6 +4335,7 @@ export class DefiningEquations {
     const reads = this.boundReads(owner, names);
     const ownBound = reads.size > 0 ? bindingReadingIn(this.model, owner, owner, reads) : undefined;
     const ownPlain = reads.size > 0 ? bindingReadingIn(this.model, owner, owner, reads, false) : undefined;
+    const joined = ownBound !== undefined ? this.pathsJoinedTo(owner, names) : [];
     const out: ElementRecord[] = [];
     /** The element each listed reading key was first listed by, for a definition's takeover (below). */
     const readingsFirst = new Map<string, ElementId>();
@@ -4421,7 +4423,11 @@ export class DefiningEquations {
         changed = true;
         reading.push(`subsetting~${x.id}`);
       }
-      for (const n of names) {
+      // What a binding joins to a name gives it its value, and is asked too where the bindings of the context say nothing of it: those
+      // of a `satisfy` are the requirement's own, over the subject's type, and with `bind reach = rail.len` its `s.reach` was read
+      // alike for every satisfier, whatever length one gives its rail.
+      const bound = ownBound !== undefined ? bindingReadingIn(this.model, owner, x.id, reads) : undefined;
+      for (const n of ownBound !== undefined && bound === ownBound ? [...names, ...joined] : names) {
         const idT = ownAll.get(n);
         if (idT === undefined) continue;
         // The name as the context spells it (Q's `p.x` is q's `pp.x` over `part pp :>> p`, {@link respelledIn}):
@@ -4511,7 +4517,6 @@ export class DefiningEquations {
       // by the features it joins (`plain`), or by what a member reads there.
       let listed = false;
       if (ownBound !== undefined) {
-        const bound = bindingReadingIn(this.model, owner, x.id, reads);
         const byFeature = bindingReadingIn(this.model, owner, x.id, reads, false);
         const key = [...reading, byFeature ?? ''].join(' ');
         if (changed || byFeature !== ownPlain) apart.add(x.id);
@@ -4644,6 +4649,18 @@ export class DefiningEquations {
       }
     }
     return { listed: out, plain, apart, keys };
+  }
+
+  /** The other paths a binding joins, in the context `contextId`, to one of `names`. */
+  private pathsJoinedTo(contextId: ElementId, names: readonly string[]): string[] {
+    const own = bindingEnds(this.model).readings.get(contextId);
+    const members = indexOf(this.model).members.get(contextId);
+    const out = new Set<string>();
+    for (const n of names) {
+      const at = own?.get(n);
+      for (const path of (at && members?.get(at.component)) ?? []) if (!names.includes(path)) out.add(path);
+    }
+    return [...out];
   }
 
   /**
