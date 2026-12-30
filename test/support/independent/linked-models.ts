@@ -82,7 +82,9 @@ export function linkedModel(seed: number): LinkedModel {
     // One that has a value for good is another's only now and then: such a model mostly contradicts itself.
     const free = (n: string): boolean => has(n) === undefined || has(n)!.is === 'default' || d.chance(0.1);
     const others = numbers.filter((n) => n.slice(0, n.lastIndexOf('.')) !== from.slice(0, from.lastIndexOf('.')));
-    const to = d.of(others.some(free) ? others.filter(free) : others);
+    // Each is drawn anew, so that none may be left the second time.
+    const left = others.some(free) ? others.filter(free) : [];
+    const to = d.of(left.length > 0 ? left : others);
     if (d.chance(0.5)) { beside.push(d.chance(0.5) ? `bind ${to} = ${from};` : `binding bind ${from} = ${to};`); facts.push(is(to, one(from))); /* Where one end has a value for good, it is the default of the other that gives way. */ given2.add((has(to)?.is ?? 'default') !== 'default' && has(from)?.is === 'default' ? from : to); }
     else { beside.push(`flow from ${from} to ${to};`); flow = is(to, one(from)); flowsTo = to; }
   }
