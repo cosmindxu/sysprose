@@ -15,7 +15,7 @@ const MASS = 'constraint def Heavy { in m : MassValue; in most : MassValue; m <=
 describe('answers that were wrong', () => {
   it('a name of another place is not the parameter of the same name', async () => {
     const got = await answers('package Cfg { attribute m : Real = 500.0; } constraint def L { in m : Real; in most : Real; Cfg::m <= most } part v { attribute mass : Real = 50.0; constraint ok : L { in m = mass; in most = 100.0; } }');
-    expect(got['v::ok']).toBe('F-FF');
+    expect(got['v::ok']).toBe('FFFF');
   });
 
   it('a value given by a path into a constraint counts', async () => {
