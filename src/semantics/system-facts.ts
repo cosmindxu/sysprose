@@ -117,8 +117,8 @@ export class FactIndex {
   /** What `assert s1.c.ok;` asserts, by what that stands in: a constraint of another, which has its rows where it is written. */
   private readonly naming = new Map<ElementId, { el: ElementRecord; path: string[] }[]>();
   private readonly looseNaming: { el: ElementRecord; path: string[] }[] = [];
-  /** Whether what is written there was read, wherever it was met, by the element's id. */
-  private readonly met = new Map<ElementId, boolean>();
+  /** Each statement there is a fact of, read or not, by the element's id. */
+  private readonly met = new Set<ElementId>();
   /** The rows of each constraint, asserted or not. */
   private readonly bodies = new Map<ElementId, Obligation[]>();
   private readonly roots = new Map<string, ElementRecord>();
@@ -424,7 +424,7 @@ export class FactIndex {
       unreadRowRefusal(o) ??
       (o.encodable === true && !isRead(o) ? { reason: 'unread-definition', detail: 'it calls a function that is not read here' } : undefined) ??
       (o.encodable !== true ? o.encodable : whole === undefined ? undefined : { reason: 'unread-definition', detail: `\`${whole.path}\` is there with all it has, and what that says of each is not read` });
-    this.note(o.element.id, refusal === undefined);
+    this.met.add(baseOf(o.element.id));
     const holder = at.find((p) => !['AttributeUsage', 'PortUsage'].includes(p.chain.at(-1)?.eClass ?? ''))?.name;
     const fact: Fact = { row: o, vars, place: at[0]?.name ?? '', ...(holder === undefined || holder === at[0]?.name ? {} : { part: holder }), kind, soft, through: [...through] };
     // Not all it names is among what it reads.
@@ -442,13 +442,9 @@ export class FactIndex {
     return { ...fact, refusal, ...(said === undefined || o.readsAnything === true || (o.unreadDeps ?? []).some((id) => !isAmong(id)) ? {} : { about: said }) };
   }
 
-  /** Is the statement `id` one that is read here, at each part it was met at? By where it stands in a system more is than by where it is written. */
-  reads(id: ElementId): boolean {
-    return this.met.get(baseOf(id)) === true;
-  }
-  /** `id` was met, and read or not. */
-  note(id: ElementId, isRead: boolean): void {
-    this.met.set(baseOf(id), isRead && this.met.get(baseOf(id)) !== false);
+  /** Is there a fact of the statement `id`, of the systems asked about so far? */
+  hasMet(id: ElementId): boolean {
+    return this.met.has(baseOf(id));
   }
 
   /** What `assert s1.c.ok;` says, written in the part `at` begins with: what `ok` says, of the part that has it. */
@@ -463,7 +459,7 @@ export class FactIndex {
     const has = levelsOf(to).slice(1);
     if (rows === undefined || owner === undefined) return unread([has[0]?.name]);
     const facts = rows.rows.map((o) => this.placed(o, owner, has, 'assert', false));
-    this.note(el.id, facts.every((f) => f.refusal === undefined));
+    this.met.add(el.id);
     return facts;
   }
 
@@ -523,7 +519,7 @@ export class FactIndex {
 
   /** A statement the worklist has no row for, or none that says what it does: `el` says `says` of `about`. */
   unlisted(el: ElementRecord, at: Place, says: string, detail: string, about: readonly (string | undefined)[], more: Partial<Fact> = {}): Fact {
-    this.note(el.id, false);
+    this.met.add(el.id);
     const row: Obligation = {
       requirement: null,
       shortId: '',

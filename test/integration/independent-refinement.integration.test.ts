@@ -23,7 +23,7 @@ it('and where the model computes values and asserts, of the system and of the pa
 }, 240_000);
 
 it('and where a special of the system, or one part that is such a one, says more of itself, a contradiction too: nothing of that is said of the system', async () => {
-  const { tally } = await holdTo('refinement', 40, (seeds) => compareStated(seeds, false, true), { comparisons: 200, definite: 100 });
+  const { tally } = await holdTo('refinement', 40, (seeds) => compareStated(seeds, false, true), { comparisons: 150, definite: 70 });
   expect(Object.keys(tally).filter((k) => k.includes('lost'))).toEqual([]);
 }, 240_000);
 

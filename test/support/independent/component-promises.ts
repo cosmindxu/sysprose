@@ -195,7 +195,7 @@ export function drawStated(seed: number, more = false, specials = false): { text
   const inType = way === 'function' && at0 !== 't' ? abs(at0) : way === 'named' ? `constraint ok { y <= ${lit(far)} }` : way === 'in its place' ? 'assert constraint lim { y <= 9.0 }' : '';
   const ofC = way === 'in its place' ? ` { constraint :>> lim { y <= ${lit(far)} } }` : ';';
   const inS0 = way === 'function' && at0 === 't' ? abs('t') : way === 'named' ? 'assert c.ok;' : '';
-  const component = `part def C { ${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} ${inType} }`;
+  const component = `part def C { ${specials ? 'attribute m9 : Real; attribute u9 : Real = 3.0; ' : ''}${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} ${inType} }`;
   // The system: S0 has the parts, and S is one, with c as it is, restated or under another name.
   const redefined = d.of(['', '', 'part :>> c;', 'part c2 :>> c;', 'part c2 :>> c;']);
   const c = redefined.includes('c2') ? 'c2' : 'c';
@@ -215,7 +215,9 @@ export function drawStated(seed: number, more = false, specials = false): { text
   const owed = rel(twice && d.chance(0.6) ? 'v' : 't');
   const ofS = { y: '', a: '', dy: '', t: 's.t', v: 's.v' };
   const s0 = `part def S0 { part c : C${ofC} part d : C; ${inS0} attribute k : Real = ${lit(k)}; ${t0} ${twice ? 'attribute v : Real = 2.0 * t;' : ''} ${mine ? `assert constraint { ${mine.text(inSystem)} }` : ''}`;
-  const s = `part def S :> S0 { ${redefined} ${inS ? feature : ''}`;
+  // With specials c has features of its own in S, a number nothing asks for and y again: what binds them names what is written in S.
+  const again = specials ? redefined.replace(';', ` { attribute :>> m9 = 4.0; ${how.startsWith('=') ? '' : 'attribute :>> y;'} }`) : redefined;
+  const s = `part def S :> S0 { ${again} ${inS ? feature : ''}`;
   // The promises, each of a part of S0 or of S; or of one by the name S does not have.
   const promises: { of: 'c' | 'd'; r: Relation; by: string; lost: boolean }[] = [];
   let gone = false;
@@ -228,7 +230,9 @@ export function drawStated(seed: number, more = false, specials = false): { text
   if (d.chance(0.85)) promise('c');
   if (d.chance(0.8)) promise('d');
   if (promises.length === 0 || d.chance(0.2)) promise(d.of(['c', 'd']));
-  const subs = promises.map((p, i) => `requirement Sub${i} { subject c : C; require constraint { ${p.r.text(byC)} } } satisfy Sub${i} by ${p.by};`).join(' ');
+  const subs = promises.map((p, i) => `requirement Sub${i} { subject c : C; require constraint { ${p.r.text(byC)} } } satisfy Sub${i} by ${p.by};`).join(' ')
+    // Kept by every c, and owed: so the question reads the number a special may contradict.
+    + (specials ? ' requirement Sub9 { subject c : C; require constraint { c.m9 <= 90.0 } } satisfy Sub9 by S0::c;' : '');
   const statedOf = (name: string): Stated => {
     const general = name === 'S0';
     return {
@@ -244,13 +248,13 @@ export function drawStated(seed: number, more = false, specials = false): { text
   const both = !inS && d.chance(0.4);
   const own9 = new Draw(seed * 49979687 + 7);
   const says = (x: string): string => [...new Set(Array.from({ length: 1 + own9.upTo(3) }, () => own9.of([
-    `bind d.y = ${x}.y;`, `bind d.y = ${x}.y;`, `assert constraint { ${x}.y >= 40.0 }`, `assert constraint { d.y <= -40.0 }`, 'assert constraint { t <= -50.0 }', `assert constraint { ${x}.y == d.y + 1.0 }`,
+    `bind d.y = ${x}.y;`, `bind d.u9 = ${x}.m9;`, `bind d.y = ${x}.m9;`, `bind d.u9 = ${x}.m9;`, `assert constraint { ${x}.y >= 40.0 }`, `assert constraint { d.y <= -40.0 }`, 'assert constraint { t <= -50.0 }', `assert constraint { ${x}.y == d.y + 1.0 }`,
   ])))].join(' ');
   const others = !specials ? '' : Array.from({ length: 1 + own9.upTo(2) }, (_, i) => own9.of([
     `part def T${i} :> S { ${says(c)} }`, `part def T${i} :> S { ${says(c)} } part x${i} : T${i};`, `part x${i} : S { ${says(c)} }`, `part def T${i} :> S0 { ${says('c')} }`, `part def T${i} { part p : S { ${says(c)} } }`,
   ])).join(' ');
   const names = ['S', 'w', ...(both ? ['S0'] : [])];
-  const text = `${component} ${s0} } ${s} } ${others} part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
+  const text = `${component} ${s0} } ${s} } ${others} part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } ${specials ? 'require constraint { s.c.m9 <= 100.0 }' : ''} } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
   const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } ${others} requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
   return { text, need: need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
 }

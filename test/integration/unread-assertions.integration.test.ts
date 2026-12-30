@@ -51,10 +51,8 @@ describe('an assertion that calls a function nobody reads', () => {
     expect([words[0], words[2]]).toEqual(['refined', 'discharged']);
     expect(said[0]).toContain('Not read here: `NumericalFunctions::abs(q) <= 1.0`');
   });
-  it('of a value nothing else speaks of may be one no part meets, and so leaves the question open too', async () => {
-    const { words, said } = await answers({ ofD: `attribute u : Real; ${abs('u')}` });
-    expect(words).toEqual(OPEN);
-    for (const s of said) expect(s).toContain('whether there can be such a `P::s1` is not known: 1 statement(s) about it is not read: P::D::');
+  it('of a value nothing else speaks of changes nothing', async () => {
+    expect((await answers({ ofD: `attribute u : Real; ${abs('u')}` })).words).toEqual(REFUTED);
   });
   it('of a part of no such system changes nothing', async () => {
     expect((await answers({ beside: `part def E { attribute u : Real; ${abs('u')} } part e : E;` })).words).toEqual(REFUTED);
@@ -63,7 +61,7 @@ describe('an assertion that calls a function nobody reads', () => {
     // |u| <= 1 and u >= 5: there is no D.
     const { words, said } = await answers({ ofD: `attribute u : Real; ${abs('u')} assert constraint { u >= 5.0 }` });
     expect(words).toEqual(OPEN);
-    expect(said[0]).toContain('whether there can be such a `P::s1` is not known');
+    expect(said[0]).toContain('whether such a system can be is not known');
   });
 });
 

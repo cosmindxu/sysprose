@@ -1294,7 +1294,7 @@ async function askGroup(model: Model, run: RunWith, { system, components, gamma,
   });
 }
 
-/** Why it is not told that there is such a system as a counterexample needs: what is said of it, or of anything in it, and not read ({@link unreadOf}), nor by where it stands in the system ({@link FactIndex.reads}). */
+/** Why it is not told that there is such a system as a counterexample needs: what is said of it, or of anything in it, and not read ({@link unreadOf}), and that no fact is of: one that has a fact is in the question where it says something of what that reads ({@link askWith}). */
 const UNTOLD = new WeakMap<FactIndex, Map<string, string>>();
 function untold(model: Model, facts: FactIndex, at: string): string | undefined {
   let of = UNTOLD.get(facts);
@@ -1303,7 +1303,7 @@ function untold(model: Model, facts: FactIndex, at: string): string | undefined 
   if (said === undefined) {
     const { unread, why } = unreadOf(model, { name: at }, { freeAll: true });
     // One that is read in a part and has no row where it is written is one statement.
-    const each = unread.filter((r) => !facts.reads(r.id) && !unread.some((o) => o !== r && o.qualifiedName.startsWith(`${r.qualifiedName} in `)));
+    const each = unread.filter((r) => !facts.hasMet(r.id) && !unread.some((o) => o !== r && o.qualifiedName.startsWith(`${r.qualifiedName} in `)));
     said = each.length > 0 ? unreadSentence(at, each) : why === undefined ? '' : `whether there can be such a \`${at}\` is not known: ${why}`;
     of.set(at, said);
   }
@@ -1456,6 +1456,8 @@ interface FactReading {
   gamma: EncodedGamma[];
   /** What is stated of the system and about no value in question: it only has to hold together. */
   rest: { facts: FactRow[]; gamma: EncodedGamma[] };
+  /** Those of the rest that are not read, and are about what something else there speaks of too: whether both can be is not told. */
+  aloof: FactRow[];
 }
 
 /** A fact as the walk over the equalities takes it. */
@@ -1675,7 +1677,6 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     const row: RelationRow = { ...origin, vars: fact.vars, ...(fact.refusal === undefined ? {} : { encodable: fact.refusal as Refusal }) };
     ORIGIN.set(row, fact.row);
     const read = encodeRow(row);
-    if (read.encoded === undefined) prepared.facts.note(fact.row.element.id, false);
     const of = fact.of === undefined ? [] : read.encoded === undefined ? within([fact.of]) : [fact.of];
     const about = read.encoded !== undefined || fact.refusal === undefined ? fact.vars.map((v) => v.qualifiedName) : fact.about === undefined ? undefined : within(fact.about);
     return { fact, plain: isPlain(fact), ofSystem: isSystem(fact.place), row: read, label: `${fact.row.expression.replace(/\s+/g, ' ')}${fact.place === '' ? '' : ` in ${fact.place}`}`, gives: of, reads: about?.filter((n) => !of.includes(n)) };
@@ -1713,8 +1714,13 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     const row = rowOf(o);
     unread.push({ plain: false, ofSystem: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression, gives: [], reads: undefined });
   }
-  const rest = { facts: rowsOf(read.rest.facts).filter((r) => r.row.encoded !== undefined), gamma: read.rest.gamma };
-  return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm, false)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
+  const others = rowsOf(read.rest.facts);
+  const rest = { facts: others.filter((r) => r.row.encoded !== undefined), gamma: read.rest.gamma };
+  const about = (f: Fact): readonly string[] | undefined => saysOf(f).about;
+  const isOf = (a: string, b: string): boolean => a === b || a.startsWith(`${b}::`) || b.startsWith(`${a}::`);
+  const spokenOf = [...others.filter((r) => !(r.plain && r.fact.soft)).map((r) => ({ r, names: about(r.fact) ?? [] })), ...rest.gamma.map((g) => ({ r: undefined, names: namesOf(g) }))];
+  const aloof = others.filter((r) => r.row.encoded === undefined && (about(r.fact) === undefined || spokenOf.some((o) => o.r !== r && o.names.some((a) => about(r.fact)!.some((b) => isOf(a, b))))));
+  return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm, false)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest, aloof };
 }
 
 /** How far a witness was checked: against what was read here, and not against all the file states. */
@@ -1753,8 +1759,9 @@ function factsFor(prepared: Prepared, all: FactReading | undefined, gamma: reado
     design,
     firm: known.filter((f) => !f.plain || all.firm.includes(f)),
     fixed: fixed.some((f) => f.plain) ? fixed : [],
-    unread: here.filter((f) => f.row.encoded === undefined && (f.fact.row.role !== 'axiom' || f.reads !== undefined || f.fact.place !== '' || asserted.has(f.fact.row))),
+    unread: here.filter((f) => f.row.encoded === undefined && (f.fact.row.role !== 'axiom' || f.reads !== undefined || f.fact.place !== '' || asserted.has(f.fact.row)) && (f.reads !== undefined || f.fact.place === '' || near(f))),
     gamma: edges.filter((g, i) => met.has(stated.length + i) && !joined.includes(g)),
+    aloof: [...all.aloof, ...all.unread.filter((f) => beside.has(stated.indexOf(f)))].filter(near),
     rest: { facts: stated.filter((f, i) => beside.has(i) && f.row.encoded !== undefined && near(f)), gamma: edges.filter((_, i) => beside.has(stated.length + i)) },
   };
 }
@@ -1958,6 +1965,13 @@ function apartFrom(q: Question, facts: readonly FactRow[], gamma: readonly Encod
  * too, and beside what is `promised` that only those facts lead to.
  */
 async function askWith(model: Model, run: RunWith, facts: FactReading | undefined, q: Question, promised: readonly Held[] = []): Promise<Asked> {
+  const asked = await askBeside(model, run, facts, q, promised);
+  if (asked.outcome.status !== 'sat' || asked.open !== undefined || (facts?.aloof.length ?? 0) === 0) return asked;
+  return { ...asked, open: `a counterexample was found, and whether such a system can be is not known without ${unreadNamed(facts!.aloof)}` };
+}
+
+/** {@link askWith}, but for what is stated of the system beside and not read. */
+async function askBeside(model: Model, run: RunWith, facts: FactReading | undefined, q: Question, promised: readonly Held[]): Promise<Asked> {
   const clauses = rowsAsked(q);
   if (facts === undefined) return { outcome: await run(assertionsOf(q), clauses, []), confirm: confirms(q, []) };
   const rowsIn = (of: readonly FactRow[]): EncodedRow[] => of.map((f) => f.row);
