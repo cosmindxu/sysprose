@@ -214,9 +214,12 @@ export function drawAsked(seed: number): AskedModel | undefined {
     const tied = new Set(alone);
     // And without the part a whole refers to there is no such whole.
     for (let n = 0; n < tied.size; ) { n = tied.size; for (const w of wholes) if (tied.has(w) && refersTo.get(w) !== '') tied.add(topOf(refersTo.get(w)!)); for (const c of claimed) if (c.reads.some((t) => tied.has(t)) || tied.has(topOf(c.place))) for (const t of [c.place, ...c.reads]) tied.add(topOf(t)); for (const r of across) if (topsIn(r).some((t) => tied.has(t))) for (const t of topsIn(r)) tied.add(t); }
-    const where = (base: readonly Relation[], of: ReadonlySet<string>): Ends =>
-      rangeOf(measure, { all: [...base.filter((r) => topsIn(r).every((t) => of.has(t))), ...[...claims.values()].flat().filter((c) => of.has(topOf(c.place))).map((c) => c.claim)] }) ?? 'none';
-    return { measure: measure.replace('.', '::'), at: [tied, alone].map((of) => where([...facts, ...values], of)), released: [tied, alone].map((of) => where(facts, of)) };
+    // What a whole is asked of its other parts, by a requirement that does not read this one, may be left out: this part can be without that whole.
+    const isAbout = (c: (typeof claimed)[number]): boolean => topOf(c.place) === topOf(p.path) || c.reads.includes(topOf(p.path));
+    const where = (base: readonly Relation[], of: ReadonlySet<string>, counts: typeof isAbout = () => true): Ends =>
+      rangeOf(measure, { all: [...base.filter((r) => topsIn(r).every((t) => of.has(t))), ...claimed.filter((c) => of.has(topOf(c.place)) && counts(c)).map((c) => c.claim)] }) ?? 'none';
+    const readings = (base: readonly Relation[]): Ends[] => [where(base, tied), where(base, alone), where(base, alone, isAbout)];
+    return { measure: measure.replace('.', '::'), at: readings([...facts, ...values]), released: readings(facts) };
   });
   const values1 = (v: Values): string => (['y', 'z'] as const).map((n) => `attribute ${n} : Real${v[n] === undefined ? '' : ` default = ${real(v[n]!.n)}`};`).join(' ');
   const text = [
