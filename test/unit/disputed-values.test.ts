@@ -182,6 +182,21 @@ describe('a value the model gives once, and an assert that says another', () => 
     expect(c()).toEqual(['satisfied', 'satisfied']);
   }, 60_000);
 
+  // r is the lamp, so what the part binds r's v to is the lamp's v: 28 and 36, or 28 twice.
+  it.each([
+    ['in a part', 'part b { part two : L { attribute :>> v = 36.0; } ref part r : L = lamp; bind r.v = two.v; }', '-'],
+    ['in a usage of a definition', 'part def B { part two : L { attribute :>> v = 36.0; } ref part r : L = lamp; } part b : B { bind r.v = two.v; }', '-'],
+    ['in a definition that a usage has', 'part def B { part two : L { attribute :>> v = 36.0; } ref part r : L = lamp; bind r.v = two.v; } part b : B;', '-'],
+    ['by a reference to a reference', 'part b { part two : L { attribute :>> v = 36.0; } ref part q : L = lamp; ref part r : L = q; bind r.v = two.v; }', '-'],
+    ['to the same value', 'part b { part two : L { attribute :>> v = 28.0; } ref part r : L = lamp; bind r.v = two.v; }', 'T'],
+    ['to a default, which gives way', 'part b { part two : L { attribute :>> v default = 36.0; } ref part r : L = lamp; bind r.v = two.v; }', 'T'],
+    ['to one of another lamp', 'part lamp2 : L { attribute :>> v = 36.0; } part b { part two : L { attribute :>> v = 36.0; } ref part r : L = lamp2; bind r.v = two.v; }', 'T'],
+  ])('a thing bound by a reference to it, %s', async (_, text, right) => {
+    const said = await says(`part def L { attribute v : Real; } part lamp : L { attribute :>> v = 28.0; } ${text} constraint c { lamp.v <= 30.0 }`, ['check', 'numeric']);
+    expect(said['check c']).toBe(right);
+    expect(['-', right]).toContain(said['numeric c']);
+  }, 60_000);
+
   // A holds a B and B holds an A, without end: that is no model of anything, but the check still has to come to its end.
   it('comes to an end where two definitions contain one another', async () => {
     const m = await load('part def A { attribute r : Real; part b1 : B; bind b1.s = r; } part def B { attribute s : Real; part a1 : A; bind a1.r = s; } part x : A; constraint c { x.r >= 2.0 } attribute k : Real = 1.0; attribute n : Real = 2.0; bind k = n;');

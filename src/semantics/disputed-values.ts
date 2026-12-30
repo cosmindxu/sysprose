@@ -9,7 +9,8 @@
  * And where they agree, that value is the one it has there. A reader that found the relation to hold where it does not at the values
  * written, or the other way round, took another in its place (an assert's, or that of the part beside it), and is not believed.
  *
- * Each feature is named here by the instance it is in and by the first feature it redefines, whatever it is called there.
+ * Each feature is named here by the instance it is in and by the first feature it redefines, whatever it is called there; what a
+ * reference that says nothing of its own has is named by the thing the reference is ({@link ./one-thing}).
  */
 import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { isBindingEdge } from './connectors';
@@ -29,8 +30,9 @@ import {
   writtenConstant,
 } from './defining-equation';
 import { resolveFullName } from './bind';
-import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, redefinedClosure } from './inheritance';
 import { isPackage } from './asked-names';
+import { namesOf, statedBy } from './connected-ends';
 import { quantityRefsIn } from './units-eval';
 import { parseRelationBody } from './unit-literals';
 
@@ -188,19 +190,57 @@ class Joins {
   private members = new Map<string, Slot[]>();
   private replaced: ReadonlySet<ElementId> = new Set();
   private readonly seen = new Set<string>();
+  /** Is there a reference whose value names a thing? */
+  private readonly hasThings: boolean;
 
   constructor(private readonly model: Model) {
     this.definitions = sharedDefinitions(model);
     // A binding of a package on parts of its own holds once, where it is written.
+    this.hasThings = model.all().some((f) => f.attrs.isLibrary !== true && typeof f.attrs.value === 'string' && isUsage(f.eClass) && this.thingOf(f) !== undefined);
+    const across = new Set<ElementId>();
     for (const el of model.all()) {
+      if (this.hasThings && el.attrs.isLibrary !== true && isBindingEdge(el) && el.ownerId !== null && this.bindsAcross(el, el.ownerId)) across.add(el.ownerId);
       const owner = el.attrs.isLibrary === true || !isBindingEdge(el) || el.ownerId === null ? undefined : model.get(el.ownerId);
       const ofDefinition = [el.source?.[0], el.target?.[0]].some((id) => id !== undefined && model.ancestors(id).some((a) => isDefinition(a.eClass) && !isPackage(a)));
       if (owner !== undefined && isPackage(owner) && !ofDefinition) this.join(el, owner.id, undefined, pathBelow(model, el.source?.[0], owner.id), pathBelow(model, el.target?.[0], owner.id));
     }
+    // One that a part has on what it only refers to is met from the thing as well, in every part that has it.
+    for (const el of across.size === 0 ? [] : model.all()) {
+      if (el.attrs.isLibrary === true || isPackage(el) || !isUsage(el.eClass)) continue;
+      if (across.has(el.id) || generalizationsOf(model, el.id).some((g) => across.has(g.id))) this.queue.push({ instance: this.definitions.instanceNameOf(el.id), reader: el.id });
+    }
+  }
+
+  /** Does an end of the binding `edge` of `owner` go through a reference to a thing? */
+  private bindsAcross(edge: ElementRecord, owner: ElementId): boolean {
+    return [edge.source?.[0], edge.target?.[0]].some((id) => {
+      const names = pathBelow(this.model, id, owner)?.split('.') ?? [];
+      return names.some((_, k) => k > 0 && this.thingOf(this.definitions.denote(owner).get(names.slice(0, k).join('.'))?.feature) !== undefined);
+    });
+  }
+
+  /** The path to the thing that `f` is, where its value is a plain one and nothing else is said of it. */
+  private thingOf(f: ElementRecord | undefined): string | undefined {
+    if (f === undefined || !(f.attrs.isRef === true || ['PartUsage', 'ItemUsage', 'PortUsage'].includes(f.eClass))) return undefined;
+    const text = statedBy(this.model, f)?.attrs.value;
+    if (typeof text !== 'string' || namesOf(text.trim()) === undefined) return undefined;
+    const isSaidOf = [f, ...redefinedClosure(this.model, f)].some((g) => g.attrs.isLibrary !== true && this.model.children(g.id).some((c) => isUsage(c.eClass) && !isEmptyCopy(this.model, c)));
+    return isSaidOf ? undefined : text.trim();
   }
 
   /** The feature `path` names, read by `el` from its owner (or itself) in the instance `instance` of it; one around the owner where that has none of the name. */
-  slotOf(el: ElementRecord, path: string, instance?: string): Slot | undefined {
+  slotOf(el: ElementRecord, path: string, instance?: string, deep = 0): Slot | undefined {
+    const names = path.split('.');
+    for (let k = 1; this.hasThings && k < names.length && deep < 10; k++) {
+      const by = this.slotAt(el, names.slice(0, k).join('.'), instance);
+      const thing = this.thingOf(by?.feature);
+      const slot = by === undefined || thing === undefined ? undefined : this.slotOf({ ...by.feature, ownerId: by.reader }, [thing, ...names.slice(k)].join('.'), by.instance, deep + 1);
+      if (slot !== undefined) return slot;
+    }
+    return this.slotAt(el, path, instance);
+  }
+
+  private slotAt(el: ElementRecord, path: string, instance?: string): Slot | undefined {
     const { model, definitions } = this;
     for (const root of [el.ownerId, el.id]) {
       const d = root === null ? undefined : definitions.denote(root).get(path);
