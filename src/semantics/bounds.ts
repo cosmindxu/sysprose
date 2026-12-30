@@ -102,6 +102,8 @@ import { namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, joinedDefaultsOf, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
+import { askedBack, counts, type Back } from './asked-back';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { before, isSign, textOf, tokensOf } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName } from './inheritance';
 import { STEP_KINDS, unreadHere } from './path-values';
@@ -694,6 +696,8 @@ export function prepareBounds(
     rowsRev?: number;
     /** It is asked only whether there can be this thing, beside another ({@link Prepared.alongside}). */
     isAlongside?: boolean;
+    /** What is withheld for what is said of another part alone is asked ({@link ./asked-back}). */
+    back?: Back;
   },
 ): Prepared {
   // A caller's rows are used only if they are this model's own default worklist
@@ -746,7 +750,7 @@ export function prepareBounds(
     const worklist = { whole, measured: opts.measureId };
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
     const reading = run?.model ?? asked.model;
-    const rows = reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows;
+    const rows = askedBack(reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows, opts.back, released.length > 0);
     const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
     // Nothing is asked for twice: without a place nothing is taken in, and what is asked for stays asked for.
@@ -1079,11 +1083,35 @@ function confirmBoundWitness(
  */
 export async function checkBounds(model: Model, opts: BoundsOptions): Promise<BoundsResult> {
   const rollup = new ClassRollup('bounds');
-  const { named, ...answer } = await checkBoundsInner(model, opts, rollup);
+  const { named, ...answer } = await withFlows(model, opts, await checkBoundsBack(model, opts, rollup));
   const result = named === undefined ? answer : namedByType(answer, named);
   // The run is decided by z3 where any row came from an answer: a bound (or its absence) or the axioms' unsat.
   const decided = result.bounds.some((b) => b.outcome !== 'inconclusive');
   return attachClasses(result, rollup.statement({ scope: 'run', basis: decided ? 'solver' : 'none', z3: opts.backend.version }));
+}
+
+/** `found`, with no bound that is another one with the flows between values as equalities ({@link flowsAsEqualities}), as `verify` leaves a word. */
+async function withFlows(model: Model, opts: BoundsOptions, found: Awaited<ReturnType<typeof checkBoundsBack>>): Promise<typeof found> {
+  const isOpen = (b: Bound): boolean => b.outcome === 'inconclusive';
+  const equal = found.bounds.every(isOpen) ? undefined : flowsAsEqualities(model);
+  if (equal === undefined) return found;
+  let checks = found.checks;
+  const { rows: _rows, rowsRev: _rev, ...asked } = opts;
+  const again = async (reading: Model): Promise<(b: Bound) => boolean> => {
+    const other = await checkBoundsBack(reading, asked, new ClassRollup('bounds'));
+    checks += other.checks;
+    return (b) => other.bounds.some((c) => c.sense === b.sense && isSameBound(c, b));
+  };
+  const same = await again(equal);
+  const changed = found.bounds.filter((b) => !isOpen(b) && !same(b));
+  if (changed.length === 0) return { ...found, checks };
+  const all = obligationsOf(equal);
+  const symbol = opts.measureSymbol;
+  const flows: FlowsAsked = { all, rows: all.filter((r) => r.vars.some((v) => (symbol === undefined ? v.featureId === opts.measureId : (v.symbol ?? v.qualifiedName) === symbol))) };
+  // A bound says that no design is beyond it.
+  const other = new Set(await changedByFlows(model, changed, () => flows, again, () => true));
+  const name = opts.measureSpelling ?? found.measure?.qualifiedName ?? 'it';
+  return { ...found, checks, bounds: found.bounds.map((b) => (other.has(b) ? { sense: b.sense, outcome: 'inconclusive', code: 'verification/not-evaluable', detail: `no ${b.sense} of \`${name}\` is claimed: ${flowSentence(model, flows)}`, value: null, siValue: null, term: '', witness: [], checks: b.checks } : b)) };
 }
 
 /** What has the script declare the value asked for with the range its type gives it, where no relation reads it. */
@@ -1115,7 +1143,22 @@ function inStrings<T>(of: T, put: (text: string) => string): T {
  * The run itself. The constraint class of what it sent is read from `rollup` by {@link checkBounds}: a label,
  * which nothing here branches on.
  */
-async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: ClassRollup): Promise<BoundsResult & Pick<Prepared, 'named'>> {
+/** What is asked, and asked again without what is said of another part alone where it is left open for that ({@link ./asked-back}). */
+async function checkBoundsBack(model: Model, opts: BoundsOptions, rollup: ClassRollup): Promise<BoundsResult & Pick<Prepared, 'named'>> {
+  const { apart, ...found } = await checkBoundsInner(model, opts, rollup);
+  if (apart === '' || found.bounds.every((b) => b.outcome !== 'inconclusive')) return found;
+  const [without, all] = [await checkBoundsInner(model, opts, rollup, 'without'), await checkBoundsInner(model, opts, rollup, 'all')];
+  const bounds = found.bounds.map((b) => {
+    if (b.outcome !== 'inconclusive') return b;
+    const [less, more] = [without, all].map((x) => x.bounds.find((c) => c.sense === b.sense));
+    const its = counts(less, more, (x) => x.outcome === 'vacuous', isSameBound);
+    return its === undefined || its.outcome === 'inconclusive' ? b : { ...its, detail: `${its.detail}. ${apart}` };
+  });
+  return { ...found, bounds, checks: found.checks + without.checks + all.checks };
+}
+const isSameBound = (a: Bound, b: Bound): boolean => a.outcome === b.outcome && a.term === b.term && a.value === b.value;
+
+async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: ClassRollup, back?: Back): Promise<BoundsResult & Pick<Prepared, 'named'> & { apart: string }> {
   const withRequirements = opts.withRequirements === true;
   const prepared = prepareBounds(model, {
     measureId: opts.measureId,
@@ -1125,6 +1168,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     ...(opts.freeAll !== undefined ? { freeAll: opts.freeAll } : {}),
     withRequirements,
     ...(opts.rows !== undefined ? { rows: opts.rows, rowsRev: opts.rowsRev } : {}),
+    ...(back === undefined ? {} : { back }),
   });
   const result = await decided(model, prepared, opts, rollup);
   const isGiven = (b: Bound): boolean => b.code === null || b.outcome === 'bound-without-optimality';
@@ -1172,7 +1216,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     const why = status === 'unsat' ? `there can be no such \`${prepared.thing}\`: what is said of it cannot hold together (core ${core.length > 0 ? core.join(', ') : 'the solver named none'}). ${census}` : undefined;
     bounds = bounds.map((b) => (b.outcome !== 'vacuous' ? b : why === undefined ? open(b, `what is said of other things cannot hold together, and that says nothing of \`${prepared.thing}\``) : { ...b, detail: why }));
   }
-  return { ...result, bounds, checks };
+  return { ...result, bounds, checks, apart: [...new Set(prepared.relevantRefusedRows.flatMap(({ row }) => (row.apart?.isHeld === true ? [row.apart.note] : [])))].join(', ') };
 }
 
 /** What the solver says of what was prepared. */

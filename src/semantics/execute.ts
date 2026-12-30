@@ -37,6 +37,7 @@ import {
 } from '@core/index';
 import { parseExpr, evaluate } from './expr';
 import { checkConstraints, type Scope, type ConstraintCheck } from './evaluate-model';
+import { withheldChecks } from './withheld';
 import { bindingEquivalenceClasses, convertInto, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
@@ -3321,7 +3322,7 @@ export interface ModelEvaluation {
  */
 export function evaluateModel(model: Model): ModelEvaluation {
   const reading = pathValuesNested(model);
-  return { values: propagateValues(model, { flows: false }), constraints: elementsBack(reading, checkConstraints(reading)) };
+  return { values: propagateValues(model, { flows: false }), constraints: elementsBack(reading, withheldChecks(reading, checkConstraints(reading))) };
 }
 
 /* ─────────────────────────── model execution ─────────────────────────── */
@@ -3385,7 +3386,7 @@ export function executeModel(model: Model): ModelExecution {
     }
   }
 
-  return { values, traces, constraints: elementsBack(model, checkConstraints(model)) };
+  return { values, traces, constraints: elementsBack(model, withheldChecks(model, checkConstraints(model))) };
 }
 
 /* ─────────────────────── unified behavior execution ──────────────────── */

@@ -1264,6 +1264,11 @@ export function attachClasses<T extends object>(target: T, statement: ClassState
 export function classesOf(target: object): ClassStatement | undefined {
   return STATEMENTS.get(target);
 }
+/** `to`, a copy of `from` with something said otherwise, with the statement of `from`. */
+export function keepClasses<T extends object>(to: T, from: object): T {
+  const classes = classesOf(from);
+  return classes === undefined ? to : attachClasses(to, classes);
+}
 
 /** What a classifier failure is: a gap in the register, never an exit code. */
 export function unclassified(scope: Scope, query: Query): ClassStatement {

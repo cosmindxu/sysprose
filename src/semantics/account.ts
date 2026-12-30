@@ -25,6 +25,7 @@ import { isBindingEdge } from './connectors';
 import { constantText } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import type { Apart } from './asked-back';
 import type { Obligation } from './obligations';
 import { AGAIN, referencesFollowed } from './one-thing';
 import { writtenContext, writtenModel } from './path-values';
@@ -584,6 +585,14 @@ class Things {
     }
     return at.facts;
   }
+  /** Does all that the statement `id` of `at` names stand in `at`? Not where it is not found there, or a name of it leads on to nothing. */
+  isWithin(at: Thing, id: ElementId): boolean {
+    const its = this.model.get(id);
+    // The copy that a binding's end makes of a feature: it stands in `at`, and says nothing.
+    if (its !== undefined && its.attrs.implicit === true && isUsage(its.eClass) && its.attrs.value === undefined) return true;
+    const ends = [...this.factsOf(at).values()].flat().filter((f) => f.id === id).flatMap((f) => f.ends);
+    return ends.length > 0 && ends.every((w) => w.past === undefined && w.at.key.startsWith(`${at.key}/`)) && ![...this.unfollowed].some((x) => x.startsWith(`${id} `));
+  }
   /** What is said in a package, or in another thing, by the full name of what it is about. */
   private factsAnywhere(): ReadonlyMap<string, readonly Fact[]> {
     if (this.everywhere === undefined) {
@@ -685,6 +694,8 @@ export interface Bearing {
   said: ReadonlyMap<string, readonly Said[]>;
 }
 
+const isAsking = (e: ElementRecord): boolean => /^(?:Satisfy|(?:Requirement|Concern|Viewpoint)(?:Usage|Definition))$/.test(e.eClass);
+
 function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolean): Bearing {
   const facts = new Set<ElementId>();
   const via = new Set<ElementId>();
@@ -709,10 +720,13 @@ function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolea
     return w.at.key;
   };
   // A question is asked under all that is assumed: what is assumed of another thing may be what makes it hold.
-  const assumed = place.is.flatMap((x) => things.model.children(x.id)).filter((x) => x.attrs.requirementRole === 'assume' && isRelation(x) && x.id !== asked.id);
-  for (const x of assumed) { facts.add(x.id); premises.add(x.id); about.add(x.id); }
-  const names = [asked, ...assumed].flatMap((x) => things.namesIn(x, place).map(reach));
-  const requirements = new Set(place.is.map((x) => x.id));
+  // And so is one in another requirement: under what that one assumes as well.
+  const askedBy = [place];
+  for (let t = place.up; t !== undefined && askedBy.at(-1)!.is.some(isAsking) && t.is.some(isAsking); t = t.up) askedBy.push(t);
+  const assumed = askedBy.flatMap((at) => at.is.flatMap((x) => things.model.children(x.id)).filter((x) => x.attrs.requirementRole === 'assume' && isRelation(x) && x.id !== asked.id).map((x) => ({ x, at })));
+  for (const { x } of assumed) { facts.add(x.id); premises.add(x.id); about.add(x.id); }
+  const names = [{ x: asked, at: place }, ...assumed].flatMap(({ x, at }) => things.namesIn(x, at).map(reach));
+  const requirements = new Set(askedBy.flatMap((t) => t.is.map((x) => x.id)));
   const holds = (s: Fact): boolean => s.id !== asked.id && (s.under === undefined || (requirements.has(s.under) && (set || things.model.get(s.id)?.attrs.requirementRole === 'assume')));
   for (let c = queue.shift(); c !== undefined; c = queue.shift()) {
     const here = c;
@@ -847,6 +861,8 @@ export interface Flag {
    */
   how: 'replaces' | 'adds';
   why: string;
+  /** Of `A3`: it takes the place of nothing here. It is said of another part `alone`, or which thing a reference is, is `open`. */
+  asks?: 'alone' | 'open';
 }
 
 /**
@@ -858,7 +874,33 @@ export function misread(reading: Model, rows: readonly Obligation[], asserted = 
 }
 /** The same in steps, for a page that goes on meanwhile. */
 export function* misreadSteps(reading: Model, rows: readonly Obligation[], asserted = false): Steps<ReadonlyMap<string, string>> {
-  return new Map((yield* accountSteps(reading, rows, asserted)).flags.flatMap((f) => (f.rule === 'A3' ? (f.rows ?? []).map((id) => [id, f.why] as const) : [])));
+  return (yield* misreadRowsSteps(reading, rows, asserted)).why;
+}
+
+/** {@link misread}, and which rows can be asked again without what they read of another part ({@link ./asked-back}), by the id of their element. */
+export interface Misread {
+  why: ReadonlyMap<string, string>;
+  apart: ReadonlyMap<string, Apart>;
+}
+export function misreadRows(reading: Model, rows: readonly Obligation[], asserted = false): Misread {
+  return drain(misreadRowsSteps(reading, rows, asserted));
+}
+export function* misreadRowsSteps(reading: Model, rows: readonly Obligation[], asserted = false): Steps<Misread> {
+  const { flags, aside: others } = yield* accountSteps(reading, rows, asserted);
+  const of = new Map<string, Flag[]>();
+  for (const f of flags) if (f.rule === 'A3') for (const id of f.rows ?? []) push(of, id, f);
+  const model = statedIn(reading);
+  const apart = new Map<string, Apart>();
+  for (const id of new Set([...of.keys(), ...others.keys()])) {
+    const its = of.get(id) ?? [];
+    if (!its.every((f) => f.asks !== undefined)) continue;
+    const [said, open] = (['alone', 'open'] as const).map((k) => new Set(its.filter((f) => f.asks === k).map((f) => f.statement))) as [Set<ElementId>, Set<ElementId>];
+    const more = new Set(others.get(id));
+    const out = rows.filter((r) => more.has(r) || (r.role === 'axiom' && said.has(writtenAs(model, reading, baseOf(r)))));
+    const aside = [...new Set([...said, ...[...more].map((r) => writtenAs(model, reading, baseOf(r)))])].map((x) => (model.has(x) ? spoken(model, x) : x));
+    apart.set(id, { rows: out.map((r) => r.element.id), statements: [...new Set(out.map(baseOf))], isHeld: its.length > 0, isOpen: open.size > 0, note: [aside.length === 0 ? '' : `${aside.join(', ')} is said of another part alone, and the answer does not rest on it`, open.size === 0 ? '' : `which thing is meant by ${[...open].map((x) => spoken(model, x)).join(', ')} is not followed, and the answer is the same whichever it is`].filter((x) => x !== '').join('; ') });
+  }
+  return { why: new Map([...of].map(([id, its]) => [id, (its.filter((f) => f.asks === undefined).at(-1) ?? its.at(-1)!).why])), apart };
 }
 
 /** One relation, asked in one place. */
@@ -885,6 +927,8 @@ export interface Account {
   unfollowed: readonly string[];
   /** Relations with more places than are looked at. */
   cut: readonly ElementId[];
+  /** By the row of a goal: the refused rows it reaches that are of another part, and of nothing it is about. */
+  aside: ReadonlyMap<string, readonly Obligation[]>;
 }
 
 /** So many places of one relation are looked at. */
@@ -963,15 +1007,16 @@ class Reached {
     return found;
   }
 
-  of(goal: Obligation, premises: readonly Obligation[]): { read: Set<ElementId>; named: Set<ElementId>; rests: Set<ElementId>; features: Set<ElementId> } {
+  of(goal: Obligation, premises: readonly Obligation[]): { read: Set<ElementId>; named: Set<ElementId>; rests: Set<ElementId>; features: Set<ElementId>; refused: Set<Obligation> } {
     const all = this.rowsFrom(goal, premises, false);
     const base = (from: Iterable<Obligation>, read: boolean): Set<ElementId> => new Set([...from].filter((r) => isRead(r) === read).map(baseOf));
     const read = base(all, true);
     const named = base([...all, ...this.anything], false);
     const features = new Set([goal, ...all].flatMap((r) => r.vars.map((v) => v.featureId)));
+    const refused = new Set([...all, ...this.anything].filter((r) => !isRead(r)));
     for (const r of this.anything) named.add(baseOf(r));
-    for (const f of features) for (const r of this.byFeature.get(f) ?? []) named.add(baseOf(r));
-    return { read, named, rests: base(this.rowsFrom(goal, premises, true), true), features };
+    for (const f of features) for (const r of this.byFeature.get(f) ?? []) { named.add(baseOf(r)); refused.add(r); }
+    return { read, named, rests: base(this.rowsFrom(goal, premises, true), true), features, refused };
   }
 }
 
@@ -1012,7 +1057,7 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
   const model = statedIn(reading);
   const things = thingsOf(model);
   const statements = statementsOf(model);
-  const written = (id: ElementId): ElementId => (model.has(id) ? id : originOf(reading, id));
+  const written = (id: ElementId): ElementId => writtenAs(model, reading, id);
   const filed = new Set<ElementId>();
   for (const r of rows) for (const id of [baseOf(r), r.instance?.featureId, r.instance?.contextId, ...(r.instance?.through ?? [])]) if (id !== undefined) filed.add(written(id));
   const name = (id: ElementId): string => model.qualifiedName(id) || id;
@@ -1027,6 +1072,7 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
   const asked: Asked[] = [];
   const flags: Flag[] = [];
   const cut: ElementId[] = [];
+  const aside = new Map<string, Obligation[]>();
   for (const [goal, its] of byGoal) {
     yield;
     const el = model.get(goal);
@@ -1036,9 +1082,9 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
     const isOfPackage = owner === undefined || owner.eClass.endsWith('Package');
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) continue;
-    const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation): void => {
+    const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation, asks?: Flag['asks']): void => {
       const hit = flags.find((f) => f.rule === rule && f.goal === goal && f.place === place && f.statement === statement);
-      if (hit === undefined) flags.push({ rule, goal, place, statement, how, why, ...(row === undefined ? {} : { rows: [row.element.id] }) });
+      if (hit === undefined) flags.push({ rule, goal, place, statement, how, why, ...(asks === undefined ? {} : { asks }), ...(row === undefined ? {} : { rows: [row.element.id] }) });
       else if (row !== undefined) hit.rows = [...(hit.rows ?? []), row.element.id];
     };
 
@@ -1089,7 +1135,7 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
       const [read, named, rests] = [got.read, got.named, got.rests].map((s) => new Set([...s].map(written))) as [Set<ElementId>, Set<ElementId>, Set<ElementId>];
       // What a requirement in the one asked assumes is in the words of its clause: `assumed implies required`.
       if (r.instance?.through !== undefined) for (const p of a.bearing.premises) read.add(p);
-      for (const id of a.bearing.past) if (!named.has(id)) say('A3', a.place, id, 'replaces', `it is read through ${spoken(model, id)}, and what that is given as is no name this tool follows`, r);
+      for (const id of a.bearing.past) if (!named.has(id)) say('A3', a.place, id, 'replaces', `it is read through ${spoken(model, id)}, and what that is given as is no name this tool follows`, r, 'open');
       read.add(goal);
       // The same number of the same feature, said once more: a row that reads either has read both.
       const told = new Set([...read].flatMap((id) => { const v = model.get(id); return v !== undefined && isPlainNumber(v) && (a.bearing.facts.has(id) || a.bearing.givenWay.has(id)) ? [`${things.lineOf(id)} ${numberOf(v)}`] : []; }));
@@ -1110,11 +1156,30 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
         const by = its.ownerId === null ? undefined : model.get(its.ownerId);
         // An assertion of one thing, read by a symbol of every thing of the type. A check takes no value of one that gives none.
         if (asserted && !/(?<![<>!=])==(?!=)/.test(String(its.attrs.expression ?? ''))) continue;
-        if (rests.has(id) && isAsserted(its) && by !== undefined && isUsage(by.eClass) && things.generalsOf(by).length > 1) say('A3', a.place, id, 'replaces', `it rests on ${spoken(model, id)}, which is said of ${effectiveQualifiedName(model, by.id)} alone`, r);
+        if (rests.has(id) && isAsserted(its) && by !== undefined && isUsage(by.eClass) && things.generalsOf(by).length > 1) say('A3', a.place, id, 'replaces', `it rests on ${spoken(model, id)}, which is said of ${effectiveQualifiedName(model, by.id)} alone`, r, 'alone');
       }
+      const others = [...got.refused].filter((q) => isOfAnother(model, things, a.bearing, q, written));
+      if (others.length > 0) aside.set(r.element.id, others);
     }
   }
-  return { statements, filed, asked, flags, unfollowed: [...things.unfollowed], cut };
+  return { statements, filed, asked, flags, unfollowed: [...things.unfollowed], cut, aside };
+}
+
+/** `id` in the written `model` of `reading`. */
+const writtenAs = (model: Model, reading: Model, id: ElementId): ElementId => (model.has(id) ? id : originOf(reading, id));
+
+/**
+ * Does the refused row `r` say something of another part than those a relation is about, and nothing that `bears` on it? Not where it
+ * names anything outside that part, or where it may be about anything.
+ */
+function isOfAnother(model: Model, things: Things, bears: Bearing, r: Obligation, written: (id: ElementId) => ElementId): boolean {
+  if (r.role !== 'axiom' || r.readsAnything === true) return false;
+  const id = written(baseOf(r));
+  const of = model.get(r.instance === undefined ? (model.get(id)?.ownerId ?? '') : written(r.instance.contextId));
+  if (!model.has(id) || of === undefined || !isUsage(of.eClass) || bears.about.has(of.id)) return false;
+  if (bears.facts.has(id) || bears.via.has(id) || bears.past.has(id) || bears.givenWay.has(id) || bears.either.has(id)) return false;
+  const at = things.thingOf(of);
+  return at !== undefined && things.isWithin(at, id);
 }
 
 /** A statement as a sentence names it: `lim = 3` of P::R. */

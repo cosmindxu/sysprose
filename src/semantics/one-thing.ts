@@ -1062,8 +1062,8 @@ function choicesPutIn(reading: Model): Model {
  * For who reads the model as it is written and follows a reference by a plain name alone ({@link ./account}): the references that
  * `reading`, of the model `written`, follows by a longer text (`M::lamp as Lamp`, `if amp > 2.0 ? lamp else two`), each with that name
  * as its value, and in `more` those written again where a condition chooses for one place, with what they stand in there. One that is
- * not followed has no value here: `reading` reads of it what its own body and its type fix, which holds whichever thing it is, and
- * leaves the rest unread with the reason. A list, `(a, b)`, is each of what stands in it, and stays.
+ * not followed stays as it is written: `reading` reads of it what its own body and its type fix, which holds whichever thing it is, and
+ * leaves the rest unread with the reason ({@link ./asked-back}).
  */
 export function referencesFollowed(reading: Model, written: Model): { changes: Map<ElementId, Record<string, AttrValue | undefined>>; more: ElementRecord[] } {
   const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
@@ -1087,7 +1087,6 @@ export function referencesFollowed(reading: Model, written: Model): { changes: M
     if (e.attrs.isLibrary === true || typeof value !== 'string' || e.eClass === 'AttributeUsage' || !isNamed(e) || unreadHere(e) !== undefined) continue;
     const was = written.get(e.id);
     if (was === undefined) { if (chosenBy !== undefined) add(e.id); }
-    else if (STEP_KINDS.has(e.eClass) && namesOf(value) === undefined && QUALIFIED.exec(bare(value)) === null && !value.includes(',')) changes.set(e.id, { value: undefined });
     else if (was.attrs.value !== value && (chosenBy !== undefined || typeof was.attrs.value === 'string') && namesOf(value) !== undefined) changes.set(e.id, asRead(e));
   }
   return { changes, more: [...more.values()] };

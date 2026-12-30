@@ -4,7 +4,7 @@
  * shape right, the row is taken out of it first: the account must then miss it.
  */
 import { describe, expect, it } from 'vitest';
-import { accountOf, leftOutOfSets, statementsOf, type Flag } from '../../src/semantics/account';
+import { accountOf, leftOutOfSets, misreadRows, statementsOf, type Flag } from '../../src/semantics/account';
 import { contractsOf } from '../../src/semantics/contracts';
 import { obligationsOf, type Obligation } from '../../src/semantics/obligations';
 import { pathValuesNested } from '../../src/semantics/path-values';
@@ -99,8 +99,13 @@ describe('a row that reads something else (A3)', () => {
   it('one that is not followed has what its own body and its type fix, whichever thing it is', async () => {
     const pump = 'part def Pump { attribute flow : Real default = 1.0; attribute rate : Real = 6.0; } part left : Pump { attribute :>> flow = 3.0; } part right : Pump { attribute :>> flow = 3.0; } attribute n : Real;';
     const asked = (body: string, name: string): string => `${pump} ref part r : Pump = if n > 1.0 ? left else right ${body} constraint k { r.${name} == 3.0 }`;
-    expect(await flagged(asked('{ attribute :>> flow = 3.0; }', 'flow'))).toEqual([]);
-    expect(await flagged(asked(';', 'rate'))).toEqual([]);
+    // Named here, and asked again: a proof holds whichever thing it is ({@link ../../src/semantics/asked-back}).
+    for (const text of [asked('{ attribute :>> flow = 3.0; }', 'flow'), asked(';', 'rate')]) {
+      const { reading, rows } = await read(text);
+      const { why, apart } = misreadRows(reading, rows);
+      expect([...why.values()]).toEqual([expect.stringContaining('is no name this tool follows')]);
+      expect([...apart.values()]).toEqual([expect.objectContaining({ isHeld: true, isOpen: true, rows: [] })]);
+    }
     // A default of its type is not what it has: no row reads that.
     const { rows } = await read(asked(';', 'flow'));
     expect(rows.filter((r) => r.role === 'obligation').map((r) => r.encodable)).toEqual([expect.objectContaining({ detail: expect.stringContaining('`r`') })]);

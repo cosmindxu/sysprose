@@ -6730,8 +6730,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { v.M2 == 5.0 }
         constraint vM22 { v.M2 == 2.0 }
       }`, {
-      'RAQ::vM22': ['T/?/T/?', null],
-      'RAQ::vM25': ['F/?/F/?', null],
+      'RAQ::vM22': ['T/?/?/?', null],
+      'RAQ::vM25': ['F/?/?/?', null],
       'RAQ::vM5': ['T/T/T/T', 'T'],
       'RAQ::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -6744,8 +6744,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { 5.0 == v.M2 }
         constraint vM22 { 2.0 == v.M2 }
       }`, {
-      'RAQR::vM22': ['T/?/T/?', null],
-      'RAQR::vM25': ['F/?/F/?', null],
+      'RAQR::vM22': ['T/?/?/?', null],
+      'RAQR::vM25': ['F/?/?/?', null],
       'RAQR::vM5': ['T/T/T/T', 'T'],
       'RAQR::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -9120,8 +9120,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     }),
     // The pair on the two ends of P's binding met in a usage (contradictory-models S3's c6-use): p's L and K read
     // nothing, and p2's, which only P's equation defines, read it — T, and F with the two exchanged, on the check
-    // (contradicted-pair-meet; they read ? in every instance before). verify decides neither: what it would rest on holds
-    // p's `K` too, by the symbol of every P (rule A3 of the account).
+    // (contradicted-pair-meet; they read ? in every instance before). verify reads p2's without what is said of p alone
+    // (../../src/semantics/asked-back.ts): a proof needs no p. A refutation by the solver is one only with all that is said, and there
+    // can be no such p, so that one stays open.
     ...exchanged('cv-bnd-use', (x, y) => `package BU {
         part def P { attribute L : ScalarValues::Real; attribute K : ScalarValues::Real; bind L = K; assert constraint cl { L == ${x} } }
         part p : P { assert constraint ck { K == ${y} } }
@@ -9138,11 +9139,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'BU::p::ck': ['?/-/?/-', null],
       'BU::k50': ['?/?/?/X', null],
       'BU::t50': ['?/?/?/X', null],
-      'BU::u50': ['T/?/?/?', 'T'],
-      'BU::v50': ['T/?/?/?', 'T'],
+      'BU::u50': ['T/T/?/T', 'T'],
+      'BU::v50': ['T/T/?/T', 'T'],
     }, {
-      'BU::u50': ['F/?/?/?', 'F'],
-      'BU::v50': ['F/?/?/?', 'F'],
+      'BU::u50': ['F/F/?/?', 'F'],
+      'BU::v50': ['F/F/?/?', 'F'],
     }),
     // An equation written in a usage (or a specialising definition, or a part nested in another definition) defines
     // a feature of the definition in that context's instances only (265's c6, closing-readings P-pin): a's `L == 50.0`

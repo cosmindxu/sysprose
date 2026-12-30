@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { attachEvidence, evidenceStatus } from '../../src/api/evidence';
-import { verifyModel, type VerifyReport } from '../../src/api/verification';
+import { boundsReport, verifyModel, type VerifyReport } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
 
 const load = async (body: string) => {
@@ -106,7 +106,8 @@ describe('a default that another place gives another value', () => {
     const R = 'part def R { attribute M : Real default 10.0; part p : P1; bind p.lim = M; } part r : R { attribute :>> M = 6.0; }';
     const first = async (body: string): Promise<string> => told(await verifyModel(await load(body), { engine: 'smt' }))[0]!;
     expect(await first(`${P1} ${Q('1.0')} ${R}`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not q::p=null; P1::lim=10.0 not r::p=null`);
-    expect(await first(`${P1} ${Q('5.0')} part z : P1 { attribute :>> lim = 8.0; }`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not Q::p=null; P1::lim=10.0 not z=8.0`);
+    // The p of Q has 5, and that of q 4, by q's own L.
+    expect(await first(`${P1} ${Q('5.0')} part z : P1 { attribute :>> lim = 8.0; }`)).toBe(`P1::c ${DEFAULT} P1::load=1.0 not Q::p=null,q::p=null; P1::lim=10.0 not z=8.0`);
   }, 60_000);
 
   it('names no variation, but its variants', async () => {
@@ -161,5 +162,152 @@ describe('a default that another place gives another value', () => {
     const { attached, skipped } = attachEvidence(model, report.records);
     expect([attached, skipped]).toEqual([2, []]);
     expect(evidenceStatus(model).rows.map((r) => [r.qualifiedName, r.status, r.claim, r.answer, r.by])).toEqual([['P::lit', 'current', DEFAULT, 'yes', 'record']]);
+  }, 60_000);
+});
+
+describe('every way something of a type gives a default another value', () => {
+  // A C has y = 0. In each form one C has 5, and what is asked of every C is at most 1: that is so at the default, and is no proof.
+  const C = 'part def C { attribute y : Real default = 0.0; constraint own { y <= 1.0 } } requirement low { subject o : C; require constraint { o.y <= 1.0 } }';
+  type Way = (path: string, from: string) => string;
+  const redefined: Way = (path) => {
+    const steps = path.split('.');
+    return `${steps.slice(0, -1).map((x) => `part :>> ${x} { `).join('')}attribute :>> ${steps.at(-1)} = 5.0;${' }'.repeat(steps.length - 1)}`;
+  };
+  const WAYS: [string, Way][] = [
+    ['a value', redefined],
+    ['a binding', (path, from) => `bind ${path} = ${from};`],
+    ['an asserted equation', (path, from) => `assert constraint { ${path} == ${from} }`],
+    ['a flow', (path, from) => `flow from ${from} to ${path};`],
+  ];
+  const T = 'attribute t : Real = 5.0;';
+  const S0 = 'part def S0 { part c : C; ref part r : C = c; }';
+  const DEEP = 'requirement deep { subject x : S0; require constraint { x.c.y <= 1.0 } }';
+  const FORMS: [string, (say: Way) => string][] = [
+    ['in the part', (say) => `part c : C { ${T} ${say('y', 't')} }`],
+    ['in what it is a part of', (say) => `part def S { ${T} part c : C; ${say('c.y', 't')} } part s : S;`],
+    ['in a special of that', (say) => `${S0} ${DEEP} part def S :> S0 { ${T} ${say('c.y', 't')} } part s : S;`],
+    ['in one that nothing is of', (say) => `${S0} ${DEEP} part def S :> S0 { ${T} ${say('c.y', 't')} }`],
+    ['in a part of that', (say) => `${S0} ${DEEP} part s : S0 { ${T} ${say('c.y', 't')} }`],
+    ['from further out', (say) => `${S0} ${DEEP} part def S { ${T} part s0 : S0; ${say('s0.c.y', 't')} } part s : S;`],
+    ['through a reference', (say) => `part def S { ${T} part c : C; ref part r : C = c; ${say('r.y', 't')} } part s : S;`],
+    ['through a reference that subsets', (say) => `part def S { ${T} part c : C; ref part r : C ::> c; ${say('r.y', 't')} } part s : S;`],
+    ['through a reference, in a special', (say) => `${S0} ${DEEP} part def S :> S0 { ${T} ${say('r.y', 't')} } part s : S;`],
+    ['through a reference, in a part', (say) => `${S0} ${DEEP} part s : S0 { ${T} ${say('r.y', 't')} }`],
+    ['through a reference to what stands beside', (say) => `part c : C; part def S { ${T} ref part r : C = c; ${say('r.y', 't')} } part s : S;`],
+    ['in a type between', (say) => `part def D :> C { ${T} ${say('y', 't')} } part c : D;`],
+  ];
+  it.each(FORMS)('%s', async (_name, form) => {
+    for (const [way, say] of WAYS) {
+      const model = await load(`${C} ${form(say)}`);
+      for (const engine of ['smt', 'literal'] as const) {
+        const { results } = await verifyModel(model, { engine });
+        const of = Object.fromEntries(results.filter((r) => !r.clause.qualifiedName.includes(' in ')).map((r) => [r.clause.qualifiedName.replace(/^P::/, '').replace('::«ConstraintUsage»', ''), r.claim]));
+        // An asserted equation takes no default's place ({@link ../../src/semantics/defining-equation}): the model contradicts itself.
+        // And a flow through a reference is not followed.
+        const open = way === 'an asserted equation' || (way === 'a flow' && Object.values(of).includes('inconclusive'));
+        expect(Object.values(of).every((word) => word === (open ? 'inconclusive' : DEFAULT) || (way === 'an asserted equation' && engine === 'literal' && word === DEFAULT)), `${way}, ${engine}: ${JSON.stringify(of)}`).toBe(true);
+      }
+    }
+  }, 120_000);
+
+  it('and names where', async () => {
+    const at = async (body: string, name: string): Promise<string> => (await verifyModel(await load(`${C} ${body}`), { engine: 'smt' })).results.find((r) => r.clause.qualifiedName.startsWith(`P::${name}`))!.detail;
+    expect(await at(`${S0} ${DEEP} part def S { ${T} part s0 : S0; bind s0.c.y = t; }`, 'deep')).toContain('holds at the default P::C::y = 0.0, where P::S::s0 has one given by a binding, an asserted equation or a path');
+    expect(await at(`${S0} ${DEEP} part def S { ${T} part s0 : S0; flow from t to s0.c.y; }`, 'deep')).toContain('where P::S::s0 has one given by a binding, a flow, an asserted equation or a path');
+    // The wheel of the cart is 3, by its other name.
+    const cart = 'part def Wheel { attribute dia : Real default 1.0; } part def Cart { part w : Wheel; ref part r : Wheel = w; } part cart : Cart { bind r.dia = big; attribute big : Real = 3.0; } requirement small { subject s : Cart; require constraint { s.w.dia <= 2.0 } }';
+    expect(await at(cart, 'small')).toContain('holds at the default P::Wheel::dia = 1.0, where P::cart has');
+  }, 60_000);
+
+  it('and no other: what is given to another part takes nothing from what is asked of this one', async () => {
+    const two = 'part def S { part c1 : C; part c2 : C; } requirement one { subject x : S; require constraint { x.c1.y <= 1.0 } }';
+    for (const say of [`bind c2.y = t;`, 'flow from t to c2.y;', redefined('c2.y', 't')]) {
+      const claims = async (body: string): Promise<(string | undefined)[]> => (await verifyModel(await load(`${C} ${two} ${body}`), { engine: 'smt' })).results.filter((r) => r.clause.qualifiedName === 'P::one::«ConstraintUsage»').map((r) => r.claim);
+      expect(await claims(`part def S1 :> S { ${T} ${say} } part s : S1;`), say).toEqual(['proved']);
+      expect(await claims(`part def S1 { ${T} part s : S { ${T} ${say} } }`), say).toEqual(['proved']);
+    }
+  }, 120_000);
+});
+
+describe('a default by which a condition chooses what a reference is', () => {
+  // r is two, 9 V, at an amp of 1; with one over 2 it is the lamp of 7 V.
+  const SHIP = `part def L { attribute v : Real default 1.0; } part def Ship { attribute g : Real default 5.0; attribute amp : Real default 1.0;
+    part lamp : L { attribute :>> v = 7.0; } part two : L { attribute :>> v = 9.0; } ref part r : L = if amp > 2.0 ? lamp else two; }`;
+  const OF_EVERY = 'requirement every { subject b : Ship; require constraint { b.r.v >= 8.0 } }';
+
+  it.each([
+    ['that nothing gives another value', '', ['every proved']],
+    ['that a special gives another', 'part def Big :> Ship { attribute :>> amp = 3.0; }', [`every ${DEFAULT} Ship::amp=1.0 not Big=3.0?`]],
+    ['that a part gives another', 'part big : Ship { attribute :>> amp = 3.0; }', [`every ${DEFAULT} Ship::amp=1.0 not big=3.0`, 'every in big refuted']],
+    ['beside one that is not read for it', 'part big : Ship { attribute :>> g = 3.0; }', ['every proved']],
+  ])('%s', async (_name, more, expected) => {
+    expect(await both(`${SHIP} ${more} ${OF_EVERY}`)).toEqual(expected);
+  }, 60_000);
+
+  it.each([
+    ['in a part', 'part b : Ship { flow from g to amp; }', 'inconclusive'],
+    ['from elsewhere', 'part b : Ship; part sea { attribute w : Real = 4.0; flow from w to b.amp; }', 'inconclusive'],
+    ['to another value', 'part b : Ship; part sea { attribute w : Real = 4.0; flow from w to b.g; }', 'proved'],
+  ])('and one that a flow gives another value once it has carried, %s', async (_name, parts, word) => {
+    const body = `${SHIP} ${parts} constraint one { b.r.v >= 8.0 }`;
+    const { results } = await verifyModel(await load(body), { engine: 'smt' });
+    expect(results.find((r) => r.clause.qualifiedName === 'P::one')!.claim).toBe(word);
+    const { bounds } = await boundsReport(await load(body), { measure: 'b.r.v', sense: 'both' });
+    expect(bounds.map((b) => b.value ?? b.outcome)).toEqual(word === 'proved' ? [9, 9] : [word, word]);
+  }, 60_000);
+});
+
+describe('a relation of two things of one type that have one default', () => {
+  // To the solver both are the one number of the text, so `a.v == b.v` looked true of every model, and was "proved" beside "refuted" in c.
+  const PAIR = 'part def B { attribute v : Real default 7.0; } part def C { part a : B; part b : B; ref part r : B = a;';
+  const PORTS = 'port def E { attribute v : Real default 7.0; } interface def C { end x : E; end y : E; constraint e { x.v == y.v } }';
+  const SUM = PORTS.replace('constraint', 'attribute both : Real = x.v + y.v; constraint');
+  const JOINED = 'part s { port p : E { attribute :>> v = 3.5; } port q : E;';
+
+  it.each([
+    ['in a part', `${PAIR} constraint e { a.v == b.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, [`C::e ${DEFAULT} B::v=7.0 not c=3.5`, 'C::e in c refuted']],
+    ['in a special', `${PAIR} constraint e { a.v == b.v } } part def D :> C { part :>> b { attribute :>> v = 3.5; } } part d : D;`, [`C::e ${DEFAULT} B::v=7.0 not D=3.5`, 'C::e in D refuted']],
+    ['with a number between them', `${PAIR} constraint e { a.v <= b.v + 1.0 } } part c : C { part :>> b { attribute :>> v = 3.5; } }`, [`C::e ${DEFAULT} B::v=7.0 not c=3.5`, 'C::e in c refuted']],
+    ['by a requirement', `${PAIR} } requirement e { subject s : C; require constraint { s.a.v == s.b.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, [`e ${DEFAULT} B::v=7.0 not c=3.5`, 'e in c refuted']],
+    ['of the ends of an interface', `${PORTS} ${JOINED} interface i : C { end x ::> p; end y ::> q; } }`, [`C::e ${DEFAULT} E::v=7.0 not s::i=3.5`, 'C::e in s::i refuted']],
+    ['of the ends of one that is joined in short', `${PORTS} ${JOINED} interface i : C connect q to p; }`, [`C::e ${DEFAULT} E::v=7.0 not s::i=3.5`, 'C::e in s::i refuted']],
+    ['beside a value worked out from both', `${SUM} ${JOINED} interface i : C connect p to q; }`, [`C::e ${DEFAULT} E::v=7.0 not s::i=3.5`, 'C::e in s::i refuted']],
+    ['where the other one is asserted to be in limits', `${PAIR} assert constraint { a.v <= 10.0 } constraint e { b.v <= 10.0 } } part c : C { part :>> b { attribute :>> v = 12.0; } }`, [`C::e ${DEFAULT} B::v=7.0 not c=12.0`, 'C::e in c refuted']],
+    ['or assumed to be', `${PAIR} } requirement e { subject s : C; assume constraint { s.a.v <= 8.0 } require constraint { s.b.v <= 8.0 } } part c : C { part :>> b { attribute :>> v = 12.0; } }`, [`e ${DEFAULT} B::v=7.0 not c=12.0`, 'e in c refuted']],
+    ['through what is worked out from both', `${PAIR} attribute both : Real = a.v + b.v; constraint e { both == 2.0 * a.v } } part c : C { part :>> b { attribute :>> v = 12.0; } }`, [`C::e ${DEFAULT} B::v=7.0 not c=12.0`, 'C::e in c refuted']],
+    ['and what is asserted is of the one asked', `${PAIR} assert constraint { b.v <= 13.0 } constraint e { b.v <= 14.0 } } part c : C { part :>> b { attribute :>> v = 12.0; } }`, ['C::e proved']],
+    ['and nothing gives another value', `${PAIR} constraint e { a.v == b.v } } part c : C;`, ['C::e proved']],
+    ['and one of them alone is read', `${PAIR} constraint e { a.v >= a.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, ['C::e proved']],
+    ['and the two names are of one thing', `${PAIR} constraint e { r.v == a.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, ['C::e proved']],
+  ])('%s', async (_name, body, expected) => {
+    // The literal engine proves nothing, so a default given otherwise is one for it whatever the relation is.
+    const said = expected.length > 1 ? await both(body) : told(await verifyModel(await load(body), { engine: 'smt' }));
+    expect(said.filter((row) => !/ in \S+ proved$/.test(row))).toEqual(expected);
+  }, 60_000);
+
+  it('is true of every model only where it is whatever the two are', async () => {
+    const flagged = async (relation: string): Promise<boolean[]> =>
+      (await verifyModel(await load(`${PAIR} constraint e { ${relation} } } part c : C;`), { engine: 'smt' })).results.map((r) => r.tautology);
+    expect(await flagged('a.v == b.v')).toEqual([false]);
+    expect(await flagged('a.v >= b.v or a.v < b.v')).toEqual([true]);
+    expect(await flagged('a.v == a.v')).toEqual([true]);
+  }, 60_000);
+});
+
+describe('a default that a special has under another name', () => {
+  const ENDS = 'port def E { attribute m : Real default 7.0; } interface def I { end one : E; end two : E; constraint c { two.m >= 5.0 } }';
+  const JOINED = 'part s { port p : E; port q : E { attribute :>> m = 3.5; } interface i : J connect p to q; }';
+  const PART = 'part def B { attribute v : Real default 7.0; } part def C { part a : B; constraint c { a.v >= 5.0 } }';
+
+  it.each([
+    // The ends of J are those of I, one by one, whether that is written or not (KerML, checkFeatureEndRedefinition).
+    ['the ends of an interface', `${ENDS} interface def J :> I { end onex : E; end twox : E; } ${JOINED}`, [`I::c ${DEFAULT} E::m=7.0 not s::i=3.5`, 'I::c in s::i refuted']],
+    ['ends that say which they are', `${ENDS} interface def J :> I { end onex : E :>> one; end twox : E :>> two; } ${JOINED}`, [`I::c ${DEFAULT} E::m=7.0 not s::i=3.5`, 'I::c in s::i refuted']],
+    ['that nothing gives another value', `${ENDS} interface def J :> I { end onex : E; end twox : E; } part s { port p : E; port q : E; interface i : J connect p to q; }`, ['I::c proved']],
+    ['a part', `${PART} part d : C { part z :>> a { attribute :>> v = 3.5; } }`, [`C::c ${DEFAULT} B::v=7.0 not d=3.5`, 'C::c in d refuted']],
+    ['a part that is another one', `${PART} part big : B { attribute :>> v = 3.5; } part d : C { ref part z :>> a = big; }`, [`C::c ${DEFAULT} B::v=7.0 not d=3.5`, 'C::c in d refuted']],
+    ['a part that a binding gives it to', `${PART} part d : C { part z :>> a; attribute t : Real = 3.5; bind z.v = t; }`, [`C::c ${DEFAULT} B::v=7.0 not d=null`, 'C::c in d refuted']],
+  ])('%s', async (_name, body, expected) => {
+    expect((await both(body)).filter((row) => !/ in \S+ proved$/.test(row))).toEqual(expected);
   }, 60_000);
 });
