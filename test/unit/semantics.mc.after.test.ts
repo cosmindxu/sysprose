@@ -65,16 +65,14 @@ describe('`accept after N` is offered as a named event', () => {
     expect(ex.claim).toBe('pass');
   });
 
-  it('a response across a dwell passes; a competing shorter dwell makes the witness through the longer one not replay', async () => {
+  it('a response across a dwell passes; what only a longer one than a competing dwell leads to is never reached', async () => {
     const one = await load(TIMED);
     const resp = checkProperty(one.model, one.id, prop({ pattern: 'response', scope: 'globally', p: 'state a', s: 'state b' }));
     expect(resp.claim).toBe('pass');
     const two = TIMED.replace('state c;', 'state c;\n    transition t2 first a accept after 2 then c;');
     const { model, id } = await load(two);
-    // b is reachable in the untimed walk only by waiting out 5 ticks, but the 2-tick dwell fires first: no replay
-    const cover = checkProperty(model, id, prop({ pattern: 'cover', scope: 'globally', p: 'state b' }));
-    expect(cover.claim).toBe('inconclusive');
-    expect(cover.code).toBe('verification/witness-not-replayed');
+    // b is entered only by waiting out 5 ticks in a, and the wait of 2 ticks, which has no guard, always leaves a before
+    expect(checkProperty(model, id, prop({ pattern: 'cover', scope: 'globally', p: 'state b' })).claim).toBe('not-covered');
     // and the shorter one replays
     expect(checkProperty(model, id, prop({ pattern: 'cover', scope: 'globally', p: 'state c' })).claim).toBe('covered');
   });
@@ -131,12 +129,10 @@ describe('a dwell inside the regions of a parallel state (sm-par-dwell)', () => 
     expect(checkProperty(d.model, d.id, prop({ pattern: 'absence', scope: 'globally', p: 'state z' })).claim).toBe('pass');
   });
 
-  it('a shorter dwell in the same region pre-empts: a cover into the state the longer one reaches is withheld', async () => {
+  it('a shorter dwell in the same region pre-empts: the state the longer one leads to is never reached', async () => {
     const r1 = 'state r1 { entry; then a1; state a1; state b1; state c1; transition t1 first a1 accept after 5 then b1; transition t3 first a1 accept after 2 then c1; }';
     const m = await load(par(r1, R2));
-    const cover = checkProperty(m.model, m.id, prop({ pattern: 'cover', scope: 'globally', p: 'state b1' }));
-    expect(cover.claim).toBe('inconclusive');
-    expect(cover.code).toBe('verification/witness-not-replayed');
+    expect(checkProperty(m.model, m.id, prop({ pattern: 'cover', scope: 'globally', p: 'state b1' })).claim).toBe('not-covered');
     expect(checkProperty(m.model, m.id, prop({ pattern: 'cover', scope: 'globally', p: 'state c1' })).claim).toBe('covered');
   });
 

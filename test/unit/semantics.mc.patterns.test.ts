@@ -2317,23 +2317,25 @@ describe('`cover` — a positive reachability intent gets a claim word of its ow
   });
 
   /** `{after(5)} idle → A` declared BEFORE `{after(10)} idle → B`: the interpreter never enters `B`. */
-  function twoDwell(): { model: Model; machineId: ElementId } {
+  function twoDwell(guard?: string): { model: Model; machineId: ElementId } {
     const m = new Model();
     const f = new ModelFactory(m);
     const sm = f.stateDef('Dwells');
     const idle = f.state('idle', sm.id);
     const a = f.state('A', sm.id);
     const b = f.state('B', sm.id);
-    f.transition(idle.id, a.id, { ownerId: sm.id, trigger: 'after(5)' });
+    f.transition(idle.id, a.id, { ownerId: sm.id, trigger: 'after(5)', ...(guard === undefined ? {} : { guard }) });
     f.transition(idle.id, b.id, { ownerId: sm.id, trigger: 'after(10)' });
     return { model: m, machineId: sm.id };
   }
 
-  it('the two-dwell machine (sm-clock): the witness into B does not replay on the abstract clock, so no cover is published; A replays', () => {
-    // The walk offers `after(10)` as an event and finds a one-step witness into `B`; on the interpreter's tick
-    // clock `after(5)` fires first, so B is entered on NO run. The cover used to be published with a re-worded
-    // warrant; it is now withheld (never a claim about a run the clocked interpreter does not take).
-    const { model, machineId } = twoDwell();
+  it('the two-dwell machine (sm-clock): B is entered on no run; a witness that does not replay on the abstract clock is no cover; A replays', () => {
+    // `after(5)`, which has no guard, always fires before `after(10)`: B is entered on NO run, and the walk says so.
+    const plain = twoDwell();
+    expect(checkProperty(plain.model, plain.machineId, prop({ pattern: 'cover', scope: 'globally', p: 'state B' })).claim).toBe('not-covered');
+    // With a guard on it, which the rule does not look into, the walk offers `after(10)` as an event and finds a one-step witness
+    // into `B`; the interpreter's tick clock fires `after(5)` first, so the cover is withheld.
+    const { model, machineId } = twoDwell('true');
     expect(exploreMachine(model, machineId).timedTransitions.size).toBeGreaterThan(0);
     const row = checkProperty(model, machineId, prop({ pattern: 'cover', scope: 'globally', p: 'state B' }));
     expect(row.claim).toBe('inconclusive');
@@ -3699,7 +3701,8 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     // AND NO FAIL IS PUBLISHED OVER A RUN THE INTERPRETER CANNOT TAKE. A dwelling cycle whose longer
     // dwell the clocked interpreter never fires (a shorter dwell pre-empts it) is found by the untimed
     // walk and cannot be replayed: it is withheld (`verification/witness-not-replayed`), never printed
-    // as a fail. Without the replay gate this machine is a `fail` on a run no run takes.
+    // as a fail. Without the replay gate this machine is a `fail` on a run no run takes. (The shorter dwell has a guard:
+    // without one the walk itself leaves the longer one out, and the fail stands on the run that waits in A.)
     {
       const m = new Model();
       const f = new ModelFactory(m);
@@ -3708,7 +3711,7 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
       const a = f.state('A', sm.id);
       const b = f.state('B', sm.id);
       f.state('Z', sm.id);
-      f.transition(idle.id, a.id, { ownerId: sm.id, trigger: 'after(5)' });
+      f.transition(idle.id, a.id, { ownerId: sm.id, trigger: 'after(5)', guard: 'true' });
       f.transition(idle.id, b.id, { ownerId: sm.id, trigger: 'after(10)' });
       f.transition(b.id, idle.id, { ownerId: sm.id, trigger: 'back' });
       const v = checkProperty(m, sm.id, prop({ pattern: 'existence', scope: 'globally', p: 'state Z' }));

@@ -38,7 +38,7 @@ import { stringValue } from '@core/strings';
 import { noteText } from '../run-value';
 import { evaluateHeld, statedRational, type DecidedResult } from '../exact';
 import { errOf, exactOf, kept as keptNumber, plainOf } from '../run-number';
-import { anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
+import { bareNumberFault, anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
@@ -401,6 +401,7 @@ export function applyAssignment(
   // A name two features share ({@link seedStore}) stays unknown. One whose earlier value was `lost` is given a new one.
   const kept = nameKept(store, scope, target);
   if (store.has(kept) && store.get(kept) === undefined && lost?.has(kept) !== true) return undefined;
+  if (typeof raw !== 'string' && isRunScope(scope) && bareNumberFault(String(written), scope, target) !== undefined) return undefined;
   const v = evalStr(raw, store, scope, target);
   if (v === undefined) return undefined;
   store.set(kept, v);
@@ -416,6 +417,26 @@ export function nameKept(store: Map<string, unknown>, scope: Scope, name: string
   const known = scope.known(name);
   if (known !== name) store.delete(name);
   return known;
+}
+
+/** {@link bareNumberFault} of a text that may not be one an expression is read from. */
+function unitsUnsaid(text: string, scope: Scope, into?: string): string | undefined {
+  if (!isRunScope(scope)) return undefined;
+  try {
+    return bareNumberFault(text, scope, into);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why an assignment, `x := x + 1` or the element of one, has no value to give, in brackets, where its bare number is why; else nothing. */
+function whyNotAssigned(of: string | ElementRecord, scope: Scope): string {
+  const [into, text] =
+    typeof of === 'string'
+      ? [of.slice(0, of.indexOf('=')).trim().replace(/:$/, '').trim(), of.slice(of.indexOf('=') + 1)]
+      : [strAttr(of, 'target') ?? strAttr(of, 'referent') ?? strAttr(of, 'feature') ?? of.declaredName, of.attrs.value ?? strAttr(of, 'expression')];
+  const fault = into === undefined || text === undefined || (typeof of !== 'string' && typeof of.attrs.unit === 'string') ? undefined : unitsUnsaid(String(text), scope, unquoteName(into) ?? into);
+  return fault === undefined ? '' : ` (${fault})`;
 }
 
 /** The path an assignment changes, where it is one (`assign counter.count := 0;`, SysML v2 §7.17.9): the store has names only. */
@@ -529,6 +550,8 @@ interface RegionCache {
   merged: Map<ElementId, ElementRecord | null>;
   /** A machine's dwell reading ({@link dwellReading}), by its outermost state. */
   dwells: Map<ElementId, Map<ElementId, number | string>>;
+  /** How long one tick of a machine's clock is, by the root its waits are counted in ({@link clockStepOf}). */
+  steps: Map<ElementId, string>;
 }
 const REGION_CACHE = new WeakMap<Model, RegionCache>();
 /** The caches of walks read in an instance ({@link inInstance}), by instance. */
@@ -540,18 +563,18 @@ function cacheFor(model: Model): RegionCache {
     if (byInstance === undefined) INSTANCE_CACHE.set(model, (byInstance = new Map()));
     const hit = byInstance.get(INSTANCE.instance);
     if (hit && hit.rev === model.rev) return hit;
-    const fresh: RegionCache = { rev: model.rev, scopes: new Map(), regions: new Map(), inherited: new Map(), merged: new Map(), dwells: new Map() };
+    const fresh: RegionCache = { rev: model.rev, scopes: new Map(), regions: new Map(), inherited: new Map(), merged: new Map(), dwells: new Map(), steps: new Map() };
     byInstance.set(INSTANCE.instance, fresh);
     return fresh;
   }
   const hit = REGION_CACHE.get(model);
   if (hit && hit.rev === model.rev) return hit;
-  const fresh: RegionCache = { rev: model.rev, scopes: new Map(), regions: new Map(), inherited: new Map(), merged: new Map(), dwells: new Map() };
+  const fresh: RegionCache = { rev: model.rev, scopes: new Map(), regions: new Map(), inherited: new Map(), merged: new Map(), dwells: new Map(), steps: new Map() };
   REGION_CACHE.set(model, fresh);
   return fresh;
 }
 
-const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, starting: () => undefined, nameOf: () => undefined, isA: () => false, among: () => false, single: () => false, facetsOf: () => ({}) });
+const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, storedOf: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, starting: () => undefined, nameOf: () => undefined, isA: () => false, among: () => false, single: () => false, facetsOf: () => ({}) });
 
 /** The value scope a region's guards and effects are evaluated in. */
 export function regionScope(model: Model, regionId: ElementId): RunScope {
@@ -1494,9 +1517,10 @@ function dwellReading(model: Model, rootId: ElementId): Map<ElementId, number | 
   }
   if (new Set(united.map((i) => i.unit)).size === 1) {
     for (const i of united) out.set(i.tr.id, i.n);
+    cache.steps.set(rootId, `1 [${united[0]!.unit}]`);
     return out;
   }
-  const finest = Math.min(...united.map((i) => unitBySymbol(i.unit!)?.factorToSI ?? unitByName(i.unit!)!.factorToSI));
+  const finest = Math.min(...scaled.map((s) => (unitBySymbol(s.unit) ?? unitByName(s.unit))!.factorToSI));
   const counts = scaled.map((s) => s.si / finest);
   if (counts.some((c) => Math.abs(c - Math.round(c)) > 1e-9)) {
     refuseAll('the dwell durations are no whole numbers of the finest unit used');
@@ -1505,6 +1529,7 @@ function dwellReading(model: Model, rootId: ElementId): Map<ElementId, number | 
   const ints = counts.map(Math.round);
   const g = ints.reduce(gcd);
   scaled.forEach((s, k) => out.set(s.tr.id, ints[k] / g));
+  cache.steps.set(rootId, `${g} [${scaled.find((s) => (unitBySymbol(s.unit) ?? unitByName(s.unit))!.factorToSI === finest)!.unit}]`);
   return out;
 }
 
@@ -1519,6 +1544,14 @@ export function dwellTicks(tr: ElementRecord, model: Model): number | undefined 
   if (afterDuration(tr) === undefined) return undefined;
   const r = dwellReading(model, machineRootOf(model, tr)).get(tr.id);
   return typeof r === 'number' ? r : undefined;
+}
+
+/** How long one tick of the clock a run of the machine advances is, `10 [s]` for waits of 1 [min] and 50 [s]; `undefined` where its waits write no unit. */
+export function clockStepOf(model: Model, machineId: ElementId): string | undefined {
+  for (const t of machineRegion(model, machineId).descendants) {
+    if (dwellTicks(t, model) !== undefined) return cacheFor(model).steps.get(machineRootOf(model, t));
+  }
+  return undefined;
 }
 
 /** Why a dwell has no tick count, when the reason is one {@link dwellReading} names (units, a name), else `undefined`. */
@@ -2155,7 +2188,7 @@ function performAssignment(p: Performance, asg: ElementRecord): void {
   if (assignedPath(asg) !== undefined) p.refuse(`${quotedName(p.model, asg)} changes \`${assignedPath(asg)}\`, a feature named by a path`);
   if (target !== undefined) checkMeant(p, asg, unquoteName(target) ?? target, 'assigns');
   checkRead(p, asg, asg.attrs.value ?? strAttr(asg, 'expression'));
-  if (applyAssignment(asg, p.store, p.scope) === undefined) p.refuse(`${quotedName(p.model, asg)} assigns a value it cannot evaluate`);
+  if (applyAssignment(asg, p.store, p.scope) === undefined) p.refuse(`${quotedName(p.model, asg)} assigns a value it cannot evaluate${whyNotAssigned(asg, p.scope)}`);
   const local = target === undefined ? undefined : p.locals.get(unquoteName(target) ?? target);
   if (local !== undefined && target !== undefined) p.locals.set(unquoteName(target) ?? target, { ...local, known: true });
 }
@@ -2406,8 +2439,8 @@ function performAction(p: Performance, x: ElementRecord): void {
     if (foreign !== undefined) return r.refuse(foreign);
     if (from.length === 1) return performAction({ ...r, stack: q.stack }, from[0]!);
     const effect = strAttr(x, 'effect');
-    if (effect !== undefined && !inlineAssign(effect, r.store, r.scope) && isAssignmentText(effect)) r.refuse(`the effect \`${effect}\` of ${quotedName(model, x)} is an assignment it cannot evaluate`);
-    if (strAttr(x, 'target') !== undefined && applyAssignment(x, r.store, r.scope) === undefined) r.refuse(`${quotedName(model, x)} assigns a value it cannot evaluate`);
+    if (effect !== undefined && !inlineAssign(effect, r.store, r.scope) && isAssignmentText(effect)) r.refuse(`the effect \`${effect}\` of ${quotedName(model, x)} is an assignment it cannot evaluate${whyNotAssigned(effect, r.scope)}`);
+    if (strAttr(x, 'target') !== undefined && applyAssignment(x, r.store, r.scope) === undefined) r.refuse(`${quotedName(model, x)} assigns a value it cannot evaluate${whyNotAssigned(x, r.scope)}`);
     performSteps(r, x, model.children(x.id));
   };
   // The parameters of the whole line of generals are read where the action is performed, once: below, they are in scope.
@@ -2742,7 +2775,7 @@ function applyEffect(model: Model, tr: ElementRecord, store: Map<string, unknown
   if (tr.attrs.effectRef === true && !isAssignmentText(effect)) throw new EffectNotApplied(`the effect \`${effect}\` of ${quotedName(model, tr)} names an action by a path, which this interpreter does not follow (SysML v2 §7.18.3) — so no run or walk goes on past it with the store as if it had not run.`);
   if (isAssignmentText(effect)) {
     throw new EffectNotApplied(
-      `the effect \`${effect}\` of \`${model.qualifiedName(tr.id) || tr.id}\` is an assignment this interpreter cannot evaluate when the transition fires ` +
+      `the effect \`${effect}\` of \`${model.qualifiedName(tr.id) || tr.id}\` is an assignment this interpreter cannot evaluate when the transition fires${whyNotAssigned(effect, scope)} ` +
         '(SysML v2 §7.18.3) — so no run or walk goes on past it with the store as if it had not been written.',
     );
   }
@@ -3533,6 +3566,8 @@ export interface UndeterminedGuard {
   /** Why it is not decided though it has a value now ({@link askedLater}), and whether it is true now. */
   why?: string;
   now?: boolean;
+  /** Why it has no value though every name it reads has one: a bare number in it says no one thing ({@link bareNumberFault}). */
+  units?: string;
   /** What it says now is right as long as nothing beside the machine moves, and on this run nothing has had to ({@link Outside}). */
   stands?: boolean;
 }
@@ -3612,11 +3647,14 @@ export function stepCandidates(
           continue;
         }
         const guard = guardTextOf(tr)!;
+        const unresolved = resolveNames && why === undefined ? unresolvedGuardNames(guard, cfg.store, scope) : [];
+        const units = resolveNames && why === undefined && unresolved.length === 0 ? unitsUnsaid(guard, scope) : undefined;
         undetermined.push({
           transition: tr,
           guard,
           level,
-          unresolved: resolveNames && why === undefined ? unresolvedGuardNames(guard, cfg.store, scope) : [],
+          unresolved,
+          ...(units === undefined ? {} : { units }),
           ...(why === undefined ? {} : { why, now: verdict === 'holds' }),
         });
       } else if (verdict === 'holds') {
@@ -3638,6 +3676,20 @@ export const undecidedNow = (undetermined: readonly UndeterminedGuard[]): boolea
  * because none of those is a question this walk failed to answer. Only a guard
  * it could not evaluate is `'undetermined'`.
  */
+/**
+ * Is `tr`, out of the active state `sid`, a wait that is never over (`./waits`, 1): is there a shorter one without a guard out of
+ * that state, or out of one around it, which was entered no later?
+ */
+function comesTooLate(model: Model, cfg: MachineConfig, tr: ElementRecord, sid: ElementId): boolean {
+  if (afterDuration(tr) === undefined) return false;
+  const n = dwellTicks(tr, model);
+  if (n === undefined) return false;
+  const active = cfg.stack.slice(0, cfg.stack.indexOf(sid) + 1);
+  return regionTransitions(model, cfg.regionId).some(
+    (t) => t !== tr && afterDuration(t) !== undefined && active.includes(t.source![0]!) && t.target?.[0] !== undefined && guardTextOf(t) === undefined && (dwellTicks(t, model) ?? n) < n,
+  );
+}
+
 function matches(
   model: Model,
   cfg: MachineConfig,
@@ -3646,6 +3698,7 @@ function matches(
   input: StepInput,
   scope: Scope,
 ): GuardVerdict | undefined {
+  if (comesTooLate(model, cfg, tr, sid)) return undefined;
   if (input.kind === 'trigger') {
     if (!triggerEquals(tr, input.trigger)) return undefined;
   } else if (input.kind === 'completion') {
