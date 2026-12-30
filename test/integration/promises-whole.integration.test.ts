@@ -109,10 +109,13 @@ describe('a part by another name is that part', () => {
   it('and promised by both names is promised once', async () => {
     expect((await tree(by('ref part r : C = c1; satisfy P by c1;'))).events).toEqual(['P::P']);
   });
-  it.each([['ref part r : C default = c1;'], ['ref part r : C = if true ? c1 else c1;'], ['part c2 : C; ref part r : C = c1; bind r = c2;']])('which part %s is, is not told', async (names) => {
+  it.each([['ref part r : C default = c1;'], ['part c2 : C; attribute k : Real; ref part r : C = if k > 1.0 ? c1 else c2;'], ['part c2 : C; ref part r : C = c1; bind r = c2;']])('which part %s is, is not told', async (names) => {
     const { outcome, said } = await refine(by(names));
     expect(outcome).toBe('inconclusive');
     expect(said).toContain('satisfy P by');
+  });
+  it('and one that is the same either way is that part', async () => {
+    expect((await refine(by('ref part r : C = if true ? c1 else c1;'))).outcome).toBe('refined');
   });
   it('and as much in an heir that gives the part another name', async () => {
     expect((await refine(`${P} part def S0 { part c1 : C; ref part r : C = c1; } part def S :> S0 { part c2 :>> c1; } requirement Top { subject s : S; require constraint { s.c2.y >= 2.0 } } satisfy P by S0::r; satisfy Top by S;`)).outcome).toBe('refined');
