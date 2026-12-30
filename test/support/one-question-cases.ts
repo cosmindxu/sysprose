@@ -295,12 +295,34 @@ export const CASES: readonly Case[] = [
     sets: ['consistent', 'inconsistent'],
     bounds: { 'P::p::y': { at: [7, 7], released: ['none', 'none'] }, 'P::w::a::y': { at: NEVER, released: [5, 'none'] } },
   },
+  ...[':> a', '= a'].map((is): Case => ({
+    says: `what is said of a part by two names of it, \`r\` being \`${is}\`, is said of the part there is, once`,
+    model: `part def C { attribute z : Real; } part def W { part a : C; ref part r : C ${is}; satisfy q by r; satisfy q by a; } part w : W;
+      requirement q { subject s : C; attribute m : Real = s.z; require constraint { m <= 6.0 } }`,
+    goals: { 'P::q in P::w::a | m <= 6.0': 'open' },
+    broken: 0,
+    sets: ['consistent', 'consistent'],
+    bounds: { 'P::w::a::z': { at: ['none', 6], released: ['none', 6] } },
+  })),
   ...([['p : T0 { attribute :>> load = 50.0; }', '<=', 'fails', ['inconclusive', 'inconsistent']], ['p : T0;', '>=', 'fails', ['consistent', 'inconsistent']], ['p : T0;', '<=', 'holds', ['consistent', 'consistent']]] as const).map(([part, op, word, sets]): Case => ({
     // `bind m = s.load;` is of the part it is asked of: 50, and 1 by the default.
     says: `what the requirement binds to a value of its subject is that of the part: ${part} ${op}`,
     model: `part def T0 { attribute load : Real default = 1.0; } part ${part} requirement def RF { subject s : T0; attribute m : Real; bind m = s.load; require constraint { m ${op} 5.0 } } satisfy RF by p;`,
     goals: { [`P::RF in P::p | m ${op} 5.0`]: word },
     broken: word === 'fails' ? 1 : 0,
+    sets: [...sets],
+  })),
+  // The part has what its type has, and the limit is another: the `m` is that of the part it is asked of, 6, and not any number.
+  ...([
+    ['the body of the `satisfy`', 'part p : C6;', 'requirement q1 : R1; satisfy q1 by p { :>> lim = 5.0; }', { 'P::R1 in P::p (satisfy q1 by p)': 'fails' }, 1, ['consistent', 'inconsistent']],
+    ['the requirement', 'part p : C6;', 'requirement q1 : R1 { :>> lim = 5.0; } satisfy q1 by p;', { 'P::R1 in P::p': 'fails' }, 1, ['consistent', 'inconsistent']],
+    ['the body, of a part of a type', 'part def W { part a : C6; } part w : W { part :>> a { attribute :>> y = 3.5; } } part w2 : W;', 'requirement q1 : R1; satisfy q1 by W::a { :>> lim = 5.0; }', { 'P::R1 in P::w::a (satisfy q1 by w.a)': 'holds', 'P::R1 in P::w2::a (satisfy q1 by w2.a)': 'fails' }, 1, ['inconclusive', 'inconsistent']],
+    ['the requirement, of a part of a type', 'part def W { part a : C6; } part w2 : W;', 'requirement q1 : R1 { :>> lim = 5.0; } satisfy q1 by W::a;', { 'P::R1 in P::w2::a': 'fails' }, 1, ['consistent', 'inconsistent']],
+  ] as const).map(([who, parts, asks, goals, broken, sets]): Case => ({
+    says: `what the requirement binds to a value of its subject is that of the part, where ${who} says the limit`,
+    model: `part def C6 { attribute y : Real default = 6.0; } ${parts} requirement def R1 { subject s : C6; attribute lim : Real default = 1.0; attribute m : Real; bind m = s.y; require constraint { m <= lim } } ${asks}`,
+    goals: Object.fromEntries(Object.entries(goals).map(([g, w]) => [`${g} | m <= lim`, w])),
+    broken,
     sets: [...sets],
   })),
   {

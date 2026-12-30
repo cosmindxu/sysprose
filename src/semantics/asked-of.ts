@@ -39,8 +39,9 @@ export interface AskedAt {
   place: readonly string[];
   /** The `satisfy` that says more of the requirement in its body, where it is one that does: it is asked with that. */
   body?: ElementId;
-  /** The `satisfy` of the model that asks it, where one does. */
+  /** The `satisfy` of the model that asks it, where one does; and those that ask the same of the same part once more, by another name of it. */
   by?: ElementId;
+  also?: readonly ElementId[];
 }
 
 /** One that may be asked of a part, the one at `place` or any the subject may be, and of which it is not told. */
@@ -221,18 +222,21 @@ function askedIn(model: Model, promises: Promises, root: ElementRecord, read: Re
   const at: AskedAt[] = [];
   const opens: AskedOpen[] = [...adrift];
   const isOurs = (s: ElementRecord): boolean => (ids.has(s.id) || s.attrs.asked === true) && !read.has(`${root.id} ${s.id}`);
-  const seen = new Set<string>();
-  for (const { promise, part, place } of held) {
-    if (!isOurs(promise.satisfy)) continue;
-    const said = bodyIn(model, promise.satisfy);
-    const by = String(promise.satisfy.attrs.saidBy ?? promise.satisfy.id);
-    for (const requirement of promise.satisfy.target ?? []) {
+  const seen = new Map<string, ElementId[]>();
+  for (const { promise, part, place, also: others } of held) {
+    const [first, ...more] = [promise.satisfy, ...others].filter(isOurs);
+    if (first === undefined) continue;
+    const said = bodyIn(model, first);
+    const [by, ...same] = [first, ...more].map((s) => String(s.attrs.saidBy ?? s.id)) as [string, ...string[]];
+    for (const requirement of first.target ?? []) {
       const key = JSON.stringify([requirement, said.body ?? '', ...place]);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const before = seen.get(key);
+      if (before !== undefined) { before.push(by, ...same); continue; }
+      const also: ElementId[] = [...same];
+      seen.set(key, also);
       const type = typeOfSubject(model, requirement);
       if (type !== undefined && !conforms(model, part.id, type.id)) opens.push({ requirement, place, by, why: reasonNotOfType(model, requirement, place.at(-1) ?? effectiveNameOf(model, part) ?? '', type) });
-      else at.push({ requirement, part, place, by, ...said });
+      else at.push({ requirement, part, place, by, also, ...said });
     }
   }
   for (const { promise, place } of loose) if (isOurs(promise.satisfy)) for (const requirement of promise.satisfy.target ?? []) opens.push({ requirement, place, by: promise.satisfy.id, why: `\`${nameOf(model, requirement)}\` is said to be satisfied by \`${wordsOf(model, promise.satisfy)}\`, which by the letter is this part of every one: whether it is asked of this one is not told` });
@@ -345,12 +349,16 @@ function asker(model: Model, read: readonly { clause: ElementId; context: Elemen
   return { satisfies, saidBy, namesOne, notAsked, isAsked };
 }
 
-/** Those of `all`, each a clause read as it is written or in a context, that somebody asks, by the rule of {@link askedRows}. */
-export function askedAmong<T>(model: Model, all: readonly T[], of: (it: T) => { clause: ElementId; context: ElementId | undefined; isOfPath: boolean } | undefined): readonly T[] {
+/**
+ * Those of `all`, each a clause read as it is written or in a context, that somebody asks, by the rule of {@link askedRows}; with
+ * `orUntold`, those too of a requirement of which it is not told who it is asked of: what may be asked of a thing leaves its ends open.
+ */
+export function askedAmong<T>(model: Model, all: readonly T[], of: (it: T) => { clause: ElementId; context: ElementId | undefined; isOfPath: boolean } | undefined, orUntold = false): readonly T[] {
   if (!namesWho(model)) return all;
   const read = all.map((it) => ({ it, at: of(it) }));
-  const { isAsked } = asker(model, read.flatMap(({ at }) => (at?.context === undefined || at.isOfPath ? [] : [{ clause: at.clause, context: at.context }])));
-  return read.filter(({ at }) => at === undefined || at.isOfPath || isAsked(at.clause, at.context)).map(({ it }) => it);
+  const { isAsked, saidBy, satisfies, notAsked } = asker(model, read.flatMap(({ at }) => (at?.context === undefined || at.isOfPath ? [] : [{ clause: at.clause, context: at.context }])));
+  const isUntold = (clause: ElementId): boolean => [...(saidBy.get(clause) ?? [])].some((id) => (satisfies.get(id) ?? []).some((s) => notAsked(id, s, clause) !== undefined));
+  return read.filter(({ at }) => at === undefined || at.isOfPath || isAsked(at.clause, at.context) || (orUntold && isUntold(at.clause))).map(({ it }) => it);
 }
 
 /** The sentence of a check that is made at the places its requirement is asked of, and not as it is written. */
@@ -660,11 +668,16 @@ export function satisfiesPutInPlaces(model: Model): Model {
   if (written.length === 0) return model;
   const named = askedByName(model);
   const at = new Map<ElementId, { top: ElementRecord; it: AskedAt }[]>(written.map((s) => [s.id, []]));
+  /** Those that say nothing but what another says as well. */
+  const again = new Map<ElementId, { top: ElementRecord; it: AskedAt }[]>();
   const open = new Set<ElementId | undefined>();
   for (const top of model.all()) {
     if (!isTopOfModel(model, top)) continue;
     const its = named.of(top);
-    for (const it of its.at) at.get(it.by ?? '')?.push({ top, it });
+    for (const it of its.at) {
+      at.get(it.by ?? '')?.push({ top, it });
+      for (const by of it.also ?? []) again.set(by, [...(again.get(by) ?? []), { top, it }]);
+    }
     for (const o of its.open) open.add(o.by);
   }
   const attrs = new Map<ElementId, Record<string, AttrValue | undefined>>();
@@ -672,10 +685,13 @@ export function satisfiesPutInPlaces(model: Model): Model {
   const more: ElementRecord[] = [];
   for (const s of written) {
     const its = at.get(s.id)!;
-    if (its.length === 0 || open.has(s.id)) continue;
+    // One by a definition is said of any one of it as well, and is not said by what a part of it is asked.
+    const source = model.get(s.source?.[0] ?? '');
+    const all = [...its, ...(source !== undefined && isType(source) ? [] : (again.get(s.id) ?? []))];
+    if (all.length === 0 || open.has(s.id)) continue;
     const isInType = model.ancestors(s.id).some((a) => isType(a));
-    const [one] = its;
-    if (!isInType && its.length === 1 && isWrittenSo(model, s, one!)) continue;
+    const [one] = all;
+    if (!isInType && all.length === 1 && isWrittenSo(model, s, one!)) continue;
     attrs.set(s.id, { isInPlaces: true, isAbout: s.target![0] });
     targets.set(s.id, []);
     for (const { top, it } of its) {
@@ -684,7 +700,7 @@ export function satisfiesPutInPlaces(model: Model): Model {
       more.push({ id: `${s.id}::at::${it.requirement}::${top.id}::${pathOf(it.place)}`, eClass: 'Satisfy', ownerId: top.ownerId, source: [it.part.id], target: [it.requirement], attrs: { ...own, isAtPlace: true, ...withBody(it.body).attrs, ...chain } } as ElementRecord);
     }
   }
-  if (more.length === 0) return model;
+  if (attrs.size === 0) return model;
   const reading = readingBeside(model, more, attrs, targets);
   withoutPlaces.set(reading, model);
   return reading;

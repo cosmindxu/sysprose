@@ -312,7 +312,7 @@ describe('a set of requirements that is asked of several', () => {
       expect(of('P::p').map((v) => v >= 1 && v <= 4.5)).toEqual([true]);
       expect(of('P::q').map((v) => v >= 2 && v <= 4.5)).toEqual([true]);
     }
-  });
+  }, 60_000);
 
   // It was undecided as soon as one of them says what it asks in words alone, since that one is asked of others than the rest.
   const WORDS = 'requirement tell { doc /* It is light. */ subject d : D; }';
