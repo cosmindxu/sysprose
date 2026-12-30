@@ -51,14 +51,19 @@ describe('an assertion that calls a function nobody reads', () => {
     expect([words[0], words[2]]).toEqual(['refined', 'discharged']);
     expect(said[0]).toContain('Not read here: `NumericalFunctions::abs(q) <= 1.0`');
   });
-  it('of a value nothing else speaks of changes nothing', async () => {
-    expect((await answers({ ofD: `attribute u : Real; ${abs('u')}` })).words).toEqual(REFUTED);
+  it('of a value nothing else speaks of may be one no part meets, and so leaves the question open too', async () => {
+    const { words, said } = await answers({ ofD: `attribute u : Real; ${abs('u')}` });
+    expect(words).toEqual(OPEN);
+    for (const s of said) expect(s).toContain('whether there can be such a `P::s1` is not known: 1 statement(s) about it is not read: P::D::');
+  });
+  it('of a part of no such system changes nothing', async () => {
+    expect((await answers({ beside: `part def E { attribute u : Real; ${abs('u')} } part e : E;` })).words).toEqual(REFUTED);
   });
   it('of a value something else limits may leave no such part, and so no counterexample', async () => {
     // |u| <= 1 and u >= 5: there is no D.
     const { words, said } = await answers({ ofD: `attribute u : Real; ${abs('u')} assert constraint { u >= 5.0 }` });
     expect(words).toEqual(OPEN);
-    expect(said[0]).toContain('whether such a system can be is not known');
+    expect(said[0]).toContain('whether there can be such a `P::s1` is not known');
   });
 });
 
@@ -99,15 +104,19 @@ describe('a number of a part nobody promises anything of', () => {
     return { words: [top.outcome, tree.groups.find((g) => g.top.qualifiedName === 'P::top')!.outcome], said: top.obligations.map((o) => o.detail).join(' ') };
   };
   it.each([
-    ['fixed', 'attribute v : Real = 1.0;', undefined],
     ['a default', 'attribute v : Real default = 1.0;', undefined],
     ['a default, of a part of its own', 'attribute v : Real default = 1.0;', 'part r : L; attribute t : Real = c.y + r.v;'],
-    ['fixed where the part is', 'attribute v : Real;', 'part r : L { attribute :>> v = 1.0; } attribute t : Real = c.y + r.v;'],
     ['fixed, and bound to one of the system', 'attribute v : Real = 1.0;', 'ref part r : L; attribute k : Real; bind k = r.v; attribute t : Real = c.y + k;'],
   ])('is not left aside: %s', async (_name, L, S) => {
     const { words, said } = await outcome(L, S);
     expect(words).toEqual(['inconclusive', 'inconclusive']);
     expect(said).toContain('`v == 1`');
+  });
+  it.each([
+    ['by its type', 'attribute v : Real = 1.0;', undefined],
+    ['where the part is', 'attribute v : Real;', 'part r : L { attribute :>> v = 1.0; } attribute t : Real = c.y + r.v;'],
+  ])('proves, where it is fixed %s and a formula of the system reads it', async (_name, L, S) => {
+    expect((await outcome(L, S)).words).toEqual(['refined', 'cut-sets']);
   });
   it('and refutes where it breaks what is owed', async () => {
     const { words, said } = await outcome('attribute v : Real = 9.0;');

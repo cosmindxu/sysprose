@@ -106,6 +106,9 @@ const MOST = 5000;
 
 const keyOf = (f: Fact): string => [f.row.element.id, f.place, f.of ?? '', ...f.vars.map((v) => v.qualifiedName)].join('\n');
 
+/** The element a row's id begins with: `x@P::s1` and `x#2` are of x. */
+const baseOf = (id: ElementId): ElementId => id.replace(/[#@].*$/, '') as ElementId;
+
 export class FactIndex {
   private readonly asserts = new Map<ElementId, Obligation[]>();
   private readonly values = new Map<ElementId, Obligation[]>();
@@ -114,6 +117,8 @@ export class FactIndex {
   /** What `assert s1.c.ok;` asserts, by what that stands in: a constraint of another, which has its rows where it is written. */
   private readonly naming = new Map<ElementId, { el: ElementRecord; path: string[] }[]>();
   private readonly looseNaming: { el: ElementRecord; path: string[] }[] = [];
+  /** Whether what is written there was read, wherever it was met, by the element's id. */
+  private readonly met = new Map<ElementId, boolean>();
   /** The rows of each constraint, asserted or not. */
   private readonly bodies = new Map<ElementId, Obligation[]>();
   private readonly roots = new Map<string, ElementRecord>();
@@ -150,8 +155,7 @@ export class FactIndex {
       const el = o.source === 'assert' || o.source === 'constraint' ? rowElement(model, o) : undefined;
       if (el !== undefined && isOwn) put(this.bodies, el.id, o);
       if (el !== undefined && naming.has(el.id)) continue;
-      // `constraint :>> lim { … }` is the asserted `lim`, and so asserted.
-      if (o.role !== 'axiom' && !(el !== undefined && isOwn && this.isAsserted(el))) continue;
+      if (o.role !== 'axiom') continue;
       if (o.source === 'feature-value') put(this.values, o.instance?.baseId ?? o.element.id, o);
       else if (el !== undefined && isOwn) {
         const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
@@ -168,11 +172,6 @@ export class FactIndex {
       const name = effectiveQualifiedName(model, el.id);
       if (!this.roots.has(name)) this.roots.set(name, el);
     }
-  }
-
-  /** Is it a constraint that is asserted, or one that is such a one? */
-  private isAsserted(el: ElementRecord): boolean {
-    return [el, ...(el.attrs.requirementRole === undefined ? generalizationsOf(this.model, el.id) : [])].some((g) => g.attrs.isLibrary !== true && g.attrs.requirementRole === 'assert');
   }
 
   private ownerOf(el: ElementRecord | undefined): ElementRecord | undefined {
@@ -425,6 +424,7 @@ export class FactIndex {
       unreadRowRefusal(o) ??
       (o.encodable === true && !isRead(o) ? { reason: 'unread-definition', detail: 'it calls a function that is not read here' } : undefined) ??
       (o.encodable !== true ? o.encodable : whole === undefined ? undefined : { reason: 'unread-definition', detail: `\`${whole.path}\` is there with all it has, and what that says of each is not read` });
+    this.note(o.element.id, refusal === undefined);
     const holder = at.find((p) => !['AttributeUsage', 'PortUsage'].includes(p.chain.at(-1)?.eClass ?? ''))?.name;
     const fact: Fact = { row: o, vars, place: at[0]?.name ?? '', ...(holder === undefined || holder === at[0]?.name ? {} : { part: holder }), kind, soft, through: [...through] };
     // Not all it names is among what it reads.
@@ -442,6 +442,15 @@ export class FactIndex {
     return { ...fact, refusal, ...(said === undefined || o.readsAnything === true || (o.unreadDeps ?? []).some((id) => !isAmong(id)) ? {} : { about: said }) };
   }
 
+  /** Is the statement `id` one that is read here, at each part it was met at? By where it stands in a system more is than by where it is written. */
+  reads(id: ElementId): boolean {
+    return this.met.get(baseOf(id)) === true;
+  }
+  /** `id` was met, and read or not. */
+  note(id: ElementId, isRead: boolean): void {
+    this.met.set(baseOf(id), isRead && this.met.get(baseOf(id)) !== false);
+  }
+
   /** What `assert s1.c.ok;` says, written in the part `at` begins with: what `ok` says, of the part that has it. */
   private ofNamed(at: Levels, { el, path }: { el: ElementRecord; path: string[] }): Fact[] {
     const to = this.reach(at, el, path);
@@ -453,7 +462,9 @@ export class FactIndex {
     const owner = rows && this.ownerOf(rows.g);
     const has = levelsOf(to).slice(1);
     if (rows === undefined || owner === undefined) return unread([has[0]?.name]);
-    return rows.rows.map((o) => this.placed(o, owner, has, 'assert', false));
+    const facts = rows.rows.map((o) => this.placed(o, owner, has, 'assert', false));
+    this.note(el.id, facts.every((f) => f.refusal === undefined));
+    return facts;
   }
 
   /** What gives `f` a value: the nearest, and each fixed one that redefines away none of it. */
@@ -512,6 +523,7 @@ export class FactIndex {
 
   /** A statement the worklist has no row for, or none that says what it does: `el` says `says` of `about`. */
   unlisted(el: ElementRecord, at: Place, says: string, detail: string, about: readonly (string | undefined)[], more: Partial<Fact> = {}): Fact {
+    this.note(el.id, false);
     const row: Obligation = {
       requirement: null,
       shortId: '',
