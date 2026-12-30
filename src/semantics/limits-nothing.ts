@@ -44,10 +44,10 @@ const takesAny = (model: Model, f: ElementRecord): boolean => restrictedDomainOf
 const isLimitedByType = (model: Model, f: ElementRecord): boolean =>
   [f, ...redefinedClosure(model, f)].some((g) => !takesAny(model, g) || model.typesOf(g.id).some((t) => [t, ...generalizationsOf(model, t.id)].some((x) => x.eClass === 'EnumerationDefinition' || (isOfUser(x) && model.descendants(x.id).some((k) => k.eClass === 'ConstraintUsage' || isBindingEdge(k) || isValued(k))))));
 
-/** Has the expression a value for each value of what it reads? A function may have none for some, and so has a quotient; one of a number, `sqrt(2)`, has. One put together, `new Translation((x, 0.0))`, has. */
+/** Has the expression a value for each value of what it reads? A function may have none for some, and so has a quotient; a sum has one, and one of a number, `sqrt(2)`. One put together, `new Translation((x, 0.0))`, has. */
 function hasValueAlways(value: unknown): boolean {
   if (typeof value !== 'string') return true;
-  const rest = value.replace(/\bnew\s+[\w:']+/g, '').replace(/\b(?:sqrt|sin|cos|tan)\(\s*[1-9][\d.]*(?:\s*\*\s*pi)?(?:\s*\/\s*[1-9][\d.]*)?\s*\)/g, '1').replace(/\/\s*[1-9][\d.]*/g, '');
+  const rest = value.replace(/\bnew\s+[\w:']+|\bsum(?=\()/g, '').replace(/\b(?:sqrt|sin|cos|tan)\(\s*[1-9][\d.]*(?:\s*\*\s*pi)?(?:\s*\/\s*[1-9][\d.]*)?\s*\)/g, '1').replace(/\/\s*[1-9][\d.]*/g, '');
   return !/[\w']\s*\(|[/%^]|\*\*/.test(rest);
 }
 
@@ -65,17 +65,21 @@ export function idleValues(model: Model, all: readonly ElementRecord[], readers:
   if (values.length === 0) return new Set();
   const texts = new Texts(model);
   const named = new Named(model);
-  // Who reads one that is said elsewhere the account does not tell: it goes by its name.
-  const names = (f: ElementRecord): string[] => [...redefinedNames(f), effectiveNameOf(model, f) ?? []].flat();
+  // Who reads one that is said elsewhere the account does not tell: it goes by its name, and the result of a calculation by that of each
+  // such calculation. The subject of a requirement that asks nothing is read by nobody but who names the requirement.
+  const nameOf = (f: ElementRecord | undefined): string[] => [(f === undefined ? undefined : effectiveNameOf(model, f)) ?? []].flat();
+  const names = (f: ElementRecord): string[] =>
+    isResult(f) ? [f, ...model.all().filter((e) => isOfUser(e) && generalizationsOf(model, e.id).some((g) => g.id === f.id))].flatMap(nameOf)
+      : isOfNoDemand(model, f) ? nameOf(model.get(f.ownerId ?? '')) : [...redefinedNames(f), ...nameOf(f)];
   const pool = new Set([...values, ...texts.ofLibrary()]);
-  for (const f of pool) for (const id of names(f).flatMap((n) => texts.saying(n))) { const by = model.require(id); if (isValued(by) && names(by).length > 0) pool.add(by); }
-  const local = [...pool].filter((f) => isIdleBut(model, named, f, texts) && !readers.isGivenElse(f));
+  for (const f of pool) for (const id of names(f).flatMap((n) => texts.saying(n))) { const by = model.require(id); if (isResult(by) || (isValued(by) && (names(by).length > 0 || isOfNoDemand(model, by)))) pool.add(by); }
+  const local = [...pool].filter((f) => isResult(f) || isOfNoDemand(model, f) || (isIdleBut(model, named, f, texts) && !readers.isGivenElse(f)));
   const idle = new Set(known);
   // One that is read by itself, in a ring of equations, is no such one.
   for (let grew = true; grew; ) {
     grew = false;
     for (const f of local) {
-      if (idle.has(f.id) || ![...readers.of(f), ...names(f).flatMap((n) => texts.saying(n))].every((id) => id === f.id || idle.has(id))) continue;
+      if (idle.has(f.id) || ![...readers.of(f), ...names(f).flatMap((n) => texts.saying(n))].every((id) => id === f.id || idle.has(id) || isJoiningOnly(model, id))) continue;
       idle.add(f.id);
       grew = true;
     }
@@ -93,10 +97,30 @@ const isThing = (model: Model, f: ElementRecord): boolean =>
 const isUnlimited = (model: Model, type: ElementRecord | undefined): boolean => type !== undefined && [type, ...generalizationsOf(model, type.id)].filter(isOfUser).every((g) => [g, ...model.descendants(g.id)].every((k) =>
   k.eClass !== 'ConstraintUsage' && !isBindingEdge(k) && ['typeRef', 'specializes', 'references', 'redefines'].every((x) => k.attrs[x] === undefined) && (!isUsage(k.eClass) || (STEP_KINDS.has(k.eClass) ? model.typesOf(k.id).length === 0 : hasValueAlways(k.attrs.value) && takesAny(model, k)))));
 
+/** Is it a calculation or an analysis that says what it results in? It asserts nothing. */
+const isResult = (e: ElementRecord): boolean => /^(?:Calculation|AnalysisCase)(?:Usage|Definition)$/.test(e.eClass);
+
+/** What may stand in one that says nothing. */
+const SAYS_WHAT_IT_IS = /^(?:(?:Port|Reference|Part|Item|Attribute)Usage|FeatureTyping|Specialization|Subclassification|(?:Reference)?Subsetting|Redefinition|Documentation|Comment|TextualRepresentation)$/;
+/** Is nothing asked, asserted or given by `e`, by what is in it or by what it is one of, a flow among it, and is all of that found? */
+const saysNothing = (model: Model, e: ElementRecord): boolean => [e, ...generalizationsOf(model, e.id)].filter(isOfUser).every((g) => [g, ...model.descendants(g.id)].every((k) =>
+  (k === g || SAYS_WHAT_IT_IS.test(k.eClass)) && !hasExpression(k) && (!isValued(k) || k.attrs.requirementRole === 'subject') && ['typeRef', 'specializes', 'references', 'redefines'].every((x) => k.attrs[x] === undefined)));
+const hasExpression = (e: ElementRecord): boolean => typeof e.attrs.expression === 'string' && e.attrs.expression.trim() !== '';
+
+/** Is it the subject of a requirement that asks nothing? */
+const isOfNoDemand = (model: Model, f: ElementRecord): boolean => { const of = f.attrs.requirementRole === 'subject' && f.ownerId !== null ? model.get(f.ownerId) : undefined; return of !== undefined && (of.attrs.requirementRole === 'objective' || /^Requirement(?:Usage|Definition)$/.test(of.eClass)) && saysNothing(model, of); };
+
+/** Is it a connection, or in one, that says no more than what is joined to what? */
+const isJoiningOnly = (model: Model, id: ElementId): boolean => { const c = [model.require(id), ...model.ancestors(id)].find((e) => /^(?:Connection|Interface)Usage$/.test(e.eClass)); return c !== undefined && saysNothing(model, c); };
+
+/** Is it there for the end of such a connection alone, as the hub of `connect axle.mount to wheel.hub`? */
+const isEndOnly = (model: Model, k: ElementRecord): boolean => k.attrs.implicit === true && !isValued(k) && model.children(k.id).every((c) => !isUsage(c.eClass)) &&
+  [...model.relationshipsTo(k.id), ...model.relationshipsFrom(k.id)].filter(isOfUser).every((r) => /^(?:Redefinition|FeatureTyping|Subsetting)$/.test(r.eClass) || isJoiningOnly(model, r.id));
+
 /** Is all in order with `f` but, it may be, who reads it? */
 function isIdleBut(model: Model, named: Named, f: ElementRecord, texts: Texts): boolean {
-  if (!isValued(f) || !isUsage(f.eClass) || f.attrs.initialValue === true || !hasValueAlways(f.attrs.value) || !texts.hasAllOf(f) || isLimitedByType(model, f)) return false;
-  if (['typeRef', 'specializes', 'references', 'sourceChain'].some((k) => f.attrs[k] !== undefined) || model.children(f.id).some((k) => isUsage(k.eClass) || isBindingEdge(k))) return false;
+  if (!isValued(f) || !isUsage(f.eClass) || f.attrs.initialValue === true || !hasValueAlways(f.attrs.value) || !texts.hasAllOf(f)) return false;
+  if (['typeRef', 'specializes', 'references', 'sourceChain'].some((k) => f.attrs[k] !== undefined) || model.children(f.id).some((k) => (isUsage(k.eClass) && !isEndOnly(model, k)) || isBindingEdge(k))) return false;
   // What subsets it has its values, and one that redefines it may say more of it.
   const saysMore = (id: ElementId): boolean => { const g = model.get(id); return g !== undefined && (isValued(g) || model.children(id).length > 0); };
   if (model.relationshipsTo(f.id).some((r) => isOfUser(r) && (/Subsetting$/.test(r.eClass) || (r.eClass === 'Redefinition' && (r.source ?? []).some(saysMore))))) return false;
@@ -104,14 +128,16 @@ function isIdleBut(model: Model, named: Named, f: ElementRecord, texts: Texts): 
   const list = typeof f.attrs.value === 'string' ? (/^\(([^()]*)\)$/.exec(f.attrs.value.trim())?.[1] ?? f.attrs.value).split(',').map((x) => x.trim()) : [];
   if (count !== undefined && !/^(?:[01]\.\.)?\*$/.test(String(count)) && String(count) !== String(Math.max(1, list.length))) return false;
   if (redefinedNames(f).length > 0 && (!isOfLibrary(model, f) || texts.givesAnother(f, redefinedNames(f)))) return false;
-  if (!isThing(model, f)) return true;
+  if (!isThing(model, f)) return !isLimitedByType(model, f);
   // One that is given as another, or as several, says of these what it is itself.
   return list.length > 0 && list.every((name) => {
     // One more of a type of which nothing is asserted there can be.
     const type = /^new\s+([\w:]+)\(\s*\)$/.exec(name)?.[1];
     if (type !== undefined) return isUnlimited(model, resolveFullName(model, type, f.ownerId));
-    const to = isPlainName(name) ? named.follow(namesIn(name), f.ownerId) : undefined;
-    if (to === undefined) return false;
+    // The second of four there is, `wheel#(2)`.
+    const [, path = name, nth] = /^(.*\S)\s*#\s*\(\s*([1-9]\d*)\s*\)$/.exec(name) ?? [];
+    const to = isPlainName(path) ? named.follow(namesIn(path), f.ownerId) : undefined;
+    if (to === undefined || (nth !== undefined && Number(/^\d+/.exec(String([to, ...redefinedClosure(model, to)].find((g) => g.attrs.multiplicity !== undefined)?.attrs.multiplicity))?.[0] ?? 0) < Number(nth))) return false;
     const line = new Set([to.id, ...generalizationsOf(model, to.id).map((g) => g.id)]);
     return generalizationsOf(model, f.id).every((g) => !isOfUser(g) || line.has(g.id));
   });
