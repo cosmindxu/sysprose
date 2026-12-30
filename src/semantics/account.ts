@@ -985,7 +985,10 @@ function statedIn(reading: Model): Model {
   const hit = stated.get(reading);
   if (hit?.rev === reading.rev) return hit.model;
   const written = writtenModel(reading);
-  const asked = reading.ofKind('Satisfy').filter((s) => !written.has(s.id) && [s.ownerId, ...(s.source ?? []), ...(s.target ?? [])].every((id) => id !== null && written.has(id)));
+  // A reading has what stands at the root of a file in an element for the file; as it is written, it is in none.
+  const owner = (s: ElementRecord): ElementId | null => (s.ownerId !== null && reading.get(s.ownerId)?.attrs.isFile === true ? null : s.ownerId);
+  const asked = reading.ofKind('Satisfy').filter((s) => !written.has(s.id) && [owner(s), ...(s.source ?? []), ...(s.target ?? [])].every((id) => id === null || written.has(id)))
+    .map((s) => (owner(s) === s.ownerId ? s : { ...s, ownerId: owner(s) }));
   const model = asked.length === 0 ? written : written.readingWith(new Map(), new Map(), asked);
   stated.set(reading, { rev: reading.rev, model });
   return model;

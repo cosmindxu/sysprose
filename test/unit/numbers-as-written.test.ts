@@ -36,8 +36,9 @@ const PAST = `  assert constraint e_T { 1e400 > 1e399 } assert constraint f_T { 
   attribute l : Real = 1e300; assert constraint d_F { l * l == l * l * 2.0 } assert constraint e2_F { l * l / l == 1.0 }`;
 
 describe('a number the storage does not hold', () => {
+  // The requirement `r` is asked of `a`, which a proof has a row for.
   it('is itself and no other, in a value, a relation, a list of parts and a requirement', async () => {
-    for (const [body, rows] of [[LONG, 15], [LONG_ELSEWHERE, 12]] as const) expect(await held(body)).toEqual({ wrong: [], undecided: [], rows });
+    for (const [body, rows] of [[LONG, 15], [LONG_ELSEWHERE, 13]] as const) expect(await held(body)).toEqual({ wrong: [], undecided: [], rows });
   }, 60_000);
 
   it('decides nothing where it is too large or too small, and so with a result', async () => {
