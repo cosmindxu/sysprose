@@ -52,6 +52,32 @@ describe('where-used and impact', () => {
   });
 
   it.each([
+    ['in the definition that has the parts', 'part def H { part a : W; part b : W; connect a.p to b.p; } part h : H;', 'P::H', 'ConnectionUsage'],
+    ['in the package', 'part a : W; part b : W; interface a.p to b.p;', 'P', 'InterfaceUsage'],
+    ['in a part, through a reference (::>)', 'part h { part a : W; part b : W; ref part r ::> a; connect r.p to b.p; }', 'P::h', 'ConnectionUsage'],
+    ['through a reference (=)', 'part h { part a : W; part b : W; ref part r : W = a; connect r.p to b.p; }', 'P::h', 'ConnectionUsage'],
+    ['through a special of the type', 'part def V :> W; part h { part a : V; part b : V; bind a.p = b.p; }', 'P::h', 'BindingConnectorAsUsage'],
+    ['one step further in', 'part def C { part w : W; } part h { part c : C; part b : W; flow c.w.p to b.p; }', 'P::h', 'Flow'],
+  ])('find a connection to a port that comes from the type, %s', async (_, body, by, via) => {
+    const { direct, all, name } = await used(`port def Pt; part def W { port p : Pt; } ${body}`, 'P::W::p');
+    const row = direct.references.find((r) => r.via === via);
+    expect(row?.relatedElements.map((e) => e.qualifiedName)).toEqual([by]);
+    expect(direct.usedBy.map((u) => u.qualifiedName)).toEqual(['P::Pt', by]);
+    expect(all.impacted.slice(0, 2).map((i) => `${i.depth} ${i.via} ${name(i.element.id)}`)).toEqual(['1 FeatureTyping P::Pt', `1 ${via} ${by}`]);
+  });
+
+  it('give the port at the other end, and the connection to who asks for the part in its path', async () => {
+    const body = 'part def W { port p; } part def V { port q; } part h { part a : W; part b : V; connect a.p to b.q; }';
+    expect((await used(body, 'P::W::p')).direct.usedBy.map((u) => u.qualifiedName)).toEqual(['P::V::q', 'P::h']);
+    expect((await used(body, 'P::h::a')).direct.references.map((r) => r.via)).toEqual(['FeatureTyping', 'ConnectionUsage']);
+  });
+
+  it('say where a name is that was not found, also in what is kept as it stands', async () => {
+    const { direct } = await used('part def W { attribute m : Real = 2.0; } part w : W; part x { constraint c { v.m <= 3.0 } }', 'P::W::m');
+    expect(direct.notFollowed.map((n) => [n.name, n.in.qualifiedName])).toEqual([['v.m', 'P::x::c']]);
+  });
+
+  it.each([
     ['::>', 'ref part r : A ::> a;', 'connect r.p to b.p;'],
     ['=', 'ref part r : A = a;', 'interface r.p to b.p;'],
     ['the other way round', 'ref part r : A ::> a;', 'connect b.p to r.p;'],

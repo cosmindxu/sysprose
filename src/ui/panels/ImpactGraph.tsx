@@ -7,6 +7,7 @@
  */
 
 import { useMemo } from 'react';
+import { whereUsed } from '@api/index';
 import type { Model, ElementId } from '@core/index';
 
 const MAX_NEIGHBOURS = 12;
@@ -19,18 +20,12 @@ interface Neighbour {
 
 function neighboursOf(model: Model, id: ElementId): Neighbour[] {
   const acc = new Map<string, Neighbour>();
-  for (const e of model.edgesInTextOrder(model.edgesOf(id))) {
-    if (e.id === id) continue;
-    const onSource = (e.source ?? []).includes(id);
-    const others = (onSource ? e.target : e.source) ?? [];
-    const dir = onSource ? 'out' : 'in';
-    for (const oid of others) {
-      if (oid === id) continue;
-      const oe = model.get(oid);
-      if (!oe) continue;
-      const label = oe.declaredName || oe.declaredShortName || `«${oe.eClass}»`;
-      const prev = acc.get(oid);
-      if (!prev) acc.set(oid, { id: oid, label, dir });
+  for (const { role, relatedElements } of whereUsed(model, id).references) {
+    const dir = role === 'source' ? 'out' : 'in';
+    for (const oe of relatedElements) {
+      const label = oe.declaredName || model.get(oe.id)?.declaredShortName || `«${oe.eClass}»`;
+      const prev = acc.get(oe.id);
+      if (!prev) acc.set(oe.id, { id: oe.id, label, dir });
       else if (prev.dir !== dir) prev.dir = 'both';
     }
   }

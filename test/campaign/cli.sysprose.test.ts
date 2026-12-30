@@ -967,11 +967,13 @@ describe('L7 — sysprose reporting command', () => {
     ]);
     expect(matrixText.stdout).toContain('13 declared type(s) this walk cannot follow');
 
-    // Asked about a TYPE, the walk finds no edge — and says how many written
-    // typings name it anyway.
+    // Asked about a TYPE, the walk finds the three attributes written with it,
+    // though no edge leads from them to it — and says that of each.
     const used = await run(['where-used', UAV, '--element', 'ISQBase::MassValue']);
     expect(used.code).toBe(0);
-    expect(used.stdout).toContain('nothing references it');
+    for (const user of ['BatteryPack::mass', 'PayloadGimbal::mass', 'AirVehicle::mtow']) {
+      expect(used.stdout).toContain(`1  UAVSurveillanceSystem::${user}  via FeatureTyping from MassValue`);
+    }
     expect(used.stdout).toContain('3 declared type(s) this walk cannot follow');
 
     // And asked about one of those attributes, it counts its own.

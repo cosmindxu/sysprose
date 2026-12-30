@@ -166,7 +166,7 @@ export class Model {
   private _passedOver = false;
   /** Lazy containment pre-order ranks ({@link edgesInTextOrder}), keyed by rev. */
   private _rankRev = -1;
-  private _rank = new Map<ElementId, number>();
+  private _rankOf: (id: ElementId) => number | undefined = () => undefined;
 
   constructor() {
     this.childrenIndex.set(null, []);
@@ -513,7 +513,7 @@ export class Model {
     const rank = this.containmentRank();
     const key = (e: ElementRecord): [number, number] => {
       const at = isSpecialization(e.eClass) && e.ownerId !== null ? e.ownerId : e.id;
-      return [rank.get(at) ?? Number.MAX_SAFE_INTEGER, BIND_FAMILY[e.eClass] ?? 0];
+      return [rank(at) ?? Number.MAX_SAFE_INTEGER, BIND_FAMILY[e.eClass] ?? 0];
     };
     return edges
       .map((e, i) => ({ e, i, k: key(e) }))
@@ -521,9 +521,12 @@ export class Model {
       .map((x) => x.e);
   }
 
-  /** Where each element stands in the containment pre-order, kept per revision ({@link edgesInTextOrder}). */
-  private containmentRank(): Map<ElementId, number> {
-    if (this._rankRev === this._rev) return this._rank;
+  /**
+   * Where an element stands in the containment pre-order, kept per revision ({@link edgesInTextOrder}). The walk goes on only as far
+   * as it is asked: what the user wrote comes first, and the library, ten times as large, is seldom reached.
+   */
+  private containmentRank(): (id: ElementId) => number | undefined {
+    if (this._rankRev === this._rev) return this._rankOf;
     const rank = new Map<ElementId, number>();
     // The user's roots first, then the library's: the text a terminal reads writes the model's packages and
     // merges the library after them, whichever order this model lists its roots in (a package made or dragged
@@ -531,16 +534,18 @@ export class Model {
     const roots = this.rootIds();
     const isLib = (i: ElementId): boolean => this.elements.get(i)?.attrs.isLibrary === true;
     const stack = [...roots.filter((i) => !isLib(i)), ...roots.filter(isLib)].reverse();
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (rank.has(cur)) continue;
-      rank.set(cur, rank.size);
-      const kids = this.childrenIndex.get(cur) ?? [];
-      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
-    }
-    this._rank = rank;
+    this._rankOf = (id) => {
+      while (!rank.has(id) && stack.length > 0) {
+        const cur = stack.pop()!;
+        if (rank.has(cur)) continue;
+        rank.set(cur, rank.size);
+        const kids = this.childrenIndex.get(cur) ?? [];
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
+      }
+      return rank.get(id);
+    };
     this._rankRev = this._rev;
-    return rank;
+    return this._rankOf;
   }
 
   /** Relationships whose `source` includes `id`. */

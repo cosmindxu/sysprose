@@ -28,7 +28,6 @@ import {
   connectivityReport,
   impactClosure,
   isUserElement,
-  CONNECTION_KINDS,
   orphanReport,
   promptsFor,
   requirementSatisfaction,
@@ -286,55 +285,27 @@ describe('examples/uav-isr.sysml — what nothing uses, and what a change reache
     expect(all.impacted.map((i) => i.depth)).toEqual([1, 1, 1, 2, 2]);
   });
 
-  it('never reports an element of this model as reached across a wire', () => {
-    // The limit `impactClosure` documents, pinned as a measurement on the file
-    // the docs point at rather than left as prose. Every connection here is
-    // written under a part usage, so both its ends are usage-scoped copies and
-    // the wire costs three hops — out to the near copy, across, back down to
-    // the far declaration — while the two ports it joins share a port
-    // definition and are two hops apart up and down it. The typing detour
-    // therefore always arrives first and the visited set closes the far port
-    // before the cable reaches it.
+  it('reaches the ports a port is wired to, and what holds the connections', () => {
+    // `powerOut` is declared on `BatteryPack`, and five connections in `AirVehicle` join the one of its battery to a `powerIn`.
+    // The model holds each of them at copies of the two ports; the report names the ports, each connection, and `AirVehicle`,
+    // over which the requirements on the vehicle are reached.
     const own = model.all().filter((e) => isUserElement(model, e));
     expect(own).toHaveLength(113);
-    // Swept to the COMPLETE closure, not to some depth that happens to be
-    // deep enough: "no reported element is ever reached across a wire" is a
-    // claim about every hop this model has, and a bounded sweep only says the
-    // cable had not arrived YET. `CONNECTION_KINDS` rather than a hand-written
-    // pattern for the same reason — a `/Connection|Flow|Interface/` matches
-    // three of the eight kinds the walk calls a wire, so a `Connector`, an
-    // `Allocation` or a `BindingConnectorAsUsage` would pass this pin silently.
-    const reached = own.flatMap(
-      (e) => impactClosure(model, e.id, Number.POSITIVE_INFINITY).impacted,
-    );
-    expect(reached.length).toBeGreaterThan(0);
-    expect(reached.filter((i) => CONNECTION_KINDS.has(i.via))).toEqual([]);
-
-    // The mechanism, on the one port the doc comment names. `powerOut` is
-    // declared on `BatteryPack` and wired to five `powerIn` ports through its
-    // usage-scoped copy under `AirVehicle::battery`.
     const powerOut = own.find((e) => model.qualifiedName(e.id).endsWith('BatteryPack::powerOut'))!;
     const closure = impactClosure(model, powerOut.id, 99);
-    // The five far ends ARE in the answer — reached at depth 2 through the
-    // shared `PowerPort` definition, alongside nothing else, because on this
-    // model the ports of that definition and the ports wired to `powerOut` are
-    // the same six elements. A reader cannot tell a wire from a shared type
-    // here; `connectivityReport` is what answers that question.
-    expect(closure.impacted.map((i) => `${i.depth} ${i.via} ${i.element.declaredName}`)).toEqual([
-      '1 FeatureTyping PowerPort',
-      '2 FeatureTyping powerIn',
-      '2 FeatureTyping powerIn',
-      '2 FeatureTyping powerIn',
-      '2 FeatureTyping powerIn',
-      '2 FeatureTyping powerIn',
+    const at = (depth: number): string[] => closure.impacted.filter((i) => i.depth === depth).map((i) => `${i.via} ${i.element.qualifiedName.replace('UAVSurveillanceSystem::', '')}`).sort();
+    expect(at(1)).toEqual([
+      'ConnectionUsage AirVehicle',
+      ...['powerToComputer', 'powerToGimbal', 'powerToNav', 'powerToProp', 'powerToRadio'].map((c) => `ConnectionUsage AirVehicle::${c}`),
+      ...['DataLink', 'FlightController', 'NavigationSensors', 'PayloadGimbal', 'PropulsionUnit'].map((p) => `ConnectionUsage ${p}::powerIn`),
+      'FeatureTyping PowerPort',
     ]);
-    // The conduit is crossed all the same — six copies walked through, none
-    // reported — so the closure is pruned by the visited set, not by a wall.
+    expect(at(2)).toEqual(['FeatureTyping EnduranceRequirement::uav', 'FeatureTyping MassRequirement::uav', 'FeatureTyping uav']);
+    expect(at(3)).toEqual(['Satisfy EnduranceRequirement', 'Satisfy MassRequirement']);
     expect(closure.implicitExcluded).toBe(6);
     expect(closure.impacted.every((i) => isUserElement(model, model.get(i.element.id)!))).toBe(true);
 
-    // And depth 1 is still exactly `whereUsed` of the reader's own model: the
-    // label lift changed what a crossing is CALLED, never what a hop costs.
+    // And depth 1 is exactly `whereUsed` of the reader's own model.
     const direct = whereUsed(model, powerOut.id).usedBy.filter((u) =>
       isUserElement(model, model.get(u.id)!),
     );
@@ -389,13 +360,9 @@ describe('examples/uav-isr.sysml — the reports say what they cannot see', () =
     expect(tm.unresolvedTypings).toBe(13);
   });
 
-  it('counts the attributes that NAME a type, when asked about the type', () => {
-    // The direction a reader actually asks in. `ISQBase::MassValue` is what
-    // `ISQ::MassValue` denotes, and three of the example's attributes are
-    // written with it — none of them as an edge. Asked "what uses MassValue",
-    // both reports walk edges, find nothing, and would otherwise print a 0
-    // omission count beside "nothing references it": the exact silent zero this
-    // counter exists to remove, at the exact query where it is most misleading.
+  it('finds the attributes that NAME a type, when asked about the type', () => {
+    // `ISQBase::MassValue` is what `ISQ::MassValue` denotes, and three of the example's attributes are written with it, none of
+    // them as an edge.
     const massValue = model
       .all()
       .find((e) => e.declaredName === 'MassValue' && model.qualifiedName(e.id) === 'ISQBase::MassValue')!;
@@ -405,20 +372,10 @@ describe('examples/uav-isr.sysml — the reports say what they cannot see', () =
       .map((e) => e.declaredName);
     expect(namedBy.sort()).toEqual(['mass', 'mass', 'mtow']);
 
-    // `usedBy` is not empty: the library's own quantity kinds specialize
-    // `MassValue` and those ARE edges. What is missing is every edge from the
-    // reader's model — the ten there are belong to the library, and the
-    // command line drops them as "library element(s) dropped from the walk".
+    const names = (all: readonly { id: string; declaredName?: string }[]): (string | undefined)[] => all.filter((u) => model.get(u.id)!.attrs.isLibrary !== true).map((u) => u.declaredName).sort();
     const used = whereUsed(model, massValue.id);
-    expect(used.usedBy.length).toBeGreaterThan(0);
-    expect(
-      used.usedBy.filter((u) => model.get(u.id)!.attrs.isLibrary !== true),
-      'no edge from the user model',
-    ).toEqual([]);
-    expect(used.unresolvedTypings).toBe(3);
-
-    const closure = impactClosure(model, massValue.id, 4);
-    expect(closure.impacted).toEqual([]);
-    expect(closure.unresolvedTypings).toBe(3);
+    expect(names(used.usedBy)).toEqual(['mass', 'mass', 'mtow']);
+    expect(used.unresolvedTypings).toBe(0);
+    expect(names(impactClosure(model, massValue.id).impacted.map((i) => i.element))).toEqual(['mass', 'mass', 'mtow']);
   });
 });

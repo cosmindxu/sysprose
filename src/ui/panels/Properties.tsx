@@ -261,9 +261,9 @@ export function Properties(): JSX.Element {
     : '';
 
   // Where-used / impact: the distinct elements that reference the selection via
-  // any relationship or typing. Recomputed on selection + every mutation (`rev`).
-  const usedBy = useMemo(
-    () => (selectionId ? whereUsed(model, selectionId).usedBy : []),
+  // any relationship, typing or name in a text. Recomputed on selection + every mutation (`rev`).
+  const { usedBy, notFollowed } = useMemo(
+    () => (selectionId ? whereUsed(model, selectionId) : { usedBy: [], notFollowed: [] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [model, selectionId, rev],
   );
@@ -1045,6 +1045,12 @@ export function Properties(): JSX.Element {
             </ul>
           ) : (
             <div className="rel-empty">Not referenced by any element.</div>
+          )}
+          {notFollowed.length > 0 && (
+            <div className="rel-empty" data-testid="prop-used-by-open">
+              Not complete: this tool finds nothing by {notFollowed.slice(0, 3).map((n) => `\`${n.name}\` in ${n.in.qualifiedName}`).join(', ')}
+              {notFollowed.length > 3 && ` and ${notFollowed.length - 3} more`}, which may mean this element.
+            </div>
           )}
         </div>
 

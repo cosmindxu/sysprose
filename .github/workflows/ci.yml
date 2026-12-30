@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     # Without a limit a hung Vitest step holds the runner for GitHub's six hours.
     # The longest of three shards took 21 minutes, before the comparisons of independent readings came in; z3 hung in one once (run 51457394581, first attempt).
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       # A red shard leaves the others running: every failure of a push is seen at once.
       fail-fast: false
