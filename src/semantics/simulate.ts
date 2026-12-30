@@ -28,6 +28,7 @@ import { writtenBeside } from './written-text';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   cutOffSentence,
+  discoverTriggers,
   runComplete,
   MAX_COMPLETION,
   refusalStopsRun,
@@ -170,6 +171,8 @@ export interface SimTrace {
   behaviorName: string;
   /** How long one step of `clock` is, `10 [s]`, where the waits of the machine say a unit; absent where they say none. */
   clockStep?: string;
+  /** When the first wait is over that is still open where the run ends, by `clock`: it would go on then. Absent where none is open. */
+  nextWait?: number;
   /** The injectable event alphabet discovered from the machine's transitions. */
   triggers: string[];
   samples: SimSample[];
@@ -213,6 +216,10 @@ export class SimulationSession {
   private readonly contextIds: Set<ElementId>;
   private script: StateStep[] = [];
   private samples: SimSample[] = [];
+  /** When the first wait open at the last sample is over ({@link StateRunResult.nextWait}). */
+  private due: number | undefined;
+  /** Did the cap on the samples end a step before its time had passed? */
+  private capped = false;
   /** The previous sample's cumulative fired list (for a signature-based delta). */
   private prevFired: SimFire[] = [];
 
@@ -241,6 +248,7 @@ export class SimulationSession {
     this.script = [];
     this.samples = [];
     this.prevFired = [];
+    this.capped = false;
     return this.capture(null);
   }
 
@@ -269,15 +277,48 @@ export class SimulationSession {
     return this.step({ advance: dt });
   }
 
-  /** Apply one driving step (event and/or time advance) and capture a sample. */
+  /** When the first wait is over that is open in the states of the last sample, by {@link clock}; `undefined` where none is. */
+  get nextWait(): number | undefined {
+    return this.due;
+  }
+
+  /** How long one step of {@link clock} is, `10 [s]`; `undefined` where the waits of the machine write no unit. */
+  get clockStep(): string | undefined {
+    return clockStepOf(this.model, this.behaviorId);
+  }
+
+  /** Let time go on to the end of the first wait that is open, and return the sample there; `undefined` where none is, or the samples are full. */
+  toNextWait(): SimSample | undefined {
+    if (this.due === undefined || this.samples.length >= this.maxSamples) return undefined;
+    return this.step({ advance: this.due - this.clock });
+  }
+
+  /**
+   * Apply one driving step (event and/or time advance) and capture a sample. An event comes before the time of its step passes. Where
+   * a wait is over on the way there is a sample at that time too, so each shows what happens at its own.
+   */
   step(s: SimStep): SimSample {
     // Enforce the sample cap uniformly (not only in run()): once reached, the
     // interactive drivers become no-ops returning the last captured sample.
     if (this.samples.length >= this.maxSamples) return this.samples[this.samples.length - 1];
     const event = s.event !== undefined && s.event !== '' ? s.event : null;
     if (event !== null) this.script.push(event);
-    if (typeof s.advance === 'number' && s.advance > 0) this.script.push({ advance: s.advance });
-    return this.capture(event);
+    const until = this.clock + (typeof s.advance === 'number' && s.advance > 0 ? s.advance : 0);
+    if (until === this.clock) return this.capture(event);
+    const isFull = (): boolean => (this.capped = this.samples.length >= this.maxSamples);
+    let open = event;
+    if (event !== null && (this.runNow().nextWait ?? until) < until) {
+      this.capture(event);
+      open = null;
+      if (isFull()) return this.samples.at(-1)!;
+    }
+    while (open === null && this.due !== undefined && this.due < until) {
+      this.script.push({ advance: this.due - this.clock });
+      this.capture(null);
+      if (isFull()) return this.samples.at(-1)!;
+    }
+    this.script.push({ advance: until - this.clock });
+    return this.capture(open);
   }
 
   /** Drive a whole script (batched), returning the serialisable trace. */
@@ -290,7 +331,7 @@ export class SimulationSession {
       }
       this.step(s);
     }
-    return this.toTrace(truncated);
+    return this.toTrace(truncated || this.capped);
   }
 
   /** A serialisable snapshot of the run so far. */
@@ -299,7 +340,8 @@ export class SimulationSession {
     return {
       behaviorId: this.behaviorId,
       behaviorName: this.model.get(this.behaviorId)?.declaredName ?? '',
-      ...((step) => (step === undefined ? {} : { clockStep: step }))(clockStepOf(this.model, this.behaviorId)),
+      ...((step) => (step === undefined ? {} : { clockStep: step }))(this.clockStep),
+      ...(this.due === undefined ? {} : { nextWait: this.due }),
       triggers: this.triggers,
       samples: this.samples.slice(),
       complete: last?.complete ?? false,
@@ -308,12 +350,15 @@ export class SimulationSession {
     };
   }
 
-  /** Re-run the interpreter over the current script and capture a sample. */
+  /** The interpreter over the current script. */
+  private runNow(): StateRunResult {
+    return runStateMachine(this.model, this.behaviorId, this.script, { maxCompletion: this.maxCompletion, store: this.initialStore });
+  }
+
+  /** Re-run it and capture a sample. */
   private capture(event: string | null): SimSample {
-    const res = runStateMachine(this.model, this.behaviorId, this.script, {
-      maxCompletion: this.maxCompletion,
-      store: this.initialStore,
-    });
+    const res = this.runNow();
+    this.due = res.nextWait;
     // runStateMachine drives each concurrent region through the WHOLE script
     // before the next, concatenating fired lists BY REGION — so the cumulative
     // `fired` is not positionally prefix-stable. Compute the per-step delta as a
@@ -481,26 +526,7 @@ export function hasWait(model: Model, id: ElementId): boolean {
   return machineRegion(model, id).descendants.some((e) => e.eClass === 'TransitionUsage' && afterDuration(e) !== undefined);
 }
 
-/**
- * The distinct named triggers of a machine's transitions (excludes timed
- * `after`) — its own region's, as {@link isSimulatable} reads it: a nested
- * `state def`'s triggers are no event of the outer machine's run.
- */
-export function discoverTriggers(model: Model, behaviorId: ElementId): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const e of machineRegion(model, behaviorId).descendants) {
-    if (e.eClass !== 'TransitionUsage') continue;
-    const t = e.attrs.trigger;
-    if (typeof t !== 'string' || t.trim() === '') continue;
-    if (/^\s*after\s*\(/.test(t)) continue; // timed — driven by advance(), not injectable
-    if (!seen.has(t)) {
-      seen.add(t);
-      out.push(t);
-    }
-  }
-  return out;
-}
+export { discoverTriggers };
 
 /* ─────────────────────────────── helpers ─────────────────────────────── */
 

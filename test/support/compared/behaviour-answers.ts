@@ -5,7 +5,7 @@
  * Where the text leaves an order open the reference has a set of ends, and a run is held to be one of them.
  */
 import { runActionFlow, executeBehavior, runStateMachine, type BehaviorExecution, type StateRunResult } from '../../../src/semantics/execute';
-import { SimulationSession, simulateStateMachine } from '../../../src/semantics/simulate';
+import { SimulationSession, simulateStateMachine, type SimSample } from '../../../src/semantics/simulate';
 import { reachReport } from '../../../src/semantics/mc/explore';
 import { behaviourReport, checkProperty } from '../../../src/semantics/mc/patterns';
 import { drawAction, drawActionWithOwn } from '../independent/actions';
@@ -18,7 +18,9 @@ import { drawLongRun } from '../independent/long-runs';
 import { emitBeside, everyRun, goesRound, type Beside } from '../independent/beside-runs';
 import { drawRegions, eventsOf } from '../independent/region-models';
 import { TooManyOrders, emitRegions, everyOrder, type RMachine } from '../independent/region-runs';
-import { drawWaits } from '../independent/wait-runs';
+import { Draw } from '../independent/draw';
+import { drawWaits, type Seen } from '../independent/wait-runs';
+import { executionReport, simulationReport } from '../../../src/api/analytics';
 import { drawRunOfValues } from '../independent/run-values';
 import { Tally, loaded, packageOf, seedOf, type Compared, type Seeds } from './compared';
 
@@ -246,6 +248,38 @@ export async function compareWaits(seeds: Seeds): Promise<Compared> {
         tally.definite('never reached');
         if (reached.has(n)) tally.wrong(seed, 'SAID TO BE NEVER REACHED', n, text);
       }
+    }
+  }
+  return tally.result;
+}
+
+/** The time and the order of every step of a machine that waits: the run a report shows, one that is driven, and what they end in. */
+export async function compareWaitRuns(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('walk');
+  for await (const { model, drawn, idOf } of loaded(seeds, 15, drawWaits, tally)) {
+    const reported = new Map(executionReport(model).stateMachines.map((r) => [r.stateMachine.id, r]));
+    for (const [seed, { text, follow }] of drawn) {
+      const id = idOf(`${packageOf(seed)}::h::m`);
+      const hold = (what: string, samples: readonly SimSample[], next: number | undefined): void => {
+        const seen = samples.map((s): Seen => ({ clock: s.clock, event: s.event, state: s.activeStateNames[0]!, q: Number(s.values.q ?? 0), taken: s.fired.map((f) => model.get(f.id)!.declaredName!) }));
+        tally.definite(what);
+        const fault = follow(seen, next);
+        if (fault !== undefined) tally.wrong(seed, `ANOTHER RUN: ${what}`, fault, text);
+      };
+      const { trace } = simulationReport(model, id);
+      hold('the run of a report', trace!.samples as unknown as SimSample[], trace!.nextWait);
+      const waits = trace!.samples.filter((s) => s.event === null).length - 1;
+      tally.bump(trace!.nextWait === undefined ? 'no wait is open at its end' : 'it goes on');
+      if (trace!.nextWait !== undefined && waits < 50) tally.wrong(seed, 'STOPPED TOO SOON', `after ${waits} waits`, text);
+      const end = trace!.samples.at(-1)!;
+      const r = reported.get(id)!;
+      tally.definite('what the execution report ends in');
+      if (r.clock !== end.clock || r.nextWait !== trace!.nextWait || r.activeStates.join() !== end.activeStates.join()) tally.wrong(seed, 'THE EXECUTION REPORT ENDS OTHERWISE', `clock ${r.clock}, next ${r.nextWait}`, text);
+      const d = new Draw(seed * 31 + 5);
+      const driven = new SimulationSession(model, id);
+      for (let i = 0; i < 12; i++) driven.step(d.chance(0.4) ? { event: d.of(['E', 'F']) } : { advance: 1 + d.upTo(12) });
+      // A step of a given length may end where no wait does.
+      hold('a run that is driven', driven.trace, driven.nextWait);
     }
   }
   return tally.result;

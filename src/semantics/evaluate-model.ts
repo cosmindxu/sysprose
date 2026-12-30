@@ -1533,6 +1533,7 @@ export interface ConstraintCheck {
 export interface ConstraintSides {
   lhsSI: number;
   rhsSI: number;
+  exactSides?: readonly [string, string];
   dimension: string;
 }
 
@@ -5593,7 +5594,7 @@ function unitAwareVerdict(
   const ua = evaluateConstraintQuantityDetailed(model, el, opts);
   const sides: Pick<Judgement, 'sides'> =
     withSides && ua.lhsSI !== undefined && ua.rhsSI !== undefined && ua.dimension !== undefined
-      ? { sides: { lhsSI: ua.lhsSI, rhsSI: ua.rhsSI, dimension: dimToString(ua.dimension) } }
+      ? { sides: { lhsSI: ua.lhsSI, rhsSI: ua.rhsSI, ...(ua.exactSides === undefined ? {} : { exactSides: ua.exactSides }), dimension: dimToString(ua.dimension) } }
       : {};
   if (ua.verdict === 'satisfied') return { result: 'satisfied', message: 'Constraint satisfied', gap: false, ...sides };
   if (ua.verdict === 'violated') {

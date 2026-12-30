@@ -40,10 +40,11 @@ import {
   reportedValues,
   runActionFlow,
   runStateMachine,
-  simulateStateMachine,
+  SimulationSession,
+  REPORTED_WAITS,
+  waitsLeftSentence,
   isSimulatable,
   machinesToRun,
-  hasWait,
   discoverTriggers as simTriggers,
   solveSteps,
   evaluateMoEsSteps,
@@ -51,7 +52,6 @@ import {
   type ConstraintCheck,
   type MeasureResult,
   type NumericConstraintResult,
-  type SimStep,
   type SimTrace,
 } from '../semantics/index';
 // `@library/resolve` and NOT the `@library` barrel: the barrel statically
@@ -73,7 +73,7 @@ import { endsThroughReferences, textReferencesTo } from '@semantics/text-referen
 import { withWritten } from '@semantics/written-text';
 import { answerCounts, answered, answerOfConstraint, answerOfCoverage, answerOfPort, withAnswers, type AnswerCounts, type Answered } from '@semantics/answer';
 import { answerOfCheck, asAsked, notAskedRows } from '@semantics/constraint-standing';
-import { afterDuration, dwellTicks, machineRegion, regionTransitions } from '@semantics/mc/config';
+import { clockStepOf, regionTransitions } from '@semantics/mc/config';
 import { machinesNotWalked, stateMachinesIn } from '@semantics/mc/explore';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
 
@@ -2876,8 +2876,12 @@ export interface StateMachineRun {
   notFinite?: string[];
   /** Active leaf states (one per concurrent region) after the run. */
   activeStates: string[];
-  /** Discrete clock after a timed run (0 for untimed machines). */
+  /** Discrete clock after the run (0 for untimed machines): after the events, time goes on from wait to wait ({@link simulationReport}). */
   clock: number;
+  /** How long one step of `clock` is, `10 [s]`; absent where the waits write no unit. */
+  clockStep?: string;
+  /** When the next wait is over, in a run that was stopped with one still open. Absent where none is. */
+  nextWait?: number;
   /**
    * Whether the machine ended (`StateRunResult.complete`): it stands at `done` or a final state of its own, every region of a
    * parallel one does, and the run was not cut off. One at rest in another state is not complete.
@@ -3023,8 +3027,8 @@ export function executionReport(model: Model): ExecutionReport {
     const own = children.filter((c) => c.eClass === 'TransitionUsage');
     const transitions = !machines.has(el.id) ? [] : own.length > 0 ? own : regionTransitions(model, el.id).filter((t) => t.eClass === 'TransitionUsage');
     if (transitions.length > 0 && !(isAction && !model.descendants(el.id).some((d) => d.eClass === 'StateUsage'))) {
-      const triggers = discoverTriggers(transitions);
-      const result = runStateMachine(model, el.id, triggers);
+      const triggers = simTriggers(model, el.id);
+      const result = runStateMachine(model, el.id, triggers, { goOn: REPORTED_WAITS });
       stateMachines.push({
         stateMachine: ref(model, el),
         stateCount: model.descendants(el.id).filter((d) => d.eClass === 'StateUsage').length,
@@ -3042,6 +3046,8 @@ export function executionReport(model: Model): ExecutionReport {
         ...storeOf(result.valueStore),
         activeStates: result.activeStates,
         clock: result.clock ?? 0,
+        ...((step) => (step === undefined ? {} : { clockStep: step }))(clockStepOf(model, el.id)),
+        ...(result.nextWait === undefined ? {} : { nextWait: result.nextWait }),
         complete: runComplete(result),
         ...(result.undecided === undefined ? {} : { undecided: result.undecided }),
         completionBudgetHit: result.completionBudgetHit === true,
@@ -3120,8 +3126,10 @@ function machineToSimulate(model: Model, asked: string | undefined): { id: Eleme
  * `state` or an `exhibit state`) and return its serialisable time-series.
  * `machine` is its id or its name; without it, the first outermost machine of
  * the model is taken. The auto-script exercises every injectable trigger once
- * (declaration order), then advances the clock past the longest `after(n)`
- * dwell so timed transitions fire. For interactive driving, use the SDK
+ * (declaration order), all before any time passes, and then goes on in time from
+ * the end of one wait to the end of the next, always the first that is open in
+ * the states the run is in, until none is open or {@link REPORTED_WAITS} have
+ * been gone through; the message then says that the run goes on. For interactive driving, use the SDK
  * `simulationSession`/`simulate` instead.
  */
 export function simulationReport(model: Model, machine?: ElementId | string): SimulationReport {
@@ -3139,32 +3147,16 @@ function simulationOf(model: Model, machine?: ElementId | string): Omit<Simulati
   // Use the SAME trigger discovery the trace reports, so the auto-script and the
   // returned `trace.triggers` cannot disagree.
   const triggers = simTriggers(model, targetId);
-  const transitions = machineRegion(model, targetId).descendants.filter((d) => d.eClass === 'TransitionUsage');
-  const hasTimed = hasWait(model, targetId);
-  const maxAfter = transitions.reduce((mx, t) => Math.max(mx, dwellTicks(t, model) ?? afterDuration(t) ?? 0), 0);
-
-  const script: SimStep[] = triggers.map((event) => ({ event }));
-  if (hasTimed) script.push({ advance: Math.max(maxAfter, 1) });
-
-  const trace = simulateStateMachine(model, targetId, script);
+  const session = new SimulationSession(model, targetId);
+  const events = session.run(triggers.map((event) => ({ event })));
+  let waits = 0;
+  while (waits < REPORTED_WAITS && session.toNextWait() !== undefined) waits++;
+  const trace = session.toTrace(events.truncated || session.nextWait !== undefined);
   const name = trace.behaviorName || targetId;
   const unopened = trace.samples.at(-1)?.unopened;
   if (unopened !== undefined) return { ran: false, trace, message: `"${name}" was not simulated: ${unopened}` };
   const last = trace.samples.at(-1);
   const stopped = last?.cutOff !== undefined ? ' The run was cut off before it came to rest.' : last?.refused !== undefined ? ' The run stopped at a step it does not take.' : last?.undecided !== undefined ? ' It came to something it could not decide.' : '';
-  return { ran: true, trace, message: `Simulated "${name}" over ${trace.samples.length} samples.${stopped}` };
-}
-
-/** Distinct, non-empty transition triggers in declaration order. */
-function discoverTriggers(transitions: ElementRecord[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const t of transitions) {
-    const trig = t.attrs.trigger;
-    if (typeof trig !== 'string' || trig.trim() === '') continue;
-    if (seen.has(trig)) continue;
-    seen.add(trig);
-    out.push(trig);
-  }
-  return out;
+  const goesOn = trace.nextWait === undefined ? '' : ` ${waitsLeftSentence(trace.nextWait).replace(/^t/, 'T')}.`;
+  return { ran: true, trace, message: `Simulated "${name}" over ${trace.samples.length} samples.${stopped}${goesOn}` };
 }

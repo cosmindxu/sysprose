@@ -1756,7 +1756,7 @@ describe('useAppStore.simulate — a run stopped at a step it does not take says
       vi.useRealTimers();
     }
     expect(st().simPlaying).toBe(false);
-    expect(st().simTrace.map((s) => s.cutOff !== undefined)).toEqual([false, false, false, true]);
+    expect(st().simTrace.map((s) => s.cutOff !== undefined)).toEqual([false, true]); // from the start to the end of the wait at 3
     await act(async () => {
       st().simStop();
       root.unmount();
