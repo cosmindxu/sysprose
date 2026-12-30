@@ -59,6 +59,7 @@
 import { isStringLiteral } from '@core/strings';
 import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
+import { withheldRowsSteps } from './withheld';
 import { heldBack, statedBy } from './connected-ends';
 import { AGAIN } from './one-thing';
 import { asWritten, elementsBack, inItsNames, pathValuesNested, writtenContext } from './path-values';
@@ -6507,7 +6508,28 @@ function normalizeBounds(
 export function solveFeasible(model: Model, opts: FeasibilityOptions = {}): FeasibilityResult {
   if (hasOtherNames(model)) return inItsNames(model, solveFeasible, opts);
   model = pathValuesNested(model);
-  return feasibleFrom(model, opts, solveCore(model, opts));
+  return leftOpen(model, opts, feasibleFrom(model, opts, solveCore(model, opts)));
+}
+
+/**
+ * `found`, with no answer where a relation in scope is misread or a flow makes it another one ({@link withheldRowsSteps}): each
+ * relation is a row that holds where it is not violated.
+ */
+function leftOpen(model: Model, opts: FeasibilityOptions, found: FeasibilityResult): FeasibilityResult {
+  if (!found.decided) return found;
+  const inScope = scopeFilter(model, opts.scopeId);
+  const ids = new Set<string>(found.violations.map((v) => v.id));
+  for (const el of model.all()) if (el.attrs.isLibrary !== true && typeof el.attrs.expression === 'string' && inScope(el)) ids.add(el.id);
+  type Row = { id: string; result: ConstraintCheck['result'] };
+  const rowsOf = (r: FeasibilityResult): Row[] => {
+    const broken = new Set(r.violations.map((v) => v.id));
+    return [...ids].map((id) => ({ id, result: !r.decided ? 'unknown' : broken.has(id) ? 'violated' : 'satisfied' }));
+  };
+  const rows = drain(withheldRowsSteps(model, rowsOf(found), function* (equal) { return rowsOf(feasibleFrom(equal, opts, solveCore(equal, opts))); }, (r): Row => ({ ...r, result: 'unknown' })));
+  const open = new Set(rows.flatMap((r) => (r.result === 'unknown' ? [r.id] : [])));
+  if (open.size === 0) return found;
+  const violations = found.violations.filter((v) => !open.has(v.id));
+  return { ...found, violations, decided: violations.length > 0 };
 }
 
 /**
@@ -7204,6 +7226,17 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
   }
   model = pathValuesNested(model);
   yield;
+  return yield* withheldRowsSteps(model, yield* numericChecksSteps(model, opts), (equal) => numericChecksSteps(equal, opts), withoutWord);
+}
+
+/** `row` with no verdict, and why. */
+function withoutWord(row: NumericConstraintResult, reason: string): NumericConstraintResult {
+  const { imposed: _imposed, ...its } = row;
+  return { ...its, result: 'unknown', slack: null, amount: 0, reason };
+}
+
+/** The rows of {@link checkConstraintsNumericSteps} over the reading `model`, before it is asked what they rest on. */
+function* numericChecksSteps(model: Model, opts: SolveOptions): Steps<NumericConstraintResult[]> {
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;
   const core = yield* solveCoreSteps(model, opts);
   const rows = yield* numericRowsSteps(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
@@ -7228,9 +7261,7 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
   const isDisputed = new Map(decided.flatMap((r, i) => (why[i] === undefined ? [] : [[r, why[i]] as const])));
   return out.map((r) => {
     const reason = isDisputed.get(r);
-    if (reason === undefined) return written(r);
-    const { imposed: _imposed, ...row } = r;
-    return written({ ...row, result: 'unknown', slack: null, amount: 0, reason });
+    return written(reason === undefined ? r : withoutWord(r, reason));
   });
 }
 

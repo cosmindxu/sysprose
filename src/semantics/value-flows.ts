@@ -35,7 +35,7 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
       const e = m.require(f.id);
       // As `bind b.u = a.y;` is held: what is given stands first, each end with what is said of it.
       const turned = Object.fromEntries(Object.entries(e.attrs).map(([k, v]) => [k.replace(/^(?:source|target)(?=[A-Z])/, (end) => (end === 'source' ? 'target' : 'source')), v]));
-      m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: turned });
+      m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: { ...turned, carries: true } });
       withoutDefault(m, e.ownerId, f.target);
     }
   });

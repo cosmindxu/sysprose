@@ -25,11 +25,40 @@ export function* withheldChecksSteps(model: Model, checks: ConstraintCheck[]): S
     return yield* withheld(model, checks);
   } catch (e) {
     // What is broken is still said; that something holds is not, where this was not looked at.
-    const why = `what may stand in the place of what this reads was not looked at (${e instanceof Error ? e.name : 'an error'}): a failure of this tool, reported, not dropped`;
+    const why = notLookedAt(e);
     const holds = (c: Pick<ConstraintCheck, 'result'>): string | undefined => (c.result === 'satisfied' ? why : undefined);
     return left(model, checks, holds, (_, i) => holds(i));
   }
 }
+
+/** `row`, undecided, for the reason given. */
+export type Undecided<R> = (row: R, why: string) => R;
+
+/**
+ * The rows of a reader that solves for values, by the same rule: undecided where it is misread, and where it reads otherwise with the
+ * flows as equalities. `again`: its rows over another reading, by the same ids. A row that is undecided stays as it is.
+ */
+export function* withheldRowsSteps<R extends { id: string; result: ConstraintCheck['result'] }>(model: Model, rows: R[], again: (equal: Model) => Steps<R[]>, undecided: Undecided<R>): Steps<R[]> {
+  if (!rows.some(isDecided)) return rows;
+  try {
+    const why = yield* misreadSteps(model, yield* obligationsSteps(model, { places: true }, true), true);
+    yield;
+    const its = why.size === 0 ? rows : rows.map((r) => (isDecided(r) && why.has(r.id) ? undecided(r, why.get(r.id)!) : r));
+    const equal = flowsAsEqualities(model);
+    if (equal === undefined || !its.some(isDecided)) return its;
+    const others = new Map((yield* again(equal)).map((r) => [r.id, r.result]));
+    let all: readonly Obligation[] | undefined;
+    return its.map((r) => {
+      if (!isDecided(r) || others.get(r.id) === r.result) return r;
+      all ??= obligationsOf(equal);
+      return undecided(r, flowSentence(model, { all, rows: all.filter((o) => o.element.id === r.id) }));
+    });
+  } catch (e) {
+    return rows.map((r) => (r.result === 'satisfied' ? undecided(r, notLookedAt(e)) : r));
+  }
+}
+
+const notLookedAt = (e: unknown): string => `what may stand in the place of what this reads was not looked at (${e instanceof Error ? e.name : 'an error'}): a failure of this tool, reported, not dropped`;
 
 function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
   yield;
@@ -42,12 +71,13 @@ function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintChe
   if (equal === undefined) return withPlaces(its, rows);
   const others = checksByRow(yield* checkConstraintsSteps(equal));
   let all: readonly Obligation[] | undefined;
-  const differs = (id: string, c: Pick<ConstraintCheck, 'result'>): string | undefined => {
-    if (others.get(id)?.result === c.result) return undefined;
+  // One that has no row of its own there reads as the relation does where it is written.
+  const differs = (id: string, c: Pick<ConstraintCheck, 'result'>, of = id): string | undefined => {
+    if ((others.get(id) ?? others.get(of))?.result === c.result) return undefined;
     all ??= obligationsOf(equal);
     return flowSentence(model, { all, rows: all.filter((r) => r.element.id === id) });
   };
-  return withPlaces(left(model, its, (c) => (c.conflict === undefined ? differs(c.id, c) : undefined), (c, i) => differs(checkRowId(c, i), i)), rows);
+  return withPlaces(left(model, its, (c) => (c.conflict === undefined ? differs(c.id, c) : undefined), (c, i) => differs(checkRowId(c, i), i, c.id)), rows);
 }
 
 /** `checks`, and with each that is decided the places it is asked in and not worked out: in one line, however many. A place that reads as another one does is said there. */

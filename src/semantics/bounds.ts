@@ -102,6 +102,7 @@ import { namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, joinedDefaultsOf, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { before, isSign, textOf, tokensOf } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName } from './inheritance';
 import { STEP_KINDS, unreadHere } from './path-values';
@@ -1079,11 +1080,35 @@ function confirmBoundWitness(
  */
 export async function checkBounds(model: Model, opts: BoundsOptions): Promise<BoundsResult> {
   const rollup = new ClassRollup('bounds');
-  const { named, ...answer } = await checkBoundsInner(model, opts, rollup);
+  const { named, ...answer } = await withFlows(model, opts, await checkBoundsInner(model, opts, rollup));
   const result = named === undefined ? answer : namedByType(answer, named);
   // The run is decided by z3 where any row came from an answer: a bound (or its absence) or the axioms' unsat.
   const decided = result.bounds.some((b) => b.outcome !== 'inconclusive');
   return attachClasses(result, rollup.statement({ scope: 'run', basis: decided ? 'solver' : 'none', z3: opts.backend.version }));
+}
+
+/** `found`, with no bound that is another one with the flows between values as equalities ({@link flowsAsEqualities}), as `verify` leaves a word. */
+async function withFlows(model: Model, opts: BoundsOptions, found: Awaited<ReturnType<typeof checkBoundsInner>>): Promise<Awaited<ReturnType<typeof checkBoundsInner>>> {
+  const isOpen = (b: Bound): boolean => b.outcome === 'inconclusive';
+  const equal = found.bounds.every(isOpen) ? undefined : flowsAsEqualities(model);
+  if (equal === undefined) return found;
+  let checks = found.checks;
+  const { rows: _rows, rowsRev: _rev, ...asked } = opts;
+  const again = async (reading: Model): Promise<(b: Bound) => boolean> => {
+    const other = await checkBoundsInner(reading, asked, new ClassRollup('bounds'));
+    checks += other.checks;
+    return (b) => other.bounds.some((c) => c.sense === b.sense && c.outcome === b.outcome && c.term === b.term && c.value === b.value);
+  };
+  const same = await again(equal);
+  const changed = found.bounds.filter((b) => !isOpen(b) && !same(b));
+  if (changed.length === 0) return { ...found, checks };
+  const all = obligationsOf(equal);
+  const symbol = opts.measureSymbol;
+  const flows: FlowsAsked = { all, rows: all.filter((r) => r.vars.some((v) => (symbol === undefined ? v.featureId === opts.measureId : (v.symbol ?? v.qualifiedName) === symbol))) };
+  // A bound says that no design is beyond it.
+  const other = new Set(await changedByFlows(model, changed, () => flows, again, () => true));
+  const name = opts.measureSpelling ?? found.measure?.qualifiedName ?? 'it';
+  return { ...found, checks, bounds: found.bounds.map((b) => (other.has(b) ? { sense: b.sense, outcome: 'inconclusive', code: 'verification/not-evaluable', detail: `no ${b.sense} of \`${name}\` is claimed: ${flowSentence(model, flows)}`, value: null, siValue: null, term: '', witness: [], checks: b.checks } : b)) };
 }
 
 /** What has the script declare the value asked for with the range its type gives it, where no relation reads it. */

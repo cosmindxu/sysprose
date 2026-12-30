@@ -6289,6 +6289,8 @@ interface BindingEnds {
    * own value.
    */
   heldSomewhere: ReadonlySet<ElementId>;
+  /** The ends, `<root> <path>`, a flow is taken to have carried a value to ({@link ./value-flows}): a `default` there is none of the component's, told or not. */
+  givenAt: ReadonlySet<string>;
   /**
    * The ends of the bindings that join a feature of an instance enclosing
    * where they are written (R's `L` in `part q : Q { bind p.load = L; }`):
@@ -6429,10 +6431,10 @@ function bindingEnds(model: Model): BindingEnds {
     const [s, t] = [el.source?.[0], el.target?.[0]];
     if (s !== undefined && t !== undefined && s !== t) edges.push([s, t]);
   }
-  const read: Pick<BindingEnds, 'held' | 'standing' | 'standingAt' | 'headSlots' | 'readings' | 'cap' | 'unread' | 'enclosed' | 'heldIn' | 'heldSomewhere' | 'overCap' | 'heads'> =
+  const read: Pick<BindingEnds, 'held' | 'standing' | 'standingAt' | 'headSlots' | 'readings' | 'cap' | 'unread' | 'enclosed' | 'heldIn' | 'heldSomewhere' | 'givenAt' | 'overCap' | 'heads'> =
     bindings.length > 0
       ? heldDefaults(model, bindings)
-      : { held: new Set<ElementId>(), standing: new Set<ElementId>(), standingAt: new Set<string>(), headSlots: new Map(), readings: new Map(), unread: new Set<ElementId>(), enclosed: new Set<ElementId>(), heldIn: new Set<string>(), heldSomewhere: new Set<ElementId>(), overCap: new Map(), heads: new Map() };
+      : { held: new Set<ElementId>(), standing: new Set<ElementId>(), standingAt: new Set<string>(), headSlots: new Map(), readings: new Map(), unread: new Set<ElementId>(), enclosed: new Set<ElementId>(), heldIn: new Set<string>(), heldSomewhere: new Set<ElementId>(), givenAt: new Set<string>(), overCap: new Map(), heads: new Map() };
   const fresh: BindingEnds = {
     rev: model.rev,
     ends,
@@ -11304,10 +11306,11 @@ type EndValue = { kind: 'value'; asserted?: true } | { kind: 'default'; source: 
 function heldDefaults(
   model: Model,
   bindings: readonly ElementRecord[],
-): Pick<BindingEnds, 'held' | 'standing' | 'standingAt' | 'headSlots' | 'readings' | 'cap' | 'unread' | 'enclosed' | 'heldIn' | 'heldSomewhere' | 'overCap' | 'heads'> {
+): Pick<BindingEnds, 'held' | 'standing' | 'standingAt' | 'headSlots' | 'readings' | 'cap' | 'unread' | 'enclosed' | 'heldIn' | 'heldSomewhere' | 'givenAt' | 'overCap' | 'heads'> {
   const definitions = sharedDefinitions(model);
   // Per context: the paths its bindings join, and the feature at each.
   const contexts = new Map<ElementId, { parent: Map<string, string>; at: Map<string, ElementRecord> }>();
+  const givenAt = new Set<string>();
   const held = new Set<ElementId>();
   const standing = new Set<ElementId>();
   const replaceable = replaceableDefaults(model);
@@ -11502,6 +11505,7 @@ function heldDefaults(
         ctx = { parent: new Map(), at: new Map() };
         contexts.set(root.id, ctx);
       }
+      if (b.attrs.carries === true) givenAt.add(`${root.id} ${l[0]}`);
       for (const [path, f] of [l, r]) {
         if (!ctx.parent.has(path)) ctx.parent.set(path, path);
         ctx.at.set(path, f);
@@ -11573,7 +11577,13 @@ function heldDefaults(
   // written with `=` — unless it gives way elsewhere (below, once every other component is read).
   const defined: Array<{ rootId: ElementId; root: ElementRecord; members: readonly Member[]; redefiners: readonly ElementRecord[] }> = [];
   for (const [rootId, { root, components }] of byRoot) {
-    for (const [key, members] of components) {
+    for (const [key, all] of components) {
+      // What a flow is taken to have carried is in the place of a default whether or not a number tells it ({@link BindingEnds.givenAt}).
+      const isGiven = (m: Member): boolean => m.value.kind === 'default' && givenAt.has(`${rootId} ${m.path}`);
+      const members = givenAt.size === 0 ? all : all.filter((m) => !isGiven(m));
+      for (const m of members === all ? [] : all) {
+        if (m.value.kind === 'default' && isGiven(m)) holdDefault(model, held, heldIn, heldSomewhere, m.f, heldInstance(definitions, rootId, m.path), fallsToDefault(model, m.f, root, m.path, asserted, m.value.source));
+      }
       // A package's binding on a DEFINITION's feature (w4, {@link
       // definitionHeadMatch}) holds in every instance of the definition, and
       // so over every feature that redefines that one with a value of its own
@@ -11663,7 +11673,7 @@ function heldDefaults(
       if (stands.length > 0) head.stands = stands.map((r) => ({ root: r.ownerId!, written: r }));
     }
   }
-  return { held, standing, standingAt, headSlots, readings, unread, enclosed, heldIn, heldSomewhere, overCap, heads, ...(cap !== undefined ? { cap } : {}) };
+  return { held, standing, standingAt, headSlots, readings, unread, enclosed, heldIn, heldSomewhere, givenAt, overCap, heads, ...(cap !== undefined ? { cap } : {}) };
 }
 
 /**
@@ -14361,7 +14371,7 @@ function componentFacts(model: Model, root: ElementId, component: string): Compo
 export function classified(model: Model, root: ElementId, component: string): ComponentClass {
   const facts = componentFacts(model, root, component);
   if (facts.classified) return facts.classified;
-  const { readings, held, standing, standingAt } = bindingEnds(model);
+  const { readings, held, standing, standingAt, givenAt } = bindingEnds(model);
   const valued: string[] = [];
   const readable: string[] = [];
   const heldDefaults: string[] = [];
@@ -14373,6 +14383,7 @@ export function classified(model: Model, root: ElementId, component: string): Co
       const f = r ? model.get(r.feature) : undefined;
       if (!f) continue;
       const v = endValue(model, f, rootEl, path);
+      if (v.kind === 'default' && givenAt.has(`${root} ${path}`)) continue;
       // A `default` that stands against an end an asserted equation defines is one of the values, as `=` is —
       // here, where it is held only in another context ({@link BindingEnds.standingAt}), too.
       if (v.kind === 'value' || (v.kind === 'default' && (standing.has(f.id) || standingAt.has(`${root} ${path}`)))) valued.push(path);
@@ -16248,7 +16259,7 @@ function standingDefaultOf(
   root: ElementId,
   paths: readonly string[],
 ): { path: string; source: ElementRecord } | undefined {
-  const { readings, standing, standingAt } = bindingEnds(model);
+  const { readings, standing, standingAt, givenAt } = bindingEnds(model);
   const rootEl = model.get(root);
   const reading = readings.get(root);
   if (!rootEl || !reading) return undefined;
@@ -16286,7 +16297,7 @@ function standingDefaultOf(
       if (against && v.asserted === true) continue;
       return undefined;
     }
-    if (v.kind !== 'default') continue;
+    if (v.kind !== 'default' || givenAt.has(`${root} ${path}`)) continue;
     // Beside one that stands here, a default given way here is no value of the component's.
     if (against && !standingAt.has(`${root} ${path}`) && !standing.has(f.id)) return undefined;
     // A member read through a reference lands where the reference stands: w's
