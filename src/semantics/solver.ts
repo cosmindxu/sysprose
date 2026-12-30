@@ -56,6 +56,7 @@
  * implementation (no third-party solver was copied).
  */
 
+import { variablesInDispute, valuesInDispute } from './disputed-values';
 import { pathValuesNested } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
@@ -2349,7 +2350,7 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
   // open to an `assert constraint { u == 100.0 }` that only checks it.
   if (opts.fixed === undefined) {
     const memo: DerivationMemo = new Map();
-    const withheld = new Set<ElementId>();
+    const withheld = new Set<ElementId>(variablesInDispute(model, [...values.keys()]));
     for (const id of values.keys()) {
       yield;
       const f = model.get(id);
@@ -6032,12 +6033,14 @@ export function* evaluateMoEsSteps(model: Model): Steps<MeasureResult[]> {
     // A value two asserted equations give two values, or one tied to it, is read from no equation: not the solve's,
     // nor `evaluateFeatureValue`'s or `evaluateQuantity`'s, which derive the first one written. A value written
     // reads none, so its seed stands.
-    const contradicted = readsContradictedDefinition(model, el.id);
+    // Nor one bindings give two values, which has none: not the one written for it either.
+    const twice = variablesInDispute(model, [el.id]).length > 0;
+    const contradicted = twice || readsContradictedDefinition(model, el.id);
     let value: number | undefined = contradicted ? undefined : solved.values.get(el.id);
     // WHERE the number came from decides whether it may be labelled: only the
     // solver reads a value unit-awarely. The fallbacks below are raw magnitudes.
     const fromSolver = value !== undefined;
-    if (value === undefined) value = numericSeedOf(model, el, seeds);
+    if (value === undefined && !twice) value = numericSeedOf(model, el, seeds);
     if (value === undefined && !contradicted) {
       const r = evaluateFeatureValue(model, el.id);
       if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) value = r.value;
@@ -6200,6 +6203,12 @@ export function optimize(
   const loose = [...probe.free].some((id) => id === objectiveId || ineqs.some((iq) => iq.vars.includes(id)));
   if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: [...probe.free] };
 
+  // A value the model gives twice, or one computed from it, has no best: which of the two is meant is not said.
+  const twice = new Set(variablesInDispute(model, [objectiveId, ...ineqs.flatMap((iq) => iq.vars)], moves));
+  if (twice.has(objectiveId)) {
+    return { best, value: Number.NaN, sense, isProved: false, notes: [...notes, 'The objective rests on a value the model gives twice, and the two differ: it has no best value.'] };
+  }
+
   let bestScore = scoreOf(best);
 
   for (let sweep = 0; sweep < maxIter; sweep++) {
@@ -6234,6 +6243,10 @@ export function optimize(
     let unjudged = false;
     let readsFree = false;
     for (const iq of ineqs) {
+      if (iq.vars.some((v) => twice.has(v))) {
+        unjudged = true;
+        continue;
+      }
       const g = inequalityResidual(iq, at);
       const verdict = stated.get(iq.id);
       // A bound over stated values is the validation surface's verdict: an
@@ -6702,6 +6715,13 @@ function feasibleFrom(
       stated = true;
     }
   }
+  // Where the model gives a feature two values, no point is the model's: what rests on it is not judged, and what holds beside it is
+  // no answer for the whole ({@link variablesInDispute}).
+  const inScope = scopeFilter(model, opts.scopeId);
+  const relations = model.all().flatMap((el) => (el.attrs.isLibrary !== true && typeof el.attrs.expression === 'string' && inScope(el) ? [{ el, expression: el.attrs.expression }] : []));
+  const twice = new Set(valuesInDispute(model, relations, fixedIds).flatMap((why, i) => (why === undefined ? [] : [relations[i]!.el.id])));
+  if (twice.size > 0 || variablesInDispute(model, [...new Set([...eqs, ...ineqs].flatMap((r) => r.vars))], fixedIds).length > 0) unjudged = true;
+  violations.splice(0, violations.length, ...violations.filter((v) => !twice.has(v.id)));
   const feasible = violations.length === 0 && unresolved.length === 0 && !bent && !missed && !divides;
   const decided = feasible ? !unjudged : (violations.length > 0 && !missed && !divides) || stated;
   // A descent is local, and the roots of an equation of more than one root are apart: begun at the one the plain solve took (x = 2 for
@@ -7127,7 +7147,19 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
     out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
   }
-  return out;
+  if (opts.fixed !== undefined) return out;
+  const decided = out.filter((r) => r.result !== 'unknown' && r.conflict === undefined && model.get(r.context?.baseId ?? r.id) !== undefined);
+  const why = valuesInDispute(model, decided.map((r) => {
+    const el = model.require(r.context?.baseId ?? r.id);
+    return { el: r.context === undefined ? el : { ...el, ownerId: r.context.contextId }, expression: r.raw, ...(r.context?.path === undefined ? {} : { instance: r.context.path }) };
+  }));
+  const isDisputed = new Map(decided.flatMap((r, i) => (why[i] === undefined ? [] : [[r, why[i]] as const])));
+  return out.map((r) => {
+    const reason = isDisputed.get(r);
+    if (reason === undefined) return r;
+    const { imposed: _imposed, ...row } = r;
+    return { ...row, result: 'unknown', slack: null, amount: 0, reason };
+  });
 }
 
 /**

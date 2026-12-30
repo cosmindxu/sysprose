@@ -13,6 +13,7 @@
  *    measure through the features that specialise it, once per context.
  */
 
+import { valuesInDispute } from './disputed-values';
 import { propagatedValue } from './connectors';
 import { heldBack } from './connected-ends';
 import { unreadHere, pathValuesNested, writtenModel } from './path-values';
@@ -1837,6 +1838,31 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
       delete i.sides;
     }
   }
+  // What bindings give two values has none ({@link valuesInDispute}).
+  yield;
+  const decided = out.flatMap((c) => {
+    const el = model.get(c.id);
+    if (el === undefined) return [];
+    const here = c.result === 'unknown' ? [] : [{ row: c as ConstraintCheck | SpecialisationInstance, read: { el, expression: c.expression } }];
+    return [...here, ...(c.instances ?? []).filter((i) => i.result !== 'unknown').map((i) => ({
+      row: i as ConstraintCheck | SpecialisationInstance,
+      read: { el: { ...el, ownerId: i.contextId }, expression: i.expression ?? c.expression, ...(i.instance === undefined ? {} : { instance: i.instance }) },
+    }))];
+  });
+  const disputes = valuesInDispute(model, decided.map((d) => d.read));
+  decided.forEach(({ row }, k) => {
+    const why = disputes[k];
+    if (why === undefined) return;
+    row.result = 'unknown';
+    row.message = `Could not evaluate: ${why}`;
+    delete row.reads;
+    delete row.sides;
+    if ('contextId' in row) {
+      row.detail = row.message;
+      row.abstention = 'two-values';
+      row.cause = 'two-values';
+    } else delete row.tie;
+  });
   // A feature with no value that two asserted equations give two values (contradictedDefinitionRefusal): no
   // decided row that may read it, or a value tied to it, is decided — whichever equation is written first, the
   // equations' own rows included. A row that abstains already keeps its sentence. An instance row's cause is
