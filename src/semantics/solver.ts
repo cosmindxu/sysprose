@@ -56,6 +56,7 @@
  * implementation (no third-party solver was copied).
  */
 
+import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
 import { heldBack, statedBy } from './connected-ends';
 import { AGAIN } from './one-thing';
@@ -1931,7 +1932,8 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
     if (read && typeof text === 'string' && el.ownerId != null) seed({ ...read.target, id: el.id, ownerId: el.ownerId }, text);
   }
   if ((globalThis as any).PA4DBG) console.log('PA4DBG bis pending', pending.map((p) => p.key));
-  if (pending.length === 0) return system;
+  const redefined = plainRedefinitions(model, inScope);
+  if (pending.length === 0 && redefined.length === 0) return system;
   let budget = MAX_INSTANCE_RELATIONS;
   const enqueue = (rel: Equation | Inequality | undefined): void => {
     if (!rel) return;
@@ -1997,6 +1999,16 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       }
     }
   };
+  // What the types of an instance state of a feature it redefines, whose variable is the feature itself.
+  for (const { feature, owner } of redefined) {
+    if (budget <= 0) {
+      system.unreadable.add(feature);
+      continue;
+    }
+    const instance = definitions.instanceNameOf(owner);
+    for (const e of definitions.framesAbove(instance) ?? []) hold(e.instance, e.reader);
+    hold(instance, owner);
+  }
   while (pending.length > 0 && budget > 0) {
     const { key, reading } = pending.shift()!;
     const reader = model.get(reading.reader);
@@ -2004,6 +2016,11 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
     if (!reader || !feature) continue;
     if (!seen.has(key)) {
       seen.add(key);
+      // Nor one of parts that contain one another without end, which are followed no further.
+      if (nestsItself(model, reading.instance, reading.reader)) {
+        system.unreadable.add(key);
+        continue;
+      }
       const name = definitions.nameOf(feature);
       const d = name !== undefined ? definitions.denote(reader.id).get(name) : undefined;
       const source = (d ? definitions.valueRef(d)?.target : undefined) ?? (hasStatedValue(model, feature) ? feature : undefined);
@@ -2063,6 +2080,33 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
   // Past the budget, an instance variable left unread is solved from nothing.
   for (const { key } of pending) system.unreadable.add(key);
   return system;
+}
+
+/**
+ * The features with no value of their own that redefine one of the user's, each with its owner: `r` of `part a : E` where `bind
+ * a.r = b.r;` stands beside a, or where a writes `attribute :>> r;`. Such a feature is read by its own name, not by one of an
+ * instance ({@link DefiningEquations.symbolOf}), so no path leads to what E states of it: E's `bind r = g` was left out, and an
+ * assert that says another value of `a.r` than g has was met alone.
+ */
+function plainRedefinitions(model: Model, inScope: (el: ElementRecord) => boolean): Array<{ feature: ElementId; owner: ElementId }> {
+  const says = new Map<ElementId, boolean>();
+  // Whether a type of the element, or of one it is in, states an assert or a binding: asked first, as most do not.
+  const typesSay = (id: ElementId): boolean => {
+    const known = says.get(id);
+    if (known !== undefined) return known;
+    const isSaid = (g: ElementRecord): boolean =>
+      g.attrs.isLibrary !== true && (model.children(g.id).some((c) => isAsserted(c) || isBindingEdge(c)) || outsideBindingsOf(model, g.id).length > 0);
+    const up = model.get(id)?.ownerId;
+    const answer = generalizationsOf(model, id).some(isSaid) || (up != null && typesSay(up));
+    says.set(id, answer);
+    return answer;
+  };
+  const out: Array<{ feature: ElementId; owner: ElementId }> = [];
+  for (const el of model.all()) {
+    if (el.attrs.isLibrary === true || el.ownerId == null || !isUsage(el.eClass) || !inScope(el) || hasStatedValue(model, el)) continue;
+    if (redefinedClosure(model, el).some((g) => g.attrs.isLibrary !== true) && typesSay(el.ownerId)) out.push({ feature: el.id, owner: el.ownerId });
+  }
+  return out;
 }
 
 /**
@@ -2354,7 +2398,7 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
   // open to an `assert constraint { u == 100.0 }` that only checks it.
   if (opts.fixed === undefined) {
     const memo: DerivationMemo = new Map();
-    const withheld = new Set<ElementId>();
+    const withheld = new Set<ElementId>(variablesInDispute(model, [...values.keys()], undefined, values));
     for (const id of values.keys()) {
       yield;
       const f = model.get(id);
@@ -6048,12 +6092,14 @@ export function* evaluateMoEsSteps(model: Model): Steps<MeasureResult[]> {
     // A value two asserted equations give two values, or one tied to it, is read from no equation: not the solve's,
     // nor `evaluateFeatureValue`'s or `evaluateQuantity`'s, which derive the first one written. A value written
     // reads none, so its seed stands.
-    const contradicted = readsContradictedDefinition(model, el.id);
+    // Nor one bindings give two values, which has none: not the one written for it either.
+    const twice = variablesInDispute(model, [el.id]).length > 0;
+    const contradicted = twice || readsContradictedDefinition(model, el.id);
     let value: number | undefined = contradicted ? undefined : solved.values.get(el.id);
     // WHERE the number came from decides whether it may be labelled: only the
     // solver reads a value unit-awarely. The fallbacks below are raw magnitudes.
     const fromSolver = value !== undefined;
-    if (value === undefined) value = numericSeedOf(model, el, seeds);
+    if (value === undefined && !twice) value = numericSeedOf(model, el, seeds);
     if (value === undefined && !contradicted) {
       const r = evaluateFeatureValue(model, el.id);
       if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) value = r.value;
@@ -6217,6 +6263,13 @@ export function optimize(
   const loose = [...probe.free].some((id) => id === objectiveId || ineqs.some((iq) => iq.vars.includes(id)));
   if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: ofTheModel(probe.free) };
 
+  // A value the model gives twice, or one computed from it, has no best: which of the two is meant is not said.
+  const point = determinedValues(probe);
+  const twice = new Set(variablesInDispute(model, [...new Set([objectiveId, ...ineqs.flatMap((iq) => iq.vars), ...point.keys()])], moves, point));
+  if (twice.has(objectiveId)) {
+    return { best, value: Number.NaN, sense, isProved: false, notes: [...notes, 'The objective rests on a value the model gives twice, or that an assert says otherwise: it has no best value.'] };
+  }
+
   let bestScore = scoreOf(best);
 
   for (let sweep = 0; sweep < maxIter; sweep++) {
@@ -6251,6 +6304,10 @@ export function optimize(
     let unjudged = false;
     let readsFree = false;
     for (const iq of ineqs) {
+      if (iq.vars.some((v) => twice.has(v))) {
+        unjudged = true;
+        continue;
+      }
       const g = inequalityResidual(iq, at);
       const verdict = stated.get(iq.id);
       // A bound over stated values is the validation surface's verdict: an
@@ -6720,6 +6777,13 @@ function feasibleFrom(
       stated = true;
     }
   }
+  // Where the model gives a feature two values, no point is the model's: what rests on it is not judged, and what holds beside it is
+  // no answer for the whole ({@link variablesInDispute}).
+  const inScope = scopeFilter(model, opts.scopeId);
+  const relations = model.all().flatMap((el) => (el.attrs.isLibrary !== true && typeof el.attrs.expression === 'string' && inScope(el) ? [{ el, expression: el.attrs.expression, said: !violations.some((v) => v.id === el.id) }] : []));
+  const twice = new Set(valuesInDispute(model, relations, fixedIds).flatMap((why, i) => (why === undefined ? [] : [relations[i]!.el.id])));
+  if (twice.size > 0 || variablesInDispute(model, [...new Set([...eqs, ...ineqs].flatMap((r) => r.vars))], fixedIds).length > 0) unjudged = true;
+  violations.splice(0, violations.length, ...violations.filter((v) => !twice.has(v.id)));
   const feasible = violations.length === 0 && unresolved.length === 0 && !bent && !missed && !divides;
   const decided = feasible ? !unjudged : (violations.length > 0 && !missed && !divides) || stated;
   // A descent is local, and the roots of an equation of more than one root are apart: begun at the one the plain solve took (x = 2 for
@@ -7147,11 +7211,26 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     yield;
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
     const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
-    const row = opts.fixed !== undefined ? said : withoutTwoValues(model, said);
-    const at = row.context === undefined ? undefined : writtenContext(model, row.context.contextId);
-    out.push(at === undefined || at.contextId === row.context!.contextId ? row : { ...elementsBack(model, row), context: { ...at, ...row.context!, contextId: at.contextId } });
+    out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
   }
-  return out;
+  // A row is asked about where it is read, and named by what is written there only after that.
+  const written = (row: NumericConstraintResult): NumericConstraintResult => {
+    const at = row.context === undefined ? undefined : writtenContext(model, row.context.contextId);
+    return at === undefined || at.contextId === row.context!.contextId ? row : { ...elementsBack(model, row), context: { ...at, ...row.context!, contextId: at.contextId } };
+  };
+  if (opts.fixed !== undefined) return out.map(written);
+  const decided = out.filter((r) => r.result !== 'unknown' && r.conflict === undefined && model.get(r.context?.baseId ?? r.id) !== undefined);
+  const why = valuesInDispute(model, decided.map((r) => {
+    const el = model.require(r.context?.baseId ?? r.id);
+    return { el: r.context === undefined ? el : { ...el, ownerId: r.context.contextId }, expression: r.raw, said: r.result === 'satisfied', ...(r.context?.path === undefined ? {} : { instance: r.context.path }) };
+  }));
+  const isDisputed = new Map(decided.flatMap((r, i) => (why[i] === undefined ? [] : [[r, why[i]] as const])));
+  return out.map((r) => {
+    const reason = isDisputed.get(r);
+    if (reason === undefined) return written(r);
+    const { imposed: _imposed, ...row } = r;
+    return written({ ...row, result: 'unknown', slack: null, amount: 0, reason });
+  });
 }
 
 /**
