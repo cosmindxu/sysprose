@@ -1018,8 +1018,9 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
     yield;
     const el = model.get(goal);
     const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
-    if (el === undefined || owner === undefined) continue;
-    const isOfPackage = owner.eClass.endsWith('Package');
+    if (el === undefined) continue;
+    // What stands at the root of a file is of the file, as of a package.
+    const isOfPackage = owner === undefined || owner.eClass.endsWith('Package');
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) continue;
     const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation): void => {
@@ -1130,7 +1131,8 @@ function placeOfRow(things: Things, reading: Model, r: Obligation): Thing | unde
   if (r.instance === undefined) return undefined;
   const { contextId, path, through } = r.instance;
   let at: Thing | undefined;
-  if (path !== undefined) at = thingAt(things, path);
+  const file = path === undefined ? undefined : reading.roots().find((e) => e.attrs.isFile === true)?.declaredName;
+  if (path !== undefined) at = thingAt(things, file !== undefined && path.startsWith(`${file}::`) ? path.slice(file.length + 2) : path);
   if (at === undefined) { const id = model.has(contextId) ? contextId : originOf(reading, contextId); const e = model.get(id); at = e === undefined ? undefined : things.thingOf(e); }
   for (const id of through ?? []) { const next: Thing | undefined = at === undefined ? undefined : things.step(at, things.lineOf(id)); at = next ?? at; }
   return at;
@@ -1211,8 +1213,8 @@ export function bearingsOf(reading: Model, relations: readonly ElementId[], set:
   return relations.flatMap((goal) => {
     const el = model.get(goal);
     const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
-    if (el === undefined || owner === undefined) return [];
-    const isOfPackage = owner.eClass.endsWith('Package');
+    if (el === undefined) return [];
+    const isOfPackage = owner === undefined || owner.eClass.endsWith('Package');
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) return [];
     const places = isOfPackage ? [inPackage(home)] : [home, ...placesOf(things, home, el, new Map()).places];

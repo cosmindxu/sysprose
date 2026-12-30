@@ -99,7 +99,7 @@ import {
   type Refusal,
   type RefusalReason,
 } from './contracts';
-import { askedOfEach, askedRows, askedSets, type AskedTogether } from './asked-of';
+import { askedOfEach, askedRows, askedSets, requiredIn, type AskedTogether } from './asked-of';
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
@@ -1148,6 +1148,11 @@ export async function checkConsistency(
   };
   const atValues = new Map<Model, ReturnType<typeof readAtValues>>();
 
+  const undecided = (g: ConsistencyGroup, why: string): ConsistencyGroup => {
+    const open: ConsistencyGroup = { ...g, outcome: 'inconclusive', code: 'verification/not-evaluable', core: [], minimized: false, coreLabel: coreLabelOf(false), witnessConfirmed: false, detail: `${why}. ${refusedSentence(g.refused)}` };
+    const classes = classesOf(g);
+    return classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
+  };
   const out: ConsistencyGroup[] = [];
   for (const { group, sets, untold } of askedOf(model, groups, prepared, withValues)) {
     const judged = await judgeGroup(run, group.contracts, untold, sets.map((set): JudgeInput => {
@@ -1200,9 +1205,18 @@ export async function checkConsistency(
     }));
     for (const [i, g] of out.entries()) {
       if (!other.has(g)) continue;
-      const open: ConsistencyGroup = { ...g, outcome: 'inconclusive', code: 'verification/not-evaluable', core: [], minimized: false, coreLabel: coreLabelOf(false), witnessConfirmed: false, detail: `${flowSentence(model, askedOf(g))}. ${refusedSentence(g.refused)}` };
-      const classes = classesOf(g);
-      out[i] = classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
+      out[i] = undecided(g, flowSentence(model, askedOf(g)));
+    }
+  }
+
+  // At the values of the model a set is asked of what it is about. One that another requirement requires of something else, `require g {
+  // subject t = p.spare; }`, is not read there, and that it holds of any one says nothing of the values of that.
+  if (withValues) {
+    const elsewhere = new Map(requiredIn(model).flatMap((r) => (r.subject === undefined ? [] : [[r.requirement, r] as const])));
+    for (const [i, g] of out.entries()) {
+      const r = g.outcome === 'consistent' ? g.requirements.map((x) => elsewhere.get(x.id)).find((x) => x !== undefined) : undefined;
+      if (r === undefined) continue;
+      out[i] = undecided(g, `\`${effectiveQualifiedName(model, r.by.id)}\` requires \`${effectiveQualifiedName(model, r.requirement)}\` of \`${r.subject}\`, and it is not read at the values that has`);
     }
   }
 

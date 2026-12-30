@@ -354,3 +354,35 @@ describe('a constraint that is named, and two parts that are said to be equal, a
     expect(await consistent(other)).toEqual(['consistent']);
   }, 60_000);
 });
+
+describe('a requirement that another one requires of something else', () => {
+  it('is not said to hold at the values of the model, which are read of any one of the type', async () => {
+    // The tank of the plant has 70, and `whole` asks 4 at most of it. That a Tank with the default 3 meets this is no answer.
+    const plant = (level: string, of: string): string => `part def Tank { attribute level : Real default 3.0; } part def Plant { part tank : Tank; } requirement def G { subject t : Tank; require constraint { t.level <= 4.0 } }
+      requirement g : G; requirement whole { subject p : ${of === 'p' ? 'Tank' : 'Plant'}; require g { subject t = ${of}; } } part plant : Plant { part :>> tank { attribute :>> level = ${level}; } }`;
+    expect(await consistent(`${plant('70.0', 'p.tank')} satisfy whole by plant;`, true)).not.toContain('consistent');
+    expect(await consistent(`${plant('70.0', 'p.tank')} satisfy whole by plant;`)).toContain('consistent');
+    expect(await consistent(`${plant('2.0', 'p')} part own : Tank; satisfy whole by own;`, true)).toContain('consistent');
+  }, 60_000);
+});
+
+describe('two types that refer to each other', () => {
+  it('are read to where the one is met again, and no further', async () => {
+    const both = `part def A { attribute x : Real; ref part b : B; ref part c : B; bind x = b.w; }
+      part def B { attribute w : Real; ref part a : A; ref part d : A; bind w = a.x; bind w = d.x; } part a1 : A; constraint e { a1.x <= 5.0 }`;
+    expect(obligationsOf(pathValuesNested(await load(both))).length).toBeLessThan(100);
+    expect(await asked(both)).toEqual({ e: 'inconclusive' });
+  }, 60_000);
+});
+
+describe('a file with no package', () => {
+  it('has what it says read as in one', async () => {
+    // By hand: r is left, whose flow is 3.0.
+    const { model } = await loadModelText(`private import ScalarValues::*; part def Pump { attribute flow : Real default 1.0; } part left : Pump { attribute :>> flow = 3.0; }
+      ref part r : Pump = (left); constraint k1 { r.flow == 3.0 } constraint k2 { r.flow == 1.0 }`, { fileName: 'p.sysml' });
+    const { results } = await verifyModel(model!, { engine: 'auto' });
+    const words = Object.fromEntries(results.map((r) => [r.clause.qualifiedName, r.claim]));
+    expect(['proved', 'inconclusive']).toContain(words.k1);
+    expect(['refuted', 'inconclusive']).toContain(words.k2);
+  }, 60_000);
+});

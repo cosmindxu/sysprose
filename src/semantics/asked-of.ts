@@ -488,13 +488,7 @@ export function askedOfEach(model: Model): Model {
   // `require g { subject t = p.spare; }`, is asked as that one says.
   const byIts = new Set([
     ...contracts.filter((c) => model.get(c.id)?.eClass === 'RequirementUsage').flatMap((c) => generalizationsOf(model, c.id).filter(isType).map((g) => g.id)),
-    ...model.ofKind('ConstraintUsage').flatMap((e) => {
-      if (e.attrs.isLibrary === true || e.ownerId === null || (e.attrs.requirementRole !== 'require' && e.attrs.requirementRole !== 'assume')) return [];
-      const by = model.relationshipsFrom(e.id).flatMap((r) => (r.eClass === 'ReferenceSubsetting' ? (r.target ?? []) : []));
-      if (e.attrs.refers !== true || e.declaredName === undefined) return by;
-      const named = resolveFullName(model, exprRef(e.declaredName), e.ownerId, { exclude: e.id });
-      return named === undefined ? by : [...by, named.id];
-    }),
+    ...requiredIn(model).map((r) => r.requirement),
   ]);
   const denied = deniedIn(model);
   for (const c of onTypes(model, contracts)) {
@@ -503,6 +497,23 @@ export function askedOfEach(model: Model): Model {
     for (const u of parts) if (!not?.has(u.id) && conforms(model, u.id, c.subject!.typeId!) && !model.has(`every::${c.id}::${u.id}`)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
   }
   return readingBeside(model, more);
+}
+
+/**
+ * Each requirement another one requires or assumes by its name, `require g;` or `require g { subject t = p.spare; }`, with the words that
+ * say so and, where that is not what the other one is about itself, what it is about there.
+ */
+export function requiredIn(model: Model): { requirement: ElementId; by: ElementRecord; subject?: string }[] {
+  return model.ofKind('ConstraintUsage').flatMap((e) => {
+    if (e.attrs.isLibrary === true || e.ownerId === null || (e.attrs.requirementRole !== 'require' && e.attrs.requirementRole !== 'assume')) return [];
+    const names = model.relationshipsFrom(e.id).flatMap((r) => (r.eClass === 'ReferenceSubsetting' ? (r.target ?? []) : []));
+    const named = e.attrs.refers !== true || e.declaredName === undefined ? undefined : resolveFullName(model, exprRef(e.declaredName), e.ownerId, { exclude: e.id });
+    const subject = model.children(e.id).find((c) => c.attrs.requirementRole === 'subject' && typeof c.attrs.value === 'string')?.attrs.value as string | undefined;
+    const by = model.require(e.ownerId);
+    const own = subjectOf(model, by.id);
+    const isOther = subject !== undefined && subject.trim() !== (own === undefined ? undefined : effectiveNameOf(model, own));
+    return [...new Set([...names, ...(named === undefined ? [] : [named.id])])].map((requirement) => ({ requirement, by, ...(isOther ? { subject } : {}) }));
+  });
 }
 
 /** {@link askedReading} in steps, for a page that goes on meanwhile: what its relations read is told one requirement after another. */

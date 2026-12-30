@@ -832,6 +832,9 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   }
   const goalBudget = { left: opts.maxInstanceGoals ?? MAX_INSTANCE_GOALS, max: opts.maxInstanceGoals ?? MAX_INSTANCE_GOALS };
 
+  // A step is of so many: each alone is far below what a page notices.
+  let done = 0;
+  const isDue = (): boolean => (done = (done + 1) % 16) === 0;
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (!RELATION_KINDS.has(el.eClass)) continue;
@@ -840,7 +843,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
     // readings have to agree with `contractsOf`, which drops the whole
     // requirement.
     if (isNonNormativeStatement(model, el.id) || underNonNormativeStatement(model, el)) continue;
-    yield;
+    if (isDue()) yield;
     const raw = el.attrs.expression;
     if (typeof raw !== 'string' || raw.trim() === '') {
       // Its body is written elsewhere, and this model is no reading that has it put in: an assert is then an axiom this
@@ -972,7 +975,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
 
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
-    yield;
+    if (isDue()) yield;
     const row = featureValueAxiom(model, el, memo);
     if (row) out.push(row);
     out.push(...bindingRows(model, el, memo));
@@ -981,7 +984,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   // included — reads the value it redefines in its own context.
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || !inScope(el)) continue;
-    yield;
+    if (isDue()) yield;
     const row = redefinedValueAxiom(model, el, memo);
     if (row) out.push(row);
   }
@@ -992,7 +995,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (!isBindingEdge(el)) continue;
-    yield;
+    if (isDue()) yield;
     const row = bindAxiom(model, el, memo);
     if (row) out.push(row);
     out.push(...bindingInstanceRows(model, el, memo));
@@ -1017,7 +1020,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   out = withoutUnreadParameters(model, out, opts.measured === undefined ? [] : [opts.measured]);
 
   for (const contract of contracts) {
-    yield;
+    if (isDue()) yield;
     if (withClause.has(contract.id)) continue;
     // A usage whose DEFINITION carries the clauses has a body; it simply does
     // not own it. Filing it as `no-formal-clause` would say something false
@@ -1058,7 +1061,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   // this tool, not a defect in the relation (`unread-binding`). Axioms stay
   // facts.
   for (const o of out) {
-    yield;
+    if (isDue()) yield;
     if (o.role === 'axiom' || o.encodable !== true) continue;
     const equated = equatedPartsRefusal(model, o.instance?.baseId ?? o.element.id, o.expression, o.instance);
     if (equated === undefined) continue;
@@ -1067,7 +1070,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   }
   // But for what is asserted over an end or a reference: nothing that reads the other end is refused for the part this one stands for.
   for (const o of out) {
-    yield;
+    if (isDue()) yield;
     if (o.role !== 'axiom' || o.encodable !== true || o.instance === undefined || o.instance.text !== undefined) continue;
     const beside = besideRefusal(model, o);
     const usage = beside === undefined ? model.get(o.instance.contextId) : undefined;
@@ -1080,7 +1083,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   // would limit nothing in the parts, nor what the constraints say. So would a value that is a constraint, `ok = levelOk`, and what is
   // required so: a design is found beside it that has none of it.
   for (const o of out) {
-    yield;
+    if (isDue()) yield;
     if (o.encodable !== true) continue;
     const isValue = o.source === 'feature-value' || o.source === 'bind';
     if (isValue && !o.vars.some((v) => v.featureId !== o.element.id && isConstraintUsage(model, v.featureId))) continue;
@@ -3362,6 +3365,7 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     }
     hold(definitions.instanceNameOf(id), id);
   }
+  const again: ReadValue[] = [];
   while ((pending.length > 0 || owned.length > 0) && budget > 0) {
     // A usage whose own feature a row reads by its own symbol (`r2.q.p.load`
     // over r2's q's p's `:>> load = 3.0`; p4's `:>> load = 7.0 [kg]`): the
@@ -3390,6 +3394,13 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     const context = model.get(reader);
     const target = model.get(v.featureId);
     if (!context || !target) continue;
+    // Two types that refer to each other are in one another without end: an instance that is reached through a usage it has
+    // passed is not read again, and what reads it is not known.
+    const way = [...(definitions.framesAbove(path) ?? enclosing), { instance: path, reader }];
+    if (new Map(way.map((e) => [e.instance, e.reader])).size !== new Set(way.map((e) => e.reader)).size) {
+      again.push(v);
+      continue;
+    }
     const valueKey = `value ${v.qualifiedName}`;
     if (!done.has(valueKey)) {
       done.add(valueKey);
@@ -3408,6 +3419,7 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     hold(path, reader);
   }
   const unfiled = beyond.filter((b) => !done.has(b.key));
+  pending.push(...again);
   if (pending.length > 0 || owned.length > 0 || unfiled.length > 0) {
     // The budget ran out: every row that reads an instance left unread — or an
     // own feature of a usage whose bindings were not filed — is refused. So is
