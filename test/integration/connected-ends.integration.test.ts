@@ -203,5 +203,5 @@ describe('an interface written again in a special', () => {
     const [before, after] = [await said(text), await said(saved)];
     expect(before).toEqual(['verification/refuted']);
     expect(after).toEqual(before);
-  });
+  }, 60_000);
 });

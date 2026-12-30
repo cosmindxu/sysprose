@@ -44,6 +44,7 @@ import {
   type DefiningEquations,
   GUARD_CONTACT,
   MAX_DERIVATION_DEPTH,
+  nestsWithoutEnd,
   baseIdOf,
   boundPartnerSafe,
   boundSourceIn,
@@ -2091,6 +2092,10 @@ function deriveFeatureUncached(
   }
   const flight = inst !== undefined ? `${id}@${inst}` : at !== undefined ? instanceKey(id, at) : id;
   if (inFlight.has(flight)) return backTo(model, flight, inFlight);
+  if (nestsWithoutEnd(inFlight, flight)) {
+    const name = passOf(model, memo).definitions.nameOf(feat) ?? '?';
+    return { ...claimOnly('unknown', 'depth', name, `\`${name}\` reads the \`${name}\` of another part, and that of another, more than ${MAX_DERIVATION_DEPTH} deep: where they end is not said`), contact: GUARD_CONTACT };
+  }
 
   let node: QNode;
   try {

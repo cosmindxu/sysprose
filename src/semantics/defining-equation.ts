@@ -18673,6 +18673,25 @@ export function definitionsInFlight(inFlight: InFlight): number {
 }
 
 /**
+ * Is the feature of `flight` being derived in so many things at once, each a part of the one before, that one more is not looked at?
+ * `x = b.w` of an A whose b has `w = a.x + 1.0` reads the x of another A, and that of another: where nothing says that they are
+ * one, each is read by a longer path, no path comes back, and there is no end to it. Found once, it is so until the first of them is
+ * done: `b.w + c.w` has two such ways from each, and would be read twice as often with each part more.
+ */
+export function nestsWithoutEnd(inFlight: InFlight, flight: string): boolean {
+  const id = baseIdOf(flight);
+  let n = 0;
+  for (const key of inFlight.keys()) if (baseIdOf(key) === id) n++;
+  const found = endless.get(inFlight);
+  if (n === 0) found?.delete(id);
+  if (n < MAX_DERIVATION_DEPTH) return found?.has(id) === true;
+  if (found === undefined) endless.set(inFlight, new Set([id]));
+  else found.add(id);
+  return true;
+}
+const endless = new WeakMap<InFlight, Set<ElementId>>();
+
+/**
  * How many defining equations one derivation may read through, nested, before
  * it answers `depth` instead — on both paths, the scalar one and the
  * unit-aware one, so past it neither has a value the other lacks. It is a fact
