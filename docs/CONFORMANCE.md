@@ -363,11 +363,18 @@ own semantics.
 requirement discharged by an antecedent that does not hold tells an engineer
 nothing, and it is the classic way a requirement set passes while meaning
 nothing. This is a **deviation, not an interpretation**, it is the only one in
-the verification lane, and no flag launders it: `--allow-inconclusive` is scoped
+the verification lane, and no flag changes it: `--allow-inconclusive` is scoped
 to `verification/timeout` and `verification/unsupported-construct` and does not
 reach `verification/vacuous-pass`. The case is pinned in
 `test/fixtures/verification/vacuous-assumption/` and its `--allow-inconclusive`
 twin.
+
+**A second one, outside `verify`: a plain `constraint` that is false.** The
+standard asks that an *asserted* constraint holds (`assert constraint`, SysML
+§7.20.1), and lets a plain `constraint` be true or false. `check` reports a plain
+one that is false as `validation/constraint-violation`, a warning, because people
+write a limit that way and mean it. In its JSON the row counts under
+`verdict.violated`.
 
 ### 8.2 The verdict slot the standard defines, and this tool does not bind
 
@@ -384,7 +391,8 @@ entirely, and nothing obliges it to interpret the string. The value list mirrors
 the library's `VerdictKind` literals; it is not a `VerdictKind` reference.
 
 That facet is written for **two claims only** — `proved` ⇒ `pass`, `refuted` ⇒
-`fail` — and everything else, `holds-at-values` included, writes `inconclusive`.
+`fail` — and everything else, `holds-at-values` and `holds-at-default` included,
+writes `inconclusive`.
 
 ### 8.2b The one standard slot this lane writes, and the gate in front of it
 
@@ -475,7 +483,12 @@ about any of those three edits, which is the one thing §3.3b's MUST-NEVER list
 forbids: a scoped verdict reading current over a record whose obligation no
 longer holds.
 
-**Two of the four parts enrich the sentence and never change the verdict.** The
+**A fifth part says who was asked.** `askedBy` lists the parts a `satisfy` names
+for the requirement. Where that list changes, the record is stale, and the finding
+names who was asked then and who is now. A build older than this field refuses
+such a record, and one with the claim `holds-at-default`.
+
+**Two of the other four parts enrich the sentence and never change the verdict.** The
 axiom-set digest is taken over EVERY axiom row's (name, normal form) pair, and
 the footprint is a subset of those same rows digested the same way — so a
 footprint member that changed what it says necessarily moves the axiom-set
@@ -977,17 +990,18 @@ SMT-LIB2 script. Four properties of that encoding belong in a conformance record
 because they decide what a later verdict means:
 
 - **One variable per feature, declared in its STORAGE unit, read as
-  `factor·x + offset`** from the gates' own `ScaleMap`. When the gates granted
-  no scaling — `range = 5.0 [km]` compared against a bare `10.0` is read in
-  kilometres on every surface of this tool — the read is the bare symbol.
-  Scaling there would report `5000 <= 10` for a constraint that holds.
+  `factor·x + offset`** from the gates' own `ScaleMap`. A bare number beside a
+  value that is not in the SI unit of its kind is not read: `range = 5.0 [km]`
+  with `range <= 10.0` could mean 10 km or 10 m, so every reader of this tool
+  leaves it undecided. Until December 2026 it was read in kilometres.
 - **Numerals are the decimals the author wrote, as exact rationals.** Every
   numeral, in a body, a value axiom and a `[unit]` literal alike, is the decimal
   it is written as: `18.5` is `(/ 37.0 2.0)`, `0.1` is `(/ 1.0 10.0)`, and
   `0.1 + 0.2 == 0.3` is true. Up to 15 significant digits that decimal is the
-  shortest text that round-trips the double the file parsed to; a numeral
-  written with more digits is not determined by that double, and is read as
-  the double itself, exactly. Nothing is rounded on the way into a solver. There
+  shortest text that round-trips the double the file parsed to; one with more
+  digits is read from the digits in the file, up to 120 of them
+  (`9007199254740993` is that number and not its neighbour). A number too large or
+  too small for a double is not read. There
   is one reading of a numeral for every relation of a proof, so an axiom and a
   goal never decide a boundary number by which side of the proof it arrived on.
 - **Symbols and assertion labels are qualified names, never element ids** (ids
@@ -1132,10 +1146,11 @@ the isolation.
 **Nothing here is a claim about the specification's execution semantics.** The
 engine is a walk of the configuration graph the *interpreter in this repository*
 defines, and every verdict it prints carries the eight-field semantic profile that
-says what that interpreter does — run-to-completion bounded at 64 chase steps,
+says what that interpreter does — run-to-completion, followed to its end (where
+it goes round for ever, a run is stopped after 64 steps and says so),
 innermost-substate priority, a step that exits to the least common ancestor of
 its source and its target (every transition external), shallow history by parent
-map, a parallel state's regions, and a parallel machine root's, performed concurrently, the interpreter applying the regions in a fixed declaration order and the walk exploring every order of coupled regions, or saying which it does not follow and withholding every absence (at most 4; more refused), **no event pool at all**, and a
+map, a parallel state's regions, and a parallel machine root's, performed concurrently, the interpreter applying the regions in a fixed declaration order and the walk exploring every order of coupled regions, or saying which it does not follow and withholding every absence (at most 4; more refused), one event taken by one of the regions that wait for it (KerML 9.2.11.1), **no event pool at all**, and a
 discrete `after(n)` clock the walk over-approximates by offering each label as an
 event. `andre-2023` §2.6's point is that every published formalisation of
 state-machine semantics differs on fields like these, so a verdict that did not
@@ -1182,7 +1197,8 @@ graph **whole**: the four conditions §3.8 states, computed from
 `exploreMachine`'s walk, **and** the fifth this tool added afterwards — every
 guard the walk consulted decided something. Being whole is necessary and not
 sufficient for a liveness row, because the product relation it searches is the
-**interpreter's** and the 64-step completion-chase budget cuts it: every product
+**interpreter's**, and where steps without an event go round for ever its budget
+of 64 steps cuts it: every product
 state the budget cut must carry a monitor state no continuation can violate (a
 completion step is due there and the interpreter does not take it, while the
 specification's run goes on past it), a `before`/`between` run that stays open
@@ -1372,7 +1388,7 @@ livelocks, or anything about the system the machine models.
 **A cycle the interpreter's chase goes round is a finding of its own (U1,
 2026-10-14).** `reach` reports a reachable set of configurations where a
 trigger-less transition is due at every one and the transition the interpreter
-fires at each — the first enabled at the innermost level, by declaration order —
+takes at each — the first enabled at the innermost level, by declaration order —
 leads to the next, round and back, as `verification/completion-livelock`: a
 warning at exit 0, once per cycle of states, naming the states in the order the
 chase goes round them and the shortest way in — a run the simulator makes
