@@ -2736,7 +2736,7 @@ function longestChase(walk: Walked): number {
 }
 
 /** May `input`, an event, be taken in `config`, or is it not known? */
-function mayTake(model: Model, config: MachineConfig, input: StepInput): boolean {
+export function mayTake(model: Model, config: MachineConfig, input: StepInput): boolean {
   const { enabled, undetermined } = candidatesOf(model, config, input);
   return enabled.length > 0 || undecidedNow(undetermined);
 }

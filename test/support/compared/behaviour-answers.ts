@@ -17,7 +17,7 @@ import { drawGivenAnew } from '../independent/given-anew';
 import { drawLongRun } from '../independent/long-runs';
 import { emitBeside, everyRun, goesRound, type Beside } from '../independent/beside-runs';
 import { drawRegions, eventsOf } from '../independent/region-models';
-import { TooManyOrders, emitRegions, everyOrder } from '../independent/region-runs';
+import { TooManyOrders, emitRegions, everyOrder, type RMachine } from '../independent/region-runs';
 import { drawRunOfValues } from '../independent/run-values';
 import { Tally, loaded, packageOf, seedOf, type Compared, type Seeds } from './compared';
 
@@ -225,9 +225,24 @@ export async function compareLongRuns(seeds: Seeds): Promise<Compared> {
 }
 
 /** The walk of machines whose regions touch the same values, against every order of their actions, one at a time. */
-export async function compareRegions(seeds: Seeds): Promise<Compared> {
+export const compareRegions = (seeds: Seeds): Promise<Compared> => regionsAgainstRuns(seeds, false);
+
+/** The same with the guard of one transition over a value nobody gives: what is told holds whether it is true or not. */
+export const compareUnknownGuards = (seeds: Seeds): Promise<Compared> => regionsAgainstRuns(seeds, true);
+
+async function regionsAgainstRuns(seeds: Seeds, unknown: boolean): Promise<Compared> {
   const tally = new Tally('walk');
-  const draw = (seed: number): { m: ReturnType<typeof drawRegions>; text: string } => { const m = drawRegions(seed); return { m, text: emitRegions(m) }; };
+  /** The machine with the guard of its `seed`-th transition over u, which is 0: true or not. */
+  const over = (seed: number, holds: boolean): RMachine => {
+    const m = drawRegions(seed);
+    const nth = seed % m.trs.length;
+    return { ...m, vars: [...m.vars, 'u'], trs: m.trs.map((t, i) => (i === nth ? { ...t, guard: { v: 'u', op: holds ? '>=' as const : '<' as const, k: 0 } } : t)) };
+  };
+  const draw = (seed: number): { m: RMachine; text: string } => {
+    if (!unknown) { const m = drawRegions(seed); return { m, text: emitRegions(m) }; }
+    const m = over(seed, true);
+    return { m, text: emitRegions(m).replace('attribute u : Integer := 0;', 'attribute u : Integer;') };
+  };
   for await (const { model, drawn } of loaded(seeds, 15, draw, tally)) {
     for (const walked of reachReport(model).machines) {
       const seed = seedOf(walked.machine.qualifiedName);
@@ -237,7 +252,16 @@ export async function compareRegions(seeds: Seeds): Promise<Compared> {
       if (!walked.exhaustive) { tally.open(walked.unsupported.length > 0 ? 'not walked' : 'not walked to the end'); continue; }
       let all: ReturnType<typeof everyOrder>;
       let may: ReturnType<typeof everyOrder>;
-      try { all = everyOrder(m, eventsOf(m), 20_000); may = everyOrder(m, eventsOf(m), 60_000, true); } catch (e) { if (!(e instanceof TooManyOrders)) throw e; tally.bump('more orders than the reference follows'); continue; }
+      try {
+        all = everyOrder(m, eventsOf(m), 20_000);
+        may = everyOrder(m, eventsOf(m), 60_000, true);
+        if (unknown) {
+          const not = over(seed, false);
+          const [allNot, mayNot] = [everyOrder(not, eventsOf(not), 20_000), everyOrder(not, eventsOf(not), 60_000, true)];
+          all = { states: new Set([...all.states].filter((s) => allNot.states.has(s))), fired: new Set([...all.fired].filter((t) => allNot.fired.has(t))) };
+          may = { states: new Set([...may.states, ...mayNot.states]), fired: new Set([...may.fired, ...mayNot.fired]) };
+        }
+      } catch (e) { if (!(e instanceof TooManyOrders)) throw e; tally.bump('more orders than the reference follows'); continue; }
       const check = (what: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
         for (const n of names) {
           tally.definite(what);
@@ -248,6 +272,14 @@ export async function compareRegions(seeds: Seeds): Promise<Compared> {
       check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', states(walked.states.unreachable), (n) => may.states.has(n));
       check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => may.fired.has(Number(n.slice(1))));
       check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', states(walked.states.reachable), (n) => !all.states.has(n));
+      // A property asked of a state says what the walk says of it.
+      const some = [...m.states.keys()].filter((n) => n !== m.root.name);
+      for (const n of new Set([some[seed % some.length]!, some.at(-1)!])) {
+        const claim = behaviourReport(model, { machineId: walked.machine.id, pattern: `pattern=absence, scope=globally, p=state ${n}` }).properties[0]!.claim;
+        if (claim !== 'pass' && claim !== 'fail') { tally.open('property not decided'); continue; }
+        tally.definite(`property: ${claim}`);
+        if (claim === 'pass' ? may.states.has(n) : !all.states.has(n)) tally.wrong(seed, claim === 'pass' ? 'PASS BUT A RUN BREAKS IT' : 'FAIL BUT NO RUN BREAKS IT', `absence state ${n}`, text);
+      }
       for (const n of states(walked.states.undecided)) tally.open(all.states.has(n) ? 'state not told, and a run stands in it' : may.states.has(n) ? 'state not told, and the text does not tell it' : 'state not told, and none stands in it');
     }
   }

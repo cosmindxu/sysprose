@@ -86,14 +86,14 @@ describe('an event that leaves a cycle of steps without one', () => {
       for (const asked of [['absence', 'state c'], ['cover', 'state d'], ['absence', 'fires t3']] as Asked[]) {
         const v = m.ask(asked);
         expect([v.claim, v.exhaustive], asked.join()).toEqual(['inconclusive', false]);
-        expect(v.detail, asked.join()).toContain('SysML does not say');
+        expect(v.detail, asked.join()).toContain('the standard does not say that it must');
       }
       expect(m.ask(['absence', 'state u']).claim).toBe('pass');
       expect(m.ask(['absence', 'state b']).claim).toBe('fail');
     });
   }
 
-  // The chain from `a` has no end either: that no event comes between two steps is said of one that has.
+  // The chain from `a` has no end either.
   for (const [what, ways] of Object.entries({
     'the way into it': 'transition t1 first a then b; transition t2 first b then b;',
     'a longer way into it': 'transition t1 first a then x; transition t2 first x then b; transition t3 first b then d; transition t4 first d then b;',
@@ -106,9 +106,10 @@ describe('an event that leaves a cycle of steps without one', () => {
     });
   }
 
-  it('but not one that leaves a chain that comes to rest', async () => {
+  // Nothing in the standard has a run take the steps without an event first (KerML 9.2.11.1), be there an end to them or not.
+  it('and so does one that leaves a chain that comes to rest', async () => {
     const m = await machine('entry; then a; state a; state c; state x; transition t1 first a then x; transition t first a accept go then c;');
-    expect([m.exhaustive, m.undecided, m.unreached, m.dead]).toEqual([true, [], ['c'], ['t']]);
-    expect(m.ask(['absence', 'state c']).claim).toBe('pass');
+    expect([m.exhaustive, m.undecided, m.unreached, m.dead]).toEqual([true, ['c'], [], []]);
+    expect(m.ask(['absence', 'state c']).claim).toBe('inconclusive');
   });
 });

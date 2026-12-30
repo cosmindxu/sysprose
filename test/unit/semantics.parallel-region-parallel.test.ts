@@ -118,7 +118,10 @@ describe('a region that is a parallel state: the explorer and the interpreter ag
     const r0 = runStateMachine(model, id, []);
     expect(names(r0.activeStates)).toEqual(['P::M::p::r::x::x1', 'P::M::p::r::y::y1', 'P::M::p::q::q1']);
     expect(Object.fromEntries(r0.valueStore).n).toBe(1357); // r 1, x 3, y 5, q 7
-    const r1 = runStateMachine(model, id, ['f', 'g']);
+    // One `f` moves x or q, not both (KerML 9.2.11.1): x is written first.
+    const once = runStateMachine(model, id, ['f', 'g']);
+    expect(names(once.activeStates)).toEqual(['P::M::p::r::x::x2', 'P::M::p::r::y::y2', 'P::M::p::q::q1']);
+    const r1 = runStateMachine(model, id, ['f', 'f', 'g']);
     expect(names(r1.activeStates)).toEqual(['P::M::p::r::x::x2', 'P::M::p::r::y::y2', 'P::M::p::q::q2']);
     const left = String(Object.fromEntries(runStateMachine(model, id, ['e']).valueStore).n);
     expect(left.slice(4)).toBe('4' + '6' + '2'); // x, y, then r

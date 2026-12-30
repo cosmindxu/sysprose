@@ -184,6 +184,25 @@ describe('an event between two steps that need none', () => {
     expect(ask(model, 'response', 'state b', 'state c').claim).toBe('inconclusive');
   });
 
+  it('nor is a property told where the guard of such an event is not known', async () => {
+    const machine = (guard: string): string => `part h { attribute x : Integer; attribute k : Integer := 0; exhibit state st { entry; then a; state a; state b; state c;
+      transition t1 first a then b; transition t2 first a accept e if ${guard} then c; transition t3 first b accept stop then a; } }`;
+    const open = await load(machine('x > 0'));
+    expect(names(walk(open).states.undecided)).toEqual(['c']);
+    expect([ask(open, 'absence', 'state c'), ask(open, 'cover', 'state c'), ask(open, 'existence', 'state b'), ask(open, 'response', 'state a', 'state b')].map((v) => v.claim)).toEqual(Array(4).fill('inconclusive'));
+    const shut = await load(machine('k > 0'));
+    expect([ask(shut, 'absence', 'state c'), ask(shut, 'cover', 'state c'), ask(shut, 'existence', 'state b'), ask(shut, 'response', 'state a', 'state b')].map((v) => v.claim)).toEqual(['pass', 'not-covered', 'pass', 'pass']);
+  });
+
+  // An event for A may come while B is between two actions: c is left (x is 3), B makes 4 of it, and then the guard is asked.
+  it('nor where the runs that take one there are more than are followed; what no arrow leads to is', async () => {
+    const model = await load(`part h { attribute x : Integer := 0; exhibit state st parallel {
+      state A { entry; then C; state C { entry; then c; state c { exit assign x := 3; } } state one; state never; transition t1 first C accept e if x == 4 then one; }
+      state B { entry; then b1; state b1; state b2; transition t2 first b1 accept stop do assign x := x + 1 then b2; } } }`);
+    expect([names(walk(model).states.undecided), names(walk(model).states.unreachable)]).toEqual([['one'], ['never']]);
+    expect([ask(model, 'absence', 'state one'), ask(model, 'cover', 'state one'), ask(model, 'absence', 'state never')].map((v) => v.claim)).toEqual(['inconclusive', 'inconclusive', 'pass']);
+  });
+
   it('where the event leads to the same place both ways, all is told', async () => {
     const model = await load(CHAIN.replace('accept f then x', 'accept f then c'));
     expect(ask(model, 'existence', 'state c').claim).toBe('pass');

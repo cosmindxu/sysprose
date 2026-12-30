@@ -2246,7 +2246,10 @@ const idOf = (model: Model, qn: string): ElementId => {
 const TERM = 'package Q { state def Term { state a; state b; transition a then b; transition b then done; } }';
 const ACCEPT_CYCLE = 'package Q { state def Cyc { state a; state b; transition a_then_b first a accept go then b; transition b_then_a first b accept back then a; } }';
 const COMPLETION_CYCLE = 'package Q { state def Cyc { state a; state b; transition a_then_b first a then b; transition b_then_a first b then a; } }';
+/** `c` and `d` are come to only by an `e` that is there before the step from `a` that needs none (KerML 9.2.11.1 does not say which is first). */
 const SPURIOUS = 'package P { state def M { state a; state b; state c; state d; transition a_b first a then b; transition a_c first a accept e then c; transition a_d first a accept e then d; transition b_a first b accept e then a; } }';
+/** `c` and `d` lead to one another, and nothing else to them: unreachable in every order of the events. */
+const UNREACHABLE = 'package P { state def M { state a; state b; state c; state d; transition a_b first a accept e then b; transition b_a first b accept e then a; transition c_d first c accept e then d; transition d_c first d accept e then c; } }';
 const GUARD_TRANSIENT = 'package P { state def M { state a; state b; state c; transition a_b first a then b; transition a_c first a accept e if x > 0 then c; transition b_a first b accept back then a; } }';
 const LONELY = 'package Q { state def Lonely { state a; state b; } state def M { state x; state y; transition first x then y; transition first y then x; } part def Drone { exhibit state modes : M; } }';
 const EXHIBIT_BODY = 'package Q { state def M { state x; state y; transition first x then y; transition first y then x; } part def Drone { exhibit state run : M { state extra; } } }';
@@ -2263,9 +2266,11 @@ const MISSION_RESP =
   'package MissionDag { part def Mission { state def Modes { @SysproseVerification::PropertyPattern { attribute pattern = "response"; attribute scope = "globally"; attribute p = "state takeoff"; attribute s = "state landed"; } state takeoff; state cruise; state landed; transition takeoff then cruise; transition cruise then landed; } } }';
 /** The same machine with a guard nothing decides on the way to `landed`: liveness stays inconclusive. */
 const MISSION_RESP_UNDECIDED = MISSION_RESP.replace('transition cruise then landed;', 'transition cruise then landed if k > 0;');
-/** `a_b` is a completion transition beside `a accept e then c`: the `cover`/`absence` witness takes a gap. */
+/** `a_b` is a completion transition beside `a accept e then c`: whether `c` is come to depends on an `e` that comes first. */
 const a15 = (pattern: string): string =>
   `package P { state def M { ${carrier(pattern, 'state c')} state a; state b; state c; transition a_b first a then b; transition a_c first a accept e then c; transition b_a first b accept back then a; } }`;
+/** Nothing leads to `c`. */
+const NEVER_C = `package P { state def M { ${carrier('cover', 'state c')} state a; state b; state c; transition a_b first a accept e then b; transition b_a first b accept e then a; } }`;
 const FALSE_GUARD = `package P { state def M { ${carrier('cover', 'state c')} attribute k = 0; state a; state b; state c; transition a_b first a if k > 0 then b; transition a_c first a accept e then c; } }`;
 const TWO = `package Q { part def Two { state def A { ${carrier('absence', 'state y')} state x; state y; transition x -> y; } state def B { state m; state n; transition m -> n; } } }`;
 /** Review B's `nest6-prop`: a `state def` written inside the machine that carries the property. */
@@ -2344,8 +2349,8 @@ describe('the reach verdict table', () => {
     expect(reachOf(model, healthy).verdict).toBe('issues');
   });
 
-  it('reports `spurious`\u2019s unreachable states and dead transitions as findings (the walk is exact)', () => {
-    const result = reachOf(inline(SPURIOUS), healthy);
+  it('reports unreachable states and dead transitions as findings (the walk is exact)', () => {
+    const result = reachOf(inline(UNREACHABLE), healthy);
     expect(result.verdict).toBe('issues');
     expect(result.rows.map((r) => r.code)).toEqual([
       'verification/unreachable-state',
@@ -2355,13 +2360,16 @@ describe('the reach verdict table', () => {
     ]);
   });
 
-  it('reports `guardTransient`\u2019s dead transition as a finding (the walk is exact)', () => {
+  it('reports nothing of what only an event before a step without one leads to, and holds nothing either', () => {
+    const result = reachOf(inline(SPURIOUS), healthy);
+    expect(result.verdict).toBe('undecided');
+    expect(result.rows).toEqual([]);
+  });
+
+  it('nor where that event has a guard nobody can tell (`guardTransient`)', () => {
     const result = reachOf(inline(GUARD_TRANSIENT), healthy);
-    expect(result.verdict).toBe('issues');
-    expect(result.rows.map((r) => r.code)).toEqual([
-      'verification/unreachable-state',
-      'verification/dead-transition',
-    ]);
+    expect(result.verdict).toBe('undecided');
+    expect(result.rows.filter((r) => r.code === 'verification/unreachable-state' || r.code === 'verification/dead-transition')).toEqual([]);
   });
 
   it('marks states under no walked machine (lonely) as not-walked', () => {
@@ -2467,20 +2475,21 @@ describe('the check-behaviour verdicts', () => {
     expect(behaviourOf(fail, failMachine.id, failMachine.name, degradedHealth()).verdict).toBe('undecided');
   });
 
-  it('reads a15 by the exact walk: cover is not-covered, absence passes', () => {
+  it('reads a15 as undecided, cover and absence alike', () => {
     const cover = inline(a15('cover'));
     const cm = machine(cover, 'P::M');
-    // The exact walk never takes `e` while the completion `a_b` is due, so `c`
-    // is unreachable: `cover state c` is `not covered`, and no witness is drawn.
+    // `c` is come to where `e` is taken while the completion `a_b` is due, and
+    // the standard says neither that it is nor that it is not.
     expect(behaviourReport(cover, { machineId: cm.id }).exitCode).toBe(2);
+    expect(behaviourReport(cover, { machineId: cm.id }).properties.map((p) => p.claim)).toEqual(['inconclusive']);
     const coverResult = behaviourOf(cover, cm.id, cm.name, healthy);
     expect(coverResult.verdict).toBe('undecided');
     expect(coverResult.rows.filter((r) => r.code === 'checks/walk-only')).toHaveLength(0);
 
     const absence = inline(a15('absence'));
     const am = machine(absence, 'P::M');
-    expect(behaviourReport(absence, { machineId: am.id }).exitCode).toBe(0);
-    expect(behaviourOf(absence, am.id, am.name, healthy).verdict).toBe('holds');
+    expect(behaviourReport(absence, { machineId: am.id }).exitCode).toBe(2);
+    expect(behaviourOf(absence, am.id, am.name, healthy).verdict).toBe('undecided');
   });
 
   it('holds when the completion guard is false (falseGuard)', () => {
@@ -3037,8 +3046,8 @@ describe('the Checks tab renders the terminal report (D.5 step 4)', () => {
     expect(onSelect).toHaveBeenCalledWith(firstClickable!.elementId);
   });
 
-  it('renders a15 cover as not-covered, with no witness (the walk is exact)', () => {
-    const model = inline(a15('cover'));
+  it('renders a cover nothing leads to as not-covered, with no witness (the walk is exact)', () => {
+    const model = inline(NEVER_C);
     const m = singleMachine(model);
     const result = runCheck(
       behSpec,
@@ -3051,7 +3060,7 @@ describe('the Checks tab renders the terminal report (D.5 step 4)', () => {
   });
 
   it('labels a reach machine by qualified name, with its status tokens and chips', () => {
-    const model = inline(SPURIOUS);
+    const model = inline(UNREACHABLE);
     const result = runCheck(reachSpec, ctx({ model, loadHealth: healthy }));
     const { view } = mount('reach', result, model);
     const machine = view.container.querySelector('.checks-report-machine')!;
@@ -3094,8 +3103,8 @@ describe('the Checks tab renders the terminal report (D.5 step 4)', () => {
     }
   });
 
-  it('shows a not-covered block\u2019s chip, never PASS or holds (a15)', () => {
-    const model = inline(a15('cover'));
+  it('shows a not-covered block\u2019s chip, never PASS or holds', () => {
+    const model = inline(NEVER_C);
     const m = singleMachine(model);
     const result = runCheck(
       behSpec,
@@ -3110,8 +3119,8 @@ describe('the Checks tab renders the terminal report (D.5 step 4)', () => {
     }
   });
 
-  it('does not flag the spurious lines walk-only (the walk is exact)', () => {
-    const model = inline(SPURIOUS);
+  it('does not flag the unreachable lines walk-only (the walk is exact)', () => {
+    const model = inline(UNREACHABLE);
     const result = runCheck(reachSpec, ctx({ model, loadHealth: healthy }));
     const { view } = mount('reach', result, model);
     expect(view.container.querySelectorAll('.checks-report-line[data-walk-only="true"]')).toHaveLength(0);
@@ -3159,8 +3168,10 @@ describe('the state-view marks and the status panel (D.5 step 5)', () => {
     expect(summary.trapWithheld).toBe(1);
   });
 
-  it('marks the spurious unreachable states (the walk is exact)', () => {
-    const model = inline(SPURIOUS);
+  it('marks the unreachable states, and as not decided those only an event before a step without one leads to', () => {
+    const early = inline(SPURIOUS);
+    expect(mark(marksOf(early).marks, early, 'P::M::c')).toBe('not-decided');
+    const model = inline(UNREACHABLE);
     const { marks } = marksOf(model);
     expect(mark(marks, model, 'P::M::c')).toBe('unreachable');
     expect(mark(marks, model, 'P::M::d')).toBe('unreachable');
@@ -3282,7 +3293,8 @@ describe('the state-view marks and the status panel (D.5 step 5)', () => {
     expect(marksStatusLine(marksOf(await load(`${FIX}/latch.sysml`)).summary, 0)).toContain(
       'trap answer withheld on 1 of 1',
     );
-    expect(marksStatusLine(marksOf(inline(SPURIOUS)).summary, 0)).toContain('2 unreachable');
+    expect(marksStatusLine(marksOf(inline(UNREACHABLE)).summary, 0)).toContain('2 unreachable');
+    expect(marksStatusLine(marksOf(inline(SPURIOUS)).summary, 0)).toContain('2 not decided');
     expect(marksStatusLine(marksOf(inline(LONELY)).summary, 0)).toContain('3 not walked');
 
     // The edge marks read in their own words, after the state marks (S7).
@@ -3399,7 +3411,7 @@ describe('the witness stepper (D.5 step 6)', () => {
     expect(views[0].steps[2].leafId).toBe(idOf(model, 'MissionDag::Mission::Modes::landed'));
   });
 
-  it('compacts no witness for a15 cover (the walk is exact, so there is none)', () => {
+  it('compacts no witness for a15 cover (none is told)', () => {
     const model = inline(a15('cover'));
     const { views } = witnessViews(model);
     expect(views).toHaveLength(0);

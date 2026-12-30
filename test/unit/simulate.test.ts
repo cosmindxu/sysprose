@@ -525,8 +525,8 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
       return { m, par, into };
     };
     for (const hier of [false, true]) {
-      // Region 1 refuses, regions 0 and 2 would take `go`: region 0 (declared first) takes it, the run stops at
-      // region 1, region 2 is never offered it, and Play stops (it used to run on to the sample cap).
+      // Region 1 refuses, regions 0 and 2 would take `go`: region 0 (declared first) takes the first one, the run stops at
+      // region 1 on the second, region 2 is never offered it, and Play stops (it used to run on to the sample cap).
       const m = new Model();
       const f = new ModelFactory(m);
       const par = f.stateDef('Par');
@@ -542,7 +542,8 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
         else f.transition(p.id, q.id, { ownerId: r.id, trigger: 'go' });
         ids.push({ p: p.id, q: q.id, r: r.id });
       }
-      const run = runStateMachine(m, par.id, ['go']);
+      expect(runStateMachine(m, par.id, ['go']).refused).toBeUndefined();
+      const run = runStateMachine(m, par.id, ['go', 'go']);
       expect(run.refused?.transitionId).toBe(into);
       expect(run.refusals).toHaveLength(1);
       expect(run.regionCount).toBe(1);
@@ -550,7 +551,9 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
       expect(run.activeStates.slice(1)).toEqual([ids[1].p, ids[2].p]);
       expect(run.activeStates[0]).not.toBe(ids[0].p);
       expect(refusalStopsRun(m, par.id, run)).toBe(true);
-      const sample = new SimulationSession(m, par.id).inject('go');
+      const session = new SimulationSession(m, par.id);
+      session.inject('go');
+      const sample = session.inject('go');
       expect(sample.refused?.stopsRun).toBe(true);
       expect(sample.refused?.others).toBeUndefined();
       expect(simulationAtRest(sample)).toBe(true);

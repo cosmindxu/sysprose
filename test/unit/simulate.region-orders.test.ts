@@ -18,10 +18,11 @@ vi.mock('../../src/semantics/mc/region-orders', async (original) => {
   return { ...real, inputOrders: counted(real.inputOrders), stepOrders: counted(real.stepOrders), entryOrders: counted(real.entryOrders) };
 });
 
+// One event moves one region (KerML 9.2.11.1), so what both do in one step here is what they do on being entered.
 const session = async (r1: string, r2: string): Promise<SimulationSession> => {
   const text = `package P { part x { attribute g : Integer := 0; exhibit state st { entry; then p; state p parallel {
-    state r1 { entry; then a; state a; transition t1 first a accept e do assign g := ${r1} then a; }
-    state r2 { entry; then b; state b; transition t2 first b accept e do assign g := ${r2} then b; } } } } }`;
+    state r1 { entry; then a; state a { entry assign g := ${r1}; } }
+    state r2 { entry; then b; state b { entry assign g := ${r2}; } } } transition t first p accept e then p; } } }`;
   const model = (await loadModelText(text, { fileName: 'so.sysml' })).model!;
   return new SimulationSession(model, model.all().find((e) => e.declaredName === 'st')!.id);
 };
@@ -36,7 +37,7 @@ describe('the orders of the regions in a simulation session', () => {
       asked.n = 0;
       const now = s.inject('e');
       each.push(asked.n);
-      expect([now.values?.g, now.undecided]).toEqual([5 * (i + 1), undefined]);
+      expect([now.values?.g, now.undecided]).toEqual([5 * (i + 2), undefined]);
     }
     expect(Math.max(...each.slice(1))).toBeLessThanOrEqual(2);
   });

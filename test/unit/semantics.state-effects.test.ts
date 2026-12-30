@@ -190,7 +190,9 @@ describe('the explorer agrees with the interpreter', () => {
       const run = runStateMachine(l.model, id, seq);
       expect(drive(l.model, id, seq).store).toEqual(Object.fromEntries(run.valueStore));
     }
-    expect(Object.fromEntries(runStateMachine(l.model, id, ['f']).valueStore)).toMatchObject({ n: 1, m: 2 });
+    // One `f` moves one region (KerML 9.2.11.1).
+    expect(Object.fromEntries(runStateMachine(l.model, id, ['f']).valueStore)).toMatchObject({ n: 1, m: 0 });
+    expect(Object.fromEntries(runStateMachine(l.model, id, ['f', 'f']).valueStore)).toMatchObject({ n: 1, m: 2 });
   });
 });
 
@@ -241,9 +243,9 @@ describe('coupled regions, written in the text', () => {
     expect(walk.exhaustive).toBe(true);
     expect(walk.unsupported).toEqual([]);
   });
-  it('the interpreter runs the regions in declaration order, each seeing what the one before wrote', async () => {
+  it('the interpreter gives an event to the first region written that can take it, and the next region sees what that one wrote', async () => {
     const a = await load(mk(r1 + r2));
-    const x = runStateMachine(a.model, find(a.model, 'P::M').id, ['f']);
+    const x = runStateMachine(a.model, find(a.model, 'P::M').id, ['f', 'f']);
     expect(x.unopened).toBeUndefined();
     expect(x.activeStates.map((s: string) => a.model.qualifiedName(s).replace('P::M::', ''))).toEqual(['p::r1::a2', 'p::r2::b2']);
     expect(Object.fromEntries(x.valueStore).n).toBe(1);

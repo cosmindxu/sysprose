@@ -106,6 +106,7 @@ import {
   MAX_COMPLETION,
   afterDuration,
   dwellTicks,
+  followingBothWays,
   priorityLevel,
   hashConfig,
   leafOf,
@@ -164,6 +165,7 @@ import {
   type StateRef,
   type TransitionRef,
   type UnsupportedConstruct,
+  mayTake,
 } from './explore';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasCoupledRegions, hasNestedParallel, isParallelRoot, openConfigs, transitionsOf, type ParCandidates } from './parallel';
@@ -191,6 +193,7 @@ import {
   publishabilityOf,
   walkIsExact,
   type FailedClause,
+  BETWEEN_OPEN,
   EVENT_BETWEEN,
 } from './publishable';
 // Component arithmetic over the retained relation, for the avoiding cycle.
@@ -1501,7 +1504,7 @@ function search(
     }
     // An event where a step that needs none is due: taken or not, SysML does not say (the note in `./explore`).
     const early = due && !eventBeforeDone(model, completion.enabled);
-    if (live !== undefined && early && !anyEvent && triggers.some((t) => t.kind === 'trigger' && enabledAt(here, t).length > 0)) live.between.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
+    if (live !== undefined && early && !anyEvent && triggers.some((t) => mayTake(model, here.config, t))) live.between.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
     const offeredInputs: StepInput[] = stopped
       ? triggers
       : anyEvent && early
@@ -1516,6 +1519,7 @@ function search(
       const priority = priorityLevel(enabled);
       for (const choice of enabled) {
         if (choice.level < priority) continue;
+        if (choice.maybe === true) live?.unsure.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
         const next = advanceConfig(model, here.config, choice);
         const run = input.kind === 'completion' ? here.completionRun + 1 : 0;
         // THE CHASE BUDGET CUT THE RELATION HERE, and the source is marked BEFORE anything can drop
@@ -1725,6 +1729,8 @@ interface LiveGraph {
   readonly cut: Set<string>;
   /** The states where an event would be accepted with a step due that needs none: it may be taken there, or not. */
   readonly between: Set<string>;
+  /** The states left by a transition whose guard cannot be told, in the search that follows it both ways: a run may stay there. */
+  readonly unsure: Set<string>;
 }
 
 /**
@@ -2318,7 +2324,20 @@ export function checkProperty(
   opts: ExploreOptions = {},
 ): PropertyVerdict {
   model = pathValuesNested(model);
-  const verdict = checkPropertyRow(model, machineId, text, opts);
+  let verdict = checkPropertyRow(model, machineId, text, opts);
+  // A recovery is told of machines with waits alone: one may be over before the steps that need nothing are done (`./dispatch`, 9). It
+  // stands where it is so both ways.
+  if (verdict.patternClass === 'branching' && (verdict.claim === 'pass' || verdict.claim === 'fail') && exploreMachine(model, machineId, opts).between &&
+    checkPropertyRow(model, machineId, text, { ...opts, eventsBetween: true }).claim !== verdict.claim) {
+    verdict = {
+      ...verdict,
+      claim: 'inconclusive',
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      detail: `inconclusive: \`${verdict.sentence}\` is so or not ${EVENT_BETWEEN}. No flag decides it.`,
+      exhaustive: false,
+      qualification: 'nothing was decided: a wait may be over between two steps that need no event',
+    };
+  }
   // A DECIDED verdict that reads an attribute the walk seeded from a `default`
   // says so, by name: it holds for that start value, which a specialisation may
   // redefine. The note moves no verdict, and `=` never earns one.
@@ -2344,6 +2363,18 @@ function longestChaseOf(run: readonly TraceStep[]): number {
   for (const step of run.slice(1)) most = Math.max(most, (now = step.event === '' ? now + 1 : 0));
   return most;
 }
+
+/**
+ * {@link search} over the runs that also take an event between two steps that need none. What it finds is never told as so, only that it
+ * may be, so a guard that cannot be told is followed both ways.
+ */
+const searchBetween = (model: Model, machineId: ElementId, property: ResolvedProperty, bounds: ExploreBounds, live?: LiveGraph): SearchResult =>
+  withinOrders(() => followingBothWays(() => search(model, machineId, property, bounds, false, false, live, true)), MAX_WALK_ORDER_STATES_BETWEEN);
+
+/** Is the one state or transition an absence or a cover asks about come to by no run at all, in whatever order (`perhapsReached`, `./explore`)? */
+const neverComesToIt = (walk: ExploreResult, { pattern, atoms: { p } }: ResolvedProperty): boolean =>
+  (pattern.name === 'absence' || pattern.name === 'cover') && p?.elementId !== undefined &&
+  ((p.kind === 'state' && !walk.reachable.has(p.elementId)) || (p.kind === 'fires' && !walk.fired.has(p.elementId)));
 
 function checkPropertyRow(
   model: Model,
@@ -2491,13 +2522,7 @@ function checkPropertyRow(
   // function for the `unsupported` conjunct of `seenWhole`, and BEFORE the
   // search, which must never run for it. The walk exists here; two lines
   // higher it would not.
-  if (property.pattern.kind === 'branching') {
-    const told = recoveryRow(model, walk, property, row, bounds);
-    // Told of a machine with waits alone: one may be over before the steps that need nothing are done (`./dispatch`, 9).
-    if (!walk.between || (told.claim !== 'pass' && told.claim !== 'fail')) return told;
-    if (recoveryRow(model, exploreMachine(model, machineId, { ...opts, eventsBetween: true }), property, row, bounds).claim === told.claim) return told;
-    return { ...told, claim: 'inconclusive', code: BEHAVIOUR_UNSUPPORTED_CODE, detail: `inconclusive: \`${row.sentence}\` is so or not ${EVENT_BETWEEN}. No flag decides it.`, exhaustive: false, qualification: 'nothing was decided: a wait may be over between two steps that need no event' };
-  }
+  if (property.pattern.kind === 'branching') return recoveryRow(model, walk, property, row, bounds);
   // NOTHING FOLLOWS A CHASE THE BUDGET STOPS on a machine that names no
   // trigger and steps on no dwell: no event moves a stopped run on, and no
   // clock advance enables a transition. A dwell is excluded even where it
@@ -2529,7 +2554,7 @@ function checkPropertyRow(
       };
       doubt = near.violation;
       if (doubt === null && far.refusal === null && walk.between) {
-        const any = withinOrders(() => search(model, machineId, property, { ...bounds, maxCompletion: Infinity }, false, false, undefined, true), MAX_WALK_ORDER_STATES_BETWEEN);
+        const any = searchBetween(model, machineId, property, { ...bounds, maxCompletion: Infinity });
         doubt = any.violation;
         found = {
           ...found,
@@ -2613,6 +2638,19 @@ function checkPropertyRow(
         `${EVENT_BETWEEN}. No flag decides it: give the transition that needs no event a trigger, so that the machine rests there.`,
       exhaustive: false,
       qualification: 'nothing was decided: an event may be taken between two steps that need none',
+      witness: [],
+    };
+  }
+
+  // NOTHING IS CLAIMED OF EVERY RUN where those that take an event between two such steps were not followed to their end.
+  if (found.violation === null && walk.betweenOpen === true && !neverComesToIt(walk, property)) {
+    return {
+      ...base,
+      claim: 'inconclusive',
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      detail: `inconclusive: ${isCover ? 'no run shows it' : 'no run breaks it'} that takes the steps that need no event first, and ${BETWEEN_OPEN.replace(/^.*?; /, '')}. No flag decides it.`,
+      exhaustive: false,
+      qualification: 'nothing was decided: the runs that take an event between two steps that need none were not followed to their end',
       witness: [],
     };
   }
@@ -2957,7 +2995,7 @@ function livenessRow(
   });
   if (unclocked) return refuse(`Timing is over-approximated here: ${DWELL_SENTENCE}`);
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
-  const newGraph = (): LiveGraph => ({ nodes: new Map(), order: [], edges: [], cut: new Set(), between: new Set() });
+  const newGraph = (): LiveGraph => ({ nodes: new Map(), order: [], edges: [], cut: new Set(), between: new Set(), unsure: new Set() });
   const graph = newGraph();
   const found = withinOrders(() => search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun, graph));
   const exhaustive = publishabilityOf(walk, found).decreasingOk;
@@ -3120,9 +3158,10 @@ function livenessRow(
   // No run breaks it that takes the steps without an event first. A run that takes one between them is asked too.
   if (early !== undefined) {
     const wide = newGraph();
-    const far = withinOrders(() => search(model, machineId, property, bounds, false, false, wide, true), MAX_WALK_ORDER_STATES_BETWEEN);
+    const far = searchBetween(model, machineId, property, bounds, wide);
     if (far.refusal !== null || far.boundHit !== 'none') return refuse(`The product search did not finish — ${boundSentence(far.boundHit) || 'an atom could not be evaluated'}.`);
-    if (far.violation !== null || owedRunOf(wide) !== null || far.activated !== found.activated || (name === 'response' && far.pSeen !== found.pSeen)) return openBetween(early);
+    if (walk.betweenOpen === true) return refuse(`${BETWEEN_OPEN}.`);
+    if (far.violation !== null || wide.unsure.size > 0 || owedRunOf(wide) !== null || far.activated !== found.activated || (name === 'response' && far.pSeen !== found.pSeen)) return openBetween(early);
   }
   // A VACUOUS ROW IS A CLAIM ABOUT THE WHOLE MACHINE ("no run ever opens the scope", "P holds on no
   // run"), and the cut relation cannot support it: the run may open the scope past the cut (a chain's

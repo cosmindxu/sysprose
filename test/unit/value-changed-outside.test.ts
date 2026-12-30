@@ -209,10 +209,11 @@ describe('a value the do action of a state changes', () => {
     expect(await walk(m(`${C} transition first c accept E do assign g := 2 then d; transition first d accept F if g == 0 then D;`))).toMatchObject({ whole: true, reached: ['c', 'd'], unreachable: ['D'] });
   });
 
+  // Without an action an event may come first too, but only between two steps that need none: neither reached nor unreachable.
   it('leaves time for an event before a transition that waits for the action to be done', async () => {
     const both = 'transition first c accept E then D; transition first c then d;';
     expect(await walk(m(`${C} ${both}`))).toMatchObject({ whole: true, reached: ['c', 'd', 'D'], unreachable: [], dead: 0 });
-    expect(await walk(m(`${C.replace('do assign g := 1;', '')} ${both}`))).toMatchObject({ whole: true, reached: ['c', 'd'], unreachable: ['D'], dead: 1 });
+    expect(await walk(m(`${C.replace('do assign g := 1;', '')} ${both}`))).toMatchObject({ whole: true, reached: ['c', 'd'], unreachable: [], dead: 0 });
   });
 
   it('passes no property that reads it, and still breaks one', async () => {
