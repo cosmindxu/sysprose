@@ -27,6 +27,7 @@ export const HOLDS_NAMES: Readonly<Record<string, 'inside' | 'beside' | 'end'>> 
   sourceEndName: 'end',
   targetEndName: 'end',
 };
+const PLACE_IN_LIST: ReadonlyMap<string, number> = new Map(Object.keys(HOLDS_NAMES).map((f, i) => [f, i]));
 /** The attributes a text is written from that name no element of the model. */
 export const NOT_NAMES: ReadonlySet<string> = new Set([
   // Words of the notation, and marks of how a thing was written.
@@ -180,7 +181,9 @@ export interface Held {
  */
 export function textsAt(model: Model, el: ElementRecord, asked?: ReadonlySet<string>, unread = false): Held[] {
   const out: Held[] = [];
-  for (const field of Object.keys(HOLDS_NAMES)) {
+  // Of the fifty an element has a few: they are asked of it, and come in the order of the list.
+  const has = Object.keys(el.attrs).filter((k) => PLACE_IN_LIST.has(k));
+  for (const field of has.length < 2 ? has : has.sort((a, b) => PLACE_IN_LIST.get(a)! - PLACE_IN_LIST.get(b)!)) {
     const held = el.attrs[field];
     // `action wait accept msg : Msg;` declares `msg`.
     if (field === 'payload' && held === payloadOf(model, el)) continue;

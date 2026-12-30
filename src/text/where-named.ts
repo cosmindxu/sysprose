@@ -54,9 +54,11 @@ interface Place {
 interface Index {
   rev: number;
   byWord: Map<string, Set<Place>>;
+  copies: ElementRecord[];
   /** The copies connections make of a feature, and the ends written through a reference to what has it. */
   ends?: Map<ElementId, ElementRecord[]>;
 }
+const NAMES = new RegExp(NAME, 'g');
 const INDEX = new WeakMap<Model, Index>();
 const isWritten = (e: ElementRecord): boolean => e.attrs.isLibrary !== true && e.attrs.implicit !== true;
 
@@ -87,23 +89,26 @@ function indexOf(model: Model): Index {
     if (out === undefined) names.set(e.id, (out = [...new Set([e.declaredName, ...namesOf(model, e), e.attrs.endHead])].filter((n): n is string => typeof n === 'string')));
     return out;
   };
+  const copies: ElementRecord[] = [];
   for (const el of model.all()) {
-    if (!isWritten(el) || (hasEnds(el) && el.ownerId !== null && !isWritten(model.require(el.ownerId)))) continue;
+    if (el.attrs.isLibrary === true) continue;
+    if (el.attrs.implicit === true) copies.push(el);
+    if (el.attrs.implicit === true || (hasEnds(el) && el.ownerId !== null && !isWritten(model.require(el.ownerId)))) continue;
     for (const held of textsAt(model, el, undefined, true)) {
       if (held.field === 'source' || held.field === 'target') continue;
       const place: Place = { holder: el, held };
-      for (const m of held.text.matchAll(new RegExp(NAME, 'g'))) file(unquoteName(m[0]) ?? m[0], place);
+      for (const m of held.text.match(NAMES) ?? []) file(m.startsWith("'") ? (unquoteName(m) ?? m) : m, place);
     }
     if (!hasEnds(el)) continue;
     for (const { end, id } of endsNamed(model, el)) {
       const place: Place = { holder: el, end, id };
       const to = model.require(id);
       for (const e of [to, ...model.ancestors(id)]) for (const n of calledBy(e)) file(n, place);
-      const of = written(model, to);
-      if (of !== undefined && of.id !== id) for (const n of calledBy(of)) file(n, place);
+      const of = originalOf(model, to);
+      if (of.id !== id) for (const n of calledBy(of)) file(n, place);
     }
   }
-  const index: Index = { rev: model.rev, byWord };
+  const index: Index = { rev: model.rev, byWord, copies };
   INDEX.set(model, index);
   return index;
 }
@@ -207,8 +212,8 @@ export function standInsFor(model: Model, id: ElementId): readonly ElementRecord
   if (index.ends === undefined) {
     const ends = (index.ends = new Map<ElementId, ElementRecord[]>());
     const put = (of: ElementId, end: ElementRecord): void => void (ends.has(of) ? ends.get(of)!.push(end) : ends.set(of, [end]));
-    for (const end of model.all()) {
-      if (end.attrs.implicit !== true || end.attrs.isLibrary === true || end.ownerId === null) continue;
+    for (const end of index.copies) {
+      if (end.ownerId === null) continue;
       const of = originalOf(model, end);
       if (of.id !== end.id) put(of.id, end);
       const name = effectiveNameOf(model, end);
