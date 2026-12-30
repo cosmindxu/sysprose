@@ -1257,7 +1257,8 @@ function reportWhereUsed(model: Model, name: string, args: ParsedArgs): Report {
     report.truncated
       ? `  truncated: one more hop has somewhere to go — raise --depth`
       : report.unresolvedNames > 0
-        ? `  not complete: ${report.unresolvedNames} text(s) hold a name of one of these where this tool finds nothing by it`
+        ? `  not complete: ${report.unresolvedNames} text(s) hold a name of one of these where this tool finds nothing by it: ` +
+          `${report.notFollowed.slice(0, 3).map((n) => `\`${n.name}\` in ${n.in.qualifiedName || n.in.id}`).join(', ')}${report.notFollowed.length > 3 ? `, and ${report.notFollowed.length - 3} more` : ''}`
         : '  complete: nothing further to reach',
     `  ${report.libraryExcluded} library element(s) dropped from the walk; ` +
       `${report.implicitExcluded} re-derived element(s) crossed but not reported; ` +
@@ -3821,6 +3822,7 @@ function reportSimulate(model: Model, name: string, args: ParsedArgs): Report {
   const lines = [`${name}: ${qname(model, trace.behaviorId)} [${model.get(trace.behaviorId)?.eClass}]: ${r.message}`];
   if (r.ran) {
     if (trace.clockStep !== undefined) lines.push(`  t counts steps of ${trace.clockStep}`);
+    if (trace.triggers.length > 0 && trace.samples.at(-1)!.clock > 0) lines.push(`  the events are offered at t=0, one after the other: ${trace.triggers.join(', ')}`);
     for (const s of trace.samples) {
       const values = Object.entries(s.values).map(([k, v]) => `${k} = ${s.exact?.[k] !== undefined && !s.exact[k].includes('/') ? s.exact[k] : valueText(v, s.notFinite?.includes(k) === true)}`);
       lines.push(`  ${s.index}  t=${s.clock}  ${s.event ?? (s.index === 0 ? '(start)' : '(time passes)')} -> ${s.activeStateNames.map((n) => n || '(unnamed)').join(', ') || '(no state)'}${values.length > 0 ? `  ${values.join(', ')}` : ''}${s.cutOff !== undefined ? '  (cut off)' : ''}`);

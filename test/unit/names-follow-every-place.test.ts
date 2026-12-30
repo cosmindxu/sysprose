@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isRelationship, RELATIONSHIP_KINDS, type ElementRecord, type Model } from '../../src/core/index';
 import { parseModel } from '../../src/text';
-import { HOLDS_NAMES, NOT_NAMES } from '../../src/text/follow-names';
+import { HOLDS_NAMES, NOT_NAMES } from '../../src/text/names-said';
 import { serializeUserModelSignals } from '../../src/text/health';
 import { EVERY_PLACE } from '../support/every-place';
 

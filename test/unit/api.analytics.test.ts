@@ -879,9 +879,7 @@ describe('analytics — transitive impact closure', () => {
     const s = f.part('s', sys.id, src.id);
     const d = f.part('d', sys.id, dst.id);
     // `connect s.o to d.i` wires the CONNECTION to usage-scoped copies of the
-    // two ports, not to the declarations: a walk that treats an implicit copy
-    // as a wall cannot cross a wire at all, and answered "what breaks if I
-    // change this port" with the port's own type and nothing on the far end.
+    // two ports, not to the declarations.
     const copy = (declared: string, ownerId: string) => {
       const c = model.create('PortUsage', {
         declaredName: model.get(declared)!.declaredName,
@@ -895,33 +893,22 @@ describe('analytics — transitive impact closure', () => {
 
     const closure = impactClosure(model, o.id, Number.POSITIVE_INFINITY);
     expect(closure.impacted.map((x) => x.element.id)).toContain(i.id);
-    // And the report says the WIRE got it there. The last edge of the path is
-    // the far copy's `Redefinition` to the port it stands for — bookkeeping the
-    // reader never wrote — so naming that labelled a wire crossing with the one
-    // edge on the path that is not in the file, and "what breaks if I change
-    // this port" read as a redefinition of something.
+    // One hop, by the connection: the copies are the tool's, and each is given as the port it stands for.
     const far = closure.impacted.find((x) => x.element.id === i.id)!;
-    expect(far.via).toBe('ConnectionUsage');
-    expect(far.from.id).toBe(o.id);
-    // Three hops: out to the copy, across the wire, back down to the far
-    // declaration. The label is lifted, the hop count is not.
-    expect(far.depth).toBe(3);
-    // The copies are crossed, not reported: nothing in the answer is an id the
-    // reader cannot find in their own file …
+    expect([far.via, far.from.id, far.depth]).toEqual(['ConnectionUsage', o.id, 1]);
     expect(closure.impacted.every((x) => model.get(x.element.id)!.attrs.implicit !== true)).toBe(
       true,
     );
     expect(closure.implicitExcluded).toBe(2);
-    // … and each hop costs one, so depth 1 is still exactly what `whereUsed`
-    // reports of the reader's own model.
-    expect(impactClosure(model, o.id).impacted.map((x) => x.element.id)).toEqual([outDef.id]);
+    // What holds the connection uses the port as well.
+    expect(impactClosure(model, o.id).impacted.map((x) => x.element.id)).toEqual([outDef.id, i.id, sys.id]);
     // The relationship itself is how the walk got there, never a destination.
     expect(closure.impacted.some((x) => model.get(x.element.id)!.eClass === 'ConnectionUsage')).toBe(
       false,
     );
   });
 
-  it('loses the wire to the typing detour when the ends are copies of one port definition', () => {
+  it('names the wire also when the ends are copies of one port definition', () => {
     const model = new Model();
     const f = new ModelFactory(model);
     const pkg = f.pkg('P');
@@ -949,27 +936,14 @@ describe('analytics — transitive impact closure', () => {
 
     const closure = impactClosure(model, o.id, Number.POSITIVE_INFINITY);
     const far = closure.impacted.find((x) => x.element.id === i.id)!;
-    // The far port IS in the answer — but the walk got there up and down the
-    // shared definition in two hops, not across the wire in three, so the
-    // visited set closed it before the cable arrived. The label says so.
-    expect(far.depth).toBe(2);
-    expect(far.via).toBe('FeatureTyping');
-    expect(far.from.id).toBe(portDef.id);
-    // Which is the limit, stated as a measurement rather than as prose: on a
-    // model written this way NOTHING in the report is reached across a wire,
-    // however deep the walk goes. `connectivityReport` is the wiring question.
-    expect(closure.impacted.some((x) => x.via === 'ConnectionUsage')).toBe(false);
-    // The copies are still crossed and still counted — the conduit works, it is
-    // simply never the shortest way to anything here.
+    // The shared definition is a way there too, of two hops: the connection is nearer.
+    expect([far.via, far.from.id, far.depth]).toEqual(['ConnectionUsage', o.id, 1]);
     expect(closure.implicitExcluded).toBe(2);
   });
 
-  it('refuses to name a cable when the crossing went through a hub on two of them', () => {
-    // A copy wired by TWO connections is a through-route: the crossing that
-    // enters it on one cable can leave on the other and land on a port that
-    // shares no wire with the query. Carrying the first cable's label to that
-    // landing reported "N1::p1 —ConnectionUsage→ N2::p2" about two ports with
-    // no edge between them — a meaningless label replaced by a false one.
+  it('says over which port two cables lead on', () => {
+    // A port wired by TWO connections is a through-route. No connection joins p1 and p2, and none is said to: the far port is
+    // two hops out, from the port in between.
     const model = new Model();
     const f = new ModelFactory(model);
     const pkg = f.pkg('P');
@@ -990,9 +964,7 @@ describe('analytics — transitive impact closure', () => {
       model.create('Redefinition', { ownerId: c.id, source: [c.id], target: [declared] });
       return c;
     };
-    // ONE copy of `h` under the hub usage, carrying both cables — which is what
-    // the mapper materialises for two connections naming the same feature
-    // chain, and what makes the through-route possible at all.
+    // ONE copy of `h` under the hub usage, carrying both cables.
     const hCopy = copy(h.id, hubUsage.id);
     f.connect(hCopy.id, copy(p1.id, f.part('n1', top.id, n1.id).id).id, { ownerId: top.id });
     f.connect(hCopy.id, copy(p2.id, f.part('n2', top.id, n2.id).id).id, { ownerId: top.id });
@@ -1001,16 +973,9 @@ describe('analytics — transitive impact closure', () => {
     ).toEqual([]);
 
     const closure = impactClosure(model, p1.id, Number.POSITIVE_INFINITY);
-    // One cable is still named: `h` really is wired to `p1`.
-    const near = closure.impacted.find((x) => x.element.id === h.id)!;
-    expect(near.via).toBe('ConnectionUsage');
-    expect(near.from.id).toBe(p1.id);
-    // Two cables are not. The far port is still REACHED — a change to `p1` can
-    // reach it through the hub — but the report falls back to the literal last
-    // edge rather than claiming a wire that does not exist.
-    const far = closure.impacted.find((x) => x.element.id === p2.id)!;
-    expect(far.via).not.toBe('ConnectionUsage');
-    expect(far.via).toBe('Redefinition');
+    const [near, far] = [h, p2].map((p) => closure.impacted.find((x) => x.element.id === p.id)!);
+    expect([near!.via, near!.from.id, near!.depth]).toEqual(['ConnectionUsage', p1.id, 1]);
+    expect([far!.via, far!.from.id, far!.depth]).toEqual(['ConnectionUsage', h.id, 2]);
   });
 
   it('leaves a reader’s own edge onto an implicit element labelled with that edge', () => {
@@ -1243,13 +1208,9 @@ describe('analytics — a declared type the walk cannot follow is COUNTED', () =
     expect(same.unresolvedTypings).toBeLessThanOrEqual(same.rows.length);
   });
 
-  it('counts the elements that NAME the queried type in text', () => {
-    // The other direction, and the one that matters for the query a reader
-    // actually makes. `whereUsed`/`impactClosure` answer "what depends on this
-    // element"; asked about a TYPE, they walk edges, find none, and used to
-    // print 0 unresolved typings beside "nothing references it" — while the
-    // attributes that name that very type sat in the same file. The counter now
-    // covers the answer being given, not only the element being asked about.
+  it('finds the elements that NAME the queried type in text', () => {
+    // Asked about a TYPE, the reports once walked edges alone and said "nothing references it" while the attributes that name
+    // that very type sat in the same file.
     const model = new Model();
     const f = new ModelFactory(model);
     const pkg = f.pkg('P');
@@ -1266,22 +1227,17 @@ describe('analytics — a declared type the walk cannot follow is COUNTED', () =
       });
     }
 
-    expect(
-      whereUsed(model, massValue.id).usedBy,
-      'the premise: no edge carries any of the typings',
-    ).toEqual([]);
-    expect(whereUsed(model, massValue.id).unresolvedTypings).toBe(2);
-    expect(impactClosure(model, massValue.id, 4).impacted).toEqual([]);
-    expect(impactClosure(model, massValue.id, 4).unresolvedTypings).toBe(2);
+    const names = ['mtow', 'payloadMass'];
+    expect(whereUsed(model, massValue.id).usedBy.map((u) => u.declaredName)).toEqual(names);
+    expect(whereUsed(model, massValue.id).unresolvedTypings).toBe(0);
+    expect(impactClosure(model, massValue.id, 4).impacted.map((i) => i.element.declaredName)).toEqual(names);
 
-    // A name that resolves ELSEWHERE is not counted against this element — the
-    // figure is about this query, not about the model's unfollowed typings in
-    // general.
+    // A name that resolves ELSEWHERE is none of this one.
     const other = model.create('AttributeDefinition', {
       declaredName: 'LengthValue',
       ownerId: pkg.id,
     });
-    expect(whereUsed(model, other.id).unresolvedTypings).toBe(0);
+    expect(whereUsed(model, other.id).usedBy).toEqual([]);
   });
 
   it('counts nothing once the typing is an edge the walk can follow', () => {
