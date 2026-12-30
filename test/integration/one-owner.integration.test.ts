@@ -247,6 +247,13 @@ describe('what is asked of every one of a type is asked of each part that has a 
     expect(exitCode).toBe(1);
   }, 60_000);
 
+  it('a variant is asked too: it is one of its variation, and holds none of the others', async () => {
+    const model = 'part def Eng { attribute pw : Real default 4.0; } variation part def Choice :> Eng { variant part small : Eng { attribute :>> pw = 2.0; } variant part big : Eng { attribute :>> pw = 6.0; } } part def Car { part eng : Choice; } part car : Car; requirement re { subject e : Eng; require constraint { e.pw >= 3.0 } }';
+    // Which one a car has is open.
+    expect(await asked(model)).toEqual({ re: 'holds-at-default', 're in Choice::small': 'refuted', 're in Choice::big': 'proved', 're in Car::eng': 'inconclusive' });
+    expect(await asked(`${model} satisfy re by Choice::big;`)).toEqual({ 're in Choice::big': 'proved' });
+  }, 60_000);
+
   it('and by what holds of the requirement, where that has a limit of its own and the part is read by a binding around it', async () => {
     // Any Car has 1000; at most 990 are allowed. The binding gives n its number, and the car none.
     const fleet = 'part def Car { attribute dry : Real default 900.0; attribute total : Real = dry + 100.0; } part def Fleet { attribute n : Real; part lead : Car; bind n = lead.total; } part fleet : Fleet;';

@@ -2683,7 +2683,8 @@ export class DefiningEquations {
     scope: ElementRecord,
     names: readonly string[],
   ): { instance: ElementRecord | undefined } | undefined {
-    const listed = this.contextsOf({ id: key, ownerId: scope.id }, names).listed;
+    // A variant is one of its variation, which offers it beside the others: no variant is a part of another one.
+    const listed = this.contextsOf({ id: key, ownerId: scope.id }, names).listed.filter((c) => !(c.attrs.isVariant === true && c.ownerId === scope.id));
     if (listed.length > 0) return { instance: listed[0] };
     if (!isUsage(scope.eClass)) return undefined;
     const seen = new Set<ElementId>();
