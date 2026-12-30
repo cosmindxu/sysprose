@@ -538,6 +538,8 @@ describe('a number it reads of another is what that one has, or nothing', () => 
     // By a value that is limited itself, no sum can be met.
     await holds(`part def D { attribute w : Real; attribute u : Real; assert constraint { u >= 100.0 } assert constraint { NumericalFunctions::max(w, 1.0) + u <= 5.0 } } part g : D { attribute :>> w = 3.0; } ${H}`, OPEN);
   }, 120_000);
+  it('and a type is found by its name with its package and without', () =>
+    holds('part def D { attribute w : Real; assert constraint { w <= 3.0 } } part def G { part d : D; } part g : G;', ['P::D.w, P::D::w, D.w, D::w, G.d.w, G::d::w, P::G::d.w, g.d.w', ['none', 3]]), 60_000);
   it('and by a path it is the same as by a name: what a redefined reference refers to is not read', async () => {
     const ALL = 'w2.r.y, P::w2.r.y, P::w2::r.y, P::w2::r::y';
     for (const says of ['default = a', '= a']) for (const it of ['ref part :>> r ::> b;', 'ref part :>> r : A;', 'ref part :>> r = b;'])

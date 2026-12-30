@@ -106,7 +106,7 @@ export const valueNamed = (model: Model, spelling: string): ElementRecord | unde
 
 /** What a text may start in: the elements of no owner, the packages, and these and the types by the last name each has. */
 const holdersOfModel = new WeakMap<Model, { rev: number; top: ElementRecord[]; packages: ElementRecord[]; byName: ReadonlyMap<string, ElementRecord[]> }>();
-const lastOf = (name: string): string => name.slice(name.lastIndexOf('::') + 1);
+const lastOf = (name: string): string => name.split('::').at(-1)!;
 function holdersIn(model: Model): { top: ElementRecord[]; packages: ElementRecord[]; byName: ReadonlyMap<string, ElementRecord[]> } {
   let hit = holdersOfModel.get(model);
   if (hit === undefined || hit.rev !== model.rev) {
