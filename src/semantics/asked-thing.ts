@@ -667,6 +667,14 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     return join(effectiveQualifiedName(model, (holders[0] ?? type).id), true);
   };
   const named = new Named(model);
+  // What is asked of every one of a type is asked of each part there is of it, and says of these what that part reads of them.
+  if (near === undefined && r.roots.some((id) => isThing(model.require(id)))) {
+    const kindsAsked = [...new Set([...r.onEvery].flatMap((id) => { const type = sharedDefinitions(model).subjectTypeOf(id); return type === undefined ? [] : [type.id]; }))];
+    for (const type of kindsAsked) for (const el of holdersOf(model.require(type))) {
+      const isReader = !roots.has(el.id) && [...definitions.denote(el.id).values()].some((d) => { const of = tops.of(d.instance); return of !== undefined && of.id !== el.id && roots.has(of.id); });
+      if (isReader) join(effectiveQualifiedName(model, el.id));
+    }
+  }
   /** References whose thing is not found. */
   const unfollowed = new Map<string, ElementRecord>();
   /** Those given several, each of which has values of its own: no one is that of the reference. */
@@ -779,7 +787,8 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   const isOfAnother = (st: Statement): boolean => (st.contract !== undefined || !isOfNone(st.rows[0]!)) && !(symbolsIn(st.rows).some(isOfType) && namesThrough(st)) && st.rows.every((row) => {
     // What is not read may be of more than it lists.
     if (isOneValue(row) || !named.listsAll(row) || row.vars.some((v) => made.has(v.qualifiedName))) return false;
-    const open = row.vars.filter((v) => !one.has(v.qualifiedName) && v.qualifiedName !== definedBy(row));
+    // What a requirement asks of another is said of that one, be its numbers given or not.
+    const open = row.vars.filter((v) => (!one.has(v.qualifiedName) || (st.contract !== undefined && isOfOther(v.qualifiedName))) && v.qualifiedName !== definedBy(row));
     return open.length > 0 && open.every((v) => {
       const holder = holderOf(row, v);
       return holder !== undefined && ((isThing(holder) && !statesValue(model, holder)) || isType(holder)) && !roots.has(holder.id) && !kinds.has(holder.id);
@@ -827,7 +836,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       if (isAsked(context)) return true;
       if (isOfAnother(st)) return false;
       // What is asked of every one of a type is asked of these by name.
-      if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
+      if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (namesOne(st) || (reads.some(isOfThing) && !namesThrough(st)));
     } else if (isOfThing(place) || isAsked(context)) return true;
     // A value counts as what limits it would, said of what it is worked out from. So does what its type says of one these have, a Natural.
     const of = definedBy(rows[0]!);

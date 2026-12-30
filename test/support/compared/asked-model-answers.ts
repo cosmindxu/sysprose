@@ -68,10 +68,16 @@ export async function compareAsked(seeds: Seeds, size = 6): Promise<Compared> {
       for (const [seed, d] of drawn) judge(tally, engine, seed, d, (said.get(seed) ?? []).map((r) => ({ ...rowOf(r.requirement!.qualifiedName, r.expression, WORDS[r.claim] ?? 'open'), why: r.detail })));
     }
     // It names no part, and knows no assumptions: only that it finds nothing false where nothing is, and something where something is.
-    const violated = new Set(checkConstraintsNumeric(model).filter((c) => c.result === 'violated').map((c) => seedOf(model.qualifiedName(c.id))));
+    const numeric = checkConstraintsNumeric(model).filter((c) => /^P\d+::/.test(model.qualifiedName(String(c.id).split('@')[0]!)));
+    const numericOf = bySeed(numeric, (c) => model.qualifiedName(String(c.id).split('@')[0]!));
+    const violated = new Set(numeric.filter((c) => c.result === 'violated').map((c) => seedOf(model.qualifiedName(String(c.id).split('@')[0]!))));
     for (const [seed, d] of drawn) {
       const isFalse = d.asked.some((a) => a.is === 'fails' || a.is === 'may fail' || a.is === 'vacuous');
       if (violated.has(seed)) { tally.definite('numeric: violated'); if (!isFalse) tally.wrong(seed, 'numeric: VIOLATED WHERE NOTHING IS', 'the numeric check says that something is violated', d.text); }
+      for (const a of d.asked) {
+        if (a.is !== 'fails' || a.isAny) continue;
+        if (!(numericOf.get(seed) ?? []).some((c) => c.result !== 'satisfied' && squash(c.raw ?? '') === squash(a.clause))) tally.wrong(seed, 'numeric: WHAT FAILS IS NOT SAID', `the numeric check says nothing of ${a.requirement} at ${a.place} | ${a.clause}, which fails`, d.text);
+      }
     }
     for (const withValues of [false, true]) {
       const how = withValues ? 'sets at the values' : 'sets';
@@ -84,8 +90,8 @@ export async function compareAsked(seeds: Seeds, size = 6): Promise<Compared> {
         for (const g of groups) {
           if (g.outcome === 'inconclusive') { tally.open(`${how}: open`); continue; }
           tally.definite(`${how}: ${g.outcome}`);
-          const isOfD = g.subject?.typeQualifiedName?.endsWith('::D') === true;
-          const can = isOfD ? [d.together(names(g), withValues, 'D')] : [d.together(names(g), withValues), ...(isOne ? [] : [d.together(names(g), withValues, 'C')])];
+          const special = /::([DW])$/.exec(g.subject?.typeQualifiedName ?? '')?.[1] as 'D' | 'W' | undefined;
+          const can = special !== undefined ? [d.together(names(g), withValues, special)] : [d.together(names(g), withValues), ...(isOne ? [] : [d.together(names(g), withValues, 'C')])];
           if (!can.includes(g.outcome === 'consistent')) tally.wrong(seed, `${how}: NOT SO`, `${how}: ${names(g).join(', ')} ${g.outcome}`, d.text);
         }
         if (groups.every((g) => g.outcome === 'consistent') && groups.some((g) => !d.together(names(g), withValues))) tally.wrong(seed, `${how}: NOBODY SAYS SO`, `${how}: all consistent, and they are not`, d.text);

@@ -2178,6 +2178,8 @@ export function checksByRow(checks: readonly ConstraintCheck[]): Map<ElementId, 
 export function anchorFor(model: Model, check: ConstraintCheck, inst: SpecialisationInstance): ElementId {
   if (inst.anchorId !== undefined) return inst.anchorId;
   const f = model.get(inst.featureId);
+  // Asked at a place, of a `satisfy` written in a type: that is the line to look at.
+  if (f?.attrs.isAtPlace === true) return f.id.split('::at::')[0]!;
   if (f && f.attrs.isLibrary !== true && f.attrs.implicit !== true) return inst.featureId;
   let cur = f ?? model.get(inst.contextId);
   while (cur && (cur.attrs.isLibrary === true || cur.attrs.implicit === true)) {
@@ -3428,7 +3430,7 @@ function readInContexts(
         name: n,
         featureId,
         // A reread names the context too: the feature it reads is not the context's own `p1` (`w::p1.load`).
-        ...(through || reread !== undefined ? { instance: placeAskedAt(x) ?? instancePathOf(model, satisfied?.satisfier ?? x) } : {}),
+        ...(through || reread !== undefined || (own(n) && placeAskedAt(x) !== undefined) ? { instance: placeAskedAt(x) ?? instancePathOf(model, satisfied?.satisfier ?? x) } : {}),
         // A value read in the context is the context's own: named by it.
         qualifiedName: own(n)
           ? `${pass.definitions.contextName(x.id)}::${n}`
@@ -3440,7 +3442,7 @@ function readInContexts(
             : {}),
       };
     });
-    const contextName = effectiveNameOf(model, satisfied?.satisfier ?? x) ?? nameOf(satisfied?.satisfier ?? x);
+    const contextName = placeAskedAt(x) ?? effectiveNameOf(model, satisfied?.satisfier ?? x) ?? nameOf(satisfied?.satisfier ?? x);
     // The read whose value breaks the relation, where it read several (PI-2); or, where the context is an
     // element of its own instance (`instanceAnchor`'s `mine`), a value it redefines that no read lists (194).
     const ownsFrame =

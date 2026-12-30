@@ -4408,6 +4408,11 @@ export class DefiningEquations {
         changed = true;
         reading.push(`satisfier~${x.id}`);
       }
+      // What the requirement joins with `bind m = s.load;` is of who it is asked of there, whatever else reads alike.
+      if (ownBound !== undefined && this.satisfaction(x.id) !== undefined) {
+        changed = true;
+        reading.push(`bound~${x.id}`);
+      }
       // A context at or below a usage that subsets a feature an instance reads
       // otherwise ({@link subsettingTaint}), which the walk reads as its
       // element's own in every instance: W's `part p2 : T1 :> p1;` beside w's
