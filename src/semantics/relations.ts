@@ -556,7 +556,7 @@ export interface Stored {
 const ZERO = 'zero';
 
 /** Is a bare number beside this quantity the same whatever unit the quantity is written in? Only where it is in coherent SI. */
-const isCoherent = (q: Stored): boolean => sameFactor(q.factor, 1) && q.offset === 0;
+export const isCoherent = (q: Stored): boolean => sameFactor(q.factor, 1) && q.offset === 0;
 
 /**
  * GATE (g): does this relation body hold a bare number that says no one thing? The sentence it is refused with, or `undefined`.
@@ -576,9 +576,50 @@ const isCoherent = (q: Stored): boolean => sameFactor(q.factor, 1) && q.offset =
  * magnitudes whether or not it holds a bare number (`m == c` of 5000 [g] and 5 [kg] is then 5000 == 5).
  */
 export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stored | undefined, inMagnitudes = false): string | undefined {
+  const { bare, beside, apart, mixed } = amountsMet(node, storedOf);
+  if (mixed !== undefined && inMagnitudes) return `the number of \`${mixed}\` is worked out from numbers in different units as they are written, so it is an amount in no one unit`;
+  if (apart !== undefined && !bare && inMagnitudes) return `\`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body cannot be read in their bare numbers`;
+  if (bare && apart !== undefined) return `a bare number stands beside a quantity, and \`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body has no one unit to be read in; give the number its unit`;
+  return beside === undefined
+    ? undefined
+    : `a bare number stands beside \`${beside}\`, whose value is not in the SI unit of its kind, so the number would say another thing for each unit that value can be written in; give the number its unit`;
+}
+
+/** An amount in no one unit: its number is worked out from numbers in different units as they are written. */
+const inNoUnit = (dimension: Dimension, name: string): Stored => ({ dimension, factor: Number.NaN, offset: 0, name });
+const isInNoUnit = (q: Stored): boolean => Number.isNaN(q.factor);
+
+/** The {@link Stored} of a number in coherent SI beside numbers read as they are written. */
+export const convertedNumber = (dimension: Dimension, name: string): Stored | undefined => (dimEqual(dimension, DIMENSIONLESS) ? undefined : inNoUnit(dimension, name));
+
+/**
+ * What the number `node` comes to is an amount of, worked out from the numbers its names are written as; `undefined` for a plain one.
+ * Where numbers in different units meet in it as they stand, it is an amount in no one unit, a true or false too.
+ */
+export function writtenIn(node: ExprNode, storedOf: (path: string) => Stored | undefined): Stored | undefined {
+  const { read, beside, apart, mixed } = amountsMet(node, storedOf);
+  const why = beside ?? apart?.[0] ?? mixed;
+  return why === undefined ? read : inNoUnit(read?.dimension ?? DIMENSIONLESS, why);
+}
+
+interface AmountsMet {
+  /** What the whole is an amount of. */
+  read: Stored | undefined;
+  /** A bare number meets a quantity. */
+  bare: boolean;
+  /** The first quantity not in coherent SI that a bare number meets. */
+  beside?: string;
+  /** Two quantities of one dimension in two units that meet. */
+  apart?: [string, string];
+  /** The first name whose own number is in no one unit. */
+  mixed?: string;
+}
+
+function amountsMet(node: ExprNode, storedOf: (path: string) => Stored | undefined): AmountsMet {
   let bare = false;
   let beside: string | undefined;
   let apart: [string, string] | undefined;
+  let mixed: string | undefined;
   type Read = Stored | undefined | typeof ZERO;
   const quantity = (r: Read): Stored | undefined => (r === ZERO ? undefined : r);
   const meet = (left: Read, right: Read): Read => {
@@ -597,8 +638,11 @@ export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stor
     switch (n.kind) {
       case 'num':
         return n.value === 0 ? ZERO : undefined;
-      case 'ref':
-        return storedOf(refText(n));
+      case 'ref': {
+        const of = storedOf(refText(n));
+        if (of !== undefined && isInNoUnit(of)) mixed ??= refText(n);
+        return of !== undefined && dimEqual(of.dimension, DIMENSIONLESS) ? undefined : of;
+      }
       case 'unary': {
         const inner = walk(n.operand);
         return n.op === 'not' ? undefined : inner;
@@ -628,12 +672,8 @@ export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stor
         return undefined;
     }
   };
-  walk(node);
-  if (apart !== undefined && !bare && inMagnitudes) return `\`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body cannot be read in their bare numbers`;
-  if (bare && apart !== undefined) return `a bare number stands beside a quantity, and \`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body has no one unit to be read in; give the number its unit`;
-  return beside === undefined
-    ? undefined
-    : `a bare number stands beside \`${beside}\`, whose value is not in the SI unit of its kind, so the number would say another thing for each unit that value can be written in; give the number its unit`;
+  const read = quantity(walk(node));
+  return { read, bare, ...(beside !== undefined ? { beside } : {}), ...(apart !== undefined ? { apart } : {}), ...(mixed !== undefined ? { mixed } : {}) };
 }
 
 function amount(dimension: Dimension, factor: number, name: string): Stored | undefined {
