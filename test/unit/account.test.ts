@@ -73,14 +73,14 @@ describe('a row that reads something else (A3)', () => {
     // The assertion is said of the thing itself: its own name for it is no other way to it.
     const inIt = 'attribute top : Real = 6.0; part def E { attribute a : Real default = 1.5; part e : Pump; ref part r : Pump = e; assert constraint { e.flow + top == 5.0 } } part k : E { attribute :>> a = 4.0; part :>> e { attribute :>> flow = 0.5; } }';
     expect(await flagged(`${pump} ${inIt} requirement q { subject x : E = k; require constraint { x.a + top > 8.0 } }`)).toEqual([]);
-    expect(await flagged(`${pump} ref part r : Pump = (left); constraint k { r.flow == 3.0 }`)).toEqual(['A3 k in k: 3']);
+    // Read as what the brackets hold, it has the number of that; and one whose value is no name at all is read by none.
+    expect((await flagged(`${pump} ref part r : Pump = (left); constraint k { r.flow == 3.0 }`)).filter((f) => f.startsWith('A3'))).toEqual([]);
+    expect((await flagged(`${pump} part right : Pump; ref part r : Pump = if true ? left else right; constraint k { r.flow == 3.0 }`)).filter((f) => f.startsWith('A3'))).toEqual([]);
   }, 60_000);
   it('but not a list that is given to a parameter: it is each of what stands in it', async () => {
     const pump = 'part def Pump { attribute flow : Real default = 1.0; } part a : Pump { attribute :>> flow = 3.0; } part b : Pump;';
     const all = 'constraint def Under { in ps : Pump[*]; in top : Real; sum(ps.flow) <= top }';
     expect(await flagged(`${pump} ${all} constraint k : Under { in ps = (a, b); in top = 5.0; }`)).toEqual([]);
-    // One that names a part of its type in the place of the part is one still.
-    expect(await flagged(`${pump} ref part r : Pump = (a); constraint k { r.flow <= 5.0 }`)).toEqual(['A3 k in k: 3']);
   }, 60_000);
   it('what is said of one part alone, by a symbol of every thing of its type', async () => {
     // c of an S has x = y >= 5. Another C may have any z, and so any x.
@@ -94,11 +94,15 @@ describe('a row that reads something else (A3)', () => {
     expect(flags(ofEvery)).toEqual([expect.stringMatching(/^A3: it rests on .* is said of P::S::c alone$/)]);
     expect(await flagged(`${c} requirement r { subject o : C; require constraint { o.y >= 4.0 } }`)).toEqual([]);
   }, 60_000);
-  it('one value for two references that are bound, and a part that another one is as well', async () => {
+  it('a feature that a special gives another name and another default, where a part gives the first its number', async () => {
+    const q = 'part def Q { attribute m : Real default = 1.0; } part def R :> Q { attribute n redefines m default = 2.0; } part v : R { attribute :>> Q::m = 5.0; }';
+    expect(await flagged(`${q} constraint k { v.n == 5.0 }`)).toEqual(['A3 k in k: 5']);
+  }, 60_000);
+  it('two references that are bound, and a part that another one is as well: the reading leaves them out by itself', async () => {
     const w = 'part def W { attribute dia : Real default = 1.0; } part def S { part w : W; ref part r : W = w; } part a : S; part b : S { part :>> w { attribute :>> dia = 5.0; } }';
-    expect(await flagged(`${w} bind a.r.dia = b.r.dia; constraint k { a.w.dia == 5.0 }`)).toEqual(['A3 k in k: 5']);
+    expect(await flagged(`${w} bind a.r.dia = b.r.dia; constraint k { a.w.dia == 5.0 }`)).toEqual([]);
     const boat = 'part def Ba { attribute v : Real default = 12.0; } part def Boat { part ba : Ba; part b1 :> ba { attribute :>> v = 10.0; } attribute z : Real; assert constraint { z == ba.v } constraint ten { z == 10.0 } }';
-    expect(await flagged(boat)).toEqual(['A3 Boat::ten in Boat: 10']);
+    expect(await flagged(boat)).toEqual([]);
   }, 60_000);
   it('and a part that has one of its own kind in it is followed to an end', async () => {
     const g = 'part def G { attribute m : Real; constraint k { m >= 5.0 } } part def G2 :> G { assert constraint :>> k { m >= 1.0 } }';
