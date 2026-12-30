@@ -42,7 +42,7 @@ import { bareNumberFault, anyOf, isRunScope, runScope, givenNearer, scopeOver, r
 import { isKindOf } from '../metaclasses';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
-import { parseExpr, keySegment, readQuotedName, type ExprNode } from '../expr';
+import { parseExpr, keySegment, readQuotedName, refKey, type ExprNode } from '../expr';
 import { namesReadIn } from '../relations';
 import { quantityRefsIn } from '../units-eval';
 import type { Scope } from '../evaluate-model';
@@ -320,7 +320,7 @@ export function unresolvedGuardNames(
   const walk = (n: ExprNode): void => {
     switch (n.kind) {
       case 'ref': {
-        const name = n.path.join('.');
+        const name = refKey(n);
         if (resolve(name) === undefined && !seen.has(name)) {
           seen.add(name);
           out.push(name);
@@ -2134,7 +2134,7 @@ export function pathsReadIn(text: unknown): string[] {
   try {
     walk(parseExpr(text));
   } catch {
-    return quantityRefsIn(text) ?? [];
+    return quantityRefsIn(text, true) ?? [];
   }
   return [...out];
 }

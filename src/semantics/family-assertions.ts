@@ -16,6 +16,7 @@ import { effectiveFeatures, redefinedClosure } from './inheritance';
 import { featureIn, nameOf } from './instance-read';
 import { isKindOf } from './metaclasses';
 import { writtenModel } from './path-values';
+import { statedByQualifiedName } from './relations';
 
 export interface Asserted {
   constraint: ElementRecord;
@@ -196,7 +197,8 @@ export function overNamesOf(model: Model, way: readonly Step[], c: ElementRecord
 
 /**
  * What `c` calls `name`, where that is no feature of the family and the same wherever `c` is asked: the number a parameter of `c`
- * states, or the full name of a number that a package states or of a literal of an enumeration, read outside the texts that name it.
+ * states, or the full name of a number that is stated for good ({@link statedByQualifiedName}) or of a literal of an enumeration, read
+ * outside the texts that name it.
  */
 function sameForAll(model: Model, c: ElementRecord, name: string): string | undefined {
   const [first, ...more] = partsOf(name);
@@ -204,10 +206,11 @@ function sameForAll(model: Model, c: ElementRecord, name: string): string | unde
   // A body that was put in is written in the names of the owner: a parameter is none of them.
   const own = c.attrs.bodyPutIn === true ? undefined : featureIn(model, c, unquoteName(first!)!);
   if (own !== undefined) return more.length === 0 && isNumber(own) ? operand(resultText(own)) : undefined;
-  const named = headOf(name)[1] === '' ? resolveFullName(model, name, c.ownerId) : undefined;
+  const stated = name.includes('::') ? statedByQualifiedName(model, name, c.ownerId ?? undefined) : undefined;
+  const named = stated !== undefined ? model.get(stated.id) : headOf(name)[1] === '' ? resolveFullName(model, name, c.ownerId) : undefined;
   const holder = named?.ownerId == null ? undefined : model.get(named.ownerId);
   if (named === undefined || holder === undefined || named.attrs.isLibrary === true) return undefined;
-  if (holder.eClass !== 'EnumerationDefinition' && !(holder.eClass.endsWith('Package') && isUsage(named.eClass) && isNumber(named))) return undefined;
+  if (stated === undefined && holder.eClass !== 'EnumerationDefinition' && !(holder.eClass.endsWith('Package') && isUsage(named.eClass) && isNumber(named))) return undefined;
   const names = [named, ...model.ancestors(named.id)].reverse().map((e) => nameOf(model, e));
   return names.some((n) => n === undefined) ? undefined : names.map((n) => quote(n!)).join('::');
 }

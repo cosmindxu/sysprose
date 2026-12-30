@@ -12,6 +12,8 @@
  * ({@link readAsOneThing}). A value that every name leads to is not touched. What a reference names in an element that inherits it
  * from further out is written there again, where that is another feature than in the definition. And a reference whose value is no
  * plain name, so that this tool does not know which thing it is, says nothing: nothing below it is read at the values of its type.
+ * One with a condition (`ref r = if amp > 2.0 ? lamp else two;`) is written again as the one it chooses, in each element that has it
+ * and has the numbers of the condition ({@link Names.choices}).
  *
  * Of several statements one holds: what a redefinition says in place of what it redefines (KerML 7.3.4.5), and a value that is
  * stated in place of a default (7.4.11). Where neither settles it the thing has no one value.
@@ -19,11 +21,15 @@
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isRelationship, isUsage, refSegments } from '@core/index';
 import { resolveFullName } from './bind';
+import { noted, writtenText, type PutInText } from './calculation-calls';
 import { firstNamed, holdBack, isConnectedEnd, isPackage, namesOf, quote, sameNumber, startOf, statedBy, usagesDownTo, writtenIn, type Held } from './connected-ends';
-import { contradictedBindingOf, effectiveMultiplicityOf, sharedDefinitions } from './defining-equation';
+import { contradictedBindingOf, isAtMostOne, sharedDefinitions } from './defining-equation';
 import { evaluate, mapExpr, parseExpr, refText, type EvalResult, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, isParameter, redefinedBy, redefinedClosure } from './inheritance';
 import { asWritten, featureNamed, land, readingFrom, STEP_KINDS, unreadHere, withholdBelow } from './path-values';
+
+/** What stands in the id of a feature that the reading alone writes again, where a part inherits it. */
+export const AGAIN = '::again::';
 
 const BINDING = 'BindingConnectorAsUsage';
 const isFeature = (e: ElementRecord): boolean => isUsage(e.eClass) && e.attrs.isLibrary !== true;
@@ -53,7 +59,8 @@ const QUALIFIED = new RegExp(String.raw`^(${SEGMENT}(?:\s*::\s*${SEGMENT})+)((?:
 
 /**
  * The plain path that `text`, the value of `r`, says in another way: one in parentheses, one of a type that what it names has
- * anyway (`left as Pump`), one that there always is before a `??`, and a qualified name of what its last name means there too.
+ * anyway (`left as Pump`), one that there always is before a `??`, a qualified name of what its last name means there too, and one that
+ * a condition gives either way.
  * `undefined` for any other text.
  */
 function plainPath(model: Model, r: ElementRecord, text: string): string | undefined {
@@ -76,7 +83,16 @@ function plainPath(model: Model, r: ElementRecord, text: string): string | undef
     const path = `${refSegments(full[1]!).length > 0 ? /('(?:\\.|[^'\\])*'|[A-Za-z_]\w*)$/.exec(full[1]!)![1]! : ''}${full[2]!}`;
     return meant !== undefined && named(model, r, path)?.[0]?.id === meant.id ? path : undefined;
   }
-  return namesOf(t) === undefined ? undefined : t;
+  if (namesOf(t) !== undefined) return t;
+  const either = new Set(/^if\b/.test(t) ? outcomes(parsed(t)) : []);
+  const [one] = either;
+  return either.size === 1 && one !== undefined ? plainPath(model, r, one) : undefined;
+}
+
+/** What `node` may give, by its conditions: the text of each that is a name, and `undefined` for any other. */
+function outcomes(node: ExprNode | undefined): (string | undefined)[] {
+  if (node?.kind === 'if') return [...outcomes(node.then), ...outcomes(node.else)];
+  return [node?.kind === 'ref' ? refText(node) : undefined];
 }
 
 /** Is there one of `f` in all that has it? */
@@ -141,17 +157,65 @@ function below(model: Model, way: ElementRecord[], names: readonly string[]): El
   return out;
 }
 
-/** `model` with the plain name in place of a value that says the same in another way ({@link plainPath}); `model` itself where there is none. */
-/** What stands in the id of a feature that the reading alone writes again, where a part inherits it. */
-export const AGAIN = '::again::';
+const FULL_NAMES = new RegExp(String.raw`${SEGMENT}(?:\s*::\s*${SEGMENT})+`, 'g');
 
-export function plainNamesPutIn(model: Model): Model {
+/** Every word that stands in the model as a name or in a text. */
+function wordsOf(model: Model): Set<string> {
+  const out = new Set<string>();
+  for (const e of model.all()) {
+    const texts = [e.declaredName, e.declaredShortName, ...(e.attrs.isLibrary === true ? [] : Object.values(e.attrs))];
+    for (const text of texts) if (typeof text === 'string') for (const [word] of text.matchAll(/\w+/g)) out.add(word);
+  }
+  return out;
+}
+
+/**
+ * `model` with a name of one piece for each feature of a package that a reference names in full, where something nearer has its last name:
+ * `P::lamp` in a boat that has a lamp of its own. Every reader follows such a name, which each package has as an alias, and a report
+ * gives the full one back ({@link ./reading-names}).
+ */
+function hiddenNamesPutIn(model: Model): Model {
+  const names = new Map<ElementId, { name: string; full: string }>();
+  const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
+  let taken: Set<string> | undefined;
+  for (const r of model.all()) {
+    const { value } = r.attrs;
+    if (typeof value !== 'string' || !value.includes('::') || !isNamed(r) || unreadHere(r) !== undefined) continue;
+    const text = value.replace(FULL_NAMES, (full) => {
+      const meant = resolveFullName(model, full.replace(/\s*::\s*/g, '::'), r.ownerId);
+      const last = refSegments(full).at(-1);
+      if (meant === undefined || last === undefined || !isFeature(meant) || meant.attrs.isVariant === true || meant.ownerId === null || !isPackage(model.require(meant.ownerId))) return full;
+      if (startOf(model, r.ownerId, [last])?.from === meant.id) return full;
+      let known = names.get(meant.id);
+      if (known === undefined) {
+        taken ??= wordsOf(model);
+        let name = refSegments(full).join('_').replace(/\W/g, '_').replace(/^(?=\d)/, '_');
+        while (taken.has(name)) name += '_';
+        taken.add(name);
+        names.set(meant.id, (known = { name, full }));
+      }
+      return known.name;
+    });
+    if (text !== value) changes.set(r.id, { value: text, valueText: undefined });
+  }
+  if (names.size === 0) return model;
+  const tops = model.roots().filter((e) => e.attrs.isLibrary !== true && isPackage(e));
+  return readingFrom(model.readingWith(changes), (m) => {
+    for (const top of tops) for (const [id, { name, full }] of names) m.create('Membership', { id: `${top.id}::named::${id}`, ownerId: top.id, declaredName: name, target: [id], attrs: { inFull: full } });
+  });
+}
+
+/** Has the reference `r` a body? What it says itself is read of it where it is not read as another: that holds whichever it is. */
+const saysItself = (model: Model, r: ElementRecord): boolean => model.children(r.id).some((c) => isUsage(c.eClass) && !isEmptyCopy(model, c));
+
+/** `written` with the plain name in place of a value that says the same in another way ({@link plainPath}); `written` itself where there is none. */
+export function plainNamesPutIn(written: Model): Model {
+  const model = hiddenNamesPutIn(written);
   const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
   for (const r of model.all()) {
     const { value } = r.attrs;
     if (typeof value !== 'string' || !isNamed(r) || namesOf(value.trim()) !== undefined) continue;
-    // What a reference says itself is read of it where it is not read as another: that holds whichever it is.
-    if (model.children(r.id).some((c) => isUsage(c.eClass) && !isEmptyCopy(model, c))) continue;
+    if (saysItself(model, r)) continue;
     const path = plainPath(model, r, value);
     if (path !== undefined) changes.set(r.id, { value: path, valueText: undefined });
   }
@@ -174,6 +238,9 @@ interface Thing { into?: Thing; places: Map<string, Place>; links: Set<Link>; fe
 
 /** What a place has a value by. */
 interface Stated { place: Place; by: ElementRecord }
+
+/** What the reference `by`, which is one of several things by a condition, is at `place`: `path`, by the features with the numbers for that. */
+interface Choice { place: Place; by: ElementRecord; path: string; needs: ReadonlyMap<ElementId, string> }
 
 /** What the reading has to change for things to be read as what they are. */
 interface Changes {
@@ -206,6 +273,8 @@ class Names {
   /** Two things that may be one, and the places all of which is looked at for it. */
   private readonly maybe: { link: Link; at: Place; one: Thing; other: Thing }[] = [];
   private readonly whole = new Set<string>();
+  /** Those of them that say something of what they may be. */
+  private readonly doubted = new Set<string>();
   private readonly found = new Map<string, ElementRecord | undefined>();
   private readonly features = new Map<ElementId, ElementRecord[]>();
   private readonly lines = new Map<ElementId, ElementRecord[]>();
@@ -216,6 +285,14 @@ class Names {
   constructor(private readonly model: Model) {}
 
   changes(): Changes | undefined {
+    this.putTogether();
+    if (this.links.length > 0) this.compareAll();
+    const again = this.again.filter((x) => this.isAnother(x)).map((x) => x.place);
+    return this.held.length + again.length + this.notFollowed.length === 0 ? undefined : { held: this.held, again, notFollowed: this.notFollowed };
+  }
+
+  /** The things of the text, each with all its places. */
+  private putTogether(): void {
     this.findLinks();
     if (!this.links.some((l) => l.kind !== 'bound' || [l.left, l.right].some((side) => isNamed(side.at(-1)!) || this.isAbroad(l, { root: side[0]!, way: [] })))) this.links.length = 0;
     for (const l of this.links) for (const f of [...l.left, ...l.right]) for (const g of this.line(f)) this.touched.add(g.id);
@@ -225,10 +302,61 @@ class Names {
         for (const g of generalizationsOf(this.model, e.id)) if (g.attrs.isLibrary !== true) this.specials.set(g.id, [...(this.specials.get(g.id) ?? []), e]);
       }
       for (const owner of new Set(this.links.map((l) => l.by.ownerId!))) this.joinIn(owner);
-      this.compareAll();
     }
-    const again = this.again.filter((x) => this.isAnother(x)).map((x) => x.place);
-    return this.held.length + again.length + this.notFollowed.length === 0 ? undefined : { held: this.held, again, notFollowed: this.notFollowed };
+  }
+
+  /**
+   * What each reference with a condition (`ref r = if amp > 2.0 ? lamp else two;`) is in each element that has it from another one, where
+   * the numbers of the condition are stated for that element. A default is not, for a definition: what is one of it may state another
+   * number. An element that others have it from is left out where it is not known for one of those, and so is a reference with a body.
+   */
+  choices(): Choice[] {
+    this.putTogether();
+    const out: Choice[] = [];
+    for (const by of new Set(this.links.filter((l) => l.kind === 'may be').map((l) => l.by))) {
+      if (!hasCondition(by) || saysItself(this.model, by) || isPackage(this.model.require(by.ownerId!))) continue;
+      const all = (this.placesWith(by.ownerId!, true) ?? []).flatMap((at) => {
+        const place = this.placeOf(at, [by]);
+        return place === undefined || statedBy(this.model, place.way.at(-1)!) !== by ? [] : [{ place, choice: this.choiceAt(place, by) }];
+      });
+      const isOwn = ({ root, way }: Place): boolean => way.every((f, i) => f.ownerId === (way[i - 1] ?? root).id);
+      for (const { place, choice } of all) {
+        if (choice !== undefined && !isOwn(place) && !all.some((x) => x.choice === undefined && this.isFrom(x.place, place))) out.push(choice);
+      }
+    }
+    return out;
+  }
+
+  /** Has what is at `p` it from what is at `g`: is `g` the same way down from what something on the way to `p` is one of? */
+  private isFrom(p: Place, g: Place): boolean {
+    const [names, those] = [this.namesTo(p), this.namesTo(g)];
+    const k = names.length - those.length;
+    const f = k < 0 ? undefined : [p.root, ...p.way][k]!;
+    return f !== undefined && those.every((n, i) => n === names[k + i]) && (f === g.root || generalizationsOf(this.model, f.id).includes(g.root));
+  }
+
+  /** Does this model, with `choices` in it, choose the same? What a reference is may say more of a number. */
+  confirms(choices: readonly Choice[]): boolean {
+    this.putTogether();
+    return choices.every(({ place, by, path }) => {
+      const way = [this.model.require(place.root.id)];
+      for (const n of this.namesTo(place)) {
+        const f = featureNamed(this.model, way.at(-1)!.id, n);
+        if (f === undefined) return false;
+        way.push(f);
+      }
+      return this.choiceAt({ root: way[0]!, way: way.slice(1) }, this.model.require(by.id))?.path === path;
+    });
+  }
+
+  /** What `by`, the reference at `place`, is there. */
+  private choiceAt(place: Place, by: ElementRecord): Choice | undefined {
+    const at: Place = { root: place.root, way: place.way.slice(0, -1) };
+    if ([at.root, ...at.way].some((f) => isNamed(f) && typeof statedBy(this.model, f)?.attrs.value === 'string')) return undefined;
+    const needs = new Map<ElementId, string>();
+    const node = this.chosenNode(at, by, needs);
+    const path = node?.kind === 'ref' ? plainPath(this.model, by, refText(node)) : undefined;
+    return path === undefined || named(this.model, by, path) === undefined ? undefined : { place, by, path, needs };
   }
 
   /* What the text says are one thing */
@@ -273,21 +401,11 @@ class Names {
       if (s.attrs.isLibrary === true || f === undefined || g === undefined || !isFeature(f) || !isFeature(g) || f.ownerId === null || g.ownerId === null) continue;
       // A part in another part is one of those of a package, and not the one there: each of two may have such a part.
       if (isPackage(model.require(g.ownerId)) && !isPackage(model.require(f.ownerId))) continue;
-      if (f.attrs.isEnd === true || isParameter(f) || !(STEP_KINDS.has(f.eClass) || f.eClass === 'AttributeUsage' || f.eClass === 'ReferenceUsage') || !this.isSingle(g)) continue;
+      if (f.attrs.isEnd === true || isParameter(f) || !(STEP_KINDS.has(f.eClass) || f.eClass === 'AttributeUsage' || f.eClass === 'ReferenceUsage') || !isAtMostOne(model, g)) continue;
       const right = typeof s.attrs.chain === 'string' ? named(model, f, s.attrs.chain) : writtenIn(model, f, usagesDownTo(model, g.id));
       if (right !== undefined && right.length > 0 && right.at(-1) !== f) this.links.push({ kind: 'one of', by: f, left: [f], right });
     }
     for (const l of this.links) this.byOwner.set(l.by.ownerId!, [...(this.byOwner.get(l.by.ownerId!) ?? []), l]);
-  }
-
-  /**
-   * Is there at most one of `g` in what has it, as SysML v2 §7.6.3 has it: by its own multiplicity, else by that of what it subsets or
-   * redefines? One in a package that says nothing of it is any number: two parts that subset it are two. A bound that is no number may be one.
-   */
-  private isSingle(g: ElementRecord): boolean {
-    const usages = [g, ...generalizationsOf(this.model, g.id).filter((x) => isUsage(x.eClass))];
-    const upper = usages.map((x) => effectiveMultiplicityOf(this.model, x)).find((m) => m !== undefined)?.[1];
-    return upper !== undefined && (upper === '1' || !/^(?:\d+|\*)$/.test(upper));
   }
 
   /** `f` and all it redefines. */
@@ -363,9 +481,9 @@ class Names {
    * The places that have what is written in `owner`; `undefined` where there are more than are looked for. What is one of `owner` has it, in
    * what that is in, out to where the names in the text of `owner` are looked up. Further out nothing more is said of it, but where a link
    * there goes through it: what another part gives it has an element of its own, which is one of it. So types that contain each other have
-   * no more places than there are parts, unless their links go round with them.
+   * no more places than there are parts, unless their links go round with them. With `all`, one that says nothing more is a place as well.
    */
-  private placesWith(owner: ElementId): Place[] | undefined {
+  private placesWith(owner: ElementId, all = false): Place[] | undefined {
     const { model } = this;
     const around = new Set([owner, ...model.ancestors(owner).filter((a) => !isPackage(a)).map((a) => a.id)]);
     const out = new Map<string, Place>();
@@ -380,7 +498,7 @@ class Names {
     for (const { from, below, through } of queue) {
       if (queue.length > MOST_PLACES) return undefined;
       const isInside = around.has(from.id) && around.has(from.ownerId ?? '');
-      for (const x of [from, ...(this.specials.get(from.id) ?? []).filter((s) => this.saysMore(s))]) {
+      for (const x of [from, ...(this.specials.get(from.id) ?? []).filter((s) => all || this.saysMore(s))]) {
         let outer = this.around(x);
         if (outer !== undefined && (isInside || this.line(x).some((g) => this.touched.has(g.id)))) {
           if (!through.includes(x.id)) add(outer, [x, ...below], [...through, x.id]);
@@ -393,8 +511,10 @@ class Names {
           steps.unshift(root);
           root = outer;
         }
-        const way = this.down(root, steps);
-        if (way !== undefined) out.set(this.keyOf({ root, way }), { root, way });
+        for (const top of [root, ...(all ? (this.specials.get(root.id) ?? []) : [])]) {
+          const way = this.down(top, steps);
+          if (way !== undefined && (top === root || this.around(top) === undefined)) out.set(this.keyOf({ root: top, way }), { root: top, way });
+        }
       }
     }
     return [...out.values()];
@@ -413,8 +533,13 @@ class Names {
         // What another value is stated for in its place is another thing.
         if ((link.kind === 'is' || link.kind === 'may be') && statedBy(model, f) !== link.by) continue;
         if (link.kind === 'may be') {
+          // What a name leads to has the reference as well: it is looked at there.
+          if ([at.root, ...at.way].some((x) => { const by = statedBy(model, x); return by !== undefined && this.links.some((l) => l.kind === 'is' && l.by === by); })) continue;
           this.maybe.push({ link, at, one: this.thingAt(left), other: this.thingAt(right) });
-          for (const p of [left, right]) this.whole.add(this.keyOf(p));
+          for (const p of [left, right]) {
+            this.whole.add(this.keyOf(p));
+            if (this.saysOfIt(link)) this.doubted.add(this.keyOf(p));
+          }
           continue;
         }
         const [isLeft, isRight] = [left, right].map((p) => this.goesThroughName(p));
@@ -430,6 +555,13 @@ class Names {
         if (link.kind === 'is' && !this.isElsewhere(left) && this.isReadElsewhere(at, left, right, link)) this.again.push({ place: left, names: right, link });
       }
     }
+  }
+
+  /** Does the reference `by` say anything of the thing it names that this does not have anyway? */
+  private saysOfIt({ by, right }: Link): boolean {
+    const { model } = this;
+    const its = [right.at(-1)!, ...generalizationsOf(model, right.at(-1)!.id)];
+    return saysItself(model, by) || generalizationsOf(model, by.id).some((g) => g.attrs.isLibrary !== true && !its.includes(g));
   }
 
   /**
@@ -606,15 +738,22 @@ class Names {
     return [...t.places.keys()].some((k) => this.whole.has(k));
   }
 
-  /** What the value of `by` may give in what is at `at`: where it is one of two by a condition over numbers that are stated there, the things in the one it chooses. */
-  private chosenAt(at: Place, by: ElementRecord): ElementRecord[][] | undefined {
+  /** What the value of `by`, one of two by a condition, gives in what is at `at`, where the numbers of the condition are stated there; into `needs` the features that state them. */
+  private chosenNode(at: Place, by: ElementRecord, needs?: Map<ElementId, string>): ExprNode | undefined {
     let node = parsed(String(by.attrs.value));
     if (node?.kind !== 'if') return undefined;
     while (node.kind === 'if') {
-      const is: EvalResult = evaluate(node.cond, (name) => this.numberAt(at, by, name));
+      const is: EvalResult = evaluate(node.cond, (name) => this.numberAt(at, by, name, needs));
       if (!('value' in is) || typeof is.value !== 'boolean') return undefined;
       node = is.value ? node.then : node.else;
     }
+    return node;
+  }
+
+  /** The things that the value of `by` may be in what is at `at`, where a condition over numbers that are stated there chooses. */
+  private chosenAt(at: Place, by: ElementRecord): ElementRecord[][] | undefined {
+    const node = this.chosenNode(at, by);
+    if (node === undefined) return undefined;
     const names: string[] = [];
     mapExpr(node, (ref) => (names.push(refText(ref)), ref));
     return names.flatMap((n) => this.once(namedIn, by, n));
@@ -631,17 +770,49 @@ class Names {
   /**
    * The number that `name`, written in `by`, has in what is at `at`: one the text states there, and that nothing else may give another:
    * no link, and for a `default`, which gives way (KerML 7.4.11), nothing that is asserted, required or assigned by that name. One that
-   * something only starts with (`:=`) is not known.
+   * something only starts with (`:=`) is not known, nor one of a variation, or one that another name of what has it says more of.
    */
-  private numberAt(at: Place, by: ElementRecord, name: string): number | undefined {
+  private numberAt(at: Place, by: ElementRecord, name: string, needs?: Map<ElementId, string>): number | undefined {
     const steps = this.once((model, r, n) => [named(model, r, n) ?? []], by, name)[0]!;
     const place = steps.length === 0 ? undefined : this.placeOf(at, steps);
     const f = place && (place.way.at(-1) ?? place.root);
     if (f === undefined || f.eClass !== 'AttributeUsage' || this.line(f).some((g) => this.touched.has(g.id) || g.attrs.isVariation === true)) return undefined;
     const states = statedBy(this.model, f);
     if (states === undefined || states.attrs.initialValue === true || states.attrs.unit !== undefined || unreadHere(states) !== undefined) return undefined;
-    if (states.attrs.defaultValue === true && this.givingWay().has(effectiveNameOf(this.model, f) ?? '')) return undefined;
-    return typeof states.attrs.value === 'number' ? states.attrs.value : undefined;
+    if (states.attrs.defaultValue === true && (this.givingWay().has(effectiveNameOf(this.model, f) ?? '') || (needs !== undefined && isDefinition(place!.root.eClass)))) return undefined;
+    if (typeof states.attrs.value !== 'number' || !this.isSaidOnce(place!, states) || this.goesThroughName(place!) || this.isOfVariation(place!) || this.isSaidElsewhere(place!)) return undefined;
+    for (const g of [...this.line(f), states]) needs?.set(g.id, name);
+    return states.attrs.value;
+  }
+
+  /** Is there one that says the number that `states` does, where what has the feature at `p` has it from several, and no other statement against it? */
+  private isSaidOnce(p: Place, states: ElementRecord): boolean {
+    if (contradictedBindingOf(this.model, states) !== undefined) return false;
+    return p.way.every((f, k) => {
+      const holder = k === 0 ? p.root : p.way[k - 1]!;
+      const line = this.line(f);
+      const all = [holder, ...generalizationsOf(this.model, holder.id)].flatMap((g) => this.model.children(g.id)).filter((c) => isFeature(c) && this.line(c).some((g) => line.includes(g)));
+      const last = all.filter((c) => !all.some((x) => x !== c && this.line(x).includes(c)));
+      return last.length < 2 || (k === p.way.length - 1 && last.every((c) => { const by = statedBy(this.model, c); return by === undefined || sameNumber(by, states); }));
+    });
+  }
+
+  private isOfVariation(p: Place): boolean {
+    return [p.root, ...p.way].some((f) => [f, ...generalizationsOf(this.model, f.id)].some((g) => g.attrs.isVariation === true));
+  }
+
+  /** Has what holds the feature at `p` another name, or may it have one, by which more is said of the feature? */
+  private isSaidElsewhere(p: Place): boolean {
+    const f = p.way.at(-1);
+    return p.way.some((_, k) => {
+      const key = this.keyOf(p, k);
+      const holder = this.things.get(key);
+      if (this.doubted.has(key)) return true;
+      return holder !== undefined && [...this.find(holder).places].some(([its, q]) => {
+        const g = its === key ? undefined : this.down(q.way.at(-1) ?? q.root, p.way.slice(k))?.at(-1);
+        return g !== undefined && !this.line(f!).includes(g);
+      });
+    });
   }
 
   private givingWayTo: Set<string> | undefined;
@@ -865,10 +1036,66 @@ class Names {
   }
 }
 
+/** Is `r` one of several things by a condition? */
+const hasCondition = (r: ElementRecord): boolean => typeof r.attrs.value === 'string' && /^[\s(]*if\b/.test(r.attrs.value);
+
 /* ── The reading ───────────────────────────────────────────────────────────────────────────────────────────────────── */
 
+/** `reading` with each reference written again as what its condition chooses, where that is known ({@link Names.choices}). */
+function choicesPutIn(reading: Model): Model {
+  if (!reading.all().some((r) => isNamed(r) && r.attrs.isLibrary !== true && hasCondition(r))) return reading;
+  const choices = new Names(reading).choices();
+  if (choices.length === 0) return reading;
+  const put: PutInText[] = [];
+  const chosen = readingFrom(reading, (m) => {
+    for (const { place, by, path, needs } of choices) {
+      const id = writeAgain(m, place, path);
+      if (id === undefined) continue;
+      m.setAttrs(id, { chosenBy: by.attrs.value, chosenOn: Object.fromEntries(needs) });
+      put.push({ id, field: 'value', written: writtenText(by, 'value'), formula: path, needs: new Map([...needs].map(([of, name]) => [of, { how: 'in', name }])) });
+    }
+  });
+  return new Names(chosen).confirms(choices) ? noted(chosen, new Map(), new Map(), put) : reading;
+}
+
+/**
+ * For who reads the model as it is written and follows a reference by a plain name alone ({@link ./account}): the references that
+ * `reading`, of the model `written`, follows by a longer text (`M::lamp as Lamp`, `if amp > 2.0 ? lamp else two`), each with that name
+ * as its value, and in `more` those written again where a condition chooses for one place, with what they stand in there. One that is
+ * not followed has no value here: `reading` reads of it what its own body and its type fix, which holds whichever thing it is, and
+ * leaves the rest unread with the reason. A list, `(a, b)`, is each of what stands in it, and stays.
+ */
+export function referencesFollowed(reading: Model, written: Model): { changes: Map<ElementId, Record<string, AttrValue | undefined>>; more: ElementRecord[] } {
+  const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
+  const more = new Map<ElementId, ElementRecord>();
+  const inFull = new Map(reading.ofKind('Membership').flatMap((e) => (typeof e.attrs.inFull === 'string' ? [[e.declaredName!, e.attrs.inFull]] : [])));
+  const asSaid = (path: string): string => path.replace(/^[A-Za-z_]\w*/, (name) => inFull.get(name) ?? name);
+  // What its value is, and by which numbers a condition chose that: their names, by the statements that say them.
+  const asRead = ({ attrs: { value, chosenBy, chosenOn } }: ElementRecord): Record<string, AttrValue> => ({
+    value: asSaid(value as string),
+    ...(chosenBy === undefined ? {} : { chosenBy, chosenOn: Object.fromEntries(Object.entries(chosenOn ?? {}).map(([of, name]) => [of, asSaid(String(name))])) }),
+  });
+  const add = (id: ElementId | null): void => {
+    const e = id === null || written.has(id) || more.has(id) ? undefined : reading.get(id);
+    if (e === undefined) return;
+    add(e.ownerId);
+    more.set(e.id, typeof e.attrs.value === 'string' ? { ...e, attrs: { ...e.attrs, ...asRead(e) } } : e);
+    for (const r of reading.relationshipsFrom(e.id)) if (r.eClass === 'Redefinition') more.set(r.id, r);
+  };
+  for (const e of reading.all()) {
+    const { value, chosenBy } = e.attrs;
+    if (e.attrs.isLibrary === true || typeof value !== 'string' || e.eClass === 'AttributeUsage' || !isNamed(e) || unreadHere(e) !== undefined) continue;
+    const was = written.get(e.id);
+    if (was === undefined) { if (chosenBy !== undefined) add(e.id); }
+    else if (STEP_KINDS.has(e.eClass) && namesOf(value) === undefined && QUALIFIED.exec(bare(value)) === null && !value.includes(',')) changes.set(e.id, { value: undefined });
+    else if (was.attrs.value !== value && (chosenBy !== undefined || typeof was.attrs.value === 'string') && namesOf(value) !== undefined) changes.set(e.id, asRead(e));
+  }
+  return { changes, more: [...more.values()] };
+}
+
 /** `reading` with each value unread that a name does not lead to, by the rule above; `reading` itself where there is none. */
-export function readAsOneThing(reading: Model): Model {
+export function readAsOneThing(from: Model): Model {
+  const reading = choicesPutIn(from);
   const changes = new Names(reading).changes();
   if (changes === undefined) return reading;
   const { held, again, notFollowed } = changes;
@@ -904,16 +1131,17 @@ function valuedBelow(model: Model, r: ElementRecord): string[][] {
   return out;
 }
 
-/** Write the reference at `place` again in the element that inherits it, where its value names what that element has. */
-function writeAgain(m: Model, { root, way }: Place): void {
+/** Write the reference at `place` again in the element that inherits it, where its value, or `path` in place of it, names what that element has. */
+function writeAgain(m: Model, { root, way }: Place, path?: string): ElementId | undefined {
   let at = root.id;
   for (const [i, step] of way.entries()) {
     const f = featureNamed(m, at, effectiveNameOf(m, step) ?? '');
-    if (f === undefined) return;
+    if (f === undefined) return undefined;
     const isLast = i === way.length - 1;
+    const by = isLast ? statedBy(m, step)! : undefined;
     // The end of a connection stays one: what it is connected to is no relation of its own.
-    const end: Record<string, AttrValue> = isLast && isConnectedEnd(step) ? { isEnd: true, defaultValue: true, connectedEnd: step.attrs.connectedEnd! } : {};
-    const said: Record<string, AttrValue> = isLast ? { value: statedBy(m, step)!.attrs.value!, isRef: true, ...end } : {};
+    const end: Record<string, AttrValue> = isLast && isConnectedEnd(step) ? { isEnd: true, connectedEnd: step.attrs.connectedEnd! } : {};
+    const said: Record<string, AttrValue> = by === undefined ? {} : { value: path ?? by.attrs.value!, isRef: true, ...(by.attrs.defaultValue === true ? { defaultValue: true } : {}), ...end };
     if (f.ownerId === at) {
       if (isLast && f.attrs.value === undefined) m.setAttrs(f.id, said);
       at = f.id;
@@ -925,4 +1153,5 @@ function writeAgain(m: Model, { root, way }: Place): void {
     land(m, id, f.id, at);
     at = id;
   }
+  return at;
 }

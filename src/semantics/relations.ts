@@ -55,9 +55,10 @@ import {
   multiplyDim,
   powDim,
   resolveUnit,
+  siSymbolOf,
   type Dimension,
 } from './units';
-import { parseRelationBody, type MarkerDimensions } from './unit-literals';
+import { parseRelationBody, type LoweredBody, type LoweredLiteral, type MarkerDimensions } from './unit-literals';
 
 /** Re-exported so a caller can name the two halves of an {@link OperandDimension}. */
 export type { Dimension };
@@ -1015,56 +1016,111 @@ export function operandRefusal(
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 
-/** Every name an expression reads, in source order (repeats included). */
+/** What a qualified name stands for: the feature that states its value, and the number it states, as written. */
+export interface StatedByName {
+  id: ElementId;
+  number: string;
+}
+
 /**
- * A qualified name whose feature states an `=` literal, lowered to that numeral (PA4, decision 10): the one
- * value a qualified name is read at, the same in every instance, so every lane reads it alike (the check's
- * scope, the solver's names, the SMT encoder's terms). A `default`, an expression or an enumeration literal stays
- * the ref it was — this tool reads it nowhere, and the refusal names it.
+ * The value of a qualified name, `name` as {@link refText} keys it and read from `contextId` (PA4, decision 10): the `=` numeral
+ * its feature states, the one value it has in every instance. `undefined` for a `default`, an expression or an enumeration
+ * literal, which this tool reads by no qualified name. One a run or a proof released is a variable, read where `released` asks.
+ */
+export function statedByQualifiedName(model: Model, name: string, contextId?: ElementId, released = false): StatedByName | undefined {
+  // The name as written where the relation is written: `Q::x` in package P is P's Q, by KerML's resolution.
+  const hit = contextId != null ? resolveFullName(model, name, contextId) : model.resolveQualifiedName(name);
+  if (!hit || hit.attrs.isLibrary === true || !isUsage(hit.eClass)) return undefined;
+  const stated = [hit, ...redefinedClosure(model, hit)].find((g) => (g.attrs.value !== undefined && g.attrs.value !== null) || g.attrs.released !== undefined);
+  if (!stated || stated.attrs.defaultValue === true || (stated.attrs.released !== undefined && !released)) return undefined;
+  // A value that a binding contradicts is not read: the model states two (bare, the name has none either).
+  if (statedAgainstBoundSomewhere(model, stated)) return undefined;
+  const [value, written] = stated.attrs.released === undefined ? [stated.attrs.value, stated.attrs.valueText] : [stated.attrs.released, stated.attrs.releasedText];
+  const number = /^\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*$/.exec(typeof written === 'string' ? written : String(value))?.[1];
+  return number === undefined ? undefined : { id: stated.id, number };
+}
+
+/**
+ * The qualified names of a relation, each lowered to the numeral its feature states ({@link statedByQualifiedName}), so every
+ * lane reads it alike (the check's scope, the solver's names, the SMT encoder's terms). Any other stays the ref it was — this
+ * tool reads it nowhere, and the refusal names it.
  *
- * A numeral carries no unit, so a quantity is lowered only where nothing it stands beside is in another one
- * ({@link inOneUnit}): `P::x::m > 10.0` is judged in the unit of `m`, and `P::x::m > y.m`, over 5000 [g] and 10 [kg],
- * stays unread — as 5000 > 10 it was satisfied.
+ * A numeral carries no unit, so a quantity is lowered only where it stands beside none but in SI ({@link besideNames}):
+ * `P::x::m > y.m`, over 5000 [g] and 10 [kg], held as 5000 > 10. Any other such name is marked instead, and read as
+ * the amount it states where the reader has a place for one ({@link lowerQualifiedBody}).
  *
- * `read` collects the names that are lowered, each with the feature that states its value. A proof reads those as
- * variables: a numeral would stay at the model's value where `--free` releases the feature, and no axiom would be read.
+ * `read` collects the names that are read, each with the feature that states its value. A proof reads those as variables, with the
+ * unit each is in: a numeral would stay at the model's value where `--free` releases the feature, and no axiom would be read.
  */
 export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?: ElementId, read?: Map<string, ElementId>): ExprNode {
-  if (node.kind === 'binary' && LOGICAL.has(node.op)) {
-    return { ...node, left: lowerQualifiedLiterals(model, node.left, contextId, read), right: lowerQualifiedLiterals(model, node.right, contextId, read) };
-  }
-  if (node.kind === 'unary' && node.op === 'not') return { ...node, operand: lowerQualifiedLiterals(model, node.operand, contextId, read) };
-  if (node.kind === 'if') {
-    const at = (n: ExprNode): ExprNode => lowerQualifiedLiterals(model, n, contextId, read);
-    return { ...node, cond: at(node.cond), then: at(node.then), else: at(node.else) };
-  }
+  const at = (n: ExprNode): ExprNode => lowerQualifiedLiterals(model, n, contextId, read);
+  if (node.kind === 'binary' && LOGICAL.has(node.op)) return { ...node, left: at(node.left), right: at(node.right) };
+  if (node.kind === 'unary' && node.op === 'not') return { ...node, operand: at(node.operand) };
+  if (node.kind === 'if') return { ...node, cond: at(node.cond), then: at(node.then), else: at(node.else) };
   let quantity = false;
   const units = new Map<string, string>();
   const found = new Map<string, ElementId>();
   const lowered = mapExpr(node, (ref) => {
-    if (ref.qualifier === undefined || ref.path.length !== 1) return ref;
-    // The name as written where the relation is written: `Q::x` in package P is P's Q, by KerML's resolution.
-    const hit = contextId != null ? resolveFullName(model, refText(ref), contextId) : model.resolveQualifiedName(refText(ref));
-    if (!hit || hit.attrs.isLibrary === true || !isUsage(hit.eClass)) return ref;
-    const stated = [hit, ...redefinedClosure(model, hit)].find((g) => (g.attrs.value !== undefined && g.attrs.value !== null) || g.attrs.released !== undefined);
-    if (!stated || stated.attrs.defaultValue === true) return ref;
-    // One released is a variable, and no numeral.
-    if (stated.attrs.released !== undefined && read === undefined) return ref;
-    // A value that a binding contradicts is not read: the model states two (bare, the name has none either).
-    if (statedAgainstBoundSomewhere(model, stated)) return ref;
-    const [value, written] = stated.attrs.released === undefined ? [stated.attrs.value, stated.attrs.valueText] : [stated.attrs.released, stated.attrs.releasedText];
-    const text = typeof written === 'string' ? written : String(value);
-    const numerals = /^\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*$/.exec(text);
-    if (!numerals) return ref;
+    if (ref.qualifier === undefined) return ref;
+    const name = refText(ref);
+    const stated = statedByQualifiedName(model, name, contextId, read !== undefined);
+    if (stated === undefined) return ref;
     const unit = magnitudeUnitOf(model, stated.id);
     if (unit !== PURE) quantity = true;
-    if (unit !== undefined) units.set(refText(ref), unit);
-    found.set(refText(ref), stated.id);
-    return { kind: 'num', value: Number(numerals[1]) };
+    if (unit !== undefined) units.set(name, unit);
+    found.set(name, stated.id);
+    return { kind: 'num', value: Number(stated.number) };
   });
-  if (quantity && !inOneUnit(model, node, units, contextId)) return node;
-  for (const [name, id] of found) read?.set(name, id);
-  return lowered;
+  const beside = quantity ? besideNames(model, node, units, contextId) : 'one';
+  if (beside !== 'bare') for (const [name, id] of found) read?.set(name, id);
+  if (beside === 'one' || (beside === 'apart' && read !== undefined)) return lowered;
+  return mapExpr(node, (ref) => (found.has(refText(ref)) ? { ...ref, inUnit: beside } : ref));
+}
+
+/**
+ * {@link lowerQualifiedLiterals} for a body its reader takes literals from: a name whose unit is not that of what stands beside
+ * it is read as the amount its feature states, as if `60 [min]` was written in its place. Not one in a unit with an origin of
+ * its own (°C), which is no factor to multiply by: it stays marked, and is refused.
+ */
+export function lowerQualifiedBody<B extends LoweredBody & { node: ExprNode }>(model: Model, body: B, contextId?: ElementId): B {
+  const lowered = lowerQualifiedLiterals(model, body.node, contextId);
+  if (!hasNameApart(lowered)) return { ...body, node: lowered };
+  const literals = new Map(body.literals);
+  let prefix = '__un';
+  while (body.text.includes(prefix)) prefix += 'n';
+  const node = mapExpr(lowered, (ref) => {
+    const name = refText(ref);
+    const stated = ref.inUnit === 'apart' ? statedByQualifiedName(model, name, contextId) : undefined;
+    const amount = stated && amountOf(model, stated);
+    if (amount === undefined) return ref;
+    const marker = `${prefix}${literals.size}`;
+    const below = amount.magnitude.startsWith('-');
+    literals.set(marker, below ? { ...amount, si: -amount.si, magnitude: amount.magnitude.slice(1) } : amount);
+    const it: ExprNode = { kind: 'ref', path: [marker] };
+    return below ? { kind: 'unary', op: '-', operand: it } : it;
+  });
+  return { ...body, node, literals, hadUnit: true };
+}
+
+/** Does `node` read a qualified name that is in another unit than what stands beside it? */
+export function hasNameApart(node: ExprNode): boolean {
+  let apart = false;
+  mapExpr(node, (ref) => {
+    apart ||= ref.inUnit === 'apart';
+    return ref;
+  });
+  return apart;
+}
+
+/** The amount a feature states, as a literal with its unit; `undefined` where that is not known, or no factor of SI. */
+function amountOf(model: Model, { id, number }: StatedByName): LoweredLiteral | undefined {
+  const { unit, kindDimension } = declaredFacetsOf(model, id);
+  const u = unit === undefined ? undefined : resolveUnit(unit);
+  if (unit !== undefined && (u === undefined || u.offsetSI)) return undefined;
+  const dimension = u?.dimension ?? kindDimension;
+  if (dimension === undefined) return undefined;
+  const factor = u?.factorToSI ?? 1;
+  return { si: Number(number) * factor, dimension, magnitude: number, unit: unit ?? siSymbolOf(dimension) ?? dimToString(dimension), factor, ...(u?.factorTerms === undefined ? {} : { factorTerms: u.factorTerms }) };
 }
 
 const LOGICAL: ReadonlySet<string> = new Set(['and', 'or', 'xor', 'implies']);
@@ -1085,15 +1141,18 @@ function magnitudeUnitOf(model: Model, id: ElementId): string | undefined {
 }
 
 /**
- * Is every quantity `node` reads in one unit, and used so that the bare numbers beside it can be in that unit too: added,
- * compared, scaled by a number, or in a ratio of two? `units` holds what the qualified names count.
+ * What stands beside the qualified names of `node`, for the names to be read as numerals (`one`): each other, in one unit, and bare
+ * numbers that can be in it too, added, compared, scaled by a number, or in a ratio of two; another quantity too, where that unit is
+ * the coherent one of SI. A bare number that says no unit where it would have to is `bare`, and anything else `apart`.
+ * `units` holds what the qualified names count.
  */
-function inOneUnit(model: Model, node: ExprNode, units: ReadonlyMap<string, string>, contextId?: ElementId): boolean {
+function besideNames(model: Model, node: ExprNode, units: ReadonlyMap<string, string>, contextId: ElementId | undefined): 'one' | 'bare' | 'apart' {
   const names = contextId === undefined ? undefined : sharedDefinitions(model).scope(contextId, 'all');
   let one: string | undefined;
   /** `num`: a bare number; 0: a pure one; 1: a quantity in the unit `one`; `undefined`: neither can be said. */
   type Degree = 'num' | 0 | 1 | undefined;
   let bare = false;
+  let others = false;
   const degree = (n: ExprNode): Degree => {
     if (n.kind === 'num') return 'num';
     if (n.kind === 'unary') return degree(n.operand);
@@ -1101,6 +1160,7 @@ function inOneUnit(model: Model, node: ExprNode, units: ReadonlyMap<string, stri
       const id = n.qualifier === undefined ? names?.get(refText(n)) : undefined;
       const unit = n.qualifier !== undefined ? units.get(refText(n)) : id === undefined ? undefined : magnitudeUnitOf(model, id);
       if (unit === undefined || unit === PURE) return unit === undefined ? undefined : 0;
+      if (n.qualifier === undefined) others = true;
       one ??= unit;
       return unit === one ? 1 : undefined;
     }
@@ -1115,10 +1175,14 @@ function inOneUnit(model: Model, node: ExprNode, units: ReadonlyMap<string, stri
     if ((l === 1 || r === 1) && number !== undefined && !(number.kind === 'num' && number.value === 0)) bare = true;
     return l === 'num' ? r : r === 'num' || l === r ? l : undefined;
   };
+  const known = degree(node) !== undefined;
+  const coherent = one === undefined || one.endsWith(' 1 0');
   // A bare number beside a quantity is read where that is in coherent SI ({@link mixedUnitsFault}).
-  return degree(node) !== undefined && !(bare && one !== undefined && !one.endsWith(' 1 0'));
+  if (bare && !coherent) return 'bare';
+  return known && (coherent || !others) ? 'one' : 'apart';
 }
 
+/** Every name an expression reads, in source order (repeats included). */
 export function namesReadIn(node: ExprNode): string[] {
   switch (node.kind) {
     case 'ref':

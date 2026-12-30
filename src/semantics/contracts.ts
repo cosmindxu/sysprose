@@ -66,7 +66,7 @@ import {
   shadowedNamesOf,
   shadowedSentence,
 } from './defining-equation';
-import { constructText, evaluate, literalExponent, refText, type ExprNode } from './expr';
+import { constructText, evaluate, inUnitSentence, literalExponent, mapExpr, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import { clauseRoleOf } from './requirement-clauses';
@@ -984,8 +984,8 @@ function readBody(
   // A qualified name whose feature states an `=` literal is read (PA4, decision 10), as the check's scope reads it, but as
   // that feature and not as its numeral: `--free P::v` releases it here too, and what the axioms say of it is read.
   const qualified = new Map<string, ElementId>();
-  lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id, qualified);
-  const lowered = body.node;
+  const inUnit = namesInUnit(lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id, qualified));
+  const lowered = inUnit.size === 0 ? body.node : mapExpr(body.node, (ref) => (inUnit.has(refText(ref)) ? { ...ref, inUnit: 'bare' } : ref));
   const shadowed = shadowedNamesOf(model, el, pathsOf(lowered).filter((p) => !body.literals.has(p) && !qualified.has(p)));
   const nameToId = relationScope(model, el);
   for (const [name, id] of qualified) nameToId.set(name, id);
@@ -1047,6 +1047,16 @@ function unscaledSentence(model: Model, node: ExprNode, varIds: readonly Element
   return plain.length > 0
     ? `the body sets a value with a unit beside \`${plain.map((v) => v.path).join('`, `')}\`, for which this tool finds neither a unit nor a kind of quantity`
     : 'the body holds a value with a unit, and this tool finds no one system of units for its two sides';
+}
+
+/** The names of `node` that state a value in a unit, and beside which stands a number that says none. */
+function namesInUnit(node: ExprNode): ReadonlySet<string> {
+  const names = new Set<string>();
+  mapExpr(node, (ref) => {
+    if (ref.inUnit !== undefined) names.add(refText(ref));
+    return ref;
+  });
+  return names;
 }
 
 /** Why names have no variable: declared further out than this tool reads for the relation, each with where, or not found at all. */
@@ -1137,12 +1147,11 @@ export function gateRelation(
     // is a limit of this tool with the sentence of its cause: the model may decide it, the encoder has no symbol for it.
     const withheld = readBy ? withheldNamesCause(model, readBy.el, unresolved) : undefined;
     if (withheld !== undefined) return refused(expression, { reason: 'unread-binding', detail: withheld }, null, variables, sortPerVar);
+    const inUnit = namesInUnit(node);
+    const first = unresolved.find((n) => inUnit.has(n));
     return refused(
       expression,
-      {
-        reason: 'unresolved-name',
-        detail: unresolvedSentence(model, readBy?.el, unresolved),
-      },
+      first !== undefined ? { reason: 'unit-unresolved', detail: inUnitSentence(first) } : { reason: 'unresolved-name', detail: unresolvedSentence(model, readBy?.el, unresolved) },
       null,
       variables,
       sortPerVar,

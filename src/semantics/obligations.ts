@@ -142,10 +142,11 @@ import type { ConstraintCheck } from './evaluate-model';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
 import { connectedTo, ofOneOfSeveral, overNamesOf } from './family-assertions';
 import { assertedByUsages, type InheritedAssertion } from './inherited-assertions';
+import { AGAIN } from './one-thing';
 import { STEP_KINDS, unreadHere, writtenModel } from './path-values';
 import { askedElsewhere, type AskedElsewhere, type NotAsked } from './proof-contexts';
 import { accountOf, misread } from './account';
-import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
+import { NO_MARKERS, idScopeFor, lowerQualifiedBody, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
 import { callsSomething, isAbsentValue, operand, resultText } from './expression-tokens';
@@ -1529,6 +1530,8 @@ function featureValueAxiom(
   // Which feature an end of a connection is, the reading says and not the text; a relation through one that is not read says why.
   // Where that is an attribute, the end has its value, and what reads the end is about that value.
   if (isValueForEnds(el) && !isEndOfAttribute(model, el)) return undefined;
+  // Nor does the text say again, where a part inherits it, which part or port a reference is: that is in what is read by its name.
+  if (el.id.includes(AGAIN) && el.eClass !== 'AttributeUsage' && unreadHere(el) === undefined) return undefined;
   // Nor is one the reading leaves unread for its variants to give, which is a fact of each of them all the same: what reads
   // through it is bounded by none of what this lane is given.
   const unread = unreadHere(el);
@@ -1642,11 +1645,11 @@ function instanceRows(
   goalBudget?: { left: number; max: number },
   owned?: InstanceGroup,
 ): { rows: Obligation[]; shared: Array<{ context: ElementRecord; vars: ContractVariable[] }> } {
-  const body = parseRelationBody(raw);
-  if (!body) return { rows: [], shared: [] };
-  // A qualified name whose feature states an `=` literal is this numeral (PA4, decision 10), as the other
+  const written = parseRelationBody(raw);
+  if (!written) return { rows: [], shared: [] };
+  // A qualified name whose feature states an `=` literal is this literal (PA4, decision 10), as the other
   // lanes read it: one value, the same in every instance.
-  body.node = lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id);
+  const body = lowerQualifiedBody(model, written, el.ownerId ?? el.id);
   const names = namesOf(body.node).filter((n) => !body.literals.has(n));
   const out: Obligation[] = [];
   const sharedOut: Array<{ context: ElementRecord; vars: ContractVariable[] }> = [];

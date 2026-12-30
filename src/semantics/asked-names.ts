@@ -309,7 +309,7 @@ function kindsBy(model: Model, named: Named, { roots, all, subjects }: Said): Se
     if (thing === undefined || !roots.has(named.above(thing)?.id ?? '')) return [];
     const has = new Set(generalizationsOf(model, thing.id).map((g) => g.id));
     const more = [f, ...generalizationsOf(model, f.id)].filter((t) => t.attrs.isLibrary !== true && !has.has(t.id));
-    const says = more.find((t) => subjects.has(t.id) || all.some((row) => isSaidIn(model, row, t.id)));
+    const says = more.find((t) => subjects.has(t.id) || all.some((row) => !isNothingSaid(model, row) && isSaidIn(model, row, t.id)));
     if (says === undefined) return [];
     const [name, other] = [effectiveNameOf(model, f) ?? '', effectiveNameOf(model, says) ?? ''];
     const why = isType(says) ? `is a ${other} then, and what is said of every ${other} is not read of it` : 'has what is said in the body of the reference then, which is not read of it';

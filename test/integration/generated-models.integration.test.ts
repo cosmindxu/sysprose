@@ -273,7 +273,7 @@ const GLOBAL: Way[] = [
   { name: 'beside a nearer v', beside: 'attribute v : Real = 500.0;', holds: 'attribute v : Real = 3.0;', relation: '$::P::v > 100.0', truth: 'T' },
   { name: 'of two values', beside: 'attribute v : Real = 3.0; attribute w : Real = 500.0; bind v = w;', holds: '', relation: '$::P::v > 100.0', truth: '-' },
   { name: 'that nothing has', beside: 'attribute v : Real = 500.0;', holds: '', relation: '$::Q::v > 100.0', truth: '-' },
-  { name: 'against a value in another unit', beside: 'attribute v : MassValue = 500 [g];', holds: 'attribute m : MassValue = 5 [kg];', relation: '$::P::v > m', truth: '-' },
+  { name: 'against a value in another unit', beside: 'attribute v : MassValue = 500 [g];', holds: 'attribute m : MassValue = 5 [kg];', relation: '$::P::v > m', truth: 'F' },
 ];
 /** `$::P::v` in a package P that has a P, or a package named `$`, inside it. */
 const FROM_THE_ROOT: { name: string; body: string; truth: Truth }[] = [
@@ -351,7 +351,7 @@ describe('models the generator found a fault with', () => {
       expect([got.literal, got.smt, got.evidence], v).toEqual([[truth], [truth], [truth]]);
       // The check has a row for the binding too, which may say that the values differ.
       expect(got.check!.includes('T'), v).toBe(truth === 'T');
-      expect(got.solver!.includes('T'), v).toBe(truth === 'T' && v === 'v');
+      expect(got.solver!.includes('T'), v).toBe(truth === 'T');
     }
   }, 60_000);
 

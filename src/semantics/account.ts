@@ -26,7 +26,7 @@ import { constantText } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
-import { AGAIN } from './one-thing';
+import { AGAIN, referencesFollowed } from './one-thing';
 import { writtenContext, writtenModel } from './path-values';
 
 /* ───────────────────────────── the statements ───────────────────────────── */
@@ -125,6 +125,8 @@ interface Way {
   thru?: readonly Thing[];
   /** A step went into this one, which is given as something that is no name, `(left)`: which thing that is, is not told. */
   past?: ElementRecord;
+  /** What a condition reads that chose the thing it goes through: what is said of these says which one that is. */
+  on?: readonly Way[];
   /** What it was found by was a name alone: it is no feature of the type the name was written for. */
   byName?: true;
 }
@@ -357,7 +359,8 @@ class Things {
     }
     if (at.other === 'none' || at.other === 'asked') return way;
     const past = way.past ?? at.other.past;
-    return { at: at.other.at, via: [...way.via, ...at.other.via], thru: [...(way.thru ?? []), at, ...(at.other.thru ?? [])], ...(past === undefined ? {} : { past }), ...(way.byName ?? at.other.byName ? { byName: true } : {}) };
+    const on = [...(way.on ?? []), ...(at.other.on ?? [])];
+    return { at: at.other.at, via: [...way.via, ...at.other.via], thru: [...(way.thru ?? []), at, ...(at.other.thru ?? [])], ...(past === undefined ? {} : { past }), ...(on.length === 0 ? {} : { on }), ...(way.byName ?? at.other.byName ? { byName: true } : {}) };
   }
 
   private otherOf(at: Thing): Way | undefined {
@@ -366,8 +369,11 @@ class Things {
     const said = at.is.find((f) => isValue(f) && isUsage(f.eClass));
     if (said !== undefined && /^(?:Part|Item|Port|Reference|Occurrence|Individual)Usage$/.test(said.eClass) && typeof said.attrs.value === 'string') {
       const way = this.named(said.attrs.value, said, up);
-      if (way !== undefined) return as(said.id, way);
-      return undefined;
+      // One that a condition chooses, `if amp > 2.0 ? lamp else two`: the condition and the statements with its numbers say which one that is.
+      const chosen = Object.entries(said.attrs.chosenOn ?? {});
+      const on = [...new Set(chosen.map(([, name]) => String(name)))].map((name) => this.named(name, said, up));
+      if (way === undefined || on.includes(undefined)) return undefined;
+      return as(said.id, chosen.length === 0 ? way : { ...way, via: [...at.is.filter(isValue).map((f) => f.id), ...chosen.map(([id]) => id).filter((id) => this.model.has(id)), ...way.via], on: [...(way.on ?? []), ...on.filter((w) => w !== undefined)] });
     }
     for (const f of at.is) {
       const edge = this.model.relationshipsFrom(f.id).find((r) => r.eClass === 'ReferenceSubsetting');
@@ -699,6 +705,7 @@ function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolea
     isAbout(w.at);
     w.thru?.forEach(isAbout);
     if (!said.has(w.at.key)) { said.set(w.at.key, []); queue.push(w.at); }
+    for (const x of w.on ?? []) said.get(w.at.key)!.push({ id: '', to: [reach(x)] });
     return w.at.key;
   };
   // A question is asked under all that is assumed: what is assumed of another thing may be what makes it hold.
@@ -980,7 +987,8 @@ function thingsOf(model: Model): Things {
 const stated = new WeakMap<Model, { rev: number; model: Model }>();
 /**
  * What is written in the model of `reading`, and beside it what the reading asks of each part of a type or of a holder ({@link
- * ./asked-of}): that is a `satisfy` nobody wrote, and a place like one that is.
+ * ./asked-of}): that is a `satisfy` nobody wrote, and a place like one that is. A reference that the reading follows by more than a
+ * name has that name here ({@link referencesFollowed}): which thing it is, is not worked out twice, and what is said of that one is.
  */
 function statedIn(reading: Model): Model {
   const hit = stated.get(reading);
@@ -990,7 +998,8 @@ function statedIn(reading: Model): Model {
   const owner = (s: ElementRecord): ElementId | null => (s.ownerId !== null && reading.get(s.ownerId)?.attrs.isFile === true ? null : s.ownerId);
   const asked = reading.ofKind('Satisfy').filter((s) => !written.has(s.id) && [owner(s), ...(s.source ?? []), ...(s.target ?? [])].every((id) => id === null || written.has(id)))
     .map((s) => (owner(s) === s.ownerId ? s : { ...s, ownerId: owner(s) }));
-  const model = asked.length === 0 ? written : written.readingWith(new Map(), new Map(), asked);
+  const { changes, more } = referencesFollowed(reading, written);
+  const model = asked.length + changes.size + more.length === 0 ? written : written.readingWith(changes, new Map(), [...asked, ...more]);
   stated.set(reading, { rev: reading.rev, model });
   return model;
 }
