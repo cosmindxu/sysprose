@@ -113,7 +113,7 @@ describe('that there is such a thing is said only where all that is said of it i
     ['what an interface binds of its ends', `${ENDS} interface def I { end p1 : Pt; end p2 : Pt; bind p1.v = p2.v; } ${Q}
       part q2 : Q { port :>> a { attribute :>> v = m * 2.0; } port :>> b { attribute :>> v = 7.0; } } ${OF_A('q.a.m >= 10.0')}`, [], { bounds: ['P::q2.a.m'] }],
     ['a binding inside a part of it', `part def Q { attribute a : Real; attribute b : Real default = 7.0; part c { bind a = b; } } part q2 : Q { attribute :>> b = 9.0; }
-      ${OF_A('q.a >= 10.0')}`, ['check: violated r', 'literal: refuted r in q2'], { bounds: ['P::q2::a'] }],
+      ${OF_A('q.a >= 10.0')}`, ['check: violated r', 'check: violated r in q2', 'literal: refuted r in q2'], { bounds: ['P::q2::a'] }],
     ['two values of one attribute, one worked out', `part def A { attribute load : Real = 5.0; } part def B { attribute load : Real = x * 2.0; attribute x : Real; } part def C :> A, B { attribute load :>> A::load, B::load; } part c : C;
       requirement r { subject q : C; require constraint { q.x >= 10.0 } } satisfy r by c;`, ['consistency: consistent C'], { bounds: ['P::c::x'] }],
     ['what a connection asserts of what it connects', `part def A { attribute v : Real; } part a : A; part b : A { attribute :>> v = 8.0; } connection n connect a to b { assert constraint { a.v == b.v } }
@@ -153,7 +153,7 @@ describe('a proof of a type stands on no value that one of the type has otherwis
     ['through a binding', `part def Engine { attribute t : Real default = 20.0; } part def Boat { part e : Engine; attribute load : Real; bind load = e.t; constraint ok { load <= 50.0 } } ${BOAT('part :>> e { attribute :>> t = 90.0; }')}`, both('Boat::ok', 'Boat::ok', 'b2')],
     ['by a requirement written in the type', `part def Boat { attribute load : Real default = 20.0; requirement r { subject me : Boat; require constraint { me.load <= 50.0 } } } ${BOAT('attribute :>> load = 90.0;')}`, both('Boat::r', 'Boat::r', 'b2')],
     ['of a requirement that a satisfy gives another', `part def Boat { attribute load : Real = 20.0; satisfy r { attribute :>> lim = 10.0; } } requirement def R { subject b : Boat; attribute lim : Real default = 50.0; require constraint { b.load <= lim } }
-      requirement r : R; part b2 : Boat;`, both('R', 'R', 'Boat (satisfy r by Boat)')],
+      requirement r : R; part b2 : Boat;`, both('R', 'R', 'b2 (satisfy r by b2)')],
     ['that no solver reads', `part def Boat { attribute name : String default = "a"; constraint ok { name == "a" } } ${BOAT('attribute :>> name = "b";')}`, both('Boat::ok', 'Boat::ok', 'b2').slice(1)],
     // Of two parts of one type it is about the one it reads.
     ['but on that of another part it does', 'part def E { attribute t : Real default = 20.0; } part def Boat { part e1 : E; part e2 : E; constraint ok { e1.t <= 50.0 } } part b1 : Boat; part b2 : Boat { part :>> e2 { attribute :>> t = 90.0; } }',
@@ -191,7 +191,7 @@ describe('a value that is only the one it starts with proves nothing of those it
 describe('what a name leads to is the thing whose value is read by it', () => {
   each([
     ['a reference that is another part', `part def A0 { attribute x : Real default = 1.0; } part a : A0 { attribute :>> x = 5.0; } part def W { ref part r : A0; } part w : W { ref part :>> r ::> a; constraint ok { r.x <= 2.0 } }`,
-      ['check: violated w::ok', 'smt: refuted w::ok', 'literal: refuted w::ok'], { bounds: ['P::w.r.x'] }],
+      ['check: violated w::ok', 'smt: refuted w::ok', 'literal: refuted w::ok', ...['bounds', 'bounds asked'].flatMap((b) => ['min', 'max'].map((s) => `${b}: optimum ${s} 5`))], { bounds: ['P::w.r.x'] }],
   ]);
 });
 
@@ -267,6 +267,7 @@ describe('what is written in the body of a reference is said of the thing it is'
     ['an assertion, in a type', `${L} part def D { ${LEFT} ref part r : L = left { assert constraint { x >= 2.0 } } attribute z : Real; } part d : D; ${MEETS}`, NONE, { bounds: ['P::d.z'] }],
     ['an assertion, about a part of another', `${L} part def D { ${LEFT} attribute z : Real; } part d : D; ref part r : L = d.left { assert constraint { x >= 2.0 } } ${MEETS} satisfy q by d;`, NONE, { bounds: ['P::d.z'] }],
     ['one that a binding makes the other', `${L} part def D { ${LEFT} ref part r : L { assert constraint { x >= 2.0 } } bind r = left; attribute z : Real; } ${MEETS}`, []],
-    ['a value', `part def D { attribute x : Real; attribute z : Real; } part d : D { attribute :>> x = 5.0; } ref part r : D = d { attribute :>> x = 2.0; } ${MEETS} satisfy q by d;`, [], { bounds: ['P::d.z'] }],
+    // `consistency` releases the two numbers, and then there is one.
+    ['a value', `part def D { attribute x : Real; attribute z : Real; } part d : D { attribute :>> x = 5.0; } ref part r : D = d { attribute :>> x = 2.0; } ${MEETS} satisfy q by d;`, ['consistency: consistent D'], { bounds: ['P::d.z'] }],
   ]);
 });

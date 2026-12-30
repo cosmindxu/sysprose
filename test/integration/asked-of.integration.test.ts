@@ -433,9 +433,10 @@ describe('what is so of every one of a type is so of a part of it that is not re
       requirement two { subject o : T; require constraint { o.y <= 2.0 } } satisfy two by s.t;
       requirement low { subject o : U; require constraint { o.y <= 2.0 } } satisfy low by s.u;
       requirement odd { subject o : T; require constraint { o.nowhere <= 1.0 } } satisfy odd by s.t;`;
+    // What s says of its u beside `u2` is not read, so whether there is such an s is not known.
     for (const withValues of [false, true]) {
       const { groups } = await consistencyReport(await load(says), { withValues });
-      expect(Object.fromEntries(groups.map((g) => [g.subject!.typeQualifiedName, g.outcome]))).toEqual({ 'P::G': withValues ? 'inconclusive' : 'consistent', 'P::T': 'inconclusive', 'P::U': 'inconsistent' });
+      expect(Object.fromEntries(groups.map((g) => [g.subject!.typeQualifiedName, g.outcome]))).toEqual({ 'P::G': 'inconclusive', 'P::T': 'inconclusive', 'P::U': 'inconsistent' });
     }
   }, 60_000);
 
