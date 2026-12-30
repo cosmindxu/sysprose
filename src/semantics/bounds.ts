@@ -579,9 +579,10 @@ interface Prepared {
   /**
    * Of what counts among what holds of the thing: what reads no number of it (of others and of constants), and what is of constants alone.
    * Where the first cannot hold and the second can, it is another thing there can be none of, and not this one. Nothing is here where
-   * the thing reads a number of another: then it cannot be where that one cannot.
+   * the thing reads a number of another: then it cannot be where that one cannot. And what is of it and of nothing else: where that
+   * cannot hold there is no such thing, whatever the others are.
    */
-  elsewhere: { withOthers: Assertion[]; ofConstants: Assertion[] };
+  elsewhere: { withOthers: Assertion[]; ofConstants: Assertion[]; ofItself: Assertion[] };
   /** The one more of a type that is asked about, by its name, and the type. */
   named?: { one: string; type: string };
   /**
@@ -962,7 +963,7 @@ function gather(
       nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
       syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
       beside: { assertions: beside, variables: variablesOf(beside), refusals: listed(false) },
-      elsewhere: { withOthers: withOthers.length > ofConstants.length ? withOthers : [], ofConstants },
+      elsewhere: { withOthers: withOthers.length > ofConstants.length ? withOthers : [], ofConstants, ofItself: assertions.filter((a) => !withOthers.includes(a) && readsNone(facts.isOfOther)(a)) },
       ...(read.named === undefined ? {} : { named: read.named }),
     };
   };
@@ -1156,14 +1157,16 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
       return b.outcome === 'inconclusive' || (b.outcome === c.outcome && b.term === c.term && b.value === c.value) ? b : open(b, `${parts.map((p) => `\`${p}\``).join(', ')} need not be there, and a relation reads what is in it: with it ${said(b)}, without it ${said(c)}`);
     });
   }
-  /** Can all of these hold together? */
-  const canHold = async (of: readonly Assertion[]): Promise<string> => {
-    if (of.length === 0) return 'sat';
+  /** Can all of these hold together, and if not, which ones cannot? */
+  const held = async (of: readonly Assertion[]): Promise<{ status: string; core: readonly string[] }> => {
+    if (of.length === 0) return { status: 'sat', core: [] };
     const is = (k: 'nonlinear' | 'syntacticNonlinear'): boolean => of.some((a) => a.rows.some((r) => r.encoded?.[k] === true));
     const script = encodeScript({ variables: variablesOf(of), assertions: of.map((a) => a.assertion), nonlinear: is('nonlinear'), syntacticNonlinear: is('syntacticNonlinear') });
     checks += 1;
-    return (await opts.backend.check(script.text, { timeoutMs: opts.timeoutMs, variables: script.symbols, witness: false })).status;
+    const { status, core } = await opts.backend.check(script.text, { timeoutMs: opts.timeoutMs, variables: script.symbols, witness: false });
+    return { status, core: sortedCore(core) };
   };
+  const canHold = async (of: readonly Assertion[]): Promise<string> => (await held(of)).status;
   /** What holds of another thing, asked by itself: can there be one? */
   const canBe = async (other: Prepared): Promise<string> => (other.none !== undefined ? 'unsat' : canHold([...other.assertions, ...other.beside.assertions]));
   const leaveOpen = (why: string): void => void (bounds = bounds.map((b) => (isGiven(b) ? open(b, why) : b)));
@@ -1178,9 +1181,13 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     if (can === 'sat' && isRead) continue;
     leaveOpen(`a relation reads a number of \`${other.thing}\`, and ${can === 'unsat' ? 'there can be no such thing' : 'whether there can be such a thing is not known'}`);
   }
-  const { withOthers, ofConstants } = prepared.elsewhere;
-  if (withOthers.length > 0 && bounds.some((b) => b.outcome === 'vacuous') && (await canHold(withOthers)) === 'unsat' && (await canHold(ofConstants)) !== 'unsat')
-    bounds = bounds.map((b) => (b.outcome === 'vacuous' ? open(b, `what is said of other things cannot hold together, and that says nothing of \`${prepared.thing}\``) : b));
+  const { withOthers, ofConstants, ofItself } = prepared.elsewhere;
+  if (withOthers.length > 0 && bounds.some((b) => b.outcome === 'vacuous') && (await canHold(withOthers)) === 'unsat' && (await canHold(ofConstants)) !== 'unsat') {
+    // What is said of it alone may leave no such thing by itself: then it is no matter what the others are.
+    const { status, core } = await held(ofItself);
+    const why = status === 'unsat' ? `there can be no such \`${prepared.thing}\`: what is said of it cannot hold together (core ${core.length > 0 ? core.join(', ') : 'the solver named none'}). ${census}` : undefined;
+    bounds = bounds.map((b) => (b.outcome !== 'vacuous' ? b : why === undefined ? open(b, `what is said of other things cannot hold together, and that says nothing of \`${prepared.thing}\``) : { ...b, detail: why }));
+  }
   return { ...result, bounds, checks };
 }
 

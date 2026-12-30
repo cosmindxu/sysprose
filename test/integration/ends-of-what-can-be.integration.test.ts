@@ -138,3 +138,12 @@ describe('what an interface reads is of what holds the interface', () => {
   ])('%s', (_name, beside) => holds(`${beside} ${JOINED}`, ['p.k.v', [9.5, 9.5]], ['p.o.v', [3.5, 3.5]], ['P::F::k::v', [9.5, 9.5]]));
   it('while one that cannot be itself has no ends', () => holds(`${JOINED} part q : F { port :>> k { attribute :>> v = 1.0; } }`, ['q.o.v', NEVER], ['p.o.v', [3.5, 3.5]]));
 });
+
+describe('that another cannot be is no matter of this one, and that this one cannot be is', () => {
+  const both = (ofBoth: string, ofL: string): string => `part def E { attribute a : Real; attribute b : Real; assert constraint { b <= 1.5 } ${ofBoth} } part k : E; part l : E { ${ofL} } attribute y : Real = k.a + l.a + 4.0; assert constraint { y < 7.5 }`;
+  const HIGH = 'assert constraint { b >= 7.5 }';
+  // A value of the package reads both: k cannot be by what is said of k, whatever l is.
+  it('where neither can be', () => holds(both(HIGH, ''), ['k.a', NEVER], ['l.a', NEVER]));
+  it('and where the other alone cannot, that is not told', () => holds(both('', HIGH), ['k.a', OPEN], ['k.b', OPEN], ['l.b', NEVER]));
+  it('and where both can be there are ends', () => holds(both('', ''), ['k.b', to(1.5)]));
+});
