@@ -56,7 +56,7 @@
  * implementation (no third-party solver was copied).
  */
 
-import { variablesInDispute, valuesInDispute } from './disputed-values';
+import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
 import { pathValuesNested, inItsNames } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
@@ -1980,6 +1980,11 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
     if (!reader || !feature) continue;
     if (!seen.has(key)) {
       seen.add(key);
+      // Nor one of parts that contain one another without end, which are followed no further.
+      if (nestsItself(model, reading.instance, reading.reader)) {
+        system.unreadable.add(key);
+        continue;
+      }
       const name = definitions.nameOf(feature);
       const d = name !== undefined ? definitions.denote(reader.id).get(name) : undefined;
       const source = (d ? definitions.valueRef(d)?.target : undefined) ?? (hasStatedValue(model, feature) ? feature : undefined);
@@ -2357,7 +2362,7 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
   // open to an `assert constraint { u == 100.0 }` that only checks it.
   if (opts.fixed === undefined) {
     const memo: DerivationMemo = new Map();
-    const withheld = new Set<ElementId>(variablesInDispute(model, [...values.keys()]));
+    const withheld = new Set<ElementId>(variablesInDispute(model, [...values.keys()], undefined, values));
     for (const id of values.keys()) {
       yield;
       const f = model.get(id);
@@ -6216,9 +6221,10 @@ export function optimize(
   if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: [...probe.free] };
 
   // A value the model gives twice, or one computed from it, has no best: which of the two is meant is not said.
-  const twice = new Set(variablesInDispute(model, [objectiveId, ...ineqs.flatMap((iq) => iq.vars)], moves));
+  const point = determinedValues(probe);
+  const twice = new Set(variablesInDispute(model, [...new Set([objectiveId, ...ineqs.flatMap((iq) => iq.vars), ...point.keys()])], moves, point));
   if (twice.has(objectiveId)) {
-    return { best, value: Number.NaN, sense, isProved: false, notes: [...notes, 'The objective rests on a value the model gives twice, and the two differ: it has no best value.'] };
+    return { best, value: Number.NaN, sense, isProved: false, notes: [...notes, 'The objective rests on a value the model gives twice, or that an assert says otherwise: it has no best value.'] };
   }
 
   let bestScore = scoreOf(best);
@@ -6731,7 +6737,7 @@ function feasibleFrom(
   // Where the model gives a feature two values, no point is the model's: what rests on it is not judged, and what holds beside it is
   // no answer for the whole ({@link variablesInDispute}).
   const inScope = scopeFilter(model, opts.scopeId);
-  const relations = model.all().flatMap((el) => (el.attrs.isLibrary !== true && typeof el.attrs.expression === 'string' && inScope(el) ? [{ el, expression: el.attrs.expression }] : []));
+  const relations = model.all().flatMap((el) => (el.attrs.isLibrary !== true && typeof el.attrs.expression === 'string' && inScope(el) ? [{ el, expression: el.attrs.expression, said: !violations.some((v) => v.id === el.id) }] : []));
   const twice = new Set(valuesInDispute(model, relations, fixedIds).flatMap((why, i) => (why === undefined ? [] : [relations[i]!.el.id])));
   if (twice.size > 0 || variablesInDispute(model, [...new Set([...eqs, ...ineqs].flatMap((r) => r.vars))], fixedIds).length > 0) unjudged = true;
   violations.splice(0, violations.length, ...violations.filter((v) => !twice.has(v.id)));
@@ -7168,7 +7174,7 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
   const decided = out.filter((r) => r.result !== 'unknown' && r.conflict === undefined && model.get(r.context?.baseId ?? r.id) !== undefined);
   const why = valuesInDispute(model, decided.map((r) => {
     const el = model.require(r.context?.baseId ?? r.id);
-    return { el: r.context === undefined ? el : { ...el, ownerId: r.context.contextId }, expression: r.raw, ...(r.context?.path === undefined ? {} : { instance: r.context.path }) };
+    return { el: r.context === undefined ? el : { ...el, ownerId: r.context.contextId }, expression: r.raw, said: r.result === 'satisfied', ...(r.context?.path === undefined ? {} : { instance: r.context.path }) };
   }));
   const isDisputed = new Map(decided.flatMap((r, i) => (why[i] === undefined ? [] : [[r, why[i]] as const])));
   return out.map((r) => {

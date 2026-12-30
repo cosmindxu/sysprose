@@ -1843,10 +1843,10 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
   const decided = out.flatMap((c) => {
     const el = model.get(c.id);
     if (el === undefined) return [];
-    const here = c.result === 'unknown' ? [] : [{ row: c as ConstraintCheck | SpecialisationInstance, read: { el, expression: c.expression } }];
+    const here = c.result === 'unknown' ? [] : [{ row: c as ConstraintCheck | SpecialisationInstance, read: { el, expression: c.expression, said: c.result === 'satisfied' } }];
     return [...here, ...(c.instances ?? []).filter((i) => i.result !== 'unknown').map((i) => ({
       row: i as ConstraintCheck | SpecialisationInstance,
-      read: { el: { ...el, ownerId: i.contextId }, expression: i.expression ?? c.expression, ...(i.instance === undefined ? {} : { instance: i.instance }) },
+      read: { el: { ...el, ownerId: i.contextId }, expression: i.expression ?? c.expression, said: i.result === 'satisfied', ...(i.instance === undefined ? {} : { instance: i.instance }) },
     }))];
   });
   const disputes = valuesInDispute(model, decided.map((d) => d.read));

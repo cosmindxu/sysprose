@@ -6,21 +6,27 @@
  * another among them: it may not), or where none is written with `=` and its defaults differ, it has no value there; nor has what is
  * computed from it. An assert takes no side: it is checked against a value. In another instance the same feature may well have one.
  *
+ * And where they agree, that value is the one it has there. A reader that found the relation to hold where it does not at the values
+ * written, or the other way round, took another in its place (an assert's, or that of the part beside it), and is not believed.
+ *
  * Each feature is named here by the instance it is in and by the first feature it redefines, whatever it is called there.
  */
-import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { isBindingEdge } from './connectors';
 import {
   baseIdOf,
   compareWrittenValues,
+  type Constant,
   enclosedBindingFrame,
   hasUserBindings,
   isAsserted,
   outsideBindingsOf,
   pathBelow,
+  relationAtConstants,
   relationNamesOf,
   sharedDefinitions,
   spelledIn,
+  writtenConstant,
 } from './defining-equation';
 import { resolveFullName } from './bind';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
@@ -33,6 +39,8 @@ export interface ReadRelation {
   el: ElementRecord;
   expression: string;
   instance?: string;
+  /** What a reader says of it, to be held against the values written. */
+  said?: boolean;
 }
 
 /** A feature in one instance; `reader` is the element that instance is one of. */
@@ -43,27 +51,39 @@ interface Slot {
   instance: string;
 }
 
-/** Of each relation, why what it reads has no value, or `undefined`; `replaced` as for {@link variablesInDispute}. */
+/** Of each relation, why it is not judged, or `undefined`; `replaced` as for {@link variablesInDispute}. */
 export function valuesInDispute(model: Model, relations: readonly ReadRelation[], replaced: ReadonlySet<ElementId> = new Set()): (string | undefined)[] {
   if (relations.length === 0 || !mayDispute(model)) return relations.map(() => undefined);
   const walk = new Joins(model);
-  const asked = relations.map(({ el, expression, instance }) => relationNamesOf(expression).flatMap((n) => walk.slotOf(el, n, instance) ?? []));
-  const why = walk.disputed(asked.flat(), replaced);
-  return asked.map((slots) => slots.map((s) => why.get(s.key)).find((x) => x !== undefined));
+  const asked = relations.map(({ el, expression, instance }) => new Map(relationNamesOf(expression).flatMap((n): [string, Slot][] => {
+    const slot = walk.slotOf(el, n, instance);
+    return slot === undefined ? [] : [[n, slot]];
+  })));
+  const why = walk.disputed(asked.flatMap((slots) => [...slots.values()]), replaced);
+  return relations.map(({ expression, said }, k) => {
+    const slots = asked[k]!;
+    const reason = [...slots.values()].map((s) => why.get(s.key)).find((x) => x !== undefined);
+    if (reason !== undefined || said === undefined || replaced.size > 0 || ![...slots.values()].some((s) => walk.isJoined(s))) return reason;
+    const holds = relationAtConstants(expression, (n) => walk.worthOf(slots.get(n)));
+    return holds === undefined || holds === said ? undefined : NOT_AS_WRITTEN;
+  });
 }
+
+const NOT_AS_WRITTEN = 'the value this was read at is not the one the model writes for it there, and an assert, or the value of another part, does not stand in its place';
 
 /**
  * Those of the solver's variables `keys` that have two values: a feature where it is declared, or `feature@instance`. A feature of
  * `replaced` is given another value than the model's (searched, or set by the caller): its own, and any default it meets, give way.
+ * And those that `values` has at another number than the one written, with what is computed from them.
  */
-export function variablesInDispute(model: Model, keys: readonly string[], replaced: ReadonlySet<ElementId> = new Set()): string[] {
+export function variablesInDispute(model: Model, keys: readonly string[], replaced: ReadonlySet<ElementId> = new Set(), values: ReadonlyMap<string, number> = new Map()): string[] {
   if (keys.length === 0 || !mayDispute(model)) return [];
   const walk = new Joins(model);
   const asked = keys.flatMap((key) => {
     const slot = walk.slotOfVariable(key);
     return slot === undefined ? [] : [{ key, slot }];
   });
-  const why = walk.disputed(asked.map((a) => a.slot), replaced);
+  const why = walk.disputed(asked.map((a) => a.slot), replaced, new Map(asked.flatMap(({ key, slot }) => (values.has(key) ? [[slot.key, values.get(key)!]] : []))));
   return asked.filter((a) => why.has(a.slot.key)).map((a) => a.key);
 }
 
@@ -109,6 +129,8 @@ function mayDispute(model: Model): boolean {
   if (hasUserBindings(model)) {
     const groups = new Groups();
     const written: ElementRecord[] = [];
+    const asserted: ElementId[] = [];
+    const bound: ElementId[] = [];
     const tie = (f: ElementRecord): void => redefinedClosure(model, f).forEach((g) => groups.join(f.id, g.id));
     for (const el of model.all()) {
       if (el.attrs.isLibrary === true) continue;
@@ -118,6 +140,15 @@ function mayDispute(model: Model): boolean {
         tie(a);
         tie(b);
         groups.join(a.id, b.id);
+        bound.push(a.id);
+      } else if (isAsserted(el) && typeof el.attrs.expression === 'string' && el.ownerId !== null) {
+        const read = sharedDefinitions(model).denote(el.ownerId);
+        for (const n of relationNamesOf(el.attrs.expression)) {
+          const f = read.get(n)?.feature;
+          if (f === undefined) continue;
+          tie(f);
+          asserted.push(f.id);
+        }
       } else if (isUsage(el.eClass) && isWritten(el)) {
         tie(el);
         written.push(el);
@@ -129,7 +160,9 @@ function mayDispute(model: Model): boolean {
       if (list === undefined) of.set(groups.of(w.id), [w]);
       else list.push(w);
     }
-    may = [...of.values()].some((all) => [true, false].some((isDefault) => twoThatDiffer(all.filter((g) => (g.attrs.defaultValue === true) === isDefault)) !== undefined));
+    // Or can an assert come in the place of a value that a binding brings?
+    const joined = new Set(bound.map((id) => groups.of(id)));
+    may = asserted.some((id) => joined.has(groups.of(id)) && of.has(groups.of(id))) || [...of.values()].some((all) => [true, false].some((isDefault) => twoThatDiffer(all.filter((g) => (g.attrs.defaultValue === true) === isDefault)) !== undefined));
   }
   MAY_DISPUTE.set(model, { rev: model.rev, may });
   return may;
@@ -140,9 +173,17 @@ class Joins {
   private readonly definitions;
   private readonly groups = new Groups();
   private readonly slots = new Map<string, Slot>();
+  /** `bind P::m = M` of a package gives M's value to m in every P: a value of one P is none of M's, nor of the next P's. */
+  private readonly lent: [to: string, from: string][] = [];
   /** What a feature is computed from: by its value, or by an assert where it has none. */
   private readonly from: { key: string; reads: string[] }[] = [];
   private readonly queue: { instance: string; reader: ElementId }[] = [];
+  /** Features of parts that go on without end: what else joins them is not found. */
+  private readonly endless = new Set<string>();
+  private readonly read = new Map<string, Map<string, string>>();
+  private readonly worth = new Map<string, Constant | undefined>();
+  private members = new Map<string, Slot[]>();
+  private replaced: ReadonlySet<ElementId> = new Set();
   private readonly seen = new Set<string>();
 
   constructor(private readonly model: Model) {
@@ -150,7 +191,8 @@ class Joins {
     // A binding of a package on parts of its own holds once, where it is written.
     for (const el of model.all()) {
       const owner = el.attrs.isLibrary === true || !isBindingEdge(el) || el.ownerId === null ? undefined : model.get(el.ownerId);
-      if (owner !== undefined && isPackage(owner)) this.join(el, owner.id, undefined, pathBelow(model, el.source?.[0], owner.id), pathBelow(model, el.target?.[0], owner.id));
+      const ofDefinition = [el.source?.[0], el.target?.[0]].some((id) => id !== undefined && model.ancestors(id).some((a) => isDefinition(a.eClass) && !isPackage(a)));
+      if (owner !== undefined && isPackage(owner) && !ofDefinition) this.join(el, owner.id, undefined, pathBelow(model, el.source?.[0], owner.id), pathBelow(model, el.target?.[0], owner.id));
     }
   }
 
@@ -191,8 +233,10 @@ class Joins {
     if (slot === undefined) {
       slot = { key, feature, reader, instance };
       this.slots.set(key, slot);
-      for (const f of this.definitions.framesAbove(instance) ?? []) this.queue.push(f);
+      if (nestsItself(this.model, instance, reader)) this.endless.add(key);
+      else for (const f of this.definitions.framesAbove(instance) ?? []) this.queue.push(f);
     }
+    if (this.endless.has(key)) return slot;
     // A relation of a definition reads the feature as that has it: what redefines it in the instance is the one that holds there.
     if (this.isBelow(feature, slot.feature)) slot.feature = feature;
     const [now, before] = [reader, slot.reader].map((id) => this.model.get(id));
@@ -206,12 +250,15 @@ class Joins {
     return a.id !== b.id && (redefinedClosure(this.model, a).some((g) => g.id === b.id) || generalizationsOf(this.model, a.id).some((g) => g.id === b.id));
   }
 
-  private computed(slot: Slot, el: ElementRecord, names: readonly string[], instance: string): void {
-    this.from.push({ key: slot.key, reads: names.flatMap((n) => this.slotOf(el, n, instance)?.key ?? []) });
+  private computed(slot: Slot, el: ElementRecord, names: readonly string[], instance: string): (string | undefined)[] {
+    const keys = names.map((n) => this.slotOf(el, n, instance)?.key);
+    this.from.push({ key: slot.key, reads: keys.filter((k) => k !== undefined) });
+    return keys;
   }
 
   /** The features of `asked` and all that hangs together with them that have no value, each with the reason. */
-  disputed(asked: readonly Slot[], replaced: ReadonlySet<ElementId> = new Set()): Map<string, string> {
+  disputed(asked: readonly Slot[], replaced: ReadonlySet<ElementId> = new Set(), solved: ReadonlyMap<string, number> = new Map()): Map<string, string> {
+    this.replaced = replaced;
     const read = new Map<Slot, string>();
     for (;;) {
       for (let next = this.queue.pop(); next !== undefined; next = this.queue.pop()) this.hold(next.instance, next.reader);
@@ -220,10 +267,13 @@ class Joins {
       for (const s of open) {
         read.set(s, `${s.feature.id} ${s.reader}`);
         const text = valuesHeldBy(this.model, s.feature)[0]?.attrs.value;
-        if (typeof text === 'string') this.computed(s, { ...s.feature, ownerId: s.reader }, quantityRefsIn(text) ?? [], s.instance);
+        if (typeof text !== 'string') continue;
+        const names = quantityRefsIn(text) ?? [];
+        const keys = this.computed(s, { ...s.feature, ownerId: s.reader }, names, s.instance);
+        this.read.set(s.key, new Map(names.flatMap((n, k): [string, string][] => (keys[k] === undefined ? [] : [[n, keys[k]]]))));
       }
     }
-    const members = new Map<string, Slot[]>();
+    const members = this.members;
     for (const s of this.slots.values()) {
       const list = members.get(this.groups.of(s.key));
       if (list === undefined) members.set(this.groups.of(s.key), [s]);
@@ -231,12 +281,16 @@ class Joins {
     }
     const why = new Map<string, string>();
     for (const slots of members.values()) {
-      const kept = slots.filter((s) => ![s.feature, ...redefinedClosure(this.model, s.feature)].some((g) => replaced.has(g.id)));
-      const held = kept.flatMap((s) => valuesHeldBy(this.model, s.feature)).filter((g) => kept.length === slots.length || g.attrs.defaultValue !== true);
-      const two = slots.length < 2 ? undefined : twoThatDiffer(held);
-      if (two === undefined) continue;
-      const reason = `bindings join two values that differ (${two.map((g) => shown(this.model, g)).join(' and ')}), and the model does not say which one is meant`;
-      for (const s of slots) why.set(s.key, reason);
+      const two = this.isAlone(slots) ? undefined : twoThatDiffer(this.heldIn(slots));
+      const reason =
+        two !== undefined
+          ? `bindings join two values that differ (${two.map((g) => shown(this.model, g)).join(' and ')}), and the model does not say which one is meant`
+          : slots.some((s) => this.endless.has(s.key))
+            ? 'it is bound along parts that contain one another without end'
+            : slots.some((s) => solved.has(s.key) && this.isJoined(s) && this.isElsewhere(s, solved.get(s.key)!))
+              ? NOT_AS_WRITTEN
+              : undefined;
+      if (reason !== undefined) for (const s of slots) why.set(s.key, reason);
     }
     for (let grew = why.size > 0 && asked.length > 0; grew; ) {
       grew = false;
@@ -248,6 +302,63 @@ class Joins {
       }
     }
     return why;
+  }
+
+  /** The values that hold for a feature that `slots` are, where those of `replaced` have none of their own. */
+  private heldIn(slots: readonly Slot[]): ElementRecord[] {
+    const isKept = (s: Slot): boolean => ![s.feature, ...redefinedClosure(this.model, s.feature)].some((g) => this.replaced.has(g.id));
+    const isBound = (g: ElementRecord): boolean => g.attrs.defaultValue !== true;
+    const own = slots.filter(isKept).flatMap((s) => valuesHeldBy(this.model, s.feature));
+    // A part that has a value of its own keeps it: that the package's binding says another is told of the binding.
+    if (own.some(isBound)) return own.filter(isBound);
+    const lenders = slots.length === 0 ? [] : this.lendersOf(slots[0]!);
+    const held = [...own, ...lenders.filter(isKept).flatMap((s) => valuesHeldBy(this.model, s.feature))];
+    // A default gives way to a value written with `=`, and to one put in the place of the model's.
+    return held.some(isBound) || ![...slots, ...lenders].every(isKept) ? held.filter(isBound) : held;
+  }
+
+  /** The features that a package's bindings on a definition give `slot`'s feature the value of, with those they are joined to. */
+  private lendersOf(slot: Slot): Slot[] {
+    const group = this.groups.of(slot.key);
+    return [...new Set(this.lent.flatMap(([to, from]) => (this.groups.of(to) === group ? (this.members.get(this.groups.of(from)) ?? []) : [])))];
+  }
+
+  private isAlone(slots: readonly Slot[]): boolean {
+    return slots.length === 1 && this.lendersOf(slots[0]!).length === 0;
+  }
+
+  /** Is `slot`, or a feature its value is computed from, joined to another by a binding? */
+  isJoined(slot: Slot, seen = new Set<string>()): boolean {
+    if (seen.has(slot.key)) return false;
+    seen.add(slot.key);
+    if (!this.isAlone(this.members.get(this.groups.of(slot.key)) ?? [slot])) return true;
+    return [...(this.read.get(slot.key)?.values() ?? [])].some((k) => this.slots.has(k) && this.isJoined(this.slots.get(k)!, seen));
+  }
+
+  /** The number written for a feature in its instance, exactly, by itself or by those it is joined to; none where the values are not known to agree. */
+  worthOf(slot: Slot | undefined): Constant | undefined {
+    if (slot === undefined) return undefined;
+    const group = this.groups.of(slot.key);
+    if (this.worth.has(group)) return this.worth.get(group);
+    // One that is computed from itself has none.
+    this.worth.set(group, undefined);
+    const slots = this.members.get(group) ?? [slot];
+    const held = [...new Set(this.heldIn(slots))];
+    const [first] = held;
+    if (first === undefined || held.some((g) => g !== first && compareWrittenValues(first, g) !== 'same')) return undefined;
+    const from = [...slots, ...this.lendersOf(slot)].find((s) => valuesHeldBy(this.model, s.feature).includes(first))!;
+    const names = this.read.get(from.key);
+    const found = writtenConstant(first, (n) => this.worthOf(this.slots.get(names?.get(n) ?? '')));
+    this.worth.set(group, found);
+    return found;
+  }
+
+  /** Is `solved` another number than the one written for `slot`? Asked of plain numbers only. */
+  private isElsewhere(slot: Slot, solved: number): boolean {
+    const c = this.worthOf(slot);
+    if (c === undefined || c.dimension !== undefined) return false;
+    const v = Number(c.si.num) / Number(c.si.den);
+    return Number.isFinite(v) && Math.abs(solved - v) > 1e-6 * Math.max(1, Math.abs(v));
   }
 
   /** Every binding and assert of the types of `readerId`, read for its instance `instance`. */
@@ -267,7 +378,9 @@ class Joins {
       }
       for (const { binding, ends } of outsideBindingsOf(model, holder.id)) {
         const [a, b] = ends.map((path, k) => (path !== undefined ? this.end(binding, readerId, instance, path) : this.own([binding.source, binding.target][k]?.[0])));
-        if (a !== undefined && b !== undefined) this.groups.join(a.key, b.key);
+        if (a === undefined || b === undefined) continue;
+        if (ends[0] !== undefined && ends[1] !== undefined) this.groups.join(a.key, b.key);
+        else this.lent.push(ends[0] !== undefined ? [a.key, b.key] : [b.key, a.key]);
       }
     }
   }
@@ -300,6 +413,19 @@ class Joins {
     const [x, y] = [a, b].map((path) => this.end(edge, reader, instance, path));
     if (x !== undefined && y !== undefined) this.groups.join(x.key, y.key);
   }
+}
+
+/** Does an instance stand in parts of one definition three deep, `x::a::a::a` of `part def A { part a : A; }`? Such parts have no end. */
+export function nestsItself(model: Model, instance: string, reader: ElementId): boolean {
+  const often = new Map<ElementId, number>();
+  for (const f of [...(sharedDefinitions(model).framesAbove(instance) ?? []), { instance, reader }]) {
+    const el = model.get(f.reader);
+    for (const t of new Set(el === undefined ? [] : isUsage(el.eClass) ? model.typesOf(el.id).map((x) => x.id) : [el.id])) {
+      often.set(t, (often.get(t) ?? 0) + 1);
+      if (often.get(t)! > 3) return true;
+    }
+  }
+  return false;
 }
 
 function shown(model: Model, g: ElementRecord): string {

@@ -147,3 +147,30 @@ describe('a value the model gives once', () => {
     expect(said['numeric c2']).not.toBe('F');
   }, 60_000);
 });
+
+describe('a value the model gives once, and an assert that says another', () => {
+  // Each: r is what is written for it (its default stands: no assert replaces it), and the reader once took the other number.
+  it.each<[string, string, 'T' | 'F']>([
+    ['of a definition inside', 'part def E { attribute r : Real default = 5.0; attribute g : Real; bind r = g; } part def Car { part left : E { bind r = g; assert constraint { g == 50.0 } } bind left.r = left.g; } part h { part a : Car { part :>> left { } } constraint c { a.left.r <= 5.0 } }', 'T'],
+    ['of a definition two levels up', 'part def E { attribute r : Real; attribute g : Real default = 1.0; } part def Car { part left : E { bind r = g; assert constraint { r == 5.0 } } part right : E; bind left.r = right.r; } part def Van :> Car { bind left.r = left.g; } part h { part a : Van { part :>> left { } } constraint c { a.left.r >= 5.0 } }', 'F'],
+    ['in the part itself', 'part def E { attribute r : Real default = 5.0; attribute g : Real; } part def Car { part left : E { bind r = g; } part right : E; } part h { part a : Car { part :>> left { bind r = g; assert constraint { g == 1.0 } } bind left.r = right.r; } constraint c { a.right.r >= 5.0 } }', 'T'],
+    // Not an assert but another part: a.L is 1, and b.left.r still 5.
+    ['in the part beside it', 'part def E { attribute r : Real default = 50.0; } part def Car { attribute L : Real; part left : E { attribute :>> r default = 5.0; } bind left.r = L; } part h { part a : Car { attribute :>> L = 1.0; } part b : Car { bind left.r = L; } constraint c { b.left.r <= 5.0 } }', 'T'],
+  ])('is not read as the other: %s', async (_, body, right) => {
+    const wrong = Object.entries(await says(body, ['check', 'numeric', 'literal', 'smt'])).filter(([, v]) => v !== '-' && v !== right);
+    expect(wrong).toEqual([]);
+    const m = await load(body);
+    expect(solveFeasible(m).violations.map((v) => m.get(v.id)?.declaredName)).not.toContain(right === 'T' ? 'c' : '');
+  }, 120_000);
+
+  it('gives each part its own, where the package binds the feature of the definition', async () => {
+    const said = await says('part def Q { attribute m : Real; } bind Q::m = M; attribute M : Real; part p1 : Q { attribute :>> m = 7.0; } part p2 : Q { attribute :>> m = 5.0; } constraint c1 { p1.m >= 6.0 } constraint c2 { p2.m >= 6.0 }');
+    for (const reader of ['check', 'numeric']) expect([said[`${reader} c1`], said[`${reader} c2`]]).toEqual(['T', 'F']);
+  }, 60_000);
+
+  // A holds a B and B holds an A, without end: that is no model of anything, but the check still has to come to its end.
+  it('comes to an end where two definitions contain one another', async () => {
+    const m = await load('part def A { attribute r : Real; part b1 : B; bind b1.s = r; } part def B { attribute s : Real; part a1 : A; bind a1.r = s; } part x : A; constraint c { x.r >= 2.0 } attribute k : Real = 1.0; attribute n : Real = 2.0; bind k = n;');
+    expect(checkConstraints(m).find((r) => m.get(r.id)?.declaredName === 'c')?.result).toBe('unknown');
+  }, 30_000);
+});

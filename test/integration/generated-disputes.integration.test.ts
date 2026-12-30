@@ -11,7 +11,7 @@ import { loadModelText } from '@text/load';
 import { drawDispute } from '../support/generated-disputes';
 
 const SEEDS = process.env.FROM === undefined
-  ? [5003, 5010, 6012, 6060, 6129, 6157, 6169, 6208, 6260, 6262, 6267]
+  ? [5003, 5010, 6012, 6129, 6157, 6169, 6260, 6267, 7005, 7062, 7167, 7265]
   : Array.from({ length: Number(process.env.EACH ?? 10) }, (_, k) => Number(process.env.FROM) + k);
 
 const LETTER = { satisfied: 'T', violated: 'F', unknown: '-' } as const;
