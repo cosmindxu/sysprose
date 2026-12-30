@@ -6,10 +6,11 @@
  *  - the block itself           → the FMU model (modelName / modelIdentifier);
  *  - a feature's `attrs.direction` `in`/`out`  → causality `input`/`output`;
  *    `inout` → `local` (FMI has no bidirectional causality);
- *  - a directionless AttributeUsage → `parameter` (a fixed design value); one whose value is worked out from other features of
- *    the block is no value to set: `calculatedParameter`, or `local` where an input is among them, with `initial="approx"`;
+ *  - a directionless AttributeUsage → `parameter` where the block states it as a number, or where nothing gives it a value; one
+ *    whose value comes from other features, by a formula, a binding or an asserted equation, is no value to set:
+ *    `calculatedParameter`, or `local` where an input is among them, with `initial="approx"`;
  *  - a directionless PortUsage      → `local`;
- *  - what the block inherits is its own too, at the value of the nearest redefinition;
+ *  - what the block inherits is its own too, at the value it has in the block ({@link valuesIn});
  *  - a port that has features of its own is no number: it is left out, and {@link FmiModelDescription.notes} says so;
  *  - the feature's declared type    → FMI type (Real→Float64, Integer→Int64,
  *    Boolean→Boolean, String→String; default Float64);
@@ -29,11 +30,12 @@ import { isStringLiteral } from '@core/strings';
 import { hasOtherNames } from '@semantics/reading-names';
 import { pathValuesNested, inItsNames, writtenModel } from '@semantics/path-values';
 import { statedBy } from '@semantics/connected-ends';
-import { type ElementId, type ElementRecord, type Model } from '@core/index';
-import { propagateValues } from '@semantics/connectors';
-import { definingEquationFor, equationRecord, equationText, readsContradictedDefinition, relationNamesOf } from '@semantics/defining-equation';
-import { effectiveFeatures, effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
-import { relationScope, storageScaleOf } from '@semantics/relations';
+import { type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { valuesIn, type BlockValue } from '@semantics/block-values';
+import { contradictedDefinitions, defaultGivesWayIn, definingEquationsFor, equationText, readsContradictedDefinition, relationNamesOf, sharedDefinitions } from '@semantics/defining-equation';
+import { effectiveFeatures, effectiveNameOf, inheritedNameClashes, redefinedClosure } from '@semantics/inheritance';
+import { runScope } from '@semantics/run-scope';
+import { storageScaleOf } from '@semantics/relations';
 import { boundTo, dimensionalFacets, type DerivationMemo } from '@semantics/units-eval';
 import { DIMENSIONLESS, dimEqual, resolveUnit, siSymbolOf, type Dimension } from '@semantics/units';
 import { PRODUCT_NAME } from '../../branding';
@@ -183,41 +185,20 @@ export const START_WITHHELD_NOTE =
 /** The description of a variable whose `start` is the type's default because the model states none ({@link FmiVariable.startDefaulted}). */
 export const START_DEFAULTED_NOTE = 'start is the type default, not a model value: the model states none this tool reads';
 
-/** Format a feature's value as an FMI `start` string for the given type, or undefined. */
-function startOf(model: Model, feat: ElementRecord, type: FmiType): string | undefined {
-  // What a binding carries to a feature without a value is its value too (`bind x = b;` with b at 9).
-  const v = propagateValues(model, { flows: false }).get(feat.id);
-  if (type === 'Boolean') return v === true ? 'true' : v === false ? 'false' : undefined;
-  if (type === 'String') return typeof v === 'string' && !(typeof feat.attrs.value === 'string' && !writesLiteral(feat) && v === feat.attrs.value) ? v : undefined;
-  if (typeof v === 'number' && Number.isFinite(v)) {
-    // An Int64 start is integral: a value that is not (`n : Integer = 7 / 2`) has none, for 4 is not the 3.5 the model gives.
-    if (Number.isInteger(v) && !Number.isSafeInteger(v)) return pastTheExact(model, feat, v, type);
-    return type !== 'Int64' || Number.isInteger(v) ? String(v) : undefined;
-  }
-  if (typeof v === 'boolean') return v ? '1' : '0';
-  return undefined;
-}
+/** The description of a variable that comes from others and has no `start`, because this tool works out no value for it in the block. */
+export const NO_START_NOTE = 'no start: it comes from other features, and this tool works out no value for it here';
 
-/**
- * The start of a whole number `v` past 2^53, where a number of this program is rounded: the digits the model writes for it, of the
- * feature or of what it is bound to. For an Int64 there is none where the model writes none, or more than its 64 bits hold.
- */
-function pastTheExact(model: Model, feat: ElementRecord, v: number, type: FmiType): string | undefined {
-  const seen = new Set<ElementId>([feat.id]);
-  for (const id of seen) {
-    const by = statedBy(model, model.require(id));
-    if (by === undefined) {
-      for (const f of lineOf(model, model.require(id))) for (const partner of boundTo(model, f.id, new Map())) seen.add(partner);
-      continue;
-    }
-    // As the author wrote it: the reading has such a number as a sum.
-    const { valueText, value } = (writtenModel(model).get(by.id) ?? by).attrs;
-    const digits = String(valueText ?? value).trim();
-    if (!/^[-+]?\d+$/.test(digits) || Number(digits) !== v) continue;
-    const exact = BigInt(digits.replace(/^\+/, ''));
-    if (type !== 'Int64' || BigInt.asIntN(64, exact) === exact) return String(exact);
-  }
-  return type === 'Int64' ? undefined : String(v);
+/** A value as an FMI `start` string for the given type, or undefined. */
+function startOf(read: BlockValue | undefined, type: FmiType): string | undefined {
+  const v = read?.value;
+  if (type === 'Boolean') return v === true ? 'true' : v === false ? 'false' : undefined;
+  if (type === 'String') return typeof v === 'string' ? v : undefined;
+  if (typeof v === 'boolean') return v ? '1' : '0';
+  if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
+  if (type !== 'Int64') return String(read!.whole ?? v);
+  // An Int64 start is a whole number of 64 bits: 4 is not the 3.5 that `n : Integer = 7 / 2` is, and one past 2^53 is known by its digits only.
+  const whole = read!.whole ?? (Number.isSafeInteger(v) ? BigInt(v) : undefined);
+  return whole === undefined || BigInt.asIntN(64, whole) !== whole ? undefined : String(whole);
 }
 
 /** A type-appropriate default start (FMI requires one for parameter/input). */
@@ -283,54 +264,126 @@ function interfaceFeatures(model: Model, blockId: ElementId): ElementRecord[] {
 const isStructured = (model: Model, f: ElementRecord): boolean =>
   kindOf(model, f) === 'PortUsage' && effectiveFeatures(model, f.id).some((g) => g.attrs.isLibrary !== true);
 
+/** The element that states `f` as a number in the block, a formula that reads no name included; none where a binding or an equation holds there. */
+function numberStatedFor(model: Model, blockId: ElementId, f: ElementRecord): ElementRecord | undefined {
+  const by = standingStatement(model, blockId, f);
+  return by === undefined || readsNames(by) ? undefined : by;
+}
+
+const readsNames = (f: ElementRecord): boolean => typeof f.attrs.value === 'string' && !writesLiteral(f) && relationNamesOf(f.attrs.value).length > 0;
+
+/** What is written as the value of `f`, on it or on what it redefines, unless it is a default that gives way in the block. */
+function standingStatement(model: Model, blockId: ElementId, f: ElementRecord): ElementRecord | undefined {
+  const by = statedBy(model, f);
+  return by === undefined || defaultGivesWayIn(model, by, sharedDefinitions(model).instanceNameOf(blockId)) ? undefined : by;
+}
+
+/** The values the features of a block have in it, and which of them come from others. */
+interface Read {
+  values: ReadonlyMap<ElementId, BlockValue>;
+  /** From an input of the block, or from the rest alone. */
+  worked: ReadonlyMap<ElementId, 'input' | 'parameters'>;
+}
+
 /**
- * Is the value of `feat` worked out from other `features` of the block, and from an input among them? It is where what gives it the
- * value reads one: the value written on it or on what it redefines, else what it is bound to, else the asserted equation that
- * defines it (`assert constraint { z == k * 2.0 }`).
+ * The one rule: a value is what the tool reads for the feature in the block ({@link valuesIn}), and it is the block's to set only where
+ * the block states it as a number. One without a value may be set where nothing holds it to others, or where the others have a value only
+ * once it has one; the tool is asked that too, with a value given to those that have none.
  */
-function workedOutFrom(model: Model, feat: ElementRecord, features: readonly ElementRecord[]): 'input' | 'parameters' | undefined {
-  const line = (f: ElementRecord): ElementId[] => lineOf(model, f).map((g) => g.id);
-  const own = new Set(line(feat));
-  const isInput = (f: ElementRecord): boolean => ['in', 'inout'].includes(directionOf(model, f) as string);
-  const inputs = new Set(features.filter(isInput).flatMap(line));
-  const others = new Set(features.flatMap(line).filter((id) => !own.has(id)));
-  const seen = new Set<ElementId>();
-  let found: 'input' | 'parameters' | undefined;
-  const read = (id: ElementId): void => {
-    if (inputs.has(id)) found = 'input';
-    else if (others.has(id)) found ??= 'parameters';
-    const f = model.get(id);
-    if (f !== undefined) visit(f);
-  };
-  const readNames = (at: ElementRecord, text: string): void => {
-    const scope = relationScope(model, at);
-    for (const name of relationNamesOf(text)) {
-      const id = scope.get(name);
-      if (id !== undefined && !own.has(id)) read(id);
+function readBlock(model: Model, blockId: ElementId, features: readonly ElementRecord[]): Read {
+  const values = new Map(valuesIn(model, blockId, features));
+  const scope = runScope(model, blockId);
+  const inputs = features.filter((f) => ['in', 'inout'].includes(directionOf(model, f) as string));
+  const rests = new Map<ElementId, ReadonlySet<ElementId>>();
+  const restsOn = (f: ElementRecord): ReadonlySet<ElementId> => {
+    let on = rests.get(f.id);
+    if (on === undefined) {
+      const line = lineOf(model, f);
+      const all = new Set(line.flatMap((g) => [...scope.rests(g).on]));
+      for (const g of line) all.delete(g.id);
+      rests.set(f.id, (on = all));
     }
+    return on;
   };
-  const visit = (f: ElementRecord): void => {
-    if (seen.has(f.id)) return;
-    seen.add(f.id);
-    const by = statedBy(model, f);
-    if (by !== undefined) {
-      if (typeof by.attrs.value === 'string' && !writesLiteral(by)) readNames(by, by.attrs.value);
-      return;
+  const restsOnAny = (f: ElementRecord, others: readonly ElementRecord[]): boolean =>
+    others.some((g) => g !== f && lineOf(model, g).some((h) => restsOn(f).has(h.id)));
+  const comes: ElementRecord[] = [];
+  const given = new Map<ElementId, Record<string, AttrValue> | null>();
+  let open: ElementRecord[] = [];
+  for (const f of features) {
+    const free = directionOf(model, f) === undefined;
+    const by = standingStatement(model, blockId, f);
+    const read = values.get(f.id);
+    if (by !== undefined && read === undefined && writesLiteral(by) && contradictedDefinitions(model).failed !== undefined) values.set(f.id, { value: by.attrs.value });
+    if (free && (by === undefined ? read !== undefined : readsNames(by) || isAnother(read?.value, by))) comes.push(f);
+    else if (by === undefined && read === undefined) {
+      // Two numbers for one (`L == 50` and `L == 60`) are none, whatever else is tied to it.
+      if (free && equationsOf(model, f).some((e) => relationNamesOf(e).length === 1)) continue;
+      if (free && restsOn(f).size > 0) open.push(f);
+      else if (!free || kindOf(model, f) === 'AttributeUsage') given.set(f.id, someValue(model, f));
     }
-    // A binding says that two are one: the value is that of the one that has it.
-    const partners = lineOf(model, f).flatMap((g) => boundTo(model, g.id, new Map()));
-    for (const id of partners) {
-      const partner = model.require(id);
-      if (statedBy(model, partner) !== undefined || inputs.has(id)) read(id);
-      else visit(partner);
-    }
-    const name = effectiveNameOf(model, f);
-    if (partners.length > 0 || name === undefined || f.ownerId === null) return;
-    const equation = definingEquationFor(model, f.ownerId, name);
-    if (equation !== undefined && propagateValues(model, { flows: false }).get(f.id) !== undefined) readNames(equationRecord(equation), equationText(equation));
+  }
+  // `v == w + q` says what v is: v is the last of them to be given a value.
+  const isSaid = (f: ElementRecord): boolean => equationsOf(model, f).length > 0;
+  const namesOneOf = (equation: string, f: ElementRecord, others: readonly ElementRecord[]): boolean => {
+    const named = new Set(relationNamesOf(equation).map((n) => scope.feature(n)?.id));
+    return others.some((g) => g !== f && lineOf(model, g).some((h) => named.has(h.id)));
   };
-  visit(feat);
-  return found;
+  open = [...open.filter((f) => !isSaid(f)), ...open.filter(isSaid)];
+  while (open.length > 0) {
+    const then = valuesIn(model, blockId, open, given);
+    comes.push(...open.filter((f) => then.has(f.id)));
+    open = open.filter((f) => !then.has(f.id));
+    // One held to none but those that are settled is settled too: it comes from them, and the tool cannot say what it is.
+    const isOpen = (id: ElementId): boolean => open.some((g) => lineOf(model, g).some((h) => h.id === id));
+    const isHeld = (f: ElementRecord): boolean =>
+      !restsOnAny(f, open) ||
+      equationsOf(model, f).some((e) => !namesOneOf(e, f, open)) ||
+      lineOf(model, f).some((g) => boundTo(model, g.id, new Map()).some((id) => !isOpen(id)));
+    for (let held = open.filter(isHeld); held.length > 0; held = open.filter(isHeld)) {
+      comes.push(...held);
+      open = open.filter((f) => !held.includes(f));
+    }
+    const next = open.shift();
+    if (next !== undefined) given.set(next.id, someValue(model, next));
+  }
+  const near = comes.filter((f) => restsOnAny(f, inputs));
+  // One that has its value while the inputs have none does not come from them.
+  for (const f of inputs) given.set(f.id, null);
+  const without = near.length === 0 ? new Map() : valuesIn(model, blockId, near, given);
+  return { values, worked: new Map(comes.map((f) => [f.id, near.includes(f) && !without.has(f.id) ? 'input' : 'parameters'])) };
+}
+
+/** The asserted equations that say what `f` is. */
+const equationsOf = (model: Model, f: ElementRecord): string[] =>
+  lineOf(model, f).flatMap((g) => (g.ownerId === null ? [] : definingEquationsFor(model, g.ownerId, effectiveNameOf(model, g) ?? '').map(equationText)));
+
+/** Is `v`, in coherent SI, another number than the one `by` writes? */
+function isAnother(v: unknown, by: ElementRecord): boolean {
+  const { value, unit } = by.attrs;
+  if (typeof v !== 'number' || typeof value !== 'number') return false;
+  const written = typeof unit === 'string' ? resolveUnit(unit) : undefined;
+  const si = written === undefined ? value : value * written.factorToSI + (written.offsetSI ?? 0);
+  return Math.abs(v - si) > 1e-9 * Math.max(Math.abs(v), Math.abs(si));
+}
+
+/** A value for `f`, to see what comes from it. */
+function someValue(model: Model, f: ElementRecord): Record<string, AttrValue> {
+  const type = fmiTypeOf(model, f);
+  if (type === 'Boolean') return { value: true };
+  if (type === 'String') return { value: '"x"' };
+  const unit = unitOf(model, f.id, new Map());
+  return { value: type === 'Int64' ? 3 : 3.0625, ...(unit === undefined ? {} : { unit }) };
+}
+
+/** A value in coherent SI, in `unit`: as `by` writes it, where that is in the unit too. */
+function inUnit(read: BlockValue | undefined, unit: string | undefined, by: ElementRecord | undefined): BlockValue | undefined {
+  if (typeof read?.value !== 'number') return read;
+  if (typeof by?.attrs.value === 'number' && by.attrs.unit === unit) return { ...read, value: by.attrs.value };
+  const u = unit === undefined ? undefined : resolveUnit(unit);
+  if (u === undefined || (u.factorToSI === 1 && !u.offsetSI)) return read;
+  // The conversion and its way back leave a last digit of their own.
+  return { value: Number(((read.value - (u.offsetSI ?? 0)) / u.factorToSI).toPrecision(15)) };
 }
 
 /**
@@ -344,6 +397,7 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
   const memo: DerivationMemo = new Map();
   let vr = 0;
   const seen = new Set<string>();
+  const { values, worked } = readBlock(model, blockId, features);
   for (const feat of features) {
     const rawName = nameIn(model, feat)?.trim() || feat.declaredShortName?.trim();
     if (!rawName || isStructured(model, feat)) continue;
@@ -354,17 +408,16 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
     seen.add(name);
 
     const type = fmiTypeOf(model, feat);
-    const isInherited = feat.ownerId !== blockId;
-    const from = directionOf(model, feat) === undefined ? workedOutFrom(model, feat, features) : undefined;
+    const from = worked.get(feat.id);
     const causality = from === undefined ? causalityOf(model, feat) : from === 'input' ? 'local' : 'calculatedParameter';
     const variability = variabilityOf(type, causality);
+    const unit = type === 'Float64' ? unitOf(model, feat.id, memo) : undefined;
+    const stated = from === undefined ? numberStatedFor(model, blockId, feat) : undefined;
     // FMI 3.0: outputs are calculated (no start); parameter & input REQUIRE a
     // start (fall back to a type default); a local carries a start only when the
     // feature has a value, and then needs an explicit initial="exact".
-    const withheld = causality !== 'output' && withholdsStart(model, feat);
-    // An inherited value worked out from others is another one here where the block redefines one of them.
-    const readElsewhere = isInherited && from !== undefined;
-    let start = causality === 'output' || withheld || readElsewhere ? undefined : startOf(model, feat, type);
+    let start = causality === 'output' ? undefined : startOf(inUnit(values.get(feat.id), unit, stated), type);
+    const withheld = start === undefined && causality !== 'output' && withholdsStart(model, feat);
     // Not the type's default as a value: the model states none (or none this reads), so a co-simulation holds none.
     const startDefaulted = start === undefined && !withheld && (causality === 'parameter' || causality === 'input');
     if (start === undefined && (causality === 'parameter' || causality === 'input')) {
@@ -373,7 +426,6 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
     // The start FMI requires, in place of one the model does not state: marked, and said so in the description.
     const startWithheld = withheld && (causality === 'parameter' || causality === 'input');
     const initial = start === undefined ? undefined : from !== undefined ? ('approx' as const) : causality === 'local' ? ('exact' as const) : undefined;
-    const unit = type === 'Float64' ? unitOf(model, feat.id, memo) : undefined;
     out.push({
       featureId: feat.id,
       name,
@@ -387,9 +439,9 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
       initial,
       unit,
       description:
-        startWithheld || startDefaulted
-          ? [feat.declaredShortName, startWithheld ? START_WITHHELD_NOTE : START_DEFAULTED_NOTE].filter(Boolean).join('; ')
-          : feat.declaredShortName || undefined,
+        [feat.declaredShortName, startWithheld ? START_WITHHELD_NOTE : startDefaulted ? START_DEFAULTED_NOTE : from !== undefined && start === undefined ? NO_START_NOTE : undefined]
+          .filter(Boolean)
+          .join('; ') || undefined,
     });
   }
   return out;
@@ -434,14 +486,23 @@ function baseUnitExponents(dim: Dimension): string {
   return parts.join(' ');
 }
 
+/** The name of what has `f`. */
+function ownerIn(model: Model, f: ElementRecord): string {
+  const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
+  return (owner && nameIn(model, owner)) ?? 'the block';
+}
+
 /** What a reader of the variables must be told: which of the block they leave out, and which have a name the model does not give them. */
 function remarks(model: Model, blockId: ElementId, variables: readonly FmiVariable[]): string[] {
   const renamed = variables.flatMap((v) => {
     const f = model.require(v.featureId);
     const name = nameIn(model, f)?.trim();
-    return name === undefined || name === v.name || model.get(f.ownerId ?? '') === undefined ? [] : [`The variable ${v.name} is the ${name} of ${nameIn(model, model.require(f.ownerId!)) ?? 'the block'}: no two variables may have one name.`];
+    return name === undefined || name === v.name ? [] : [`The variable ${v.name} is the ${name} of ${ownerIn(model, f)}: no two variables may have one name.`];
   });
-  return [...leftOut(model, blockId), ...renamed];
+  const hidden = [...inheritedNameClashes(model, blockId)].flatMap(([name, [kept, ...others]]) =>
+    others.filter((f) => f.attrs.isLibrary !== true).map((f) => `Not in this description: the ${name} of ${ownerIn(model, f)}. The block inherits two, and the variable is the one of ${ownerIn(model, kept!)}.`),
+  );
+  return [...leftOut(model, blockId), ...hidden, ...renamed];
 }
 
 /** What of the block its variables leave out: the ports with features of their own. */
