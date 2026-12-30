@@ -18,7 +18,7 @@ const WORDS: Record<string, AskedClause['is'] | 'open'> = { proved: 'holds', 'ho
 /** Is `word` what `is` comes to? What may fail is refuted by the values that make it. */
 const isRight = (word: string, is: AskedClause['is']): boolean => word === is || (word === 'fails' && is === 'may fail') || (word === 'holds' && is === 'vacuous');
 
-interface Row { why?: string; writer: string; place?: string; requirement?: string; clause: string; word: string }
+interface Row { /** The sentence beside it. */ why?: string; writer: string; place?: string; requirement?: string; clause: string; word: string }
 
 function judge(tally: Tally, how: string, seed: number, drawn: AskedModel, rows: readonly Row[]): void {
   const at = (a: AskedClause, r: Row): boolean => squash(a.clause) === squash(r.clause) && (r.requirement === undefined ? r.writer === a.writer || r.writer === a.requirement : r.requirement === a.requirement);
@@ -40,7 +40,9 @@ function judge(tally: Tally, how: string, seed: number, drawn: AskedModel, rows:
     if (a.is !== 'fails' || a.isAny) continue;
     const named = own(a);
     const its = named.length > 0 ? named : rows.filter((r) => !isNamed(r) && at(a, r));
-    if (!its.some((r) => r.word === 'fails' || r.word === 'open')) tally.wrong(seed, `${how}: WHAT FAILS IS NOT SAID`, `${how} says nothing of ${a.requirement} at ${a.place} | ${a.clause}, which fails`, drawn.text);
+    // One line is said for all the places something is undecided in: it names the others.
+    const isInALine = rows.some((r) => r.word === 'open' && at(a, r) && /undecided (?:too )?in \d+/.test(r.why ?? ''));
+    if (!isInALine && !its.some((r) => r.word === 'fails' || r.word === 'open')) tally.wrong(seed, `${how}: WHAT FAILS IS NOT SAID`, `${how} says nothing of ${a.requirement} at ${a.place} | ${a.clause}, which fails`, drawn.text);
   }
 }
 
@@ -82,7 +84,8 @@ export async function compareAsked(seeds: Seeds, size = 6): Promise<Compared> {
         for (const g of groups) {
           if (g.outcome === 'inconclusive') { tally.open(`${how}: open`); continue; }
           tally.definite(`${how}: ${g.outcome}`);
-          const can = [d.together(names(g), withValues), ...(isOne ? [] : [d.together(names(g), withValues, true)])];
+          const isOfD = g.subject?.typeQualifiedName?.endsWith('::D') === true;
+          const can = isOfD ? [d.together(names(g), withValues, 'D')] : [d.together(names(g), withValues), ...(isOne ? [] : [d.together(names(g), withValues, 'C')])];
           if (!can.includes(g.outcome === 'consistent')) tally.wrong(seed, `${how}: NOT SO`, `${how}: ${names(g).join(', ')} ${g.outcome}`, d.text);
         }
         if (groups.every((g) => g.outcome === 'consistent') && groups.some((g) => !d.together(names(g), withValues))) tally.wrong(seed, `${how}: NOBODY SAYS SO`, `${how}: all consistent, and they are not`, d.text);

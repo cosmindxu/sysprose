@@ -29,8 +29,8 @@ export interface AskedClause {
 export interface AskedModel {
   text: string;
   asked: readonly AskedClause[];
-  /** Can these requirements hold together, with the numbers released or at them; `ofC`: asked of the parts that are no D alone? */
-  together(requirements: readonly string[], withValues: boolean, ofC?: boolean): boolean;
+  /** Can these requirements hold together, with the numbers released or at them; `only`: asked of the parts of that type alone? */
+  together(requirements: readonly string[], withValues: boolean, only?: 'C' | 'D'): boolean;
   /**
    * Where the value of a part lies with all requirements, at the values and with these released; `none` where there can be none. Of the
    * thing alone that has the part, and of that with those a relation of the package ties to it: which of these cannot be says nothing of
@@ -202,6 +202,6 @@ export function drawAsked(seed: number): AskedModel | undefined {
   ].join('\n');
   return {
     text, asked, ends,
-    together: (names, withValues, ofC) => mayHold({ all: [withValues ? stated : { all: facts }, ...names.flatMap((n) => (claims.get(n) ?? []).filter((c) => !ofC || !isD(c.place)).map((c) => c.claim))] }),
+    together: (names, withValues, only) => mayHold({ all: [withValues ? stated : { all: facts }, ...names.flatMap((n) => (claims.get(n) ?? []).filter((c) => only === undefined || isD(c.place) === (only === 'D')).map((c) => c.claim))] }),
   };
 }

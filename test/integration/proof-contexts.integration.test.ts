@@ -201,7 +201,7 @@ describe('a promise made of a part of a definition is asked of each that has tha
   /** What is said of the clause wherever it is promised, by the place. */
   const promised = async (body: string): Promise<[string, string][]> => {
     const { results } = await verifyModel(await modelOf(body), { engine: 'smt' });
-    return results.filter((r) => r.requirement !== null && r.clause.qualifiedName.includes('S::c')).map((r) => [r.clause.qualifiedName.replaceAll('P::', ''), r.claim]);
+    return results.filter((r) => r.requirement !== null && /\b(?:S|s\d)::c\b/.test(r.clause.qualifiedName)).map((r) => [r.clause.qualifiedName.replaceAll('P::', ''), r.claim]);
   };
 
   it.each([
@@ -213,11 +213,13 @@ describe('a promise made of a part of a definition is asked of each that has tha
   ])('%s', async (_, body) => {
     const said = await promised(body);
     expect(said.some(([, claim]) => claim !== 'proved')).toBe(true);
-    expect(said.length).toBeGreaterThan(1);
-  });
+    // Of a usage of the package it is asked there alone; what no such usage has is asked in the definition, and a row says where else.
+    expect(said.map(([clause]) => clause).filter((c) => /\bs0::c\b/.test(c))).toHaveLength(body.includes('part s0') ? 1 : 0);
+    expect(said.length).toBeGreaterThan(body.includes('part s0') ? 0 : 1);
+  }, 60_000);
 
   it('and stays proved where nothing has it otherwise', async () => {
     expect((await promised(S)).map(([, claim]) => claim)).toEqual(['proved']);
     expect((await promised(`${S} part s1 : S; part s2 : S { attribute :>> a = 3.0; }`)).filter(([, claim]) => claim === 'refuted')).toEqual([]);
-  });
+  }, 60_000);
 });

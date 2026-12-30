@@ -2296,6 +2296,7 @@ function wholeRequirementRows(
   };
   const symbols = (vars: readonly ContractVariable[]): string => vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
   const seen = new Set<string>();
+  const unread = new Set<string>();
   for (const context of model.all()) {
     if ((context.eClass !== 'Satisfy' && context.eClass !== 'RequirementUsage') || !isUserModelElement(model, context) || !inScope(context)) continue;
     const subject = definitions.subjectInstance(context.id);
@@ -2338,11 +2339,13 @@ function wholeRequirementRows(
     members.forEach((m, i) => {
       // One part may satisfy two requirements of one definition: what that says is asked of it once. A body is asked of each of its parts.
       const asked = `${m.clause!.id}=${there[i]}\n${under}${definitions.addsItself(context.id, m.clause!) ? `\n${subject.instance}` : ''}`;
-      if (!isAsked && seen.has(asked)) return;
+      // Where nothing of it is read, what two parts have in common is not told: each has a row that says so.
+      if (!isAsked && seen.has(asked) && (!unread.has(asked) || unread.has(`${asked} ${subject.instance}`))) return;
       if (!isAsked) seen.add(asked);
       // Read through the features another part has its row by: what is worked out there is worked out here.
       const alike = m.clause!.said.through.length > 0 ? undefined : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && symbols(r.vars) === there[i]);
       const rows = rowsOfRelation(model, m, memo, [context]);
+      if (!isAsked && rows.some((r) => r.encodable !== true)) unread.add(asked).add(`${asked} ${subject.instance}`);
       // The check has one row for all places that read every name alike: where it is written, or the first of them. It is the word here too.
       const how = m.clause!.said.through.length === 0 ? definitions.readingsApart(m.el.ownerId!, m.clause!.names) : undefined;
       const as = how?.get(context.id);

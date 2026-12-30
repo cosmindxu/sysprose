@@ -244,6 +244,15 @@ export const CASES: readonly Case[] = [
     bounds: { 'P::w::a::y': { at: NEVER, released: [7, 'none'] }, 'P::b::y': { at: NEVER, released: [7, 'none'] } },
   },
   {
+    // What r is one of is not read where a part says more of it.
+    says: 'a place that is not read has a row that says so, each of them',
+    model: `part def C { attribute y : Real default = 7.5; } part def W { part a : C; ref part r : C :> a; satisfy r1 by a; } part w : W { part :>> a { attribute :>> y = 2.5; } } part w2 : W { part :>> a { attribute :>> y = 0.0; } }
+      requirement r1 { subject s : C; require constraint { s.y >= 7.0 } }`,
+    goals: { 'P::r1 in P::w::a | s.y >= 7.0': 'open', 'P::r1 in P::w2::a | s.y >= 7.0': 'open' },
+    broken: 0,
+    sets: ['inconclusive', 'inconclusive'],
+  },
+  {
     // Nothing gives q a type, so what it is said to refer to is not read: b, and what else is not told.
     says: 'but a reference that has no type of its own is not read',
     model: `${C3} part b : C { attribute :>> y = 8.0; } ref part q ::> b; ${LEAST5} satisfy r by q;`,
