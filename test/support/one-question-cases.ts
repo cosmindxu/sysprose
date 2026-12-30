@@ -52,6 +52,15 @@ export const CASES: readonly Case[] = [
     bounds: { 'P::p0::y': { at: [2, 2], released: ['none', 9] } },
   },
   {
+    says: 'a part that two `satisfy` name, one with a body, is asked at its own values by both',
+    model: `part def C { attribute z : Real default = 3.0; } part def W { part b : C; } part w : W { part :>> b { attribute :>> z = 0.0; } }
+      requirement def R { subject s : C; require constraint { s.z <= 1.0 } } requirement q : R; satisfy q by w.b; satisfy q by W::b { require constraint { s.z <= 9.0 } }`,
+    goals: { 'P::R in P::w::b | s.z <= 1.0': 'holds', 'P::R in P::w::b (satisfy q by w.b) | s.z <= 1.0': 'holds', 'P::q in P::w::b (satisfy q by w.b) | s.z <= 9.0': 'holds' },
+    broken: 0,
+    sets: ['consistent', 'consistent'],
+    bounds: { 'P::w::b::z': { at: [0, 0], released: ['none', 1] } },
+  },
+  {
     says: 'and it is that limit beside another requirement on the same type',
     model: `${C} part p : C; requirement r0 { subject s : C; require constraint { s.y >= 4.0 } }
       requirement r1 { subject s : C; attribute lim : Real default = 2.0; require constraint { s.y <= lim } } satisfy r1 by p { attribute :>> lim = 8.0; }`,

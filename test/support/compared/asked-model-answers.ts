@@ -74,6 +74,11 @@ export async function compareAsked(seeds: Seeds, size = 6): Promise<Compared> {
     for (const [seed, d] of drawn) {
       const isFalse = d.asked.some((a) => a.is === 'fails' || a.is === 'may fail' || a.is === 'vacuous');
       if (violated.has(seed)) { tally.definite('numeric: violated'); if (!isFalse) tally.wrong(seed, 'numeric: VIOLATED WHERE NOTHING IS', 'the numeric check says that something is violated', d.text); }
+      // Nor is a clause violated that holds of each part it is asked of: at the values of the type it is asked of nobody.
+      for (const c of numericOf.get(seed) ?? []) {
+        const its = d.asked.filter((a) => squash(a.clause) === squash(c.raw ?? ''));
+        if (c.result === 'violated' && its.length > 0 && its.every((a) => a.is === 'holds')) tally.wrong(seed, 'numeric: VIOLATED WHERE IT HOLDS', `the numeric check says that ${c.raw} is violated, and it holds at ${its.map((a) => a.place).join(', ')}`, d.text);
+      }
       for (const a of d.asked) {
         if (a.is !== 'fails' || a.isAny) continue;
         if (!(numericOf.get(seed) ?? []).some((c) => c.result !== 'satisfied' && squash(c.raw ?? '') === squash(a.clause))) tally.wrong(seed, 'numeric: WHAT FAILS IS NOT SAID', `the numeric check says nothing of ${a.requirement} at ${a.place} | ${a.clause}, which fails`, d.text);

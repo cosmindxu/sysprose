@@ -325,6 +325,15 @@ function asker(model: Model, read: readonly { clause: ElementId; context: Elemen
     const of = questionOf(context);
     if (of !== undefined) at.add(of);
   }
+  // Two `satisfy` that read a clause alike may be one reading, filed under the first of them: it is read for the other as well.
+  for (const [clause, at] of readIn) {
+    const ownerId = [...(saidBy.get(clause) ?? [])].some((id) => (satisfies.get(id) ?? []).length > 1) ? model.get(clause)?.ownerId : undefined;
+    const names = ownerId == null ? undefined : definitions.clausesIn(ownerId).find((c) => c.el.id === clause)?.names;
+    if (names === undefined) continue;
+    const keys = definitions.readingsApart(ownerId!, names);
+    const read = new Set([...at].flatMap((id) => keys.get(id) ?? []));
+    for (const [id, key] of keys) if (read.has(key)) at.add(id);
+  }
   const isReadIn = (clause: ElementId, context: ElementId): boolean => {
     const at = readIn.get(clause);
     return at !== undefined && (at.has(context) || at.has(questionOf(context) ?? ''));
