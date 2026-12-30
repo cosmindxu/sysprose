@@ -32,6 +32,25 @@ describe('solveFeasible', () => {
     expect(said).toMatchObject({ k: 'violated', kb: 'violated', c1: 'satisfied', c2: 'satisfied' });
   }, 60_000);
 
+  // The feature is spelled by its own name where a binding, or a redefinition without a value, stands beside its part.
+  const E = 'part def E { attribute r : Real; attribute g : Real = 50.0; bind r = g; }';
+  const says = async (text: string): Promise<Record<string, string>> => {
+    const m = await load(text);
+    return Object.fromEntries(checkConstraintsNumeric(m).flatMap((r) => { const n = m.get(r.id)?.declaredName; return n ? [[n, r.result]] : []; }));
+  };
+  it.each([
+    ['part h { part a : E; part b : E; bind a.r = b.r; assert constraint { a.r == 5.0 } constraint c { a.r >= 50.0 } }'],
+    ['part h { part a : E { attribute :>> r; } assert constraint { a.r == 5.0 } constraint c { a.r >= 50.0 } }'],
+    ['part def Car { part left : E; attribute L : Real; bind left.r = L; } part h { part a : Car; attribute M : Real; bind a.left.r = M; assert constraint { M == 5.0 } constraint c { a.L >= 50.0 } }'],
+  ])('takes no assert in the place of a value that the definition of a part binds: %s', async (h) => {
+    expect((await says(`${E} ${h}`)).c).not.toBe('violated');
+  }, 60_000);
+
+  it('reads what the definition of a part binds of a feature that is bound from outside too', async () => {
+    const h = 'part h { part a : E; part b : E; bind a.r = b.r; constraint c1 { a.r >= 50.0 } constraint c2 { b.r <= 10.0 } }';
+    expect(await says(`${E} ${h}`)).toEqual({ c1: 'satisfied', c2: 'violated' });
+  }, 60_000);
+
   it('does not call a constraint violated that the check says holds, beside one that cannot', async () => {
     const m = await load(`${W} part v { part w : W; assert constraint k4 { w.r == 6.0 } constraint k5 { w.r <= 4.5 } }`);
     const r = solveFeasible(m);

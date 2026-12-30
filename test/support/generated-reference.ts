@@ -267,7 +267,7 @@ class Reading {
   /** Features the text gives no value, which a proof may still say something of for every value of theirs. */
   readonly without = new Set<Slot>();
 
-  constructor(private readonly sample?: (s: Slot) => Val, private readonly as?: Misreading) {}
+  constructor(private readonly sample?: (s: Slot) => Val, private readonly as?: Misreading, /** Takes one of the values the text gives a feature that differ; none is taken without it. */ private readonly among?: (s: Slot, given: Val[]) => Val) {}
 
   /** Every feature that starts with a value takes it before the first step. */
   start(slots: readonly Slot[]): void {
@@ -319,9 +319,9 @@ class Reading {
     const others = group.filter((x) => x !== s).flatMap((x) => read(x, binding(x)));
     if (own.some((v) => v.t === 'none')) return own.find((v) => v.t === 'none')!;
     if (own.length > 0) {
-      if ([...own, ...others].some((v) => v.t !== 'none' && !same(v, own[0]!))) return NONE;
       // A value by a path does not replace a default: the two must agree.
-      if (s.paths.length > 0 && read(s, s.said.slice(-1)).some((v) => !same(v, own[0]!))) return NONE;
+      const all = [...own, ...others, ...(s.paths.length > 0 ? read(s, s.said.slice(-1)) : [])].filter((v) => v.t !== 'none');
+      if (all.some((v) => !same(v, own[0]!))) return this.among?.(s, all) ?? NONE;
       return own[0]!;
     }
     // Of what the feature does not say itself, the first kind there is any of: a value another end of its bindings has,
@@ -330,7 +330,7 @@ class Reading {
       if (from.length === 0) continue;
       const v = from.find((g) => g.t !== 'none');
       if (v === undefined) return from.some((g) => g.t === 'none' && g.open === true) ? OPEN : NONE;
-      if (from.some((g) => g.t !== 'none' && !same(g, v))) return NONE;
+      if (from.some((g) => g.t !== 'none' && !same(g, v))) return this.among?.(s, from.filter((g) => g.t !== 'none')) ?? NONE;
       return from.every((g) => g.t !== 'none') ? v : OPEN;
     }
     this.without.add(s.group[0]!);
@@ -509,6 +509,33 @@ export function answerOf(c: Case, notes: Notes = {}, as?: Misreading): Answer {
     if (!(seen.has('true') && seen.has('false'))) return seen.size === 1 && seen.has('none') ? '-' : '?';
   }
   return '-';
+}
+
+/**
+ * What the relation is with each of the values the text gives a feature that differ: two written with `=`, or two defaults, that a
+ * binding joins. Such a feature has no value, and {@link answerOf} says `-`; a relation that is the same with every one of them
+ * is so whichever of the statements is mended, and an answer that says so is right.
+ */
+export function answersAmong(c: Case): Set<'T' | 'F' | '-'> {
+  const defs = new Map(c.defs.map((d) => [d.name, d]));
+  const shared = instance(defs, [{ body: c.shared ?? emptyBody() }]);
+  checkNames(shared);
+  const holder = instance(defs, [{ body: c.holds }], shared);
+  checkNames(holder);
+  const out = new Set<'T' | 'F' | '-'>();
+  const ask = (taken: ReadonlyMap<Slot[], number>): void => {
+    let next: [Slot[], number] | undefined;
+    const reading = new Reading(undefined, undefined, (s, given) => {
+      const i = taken.get(s.group);
+      if (i === undefined) next ??= [s.group, given.length];
+      return given[i ?? 0]!;
+    });
+    const v = reading.eval(c.relation!, { inst: holder, layer: 0 });
+    if (next === undefined) out.add(v.t === 'bool' ? (v.b ? 'T' : 'F') : '-');
+    else for (let i = 0; i < next[1]; i++) ask(new Map([...taken, [next[0], i]]));
+  };
+  ask(new Map());
+  return out;
 }
 
 const RUN = "'the run'";

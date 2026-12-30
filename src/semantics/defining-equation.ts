@@ -18087,7 +18087,7 @@ export function compareWrittenValues(a: ElementRecord, b: ElementRecord): Writte
 }
 
 /** An exact constant: its value in SI, and its dimension — `undefined` for a bare number. */
-interface Constant {
+export interface Constant {
   si: Rational;
   dimension: Dimension | undefined;
 }
@@ -18201,6 +18201,52 @@ function exactConstant(n: ExprNode, literals: MarkerDimensions, env?: ReadonlyMa
   }
 }
 
+/** `f`'s written value, exactly, where each name it reads is what `valueOf` says; `undefined` where one has none, or for another form of value. */
+export function writtenConstant(f: ElementRecord, valueOf: (name: string) => Constant | undefined): Constant | undefined {
+  const v = f.attrs.value;
+  if (typeof v !== 'string' || isQuoted(v.trim())) return constantOf(f);
+  const body = parseRelationBody(v.trim());
+  return body && (!body.hadUnit || body.resolved) ? exactConstant(body.node, body.literals, constantsRead(body, valueOf)) : undefined;
+}
+
+/** Whether the relation `expression` holds, exactly, where each name it reads is what `valueOf` says; `undefined` where that does not decide it. */
+export function relationAtConstants(expression: string, valueOf: (name: string) => Constant | undefined): boolean | undefined {
+  const body = parseRelationBody(expression.trim());
+  if (!body || (body.hadUnit && !body.resolved)) return undefined;
+  const env = constantsRead(body, valueOf);
+  const holds = (n: ExprNode): boolean | undefined => {
+    if (n.kind === 'unary' && n.op === 'not') {
+      const x = holds(n.operand);
+      return x === undefined ? undefined : !x;
+    }
+    if (n.kind !== 'binary') return undefined;
+    if (n.op === 'and' || n.op === 'or') {
+      const [x, y] = [holds(n.left), holds(n.right)];
+      return x === undefined || y === undefined ? undefined : n.op === 'and' ? x && y : x || y;
+    }
+    const [x, y] = [exactConstant(n.left, body.literals, env), exactConstant(n.right, body.literals, env)];
+    if (!x || !y || (x.dimension === undefined) !== (y.dimension === undefined)) return undefined;
+    if (x.dimension && y.dimension && !dimEqual(x.dimension, y.dimension)) return undefined;
+    const by = x.si.num * y.si.den - y.si.num * x.si.den;
+    switch (n.op) {
+      case '<': return by < 0n;
+      case '<=': return by <= 0n;
+      case '>': return by > 0n;
+      case '>=': return by >= 0n;
+      case '==': return by === 0n;
+      case '!=': return by !== 0n;
+      default: return undefined;
+    }
+  };
+  return holds(body.node);
+}
+
+const constantsRead = (body: NonNullable<ReturnType<typeof parseRelationBody>>, valueOf: (name: string) => Constant | undefined): Map<string, Constant> =>
+  new Map([...new Set(refsIn(body.node, body.literals))].flatMap((n): [string, Constant][] => {
+    const c = valueOf(n);
+    return c === undefined ? [] : [[n, c]];
+  }));
+
 /** Two literal numbers, each with the unit written beside it, compared exactly in SI. */
 function compareQuantities(a: ElementRecord, b: ElementRecord): WrittenComparison {
   const ua = typeof a.attrs.unit === 'string' ? a.attrs.unit.trim() : '';
@@ -18222,9 +18268,10 @@ function compareQuantities(a: ElementRecord, b: ElementRecord): WrittenCompariso
   return equalRationals(sa, sb) ? 'same' : 'differs';
 }
 
-/** A literal value as the exact decimal written — its `valueText`, else the number's shortest spelling. */
+/** A literal value as the exact decimal written — its `valueText`, else the number's shortest spelling, as where an edit left the text behind. */
 function magnitudeOf(f: ElementRecord): Rational | undefined {
-  const text = typeof f.attrs.valueText === 'string' ? f.attrs.valueText : String(f.attrs.value);
+  const lexeme = f.attrs.valueText;
+  const text = typeof lexeme === 'string' && (typeof f.attrs.value !== 'number' || Number(lexeme) === f.attrs.value) ? lexeme : String(f.attrs.value);
   return decimalRational(text) ?? (typeof f.attrs.value === 'number' ? decimalRational(String(f.attrs.value)) : undefined);
 }
 

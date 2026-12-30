@@ -7646,8 +7646,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint c3T { p3.load <= 6.0 }
         constraint cMT { M <= 6.0 }
       }`, {
-      'W4X3::c3T': ['T/T/?/T', 'T'],
-      'W4X3::cMT': ['T/T/?/T', 'T'],
+      'W4X3::c3T': ['T/T/T/T', 'T'],
+      'W4X3::cMT': ['T/T/T/T', 'T'],
     }),
     'w4-coupled-assert': probe(`package W4X5 {
         part def P { attribute load : ScalarValues::Real; }
@@ -7670,7 +7670,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part p2 : P;
         constraint c2T { p2.load <= 10.0 }
       }`, {
-      'W4X6::c2T': ['T/T/?/T', 'T'],
+      'W4X6::c2T': ['T/T/T/T', 'T'],
     }),
     // Lexical scope (O6 S1, E3): a name the element it is written in does not declare is read through its
     // OWNING namespaces — Q's `pl` for Q's p's `:>> load = pl`, Q's `L` for its `:>> load = L`. An enclosing
@@ -9999,7 +9999,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint cF { q.p.load >= 3.0 }
       }`, {
       'T4C::Q::a': ['?/-/?/-', 'F'],
-      'T4C::Q::a in T4C::Q5': ['F/-/F/-', 'F'],
+      // L is 7 and 1 there, both written with `=`: nothing that reads it is judged, though either would do.
+      'T4C::Q::a in T4C::Q5': ['?/-/?/-', 'F'],
       'T4C::Q::«BindingConnectorAsUsage» in T4C::Q5#bind': ['F/-/F/-', 'F'],
       'T4C::Q::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
       'T4C::cF': ['F/X/?/X', 'F'],
@@ -10031,7 +10032,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint c5 { q5.p.load >= 6.0 }
       }`, {
       'T4D::Q::a': ['?/-/?/-', 'F'],
-      'T4D::Q::a in T4D::q5': ['F/-/F/-', 'F'],
+      'T4D::Q::a in T4D::q5': ['?/-/?/-', 'F'],
       'T4D::Q::«BindingConnectorAsUsage» in T4D::q5#bind': ['F/-/F/-', 'F'],
       'T4D::Q::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
       'T4D::c5': ['?/?/?/X', null],
@@ -10062,7 +10063,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint c5 { q5.L0 >= 6.0 }
       }`, {
       'T4E::Q::a': ['?/-/F/-', 'F'],
-      'T4E::Q::a in T4E::q5': ['T/-/T/-', 'T'],
+      // L is 50 and 1 there, both written with `=`: which one the assert is held against is not said (as c5).
+      'T4E::Q::a in T4E::q5': ['?/-/?/-', null],
       'T4E::Q::«BindingConnectorAsUsage» in T4E::q5#bind': ['F/-/F/-', 'F'],
       'T4E::Q::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
       'T4E::c5': ['?/?/?/X', null],
@@ -10123,6 +10125,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'U2::qF': ['?/?/?/X', '?'],
       'U2::qT': ['?/?/?/X', '?'],
     }),
+    // `bind P::load = M` gives M's default 9 to the load of every P, p2's among them, and no assert takes the place of a default
+    // (decision 14): that L is 5 there contradicts it, so what rests on L, the assert itself among it, has no right answer (null).
     'stand-gw-e1': probe(`package E1 {
         part def P { attribute load : ScalarValues::Real; }
         attribute M : ScalarValues::Real default = 9.0;
@@ -10138,7 +10142,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'E1::c3F': ['?/?/?/?', '?'],
       'E1::c3T': ['?/?/?/?', '?'],
-      'E1::fix': ['T/-/T/-', 'T'],
+      'E1::fix': ['?/-/?/-', null],
     }),
     // contradictory-models S2 (C4): the same with the binding and the assert written before the package's head and
     // p4 — which text comes first decides nothing — and p2's and p4's own loads beside p3's. The SMT engine carries
@@ -10158,11 +10162,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint c2T { p2.load <= 6.0 }
         constraint c4 { p4.load <= 8.0 }
       }`, {
-      'E1A::c2T': ['T/T/T/?', null],
+      'E1A::c2T': ['?/?/?/?', null],
       'E1A::c3F': ['?/?/?/?', '?'],
       'E1A::c3T': ['?/?/?/?', '?'],
       'E1A::c4': ['?/?/?/?', '?'],
-      'E1A::fix': ['T/-/T/-', 'T'],
+      'E1A::fix': ['?/-/?/-', null],
     }),
     // The same with the asserted L and the binding to p2's load written in a definition (W's `bind p2.load = L`): w's p2
     // is the head's slot, and the numeric surface carried W's asserted 5 through the package's head into M, which
@@ -10182,8 +10186,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint c3F { p3.load >= 6.0 }
         constraint c2T { w.p2.load <= 6.0 }
       }`, {
-      'E1E::W::fix': ['T/-/T/-', 'T'],
-      'E1E::c2T': ['T/T/T/?', null],
+      'E1E::W::fix': ['?/-/?/-', null],
+      'E1E::c2T': ['?/?/?/?', null],
       'E1E::c3F': ['?/?/?/?', '?'],
       'E1E::c3T': ['?/?/?/?', '?'],
     }),
@@ -10203,8 +10207,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         attribute M : ScalarValues::Real default = 9.0;
         part def P { attribute load : ScalarValues::Real; }
       }`, {
-      'E1R::W::fix': ['T/-/T/-', 'T'],
-      'E1R::c2T': ['T/T/T/?', null],
+      'E1R::W::fix': ['?/-/?/-', null],
+      'E1R::c2T': ['?/?/?/?', null],
       'E1R::c3F': ['?/?/?/?', '?'],
       'E1R::c3T': ['?/?/?/?', '?'],
       'E1R::cM': ['?/?/?/?', '?'],
@@ -10274,11 +10278,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint cM { M >= 6.0 }
         constraint c2 { v.w.p2.load <= 6.0 }
       }`, {
-      'C6::c2': ['?/?/T/?', null],
+      'C6::c2': ['?/?/?/?', null],
       'C6::c3F': ['?/?/?/?', '?'],
       'C6::c3T': ['?/?/?/?', '?'],
       'C6::cM': ['?/?/?/?', '?'],
-      'C6::V::fix': ['?/-/T/-', null],
+      'C6::V::fix': ['?/-/?/-', null],
     }),
     'stand-gw-e1-super': probe(`package E1S {
         part def P { attribute load : ScalarValues::Real; }
@@ -10294,12 +10298,12 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint cM { M >= 6.0 }
         constraint c2 { w.p2.load <= 6.0 }
       }`, {
-      'E1S::c2': ['T/T/T/?', null],
+      'E1S::c2': ['?/?/?/?', null],
       'E1S::c3F': ['?/?/?/?', '?'],
       'E1S::c3T': ['?/?/?/?', '?'],
       'E1S::cM': ['?/?/?/?', '?'],
       'E1S::W0::fix': ['T/-/T/-', 'T'],
-      'E1S::W0::fix in E1S::W': ['T/-/T/-', 'T'],
+      'E1S::W0::fix in E1S::W': ['?/-/?/-', null],
     }),
     'stand-gw-e2-super': probe(`package E2S {
         part def P { attribute load : ScalarValues::Real; }
@@ -10315,11 +10319,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint cM { M >= 6.0 }
         constraint c2 { w.p2.load <= 6.0 }
       }`, {
-      'E2S::c2': ['?/?/T/?', null],
+      'E2S::c2': ['?/?/?/?', null],
       'E2S::c3F': ['?/?/?/?', '?'],
       'E2S::c3T': ['?/?/?/?', '?'],
       'E2S::cM': ['?/?/?/?', '?'],
-      'E2S::W::fix': ['T/-/T/-', 'T'],
+      'E2S::W::fix': ['?/-/?/-', null],
       'E2S::W::fix in E2S::w': ['?/-/?/-', null],
     }),
     // default-stands S2's review. A `part :>> p` redefinition whose assert defines a valueless feature that a
@@ -18488,8 +18492,8 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   constraint c3T { p3.load <= 6.0 }
   constraint cMT { M <= 6.0 }
 }`), {
-      'W4X3::c3T': ['T/T/?/T', 'T'],
-      'W4X3::cMT': ['T/T/?/T', 'T'],
+      'W4X3::c3T': ['T/T/T/T', 'T'],
+      'W4X3::cMT': ['T/T/T/T', 'T'],
     }),
     // SLOT1 (2026-11-10): a package's `bind P::load = M` over a slot instances fix. Every fixer states one exact
     // literal (W4X3's, above) and the literal is M's and every instance's. Two fixers that differ (S2V: p2's 5 and
