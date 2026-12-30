@@ -281,16 +281,36 @@ interface Asker {
   isAsked(clause: ElementId, context: ElementId | undefined): boolean;
 }
 
+/** What the requirements of a model say, and of whom. */
+interface Sayings extends ReturnType<typeof sayers> {
+  onEvery: ReadonlySet<ElementId>;
+  /** Those that have a subject whose type is known: one that has none is asked as it is written. */
+  isOfType: ReadonlySet<ElementId>;
+  /** The definitions of which there is a requirement. */
+  hasIts: ReadonlySet<ElementId>;
+}
+const sayings = new WeakMap<Model, { rev: number; of: Sayings }>();
+/** It is read once for all that is asked of `model`. */
+function sayingsOf(model: Model): Sayings {
+  const hit = sayings.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.of;
+  const contracts = contractsOf(model);
+  const of: Sayings = {
+    ...sayers(model, contracts),
+    onEvery: new Set(onTypes(model, contracts).map((c) => c.id)),
+    isOfType: new Set(contracts.filter((c) => c.subject?.typeId != null).map((c) => c.id)),
+    hasIts: new Set(contracts.flatMap((c) => (model.get(c.id)?.eClass === 'RequirementUsage' ? generalizationsOf(model, c.id).filter(isType).map((g) => g.id) : []))),
+  };
+  sayings.set(model, { rev: model.rev, of });
+  return of;
+}
+
 /** The rule every command goes by, `verify` over its rows and `check` over what it reads: `read` has each clause and each context it is read in. */
 function asker(model: Model, read: readonly { clause: ElementId; context: ElementId }[]): Asker {
   const satisfies = satisfyNaming(model);
-  const contracts = contractsOf(model);
   const isBound = (id: ElementId): boolean => model.get(id)?.eClass === 'RequirementUsage' && aboutOneNamed(model, id);
   const definitions = sharedDefinitions(model);
-  const { of: saidBy, inOthers } = sayers(model, contracts);
-  const onEvery = new Set(onTypes(model, contracts).map((c) => c.id));
-  /** Has it a subject whose type is known? One that has none is asked as it is written. */
-  const isOfType = new Set(contracts.filter((c) => c.subject?.typeId != null).map((c) => c.id));
+  const { of: saidBy, inOthers, onEvery, isOfType, hasIts } = sayingsOf(model);
   /** The part a context asks of, and the body it asks with: two that differ in the body are two questions. */
   const questionOf = (context: ElementId): string | undefined => {
     const satisfy = model.get(context);
@@ -335,7 +355,6 @@ function asker(model: Model, read: readonly { clause: ElementId; context: Elemen
     return (isBound(id) || onEvery.has(id)) && readsAt(id, clause) === context;
   };
   const namesOne = (id: ElementId): boolean => satisfies.has(id) || isBound(id);
-  const hasIts = new Set(contracts.flatMap((c) => (model.get(c.id)?.eClass === 'RequirementUsage' ? generalizationsOf(model, c.id).filter(isType).map((g) => g.id) : [])));
   const isAsked = (clause: ElementId, at: ElementId | undefined): boolean => {
     const context = at === undefined ? undefined : model.get(at);
     // What the body says of a `satisfy` that is asked at the places it names.

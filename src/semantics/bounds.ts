@@ -97,7 +97,7 @@ import {
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
 import { askedAmong, askedByName, type AskedByName } from './asked-of';
-import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
+import { askedReadings, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
 import { isPackage, isPlainName, Named, namesIn, spelledName } from './asked-names';
 import { isBindingEdge } from './connectors';
 import { requirementReadings } from './requirement-readings';
@@ -532,7 +532,7 @@ function requirementAssertion(
 /* ──────────────────────────────── the run ────────────────────────────────── */
 
 /** Everything a run needs before a solver is involved. */
-interface Prepared {
+export interface Prepared {
   measure: MeasureRef | null;
   /** The name the relations read it by: its type's, where the model states one number for all of these. */
   symbol: string;
@@ -720,44 +720,53 @@ function worklistOnce(model: Model): readonly Obligation[] {
  * there is no solver: a tool-absent run still has to name the measure it did
  * not bound and the axiom set it would have bounded it over.
  */
-export function prepareBounds(
-  model: Model,
-  opts: {
-    measureId: ElementId;
-    measureSymbol?: string;
-    measureSpelling?: string;
-    free?: ReadonlySet<string>;
-    freeAll?: boolean;
-    withRequirements?: boolean;
-    /** The worklist read at revision `rowsRev`, as {@link BoundsOptions.rows}. */
-    rows?: readonly Obligation[];
-    rowsRev?: number;
-    /** It is asked only whether there can be this thing, beside another ({@link Prepared.alongside}). */
-    isAlongside?: boolean;
-    /** Of the requirements, these alone. */
-    among?: ReadonlySet<ElementId>;
-    /** What is withheld for what is said of another part alone is asked ({@link ./asked-back}). */
-    back?: Back;
-  },
-): Prepared {
+export function prepareBounds(model: Model, opts: PrepareOptions): Prepared {
+  return prepareEach(model, [opts])[0]!;
+}
+
+export interface PrepareOptions {
+  measureId: ElementId;
+  measureSymbol?: string;
+  measureSpelling?: string;
+  free?: ReadonlySet<string>;
+  freeAll?: boolean;
+  withRequirements?: boolean;
+  /** The worklist read at revision `rowsRev`, as {@link BoundsOptions.rows}. */
+  rows?: readonly Obligation[];
+  rowsRev?: number;
+  /** It is asked only whether there can be this thing, beside another ({@link Prepared.alongside}). */
+  isAlongside?: boolean;
+  /** Of the requirements, these alone. */
+  among?: ReadonlySet<ElementId>;
+  /** What is withheld for what is said of another part alone is asked ({@link ./asked-back}). */
+  back?: Back;
+}
+
+/**
+ * {@link prepareBounds} for each of `all`, which release the same and take the same back. One reading is made for all of them, with what
+ * is asked of each beside the model, and its worklist is made once: that is what a question spends its time on.
+ */
+export function prepareEach(model: Model, all: readonly PrepareOptions[]): Prepared[] {
+  const [common] = all;
+  if (common === undefined) return [];
   // A caller's rows are used only if they are this model's own default worklist
   // at its current revision; any others are read afresh (C-F4).
   const stated =
-    opts.rows !== undefined && opts.rowsRev === model.rev && isCurrentWorklist(model, opts.rows)
-      ? opts.rows
+    common.rows !== undefined && common.rowsRev === model.rev && isCurrentWorklist(model, common.rows)
+      ? common.rows
       : worklistOnce(model);
 
-  const held = opts.freeAll === true ? limitsHeld(model, stated) : model;
-  if (held !== model) return prepareBounds(held, { ...opts, rows: undefined });
+  const held = common.freeAll === true ? limitsHeld(model, stated) : model;
+  if (held !== model) return prepareEach(held, all.map((opts) => ({ ...opts, rows: undefined })));
 
   // THE RELEASE. `--free F` drops the axiom that PINS F, exactly as it does in
   // `verify`; `--free all` drops every feature value the file states, which is
   // the mode `consistency` runs in by default. Nothing else is dropped: a
   // `bind` edge and an `assert constraint` are separate statements about the
   // design and deleting them would widen the space past what was asked for.
-  const names = new Set<string>(opts.free ?? []);
+  const names = new Set<string>(common.free ?? []);
   const literals = new Set<ElementId>();
-  if (opts.freeAll === true) {
+  if (common.freeAll === true) {
     // `all` is every value the file STATES — a closed expression — and not
     // every feature-value row: `mtow = emptyMass + payload` says how the model
     // COMPUTES a quantity, and releasing it would answer over a design that has
@@ -771,42 +780,51 @@ export function prepareBounds(
   }
   const released = [...names].sort();
 
-  // The value it is written as and no other: `s.w.dia`, where what it is there is not read, is not that of any W. A name alone says of
-  // no thing whose value it is: it is that of the one it is unique for.
-  const isWhose = opts.measureSpelling !== undefined && opts.measureSpelling !== model.qualifiedName(opts.measureId) && namesIn(opts.measureSpelling).length > 1;
-  const spelled = [opts.measureSpelling, ...(isWhose ? [] : [opts.measureSymbol, spelledName(model, opts.measureId)])].find((name) => name !== undefined && (placeNamed(model, name) ?? valueNamed(model, name)) !== undefined);
-  // Asked whether there can be one of a type, the type is the place.
-  const asType = opts.isAlongside === true && isDefinition(model.require(opts.measureId).eClass) ? model.require(opts.measureId) : undefined;
-  const place = asType !== undefined ? { root: asType, path: '', feature: asType } : spelled === undefined ? undefined : placeNamed(model, spelled);
   const contracts = contractsOf(model);
-  const isAsked = (c: Contract): boolean => (opts.withRequirements === true && opts.among?.has(c.id) !== false) || assertsOfSubject(model, c.id);
-  // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
-  const onEvery = onTypes(model, contracts).filter(isAsked);
-  const asks = new Set(contracts.filter(isAsked).map((c) => c.id));
   const byName = askedByName(model, true);
-  const named: Pick<AskedByName, 'of' | 'isPlaced'> = { isPlaced: byName.isPlaced, of: (root) => { const { at, open } = byName.of(root); return { at: at.filter((x) => asks.has(x.requirement)), open: open.filter((x) => asks.has(x.requirement)) }; } };
-  const others: ElementId[] = [];
-  let numbersOf: ElementId[] = [];
+  const ofTypes = onTypes(model, contracts);
+  const questions = all.map((opts) => {
+    // The value it is written as and no other: `s.w.dia`, where what it is there is not read, is not that of any W. A name alone says of
+    // no thing whose value it is: it is that of the one it is unique for.
+    const isWhose = opts.measureSpelling !== undefined && opts.measureSpelling !== model.qualifiedName(opts.measureId) && namesIn(opts.measureSpelling).length > 1;
+    const spelled = [opts.measureSpelling, ...(isWhose ? [] : [opts.measureSymbol, spelledName(model, opts.measureId)])].find((name) => name !== undefined && (placeNamed(model, name) ?? valueNamed(model, name)) !== undefined);
+    // Asked whether there can be one of a type, the type is the place.
+    const asType = opts.isAlongside === true && isDefinition(model.require(opts.measureId).eClass) ? model.require(opts.measureId) : undefined;
+    const place: Place | undefined = asType !== undefined ? { root: asType, path: '', feature: asType } : spelled === undefined ? undefined : placeNamed(model, spelled);
+    const isAsked = (c: Contract): boolean => (opts.withRequirements === true && opts.among?.has(c.id) !== false) || assertsOfSubject(model, c.id);
+    // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
+    const requirements = ofTypes.filter(isAsked);
+    const asks = new Set(contracts.filter(isAsked).map((c) => c.id));
+    const named: Pick<AskedByName, 'of' | 'isPlaced'> = { isPlaced: byName.isPlaced, of: (root) => { const { at, open } = byName.of(root); return { at: at.filter((x) => asks.has(x.requirement)), open: open.filter((x) => asks.has(x.requirement)) }; } };
+    return { opts, place, requirements, named, others: [] as ElementId[], read: [] as ElementId[], prepared: undefined as Prepared | undefined };
+  });
   for (;;) {
-    const asked: AskedReading = place === undefined ? { model, roots: [], read: new Set(), asked: new Map(), askedOf: new Set(), onEvery: new Set(), open: [], isPlaced: () => false } : askedReading(model, place.root, others, numbersOf, onEvery, named);
-    const whole = asked.roots.filter((id) => isThing(asked.model.require(id)));
-    const worklist = { whole, measured: opts.measureId };
-    const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
-    const reading = run?.model ?? asked.model;
-    const rows = askedBack(reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows, opts.back, released.length > 0);
-    const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names, releasedOf: new Set(literals) };
-    const prepared = gather(model, stated, read, place, contracts, opts, released);
-    // Nothing is asked for twice: without a place nothing is taken in, and what is asked for stays asked for.
-    const isNew = (id: ElementId): boolean => !others.includes(id) && !numbersOf.includes(id);
-    if (!prepared.more.some((id) => !others.includes(id)) && !prepared.read.some(isNew)) {
-      const others = (opts.isAlongside === true ? [] : prepared.others).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
-      const lenders = (opts.isAlongside === true ? [] : prepared.lending).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
+    const left = questions.filter((q) => q.prepared === undefined);
+    if (left.length === 0) return questions.map((q) => q.prepared!);
+    const placed = askedReadings(model, left.flatMap((q) => (q.place === undefined ? [] : [{ root: q.place.root, others: q.others, read: q.read, requirements: q.requirements, named: q.named }])));
+    const made = placed[0]?.model ?? model;
+    const whole = [...new Set(placed.flatMap((r) => r.roots))].filter((id) => isThing(made.require(id)));
+    const worklist = { whole, ...(left.length === 1 ? { measured: left[0]!.opts.measureId } : {}) };
+    const run = names.size === 0 ? undefined : releasedRows(made, [...stated], names, { ids: literals, worklist });
+    const reading = run?.model ?? made;
+    const rows = askedBack(reading === model && whole.length === 0 ? stated : reading === made ? obligationsOf(reading, worklist) : run!.rows, common.back, released.length > 0);
+    for (const q of left) {
+      const { opts, place } = q;
+      const asked: AskedReading = { ...(place === undefined ? { roots: [], read: new Set(), asked: new Map(), askedOf: new Set(), onEvery: new Set(), open: [], isPlaced: () => false } : placed.shift()!), model: reading };
+      const read = { ...asked, rows: readByType(asked, rows), free: run?.free ?? names, releasedOf: new Set(literals) };
+      const prepared = gather(model, stated, read, place, contracts, opts, released);
+      // Nothing is asked for twice: without a place nothing is taken in, and what is asked for stays asked for.
+      const isNew = (id: ElementId): boolean => !q.others.includes(id) && !q.read.includes(id);
+      if (prepared.more.some((id) => !q.others.includes(id)) || prepared.read.some(isNew)) {
+        q.others.push(...prepared.more);
+        q.read = [...q.read, ...prepared.read].filter((id) => !q.others.includes(id));
+        continue;
+      }
+      const beside = (ids: readonly ElementId[]): Prepared[] => (opts.isAlongside === true ? [] : ids).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
       const misread = opts.isAlongside === true || place === undefined ? undefined : misreadMeasure(model, place);
       const relevantRefusals = misread === undefined ? prepared.relevantRefusals : [...prepared.relevantRefusals, { id: place!.feature.id, qualifiedName: opts.measureSpelling ?? model.qualifiedName(opts.measureId), expression: place!.path, reason: 'unread-definition' as const, detail: misread }];
-      return { ...prepared, relevantRefusals, alongside: others, lenders };
+      q.prepared = { ...prepared, relevantRefusals, alongside: beside(prepared.others), lenders: beside(prepared.lending) };
     }
-    others.push(...prepared.more);
-    numbersOf = [...numbersOf, ...prepared.read].filter((id) => !others.includes(id));
   }
 }
 

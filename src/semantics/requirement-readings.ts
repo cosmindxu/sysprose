@@ -60,8 +60,16 @@ export function satisfyNaming(model: Model): ReadonlyMap<ElementId, readonly Ele
   return of;
 }
 
+const byOthers = new WeakMap<readonly Contract[], { model: Model; rev: number; ids: ReadonlySet<ElementId> }>();
 /** The requirements that are asked by those that specialise them, or by none. */
-export function askedByOthers(model: Model, contracts: readonly Contract[]): Set<ElementId> {
+export function askedByOthers(model: Model, contracts: readonly Contract[]): ReadonlySet<ElementId> {
+  const hit = byOthers.get(contracts);
+  if (hit !== undefined && hit.model === model && hit.rev === model.rev) return hit.ids;
+  const ids = findAskedByOthers(model, contracts);
+  byOthers.set(contracts, { model, rev: model.rev, ids });
+  return ids;
+}
+function findAskedByOthers(model: Model, contracts: readonly Contract[]): Set<ElementId> {
   const out = new Set<ElementId>();
   const satisfied = new Set([...model.all()].flatMap((e) => (e.eClass === 'Satisfy' ? (e.target ?? []) : [])));
   const subjects = new Map(contracts.map((c) => [c.id, c.subject?.typeId]));
