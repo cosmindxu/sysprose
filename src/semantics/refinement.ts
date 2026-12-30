@@ -69,7 +69,7 @@
  * rather than a fallback to anything.
  */
 
-import { isUsage, refSegments, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isUsage, refSegments, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { splitQualified } from '@core/names';
 import {
   bindingEquivalenceClasses,
@@ -1106,16 +1106,15 @@ function readWithin(model: Model, prepared: Prepared, d: Decomposition, made: re
   const scope = scopeOf(model, prepared, d);
   // What the system is made of: a part elsewhere that something is compared with is the one the file has.
   const isPartOf = (place: string): boolean => place !== at && (place.startsWith(`${at}::`) || contracts.some((c, i) => i > 0 && c.at?.place === place));
-  const isOther = (place: string): boolean => isPartOf(place) && isReplaced(contracts.slice(1), place);
   // What a fact names of one of several is read of it too.
-  const plainly = readWithFacts(model, prepared, contracts, wired, false, undefined, isOther);
+  const plainly = readWithFacts(model, prepared, contracts, wired, false, undefined, isPartOf);
   const byFacts = plainly.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName));
   const each = saidOfEach(model, scope, contracts, wired({ facts: [], joining: [], parts: [], roots: new Map(), variants: new Set() }), byFacts);
   const all = each === undefined ? plainly
     : readWithFacts(model, prepared, [...each.contracts, ...each.again.map((a) => a.contract)], (stated) => {
         const gamma = each.gamma(wired(stated, each.contracts));
         return [...gamma, ...alikeRows(model, scope, alike, [...clausesOf([...each.contracts, ...each.again.map((a) => a.contract)]), ...gamma.map(({ g }) => g.row)], stated.facts)];
-      }, false, each.facts, isOther);
+      }, false, each.facts, isPartOf);
   const isSaidThere = (f: Fact): boolean => there(f.place) && isThere(f) && (f.about ?? []).every(there);
   const read = { ...all, contracts: each === undefined ? all.contracts : withAgain(all.contracts, contracts.length, each.again.map((a) => a.of)), gamma: all.gamma.filter((g) => isThere(g.row.row)), facts: all.facts.filter(isSaidThere), rest: { facts: all.rest.facts.filter(isSaidThere), gamma: all.rest.gamma.filter((g) => isThere(g.row.row)) } };
   const [system, ...components] = read.contracts as [EncodedContract, ...EncodedContract[]];
@@ -1125,7 +1124,7 @@ function readWithin(model: Model, prepared: Prepared, d: Decomposition, made: re
     promised: components,
     asked: [system, ...components],
   });
-  return { system, components, gamma: gammaFor(read.gamma, read.contracts, facts?.sure ?? []), facts, misread: [...read.shared.values()], chosen: read.stated.filter((f) => f.kind === 'value' && !f.soft && f.said !== true && isOther(f.place) && f.refusal === undefined) };
+  return { system, components, gamma: gammaFor(read.gamma, read.contracts, facts?.sure ?? []), facts, misread: [...read.shared.values()], chosen: read.stated.filter((f) => f.kind === 'value' && !f.soft && f.said !== true && isPartOf(f.place) && f.refusal === undefined) };
 }
 
 /** What holds the parts a question is about, its name, and whether something is said of a value of a part of it, but by the promises `dropped`. */
@@ -1384,7 +1383,7 @@ function toldIn(model: Model, prepared: Prepared, d: Decomposition, dropped: Rea
     const settled = (of: string): string => prepared.facts.settledPart(of);
     clauses ??= new Set(readNames(clausesOf(apartByPart(model, d.components.filter((c, i) => !c.byThat && !dropped.has(i)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, rebase)), [], 'all', settled).contracts)).map((n) => n.name));
     if (clauses.has(`${place}::${value}`)) return true;
-    wired ??= new Set(apartByPart(model, [], gammaWhere(model, prepared.gamma.encoded, rebase).map((g) => ({ g, rebase })), 'all', settled).gamma.flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
+    wired ??= new Set(apartByPart(model, [], gammaWhere(model, saidOfOwn(model, prepared.gamma.encoded, kindsOf(model, holder)), rebase).map((g) => ({ g, rebase })), 'all', settled).gamma.flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
     if (wired.has(`${place}::${value}`)) return true;
     const name = `${place}::${value}`;
     const part = featureAt(model, holder, name.slice(at.length + 2).split('::'));
@@ -1412,8 +1411,8 @@ function gammaAround(model: Model, prepared: Prepared, stated: Stated, except?: 
  *    for one, it would make the promise the model lacks look unneeded. So where it alone excludes every counterexample, nothing is said,
  *    and it is named.
  *  - A DESIGN POINT, and not read at all: a number a part states for a feature of its own, by `=` or by `default`, written out or
- *    worked out from numbers with `=` of that part alone (`y = k * 1.0` with `k = 3.0`), unless it is a parameter: one that a formula beside it reads and no promise, wiring or what is owed speaks of; or of a part nobody promises
- *    anything of, which is what the model says it is ({@link isReplaced}). The question is about every part that keeps its promises, and not about the one the file holds:
+ *    worked out from numbers with `=` of that part alone (`y = k * 1.0` with `k = 3.0`), unless it is a parameter: one that a formula beside it reads, or any
+ *    formula where nobody promises anything of the part ({@link isReplaced}), and no promise, wiring or what is owed speaks of. The question is about every part that keeps its promises, and not about the one the file holds:
  *    one that promises `y <= 3` may have 3, whatever stands there today. So it neither proves nor stands against a counterexample.
  *  - What is UNREAD may exclude a counterexample as well, and is named.
  *
@@ -1639,7 +1638,7 @@ function readWithFacts(model: Model, prepared: Prepared, contracts: readonly Enc
   }
 }
 
-/** Is any other asked about in the place of the part `place`? A part nobody promises anything of is what the model says it is. */
+/** May another that keeps a promise stand in the place of the part `place`? Of one nobody promises anything of a formula reads the numbers it has. */
 const isReplaced = (promised: readonly EncodedContract[], place: string): boolean =>
   promised.some((c) => c.at !== undefined && (place === c.at.place || place.startsWith(`${c.at.place}::`) || c.at.place.startsWith(`${place}::`)));
 
@@ -1663,7 +1662,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // One that a formula or an assert beside it reads, and nobody else speaks of, is a parameter of that, whether or not anything reads
   // the formula.
   const partOf = (f: Fact): string => f.part ?? f.place;
-  const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
+  const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && (partOf(g) === partOf(f) || !isReplaced(of.promised, f.place)) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
   // Worked out from numbers that stand: what reads a `default` is a formula of what another part may give anew.
   const mayDiffer = new Set(read.facts.filter((f) => f.soft && f.of !== undefined).map((f) => f.of!));
   for (let grew = true; grew; ) {
@@ -1671,7 +1670,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     for (const f of read.facts) if (f.of !== undefined && !mayDiffer.has(f.of) && f.vars.some((v) => v.qualifiedName !== f.of && mayDiffer.has(v.qualifiedName))) grew = mayDiffer.add(f.of) !== undefined;
   }
   const isNumber = (f: Fact): boolean => prepared.facts.isPlain(f) || (isPlain(f) && !f.vars.some((v) => v.qualifiedName !== f.of && mayDiffer.has(v.qualifiedName)));
-  const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && isNumber(f) && isReplaced(of.promised, f.place) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
+  const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && isNumber(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
   const symbols = [...new Set([...readNames([...clausesOf(read.contracts), ...read.gamma.map((g) => g.row)]).map((n) => n.name), ...read.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName))])];
   const within = (names: readonly string[]): string[] => symbols.filter((x) => names.some((n) => x === n || x.startsWith(`${n}::`)));
   const { isSystem } = of;
@@ -2349,7 +2348,7 @@ interface StatedGamma {
  * read: S0's `bind t = c.y` holds of the p of A for `part p : S0`, as of S0.
  */
 function gammaIn(model: Model, gamma: readonly EncodedGamma[], part: ElementRecord, at: string, rebase: (name: string) => string, contracts: readonly EncodedContract[], beside: readonly string[] = []): StatedGamma[] {
-  const out = gammaWhere(model, gamma, rebase).map((g): StatedGamma => ({ g, rebase }));
+  const out = gammaWhere(model, saidOfOwn(model, gamma, kindsOf(model, part)), rebase).map((g): StatedGamma => ({ g, rebase }));
   const seen = new Set([at]);
   const within = new Map<ElementId, Set<ElementId>>();
   const statedIn = (g: EncodedGamma): Set<ElementId> => {
@@ -2381,27 +2380,47 @@ function gammaIn(model: Model, gamma: readonly EncodedGamma[], part: ElementReco
       }
     }
   }
-  return out;
+  return [...new Map(out.map((s) => [keyOfGamma(s.g), s] as const).reverse()).values()].reverse();
 }
+
+/** One equality at one place is one, however it was come to. */
+const keyOfGamma = (g: EncodedGamma): string => [g.edge.kind, g.row.row.baseId, ...g.row.row.vars.map((v) => v.qualifiedName)].join('\n');
+
+/** `g` with each of its names as `to` has it. */
+function movedTo(model: Model, g: EncodedGamma, to: (v: ContractVariable) => string): EncodedGamma {
+  const { row } = g.row;
+  const vars = row.vars.map((v) => named(model, v, to(v)));
+  if (vars.every((v, i) => v === row.vars[i])) return g;
+  const from = ORIGIN.get(row);
+  const again: RelationRow = { ...row, vars };
+  if (from !== undefined) ORIGIN.set(again, from);
+  return { edge: edgeNamed(g.edge, vars), row: encodeRow(again) };
+}
+
+/**
+ * `gamma` as it is said of what it is written in, where that is none of `kinds`: a special S2 of S, or a part `s1 : S`, that says
+ * `bind d.u = c.m` says it of its own d and c. The names are those S and its generals gave them, and so would be taken for S's.
+ */
+function saidOfOwn(model: Model, gamma: readonly EncodedGamma[], kinds: ReadonlySet<ElementId>): EncodedGamma[] {
+  const readings = new Map<ElementId, (name: string) => string>();
+  return gamma.map((g) => {
+    const by = model.has(g.row.row.baseId) ? model.ancestors(g.row.row.baseId).find((a) => isDefinition(a.eClass) || isUsage(a.eClass)) : undefined;
+    if (by === undefined || kinds.has(by.id)) return g;
+    if (!readings.has(by.id)) readings.set(by.id, inSystem(model, by, effectiveQualifiedName(model, by.id)));
+    return movedTo(model, g, (v) => readings.get(by.id)!(v.qualifiedName));
+  });
+}
+const kindsOf = (model: Model, part: ElementRecord): Set<ElementId> => new Set([part, ...generalizationsOf(model, part.id)].filter((g) => g.attrs.isLibrary !== true).map((g) => g.id));
 
 /** `gamma` with what a type of the system joins joined in the system, each equality once. */
 function gammaWhere(model: Model, gamma: readonly EncodedGamma[], rebase: (name: string) => string): EncodedGamma[] {
   const seen = new Set<string>();
   const out: EncodedGamma[] = [];
-  const key = (g: EncodedGamma): string => [g.edge.kind, g.row.row.baseId, ...g.row.row.vars.map((v) => v.qualifiedName)].join('\n');
-  const moved = gamma.map((g) => {
-    const { row } = g.row;
-    const from = ORIGIN.get(row);
-    const vars = row.vars.map((v) => named(model, v, v.instance === undefined && model.get(v.featureId)?.attrs.value !== undefined ? v.qualifiedName : rebase(v.qualifiedName)));
-    if (vars.every((v, i) => v === row.vars[i])) return g;
-    const again: RelationRow = { ...row, vars };
-    if (from !== undefined) ORIGIN.set(again, from);
-    return { edge: edgeNamed(g.edge, vars), row: encodeRow(again) };
-  });
+  const moved = gamma.map((g) => movedTo(model, g, (v) => (v.instance === undefined && model.get(v.featureId)?.attrs.value !== undefined ? v.qualifiedName : rebase(v.qualifiedName))));
   // Those the model states at the system itself first: a type's says the same again.
   for (const g of [...moved.filter((g, i) => g === gamma[i]), ...moved.filter((g, i) => g !== gamma[i])]) {
-    if (seen.has(key(g))) continue;
-    seen.add(key(g));
+    if (seen.has(keyOfGamma(g))) continue;
+    seen.add(keyOfGamma(g));
     out.push(g);
   }
   return out;
@@ -2985,7 +3004,8 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
   // Of any one that is of the subject's type.
   const subjects = [...new Set(stated.flatMap((c) => c.contract.subject?.typeId ?? []))];
   const names = new Set(subjects.map((id) => effectiveQualifiedName(model, id)));
-  const wired = prepared.gamma.encoded.map((g): StatedGamma => ({ g, rebase: (name) => name }));
+  const kinds = new Set(subjects.flatMap((id) => [...kindsOf(model, model.require(id))]));
+  const wired = saidOfOwn(model, prepared.gamma.encoded, kinds).map((g): StatedGamma => ({ g, rebase: (name) => name }));
   // What they are about is itself what is made, with all its parts.
   const isMade = (place: string): boolean => [...names].some((n) => place === n || place.startsWith(`${n}::`));
   const root = subjects.length === 1 ? model.get(subjects[0]!) : undefined;
@@ -2995,11 +3015,10 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
     const each = scope && saidOfEach(model, scope, stated, wired);
     // What holds what it speaks of may join its values too.
     const around = (of: Stated): StatedGamma[] => [...wired, ...gammaAround(model, prepared, of)];
-    const isOther = (place: string): boolean => isMade(place) && isReplaced(stated.slice(1), place);
-    const all = each === undefined ? readWithFacts(model, prepared, stated, around, false, undefined, isOther) : readWithFacts(model, prepared, [...each.contracts, ...each.again.map((a) => a.contract)], (of) => {
+    const all = each === undefined ? readWithFacts(model, prepared, stated, around, false, undefined, isMade) : readWithFacts(model, prepared, [...each.contracts, ...each.again.map((a) => a.contract)], (of) => {
       const gamma = each.gamma(around(of));
       return [...gamma, ...alikeRows(model, scope!, alike, [...clausesOf([...each.contracts, ...each.again.map((a) => a.contract)]), ...gamma.map(({ g }) => g.row)], of.facts)];
-    }, false, each.facts, isOther);
+    }, false, each.facts, isMade);
     const contracts = each === undefined ? all.contracts : withAgain(all.contracts, stated.length, each.again.map((a) => a.of));
     const [system, ...components] = contracts as [EncodedContract, ...EncodedContract[]];
     const facts = sortFacts(model, prepared, { ...all, contracts }, { isSystem: (place) => names.has(place), isMade, promised: components, asked: contracts });
@@ -5820,7 +5839,7 @@ function promisedParts(model: Model, prepared: Prepared, withLetter: boolean): {
   const satisfiers = new Map(prepared.contracts.map((c) => [c.id, new Set(satisfiersOf(model, c).map((p) => p.id))]));
   const found: { c: EncodedContract; order: number; heir: boolean; asked?: readonly ElementRecord[] }[] = [];
   const loose: Component[] = [];
-  const within: ((stated: Stated) => StatedGamma[])[] = [() => prepared.gamma.encoded.map((g) => ({ g, rebase: (name: string) => name })), (stated) => gammaAround(model, prepared, { ...stated, roots: new Map([...stated.roots].filter(([name]) => !systems.has(name))) })];
+  const within: ((stated: Stated) => StatedGamma[])[] = [() => saidOfOwn(model, prepared.gamma.encoded, new Set()).map((g) => ({ g, rebase: (name: string) => name })), (stated) => gammaAround(model, prepared, { ...stated, roots: new Map([...stated.roots].filter(([name]) => !systems.has(name))) })];
   const systems = new Set<string>();
   for (const root of roots.values()) {
     const here = promises.of(root);
@@ -5928,7 +5947,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
   // What a system asserts is its own; what a part asserts that something is promised of, or that is in one, is no promise of it.
   const promisedAt = new Set([...partEnc, ...interfaceEnc].flatMap((c) => c.at?.place ?? []));
   const isMade = (place: string): boolean => !systems.has(place) || promisedAt.has(place);
-  const apart = readWithFacts(model, prepared, [...partEnc, ...interfaceEnc], gammaOf, true, undefined, (place) => isMade(place) && isReplaced([...partEnc, ...interfaceEnc], place));
+  const apart = readWithFacts(model, prepared, [...partEnc, ...interfaceEnc], gammaOf, true, undefined, isMade);
   const enc = apart.contracts;
   const factsAll = sortFacts(model, prepared, apart, { isSystem: (place) => systems.has(place) && !promisedAt.has(place), isMade, promised: enc, asked: enc });
   // What the text states once is said of each system it is of, and once of each.

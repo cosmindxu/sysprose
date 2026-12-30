@@ -106,7 +106,6 @@ describe('a number of a part nobody promises anything of', () => {
   it.each([
     ['a default', 'attribute v : Real default = 1.0;', undefined],
     ['a default, of a part of its own', 'attribute v : Real default = 1.0;', 'part r : L; attribute t : Real = c.y + r.v;'],
-    ['fixed, and bound to one of the system', 'attribute v : Real = 1.0;', 'ref part r : L; attribute k : Real; bind k = r.v; attribute t : Real = c.y + k;'],
   ])('is not left aside: %s', async (_name, L, S) => {
     const { words, said } = await outcome(L, S);
     expect(words).toEqual(['inconclusive', 'inconclusive']);
@@ -123,9 +122,40 @@ describe('a number of a part nobody promises anything of', () => {
     expect(words).toEqual(['not-refined', 'top-event-open']);
     expect(said).toContain('P::S::r::v = 9');
   });
-  it('and is left aside where something is promised of the part, as another that keeps the promise may be in its place', async () => {
-    const { words, said } = await outcome('attribute v : Real = 1.0;', undefined, 'requirement ofr { subject l : L; require constraint { l.v <= 9.0 } } satisfy ofr by S::r;');
+  it.each([
+    ['something is promised of the part, as another that keeps the promise may be in its place', undefined, 'requirement ofr { subject l : L; require constraint { l.v <= 9.0 } } satisfy ofr by S::r;'],
+    ['no formula reads it, but a binding', 'ref part r : L; attribute k : Real; bind k = r.v; attribute t : Real = c.y + k;', undefined],
+  ])('and is left aside, and named, where %s', async (_name, S, more) => {
+    const { words, said } = await outcome('attribute v : Real = 1.0;', S, more);
     expect(words).toEqual(['not-refined', 'top-event-open']);
     expect(said).toContain('it leaves `v == 1');
+  });
+});
+
+describe('what a special of the system, or one part that is such a one, says of itself', () => {
+  // c's m has to be 2 and may be anything below 9: not refined. What binds m == 4 to u == 3 cannot be, and is no S but one of its own.
+  const of = async (more: string, asked = 'S') => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; part def C { attribute m : Real; attribute u : Real = 3.0; } part def S0 { part c : C; part d : C; }
+      part def S :> S0 { part :>> c { attribute :>> m = 4.0; } } ${more}
+      requirement Sub { subject x : C; require constraint { x.m < 9.0 } } satisfy Sub by S0::c; requirement Top { subject x : S0; require constraint { x.c.m == 2.0 } } satisfy Top by ${asked}; }`, { fileName: 'p.sysml' });
+    return [(await refinementReport(model!)).groups[0]!.outcome, (await faultTreeReport(model!)).groups[0]!.outcome];
+  };
+  it.each([
+    ['a type', 'part def S2 :> S { bind d.u = c.m; }'],
+    ['one part', 'part s1 : S { bind d.u = c.m; }'],
+    ['a part of another', 'part def X { part p : S { bind d.u = c.m; } }'],
+  ])('is not said of the system: %s', async (_name, more) => {
+    expect(await of(more)).toEqual(['not-refined', 'top-event-open']);
+  });
+  it('and is said of that one', async () => {
+    expect(await of('part def S2 :> S { bind d.u = c.m; }', 'S2')).toEqual(['vacuous', 'vacuous']);
+  });
+  it('and in a derived requirement too', async () => {
+    const derived = async (on: string): Promise<string> => {
+      const { model } = await loadModelText(`package P { private import ScalarValues::*; part def C { attribute y : Real; } part def S0 { part c : C; part d : C; } part def S :> S0 { part :>> c { attribute z : Real; } } part def S2 :> S { bind d.y = c.y; }
+        requirement Top { subject x : ${on}; require constraint { x.c.y <= 1.0 } } requirement Low { subject x : ${on}; require constraint { x.d.y <= 1.0 } } derive requirement Low from Top; }`, { fileName: 'p.sysml' });
+      return (await refinementReport(model!, { via: 'derive' })).groups[0]!.outcome;
+    };
+    expect([await derived('S'), await derived('S2')]).toEqual(['not-refined', 'refined']);
   });
 });

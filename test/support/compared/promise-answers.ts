@@ -84,7 +84,7 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
  * fact breaks it. With `more`, one thing more is asserted in a way that is easily overlooked. A proof does not rest on what is asserted by a
  * function nobody reads, and stands beside it whatever that says. And an answer withheld is counted as lost where there is one by the promises, the values and the system's asserts.
  */
-export async function compareStated(seeds: Seeds, more = false): Promise<Compared> {
+export async function compareStated(seeds: Seeds, more = false, specials = false): Promise<Compared> {
   const tally = new Tally('refinement');
   /** What is so: by all that is stated, and by what may be used. */
   const truth = (c: Stated, kept: (p: Stated['promises'][number]) => boolean = () => true): 'yes' | 'no' | 'neither' => {
@@ -111,7 +111,7 @@ export async function compareStated(seeds: Seeds, more = false): Promise<Compare
     } else if (right !== 'no') tally.wrong(seed, 'FALSE REFUTATION', `${name} says ${outcome}, and no system that keeps every promise and fact breaks what is owed`, text);
   };
   const of = (part: { qualifiedName: string } | null): string => part?.qualifiedName.replace(/^P\d+::/, '') ?? '';
-  for await (const { model, drawn } of loaded(seeds, 12, (seed) => drawStated(seed, more), tally)) {
+  for await (const { model, drawn } of loaded(seeds, 12, (seed) => drawStated(seed, more, specials), tally)) {
     for (const g of (await refinementReport(model)).groups) {
       const seed = seedOf(g.system.qualifiedName);
       const c = drawn.get(seed)!;
@@ -136,7 +136,7 @@ export async function compareStated(seeds: Seeds, more = false): Promise<Compare
       }
     }
   }
-  for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawStated(seed, more); return { ...c, text: c.need }; }, tally)) {
+  for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawStated(seed, more, specials); return { ...c, text: c.need }; }, tally)) {
     for (const row of (await composeReport(model)).result?.rows ?? []) {
       if (!row.contract.qualifiedName.endsWith('::Need')) continue;
       const seed = seedOf(row.contract.qualifiedName);

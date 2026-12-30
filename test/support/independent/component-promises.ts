@@ -167,8 +167,11 @@ const HALVES = [0, 1, 2, 3, 4, 5, 2.5, 1.5];
  *
  * With `more`, one thing is asserted in a way that is easily overlooked: by a function, by the name of a constraint of a part
  * (`assert c.ok;`), or by a plain constraint in the place of an asserted one, which is that one (KerML 7.3.4.5) and so asserted.
+ *
+ * With `specials`, a type or a single part that is an S says more of its own things, and may contradict itself. That says nothing of S,
+ * of S0 or of w: not every S is one of these.
  */
-export function drawStated(seed: number, more = false): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
+export function drawStated(seed: number, more = false, specials = false): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
   const d = new Draw(seed * 32452843 + 11);
   const lit = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
   const rel = (of: Name, ops: Op[] = ['>=', '<=', '>', '<', '>=', '>=']): Relation => {
@@ -239,9 +242,16 @@ export function drawStated(seed: number, more = false): { text: string; need: st
     };
   };
   const both = !inS && d.chance(0.4);
+  const own9 = new Draw(seed * 49979687 + 7);
+  const says = (x: string): string => [...new Set(Array.from({ length: 1 + own9.upTo(3) }, () => own9.of([
+    `bind d.y = ${x}.y;`, `bind d.y = ${x}.y;`, `assert constraint { ${x}.y >= 40.0 }`, `assert constraint { d.y <= -40.0 }`, 'assert constraint { t <= -50.0 }', `assert constraint { ${x}.y == d.y + 1.0 }`,
+  ])))].join(' ');
+  const others = !specials ? '' : Array.from({ length: 1 + own9.upTo(2) }, (_, i) => own9.of([
+    `part def T${i} :> S { ${says(c)} }`, `part def T${i} :> S { ${says(c)} } part x${i} : T${i};`, `part x${i} : S { ${says(c)} }`, `part def T${i} :> S0 { ${says('c')} }`, `part def T${i} { part p : S { ${says(c)} } }`,
+  ])).join(' ');
   const names = ['S', 'w', ...(both ? ['S0'] : [])];
-  const text = `${component} ${s0} } ${s} } part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
-  const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
+  const text = `${component} ${s0} } ${s} } ${others} part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
+  const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } ${others} requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
   return { text, need: need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
 }
 
