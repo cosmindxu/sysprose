@@ -7211,11 +7211,14 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     yield;
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
     const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
-    const row = opts.fixed !== undefined ? said : withoutTwoValues(model, said);
-    const at = row.context === undefined ? undefined : writtenContext(model, row.context.contextId);
-    out.push(at === undefined || at.contextId === row.context!.contextId ? row : { ...elementsBack(model, row), context: { ...at, ...row.context!, contextId: at.contextId } });
+    out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
   }
-  if (opts.fixed !== undefined) return out;
+  // A row is asked about where it is read, and named by what is written there only after that.
+  const written = (row: NumericConstraintResult): NumericConstraintResult => {
+    const at = row.context === undefined ? undefined : writtenContext(model, row.context.contextId);
+    return at === undefined || at.contextId === row.context!.contextId ? row : { ...elementsBack(model, row), context: { ...at, ...row.context!, contextId: at.contextId } };
+  };
+  if (opts.fixed !== undefined) return out.map(written);
   const decided = out.filter((r) => r.result !== 'unknown' && r.conflict === undefined && model.get(r.context?.baseId ?? r.id) !== undefined);
   const why = valuesInDispute(model, decided.map((r) => {
     const el = model.require(r.context?.baseId ?? r.id);
@@ -7224,9 +7227,9 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
   const isDisputed = new Map(decided.flatMap((r, i) => (why[i] === undefined ? [] : [[r, why[i]] as const])));
   return out.map((r) => {
     const reason = isDisputed.get(r);
-    if (reason === undefined) return r;
+    if (reason === undefined) return written(r);
     const { imposed: _imposed, ...row } = r;
-    return { ...row, result: 'unknown', slack: null, amount: 0, reason };
+    return written({ ...row, result: 'unknown', slack: null, amount: 0, reason });
   });
 }
 
