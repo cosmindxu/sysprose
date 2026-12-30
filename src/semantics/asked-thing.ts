@@ -803,8 +803,10 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   const isOfAnother = (st: Statement): boolean => (st.contract !== undefined || !isOfNone(st.rows[0]!)) && !(symbolsIn(st.rows).some(isOfType) && namesThrough(st)) && st.rows.every((row) => {
     // What is not read may be of more than it lists.
     if (isOneValue(row) || !named.listsAll(row) || row.vars.some((v) => made.has(v.qualifiedName))) return false;
-    // What a requirement asks of another is said of that one, be its numbers given or not.
-    const open = row.vars.filter((v) => (!one.has(v.qualifiedName) || (st.contract !== undefined && isOfOther(v.qualifiedName))) && v.qualifiedName !== definedBy(row));
+    const its = row.vars.filter((v) => v.qualifiedName !== definedBy(row));
+    const notGiven = its.filter((v) => !one.has(v.qualifiedName));
+    // What a requirement asks of numbers that are all given it asks of who has these.
+    const open = notGiven.length > 0 || st.contract === undefined ? notGiven : its.filter((v) => isOfOther(v.qualifiedName));
     return open.length > 0 && open.every((v) => {
       const holder = holderOf(row, v);
       return holder !== undefined && ((isThing(holder) && !statesValue(model, holder)) || isType(holder)) && !roots.has(holder.id) && !kinds.has(holder.id);

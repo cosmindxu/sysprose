@@ -308,7 +308,8 @@ export const CASES: readonly Case[] = [
     // `bind m = s.load;` is of the part it is asked of: 50, and 1 by the default.
     says: `what the requirement binds to a value of its subject is that of the part: ${part} ${op}`,
     model: `part def T0 { attribute load : Real default = 1.0; } part ${part} requirement def RF { subject s : T0; attribute m : Real; bind m = s.load; require constraint { m ${op} 5.0 } } satisfy RF by p;`,
-    goals: { [`P::RF in P::p | m ${op} 5.0`]: word },
+    // One that has what the type has is asked by the requirement as it is written.
+    goals: { [`P::RF${part === 'p : T0;' ? '' : ' in P::p'} | m ${op} 5.0`]: word },
     broken: word === 'fails' ? 1 : 0,
     sets: [...sets],
   })),

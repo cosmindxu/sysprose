@@ -857,7 +857,7 @@ function gather(
     statements.push(...askedAmong(read.model, asked, ({ rows: them }) => {
       const row = them.find((x) => x.role === 'obligation') ?? them[0];
       return row === undefined ? undefined : { clause: row.instance?.baseId ?? row.element.id, context: row.instance?.contextId, isOfPath: row.instance?.path !== undefined };
-    }));
+    }, true));
   }
   const assertionsOf = (s: Said): Assertion[] => {
     if (s.contract !== undefined) return [requirementAssertion(s.contract, s.encoded)].flatMap((a) => a ?? []);

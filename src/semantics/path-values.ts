@@ -304,7 +304,7 @@ export function readOf(model: Model, sets: readonly { requirements: readonly Ele
 
 /** The reading `model` with the elements `more` beside its own, for a question about something the text does not write, and what they take the place of changed. */
 export function readingBeside(model: Model, more: readonly ElementRecord[], changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>> = new Map(), targets: ReadonlyMap<ElementId, readonly ElementId[]> = new Map()): Model {
-  if (more.length === 0) return model;
+  if (more.length + changes.size + targets.size === 0) return model;
   const reading = model.readingWith(changes, targets, more);
   written.set(reading, writtenModel(model));
   callsNotedAs(model, reading);

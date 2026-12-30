@@ -349,12 +349,16 @@ function asker(model: Model, read: readonly { clause: ElementId; context: Elemen
   return { satisfies, saidBy, namesOne, notAsked, isAsked };
 }
 
-/** Those of `all`, each a clause read as it is written or in a context, that somebody asks, by the rule of {@link askedRows}. */
-export function askedAmong<T>(model: Model, all: readonly T[], of: (it: T) => { clause: ElementId; context: ElementId | undefined; isOfPath: boolean } | undefined): readonly T[] {
+/**
+ * Those of `all`, each a clause read as it is written or in a context, that somebody asks, by the rule of {@link askedRows}; with
+ * `orUntold`, those too of a requirement of which it is not told who it is asked of: what may be asked of a thing leaves its ends open.
+ */
+export function askedAmong<T>(model: Model, all: readonly T[], of: (it: T) => { clause: ElementId; context: ElementId | undefined; isOfPath: boolean } | undefined, orUntold = false): readonly T[] {
   if (!namesWho(model)) return all;
   const read = all.map((it) => ({ it, at: of(it) }));
-  const { isAsked } = asker(model, read.flatMap(({ at }) => (at?.context === undefined || at.isOfPath ? [] : [{ clause: at.clause, context: at.context }])));
-  return read.filter(({ at }) => at === undefined || at.isOfPath || isAsked(at.clause, at.context)).map(({ it }) => it);
+  const { isAsked, saidBy, satisfies, notAsked } = asker(model, read.flatMap(({ at }) => (at?.context === undefined || at.isOfPath ? [] : [{ clause: at.clause, context: at.context }])));
+  const isUntold = (clause: ElementId): boolean => [...(saidBy.get(clause) ?? [])].some((id) => (satisfies.get(id) ?? []).some((s) => notAsked(id, s, clause) !== undefined));
+  return read.filter(({ at }) => at === undefined || at.isOfPath || isAsked(at.clause, at.context) || (orUntold && isUntold(at.clause))).map(({ it }) => it);
 }
 
 /** The sentence of a check that is made at the places its requirement is asked of, and not as it is written. */
