@@ -57,6 +57,7 @@ import {
 import { isDwellLabel, machineRegion } from './config';
 import { profileLines } from './profile';
 import { oneTakesSentence } from './dispatch';
+import { WAIT_SENTENCE } from './waits';
 import { BETWEEN_OPEN, DWELL_SENTENCE, EVENT_BETWEEN, environmentSentence, environmentTriggers } from './publishable';
 
 /* ───────────────────────────────── the lines ────────────────────────────── */
@@ -225,7 +226,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
   // not be evaluated and not which name was missing has to guess.
   for (const g of m.undeterminedGuards) {
     const names =
-      g.why !== undefined ? g.why : g.unresolved.length > 0 ? `no value for ${g.unresolved.join(', ')}` : 'not readable as a value';
+      g.why !== undefined ? g.why : g.unresolved.length > 0 ? `no value for ${g.unresolved.join(', ')}` : g.units ?? 'not readable as a value';
     out.push(
       line(
         'undecided',
@@ -247,6 +248,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
   for (const t of m.transitions.undecided) {
     out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${between}`, { elementId: t.id, withholds: true }));
   }
+  for (const t of m.waitsOpen ?? []) out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${WAIT_SENTENCE}`, { elementId: t.id, withholds: true }));
   for (const s of m.states.unreachable) {
     out.push(
       line('unreachable', `    unreachable  ${s.qualifiedName}`, {
@@ -285,7 +287,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
         'detail',
         `    timing       over-approximated: ${dwells.map((d) => `\`${d}\``).join(', ')} ` +
           `${dwells.length === 1 ? 'is' : 'are'} offered as ${dwells.length === 1 ? 'an event' : 'events'} at any time, ` +
-          'with no clock; a pass over it is a claim about every timing, a result that needs a dwell to elapse is not made — except `recovery`, where a literal dwell that is the only enabled one at its configuration is replayed by waiting its ticks' +
+          'with no clock, but where a shorter wait without a guard always comes before; a pass over it is a claim about every timing, a result that needs a dwell to elapse is not made — except `recovery`, where a literal dwell that is the only enabled one at its configuration is replayed by waiting its ticks' +
           (dwells.some((d) => /^at\s/.test(d)) ? '; an instant (`at`) may also have passed before the state is entered, and then its transition is never taken' : ''),
         { elementId: id },
       ),

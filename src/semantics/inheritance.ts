@@ -148,6 +148,19 @@ export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[
   return out;
 }
 
+const WRITTEN_OVER = new WeakMap<Model, { rev: number; of: Map<ElementId, ElementRecord[]> }>();
+/** The features of the file that redefine `id`, without the copies connections make of it: a port may have one on each of its parts. */
+function writtenOver(model: Model, id: ElementId): readonly ElementRecord[] {
+  let known = WRITTEN_OVER.get(model);
+  if (known?.rev !== model.rev) WRITTEN_OVER.set(model, (known = { rev: model.rev, of: new Map() }));
+  let hit = known!.of.get(id);
+  if (hit === undefined) {
+    hit = model.relationshipsTo(id).filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.source ?? []).map((s) => model.get(s)).filter((by) => by !== undefined && by.attrs.implicit !== true && by.ownerId !== null) as ElementRecord[];
+    known!.of.set(id, hit);
+  }
+  return hit;
+}
+
 /**
  * Does `typeId`, or a general of it, have another feature in the place of `f`, a feature of the model that `typeId` would inherit? It
  * does not inherit `f` then (KerML 7.3.4.5), so the name `f` declares is not `f`'s there: the feature in its place has its own.
@@ -159,16 +172,12 @@ export function isReplacedIn(model: Model, typeId: ElementId, f: ElementRecord, 
   const queue = [f.id];
   let line: ReadonlySet<ElementId> | undefined;
   for (let i = 0; i < queue.length; i++) {
-    for (const r of model.relationshipsTo(queue[i]!)) {
-      if (r.eClass !== 'Redefinition') continue;
-      for (const id of r.source ?? []) {
-        const by = model.get(id);
-        if (by === undefined || seen.has(id) || id === asker || by.attrs.implicit === true || by.ownerId === null) continue;
-        line ??= generalIdsOf(model, typeId);
-        if (by.ownerId === typeId || line.has(by.ownerId)) return true;
-        seen.add(id);
-        queue.push(id);
-      }
+    for (const by of writtenOver(model, queue[i]!)) {
+      if (seen.has(by.id) || by.id === asker) continue;
+      line ??= generalIdsOf(model, typeId);
+      if (by.ownerId === typeId || line.has(by.ownerId!)) return true;
+      seen.add(by.id);
+      queue.push(by.id);
     }
   }
   return false;

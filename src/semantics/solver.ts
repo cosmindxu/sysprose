@@ -56,6 +56,7 @@
  * implementation (no third-party solver was copied).
  */
 
+import { isStringLiteral } from '@core/strings';
 import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
 import { heldBack, statedBy } from './connected-ends';
@@ -1399,7 +1400,7 @@ function assignmentEquation(
   // solved `a = "abc"` from `e == a * 2.0` (4.5 beside a check `e == 9.0`, or
   // whatever a least-squares step picked once the check no longer stood in for
   // the definition). Nothing reads it, so nothing is solved from it.
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+  if (isStringLiteral(s)) {
     onRefused?.();
     return undefined;
   }
@@ -1769,7 +1770,7 @@ function valueEquation(
   const raw = statedValueOf(model, source);
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim();
-  if (s === '' || /^".*"$/s.test(s)) return undefined;
+  if (s === '' || isStringLiteral(s)) return undefined;
   if (source.eClass === 'CalculationUsage' && isParameterisedCalculation(model, source)) {
     onRefused?.();
     return undefined;
@@ -6397,7 +6398,7 @@ export function valueTurnsOn(model: Model, id: ElementId, moved: ReadonlySet<Ele
   const el = model.get(id);
   const value = el?.attrs.value;
   if (el === undefined || value === undefined) return true;
-  if (typeof value !== 'string' || /^"[^"]*"$/.test(value.trim())) return false;
+  if (typeof value !== 'string' || isStringLiteral(value)) return false;
   const scope = relationScope(model, el);
   return relationNamesOf(value).some((name) => {
     const read = scope.get(name);

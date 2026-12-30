@@ -2880,6 +2880,13 @@ describe('findings that were false on models written elsewhere, each beside the 
     expect(await say(`${D} part def Deer { private import D::Col; attribute nose : Col; } part d : Deer { attribute :>> nose = Col::red; }`, 'value-name-unresolved')).toHaveLength(1);
   });
 
+  it('value-name-unresolved: says what a feature is called now, where a redefinition gave it another name', async () => {
+    const T = (c: string) => `part def A { ${c} } part def S :> A { attribute cc :>> A::c = 7.0; attribute e : ScalarValues::Real = c + 1.0; }`;
+    const [said] = await say(T('attribute c : ScalarValues::Real default = 1.0;'), 'value-name-unresolved');
+    expect(JSON.stringify(said)).toContain('calls `cc` here');
+    expect(JSON.stringify(said)).not.toContain('not determined');
+  });
+
   it('unresolved-type-ref: a name a semantic keyword gives is the feature that redefines it here', async () => {
     const D = `private import Metaobjects::SemanticMetadata; concern def C; occurrence def Base { concern needs : C; } occurrence bases : Base [*];
       metadata def <proj> PM :> SemanticMetadata { :>> baseType = bases meta SysML::Type; }`;

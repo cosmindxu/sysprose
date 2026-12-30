@@ -31,6 +31,7 @@
  * ({@link shadowedNamesOf}).
  */
 
+import { isStringLiteral } from '@core/strings';
 import { type AttrValue, type ElementId, type ElementRecord, type Model, TEXTUAL_KEYWORD, isDefinition, isTypingSpecialization, isUsage, splitQualified, unquoteName } from '@core/index';
 import {
   anyHiddenByName,
@@ -5835,7 +5836,7 @@ export function sharedDefinitions(model: Model): DefiningEquations {
 /** The names a value expression reads, a `[unit]` literal's marker excluded — `[]` for one that does not parse. */
 function namesOfValue(text: string): string[] {
   const s = text.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return [];
+  if (isStringLiteral(s)) return [];
   const body = parseRelationBody(s);
   return body ? refsIn(body.node, body.literals) : [];
 }
@@ -18283,9 +18284,7 @@ function equalRationals(a: Rational, b: Rational): boolean {
   return a.num * b.den === b.num * a.den;
 }
 
-function isQuoted(s: string): boolean {
-  return s.length >= 2 && s.startsWith('"') && s.endsWith('"');
-}
+const isQuoted = isStringLiteral;
 
 /**
  * Two parsed bodies the same expression — the same tree, the same names, the

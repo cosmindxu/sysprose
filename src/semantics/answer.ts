@@ -343,12 +343,12 @@ export function answerOfMachine(row: {
   states: { total: number; reachable: readonly unknown[]; unreachable: readonly unknown[]; undecided: readonly { qualifiedName: string }[] };
   transitions: { total: number; dead: readonly unknown[]; enabledNeverFired: readonly unknown[]; undecided: readonly unknown[] };
   unsupported: readonly { detail: string }[];
-}, whyOpen: string): Answered {
+}, whyOpen: string, whyWait?: string): Answered {
   if (row.unsupported.length > 0) return undecided(row.unsupported[0]!.detail, 'verification/behaviour-unsupported-construct');
   if (row.suppressed || !row.exhaustive) return undecided(row.qualification);
   if (row.states.unreachable.length + row.transitions.dead.length + row.transitions.enabledNeverFired.length > 0) return no('walk');
   const open = row.states.undecided.length + row.transitions.undecided.length;
-  if (open === 0) return yes('walk');
+  if (open === 0) return whyWait === undefined ? yes('walk') : undecided(whyWait);
   const what = row.states.undecided.length > 0 ? row.states.undecided.map((s) => `\`${s.qualifiedName}\``).join(', ') : `${open} ${open === 1 ? 'transition' : 'transitions'}`;
   return undecided(`${what}: ${whyOpen}`);
 }

@@ -1667,14 +1667,14 @@ describe("the differential: `reach`'s published output moved only in the ways `M
   it('and on the timed machine no file can carry, which keeps both of its absence lists', () => {
     const { model } = twoDwellMachine();
     const row = reachReport(model).machines[0];
-    // Measured before this commit and unmoved by it: an over-approximating walk
+    // An over-approximating walk
     // can only SHRINK an absence list, so a dwell costs the decreasing side
-    // nothing.
+    // nothing. `standby` is entered only after 10, and the shorter wait out of the
+    // same state has no guard, so it is never entered.
     expect(row.exhaustive).toBe(true);
     expect(row.suppressed).toBe(false);
-    expect(row.states.unreachable.map((s) => s.name)).toEqual(['orphan']);
-    expect(row.transitions.dead).toHaveLength(1);
-    expect(row.transitions.dead[0].from!.name).toBe('orphan');
+    expect(row.states.unreachable.map((s) => s.name)).toEqual(['standby', 'orphan']);
+    expect(row.transitions.dead.map((t) => t.from!.name)).toEqual(['failsafe', 'orphan']);
     expect(row.qualification).toContain('exhaustive under {maxConfigs 10000');
   });
 });

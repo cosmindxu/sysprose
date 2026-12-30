@@ -31,6 +31,7 @@ import {
 } from '@core/index';
 import { childNamed, definitionNotPackage, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
 import { refSegments } from '@core/names';
+import { escaped } from '@core/strings';
 import { NAME } from '@semantics/expression-tokens';
 import { effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
 import { isKindOf } from '@semantics/metaclasses';
@@ -397,7 +398,7 @@ const RESERVED_WORDS = new Set<string>([
 ]);
 export function quoteName(name: string): string {
   if (PLAIN_IDENT.test(name) && !RESERVED_WORDS.has(name)) return name;
-  return `'${name.replace(/([\\'])/g, '\\$1')}'`;
+  return `'${escaped(name, "'")}'`;
 }
 
 /** What an import names, as written while that still reads what it imports, and else as the path to it: `Lib::Sub::*`. */
@@ -474,7 +475,7 @@ function ownedCrossOf(model: Model, el: ElementRecord): ElementRecord | undefine
 
 /** Build the declaration header (keyword, modifiers, name, specializations…). */
 function header(model: Model, el: ElementRecord): string {
-  const parts: string[] = [];
+  const parts: string[] = framePrefix(model, el);
 
   // Declaration prefixes in grammar order (Definition rule): succession marker,
   // prefix metadata, visibility, then direction / modifier flags, then keyword.
@@ -763,9 +764,7 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     if (chain !== undefined && !unprintableRef(chain)) {
       // `connect b.f to …` leaves a copy of `f` on `b`, which the path now meets first; the load reads it before the
       // copy is made, so a copy that redefines the target is the same target.
-      const met = specResolver(model, rel.eClass, el.id)(chain, el.ownerId);
-      const same = met?.id === targetId || (met?.attrs.implicit === true && model.relationshipsFrom(met.id).some((r) => r.eClass === 'Redefinition' && r.target?.[0] === targetId));
-      if (same) ref = chain;
+      if (isOrCopies(model, specResolver(model, rel.eClass, el.id)(chain, el.ownerId), targetId)) ref = chain;
     }
     // An unnamed redefinition (`part :>> wheels [4];`) goes by its effective name, which the binder reads back as it.
     if (unprintableRef(ref)) ref = effectiveRef(model, targetId, el.ownerId, specResolver(model, rel.eClass, el.id)) ?? ref;
@@ -791,6 +790,10 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
   const at = out.indexOf(supers[0]!);
   return out.map((f, i) => (i === at ? `:> ${supers.map((x) => x.slice(3)).join(', ')}` : f)).filter((f, i) => i === at || !supers.includes(f));
 }
+
+/** Is what a path meets the feature `id`, or the copy of it that a connection by the same path leaves on the usage? */
+const isOrCopies = (model: Model, met: ElementRecord | undefined, id: ElementId): boolean =>
+  met?.id === id || (met?.attrs.implicit === true && model.relationshipsFrom(met.id).some((r) => r.eClass === 'Redefinition' && r.target?.[0] === id));
 
 /** A reference to an unnamed redefinition by its effective name, where `reads` takes that spelling back to it. */
 function effectiveRef(model: Model, targetId: ElementId, scope: ElementId | null, reads: RefResolver): string | undefined {
@@ -1344,8 +1347,16 @@ function bodyMembers(model: Model, el: ElementRecord): ElementRecord[] {
     // the implicit containment memberships (Owning/Feature/Variant) are not text.
     if (isMembership(c.eClass) && c.eClass !== 'Membership') return false;
     if (c.eClass === 'FeatureValue') return false;
-    return true;
+    // Of `frame concern c;` the word is written before the concern.
+    return !framesConcern(c);
   });
+}
+
+const framesConcern = (c: ElementRecord): boolean => c.attrs.requirementRole === 'frame' && c.attrs.declares === 'concern';
+/** `frame`, with its visibility, before a concern that was declared where it is framed (`frame concern c;`). */
+function framePrefix(model: Model, el: ElementRecord): string[] {
+  const frame = el.attrs.framed === true && el.ownerId !== null ? model.children(el.ownerId).find(framesConcern) : undefined;
+  return frame === undefined ? [] : [...visibilityPrefix(frame), 'frame'];
 }
 
 /* ───────────────────────── endpoint statements ────────────────────────── */
@@ -1384,7 +1395,7 @@ function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', s
     const chain = which === 'source' ? el.attrs.sourceChain : el.attrs.targetChain;
     if (
       typeof chain === 'string' && !CHAIN_STATEMENT_CLASSES.has(el.eClass) && !unprintableRef(chain) &&
-      resolveFullName(model, chain, el.ownerId, { exclude: el.id })?.id === id
+      isOrCopies(model, resolveFullName(model, chain, el.ownerId, { exclude: el.id }), id)
     ) return chain;
     let ref: string;
     try {
@@ -2380,6 +2391,19 @@ function endCopyProtoOf(model: Model, owner: ElementRecord, name: string, hit: E
   return undefined;
 }
 
+/** The feature the next load gives the implicit end copy `copy` to redefine; `undefined` where it makes none, as nothing its owner inherits has the name. */
+export function featureCopied(model: Model, copy: ElementRecord): ElementRecord | undefined {
+  const owner = copy.ownerId === null ? undefined : model.get(copy.ownerId);
+  const name = endHeadOf(model, copy) ?? copy.declaredName;
+  return owner === undefined || name === undefined || name === '' ? undefined : endCopyFeature(model, owner, name);
+}
+
+/** The path that reads as `id` where `scope` is. */
+export const pathTo = (model: Model, id: ElementId, scope: ElementId | null, but?: ElementId): string => refTo(model, id, scope, (ref, at) => resolveFullName(model, ref, at, { exclude: but }));
+
+/** Is it a connection, a binding or a flow, whose ends are written as paths to what they reach? */
+export const endsByPath = (el: ElementRecord): boolean => CHAIN_STATEMENT_CLASSES.has(el.eClass);
+
 /** The most rounds {@link settleRedefinitions} makes: it stops at the first that moves nothing, so this only ends a cycle. */
 const MAX_SETTLE_ROUNDS = 64;
 
@@ -2651,6 +2675,27 @@ function markStaleBindings(model: Model, copies: ReadonlySet<ElementId>, parted:
 }
 
 /**
+ * A `:>> m` that names nothing is kept as a name ({@link ./follow-names}, and the reading of a text). Once an edit gives it a
+ * feature to redefine, it redefines that one, as in the file saved then. One of the library is not asked: the text is read first.
+ */
+function bindKeptRedefinitions(model: Model): number {
+  let bound = 0;
+  for (const el of model.filter((e) => e.attrs.redefines !== undefined && e.attrs.isLibrary !== true)) {
+    if (!Array.isArray(el.attrs.redefines)) continue;
+    const kept = el.attrs.redefines.map(String);
+    const left = kept.filter((ref) => {
+      const to = resolveRedefinedFeature(model, ref, el.id, el.ownerId);
+      if (to === undefined || to.attrs.isLibrary === true || to.id === el.id) return true;
+      model.create('Redefinition', { ownerId: el.id, source: [el.id], target: [to.id], ...(ref.includes('.') ? { attrs: { chain: ref } } : {}) });
+      bound++;
+      return false;
+    });
+    if (left.length < kept.length) model.setAttrs(el.id, { redefines: left.length > 0 ? left : undefined });
+  }
+  return bound;
+}
+
+/**
  * Settle what `events` (the changes of one edit, in any order) left: the redefinitions {@link redefinitionsDirtiedBy}
  * names, moved where the saved text puts them ({@link settleRedefinitions}). The one call every route that edits a model
  * ends in: a command of the editor, the SDK, a raw call on the model on screen, a REST commit's working copy. A failure
@@ -2661,8 +2706,8 @@ function markStaleBindings(model: Model, copies: ReadonlySet<ElementId>, parted:
 export function settleRedefinitionsAfter(model: Model, events: readonly ChangeEvent[]): number {
   if (events.length === 0) return 0;
   try {
+    let moved = bindKeptRedefinitions(model);
     const dirtied = redefinitionsDirtiedBy(model, events);
-    let moved = 0;
     if (dirtied.types.size > 0) moved += settleRedefinitions(model, dirtied.types, dirtied.touched);
     if (dirtied.named.size > 0) moved += settleRedefinitions(model, dirtied.named, dirtied.touched, dirtied.names);
     const freed = settleInheritedEnds(model, events);

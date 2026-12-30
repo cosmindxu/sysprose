@@ -244,11 +244,13 @@ import {
   initialDriveState,
   leaveBeforeUnload,
   pinsMark,
+  saveState,
   withFinalNewline,
   type DriveActions,
   type DriveNotice,
   type DrivePrompt,
   type DriveState,
+  type SaveOverWhy,
 } from './store.drive';
 
 /** Max number of undo snapshots retained. */
@@ -1891,6 +1893,30 @@ interface CollabRuntime {
 }
 let collabRuntime: CollabRuntime | null = null;
 
+/** How long a page that joins a room waits for the relay before it opens this browser's own copy of the room. */
+const RELAY_FIRST_ANSWER_MS = 3_000;
+
+/** Whether `model` has every element of `before` as it was there, in the same order. What it has beside them does not count. */
+function holdsAllOf(model: Model, before: SerializedModel): boolean {
+  const plain = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(plain);
+    if (v === null || typeof v !== 'object') return v ?? null;
+    return Object.fromEntries(Object.entries(v).filter(([, x]) => x != null).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, plain(x)]));
+  };
+  const words = (el: ElementRecord): string =>
+    JSON.stringify([el.eClass, el.declaredName ?? '', el.declaredShortName ?? '', el.ownerId, plain(el.attrs), el.source ?? [], el.target ?? []]);
+  const place = new Map(model.toJSONWhere(isUserEl).elements.map((el, i) => [el.id, i]));
+  const last = new Map<ElementId | null, number>();
+  return before.elements.every((el) => {
+    const now = model.get(el.id);
+    if (now === undefined || words(now) !== words(el)) return false;
+    const at = place.get(el.id) ?? -1;
+    const inOrder = at > (last.get(el.ownerId) ?? -1);
+    last.set(el.ownerId, at);
+    return inOrder;
+  });
+}
+
 /** The model on screen is a room's: other people change it, and get what is changed here. */
 function modelIsRooms(): boolean {
   return collabRuntime !== null && collabRuntime.binding !== null;
@@ -2087,6 +2113,8 @@ interface ProjectInHand {
   stamp: string | null;
   /** The stamps of this page's own saves of it the browser has not answered yet. */
   storing?: string[];
+  /** It is a room's model now, and that is without something the project on screen had before joining. */
+  outsideRoom?: boolean;
 }
 let inHand: ProjectInHand = { name: null, stamp: null };
 /** The project an Undo or Redo snapshot is of. */
@@ -2711,11 +2739,12 @@ export const useAppStore = create<AppState>((set, get) => {
    * (Fable D2). Restores the flag even if `mutate` throws.
    */
   function withCommandMutation(mutate: () => void): void {
+    const before = autoRecomputeSuppressed;
     autoRecomputeSuppressed = true;
     try {
       mutate();
     } finally {
-      autoRecomputeSuppressed = false;
+      autoRecomputeSuppressed = before;
     }
   }
 
@@ -2926,6 +2955,21 @@ export const useAppStore = create<AppState>((set, get) => {
   // only on the model on screen. Installed on the instance, so `window.sysml`
   // stays a `ModelApi`.
   let sdkDepth = 0;
+  /**
+   * The names in the model's texts follow a rename, a move and a deletion through the SDK as they do those in the app. Inside one
+   * `commit(fn)` each rename is followed on its own, and what the moves and deletions left is told once, at its end.
+   */
+  function asCommand(model: Model, name: string, args: unknown[], run: (args: unknown[]) => unknown): unknown {
+    if (model !== get().model) return run(args);
+    let result: unknown;
+    const make = (): void => void (result = run(args));
+    const [id, patch] = args as [ElementId, Partial<ElementRecord> | undefined];
+    const el = name === 'update' ? model.get(id) : undefined;
+    if (el !== undefined && isUserEl(el) && (patch?.declaredName ?? patch?.declaredShortName) !== undefined) following(model, make, { id, to: [patch!.declaredName, patch!.declaredShortName] });
+    else if (sdkDepth === 1 && (name === 'delete' || name === 'reparent' || (name === 'commit' && typeof args[0] === 'function'))) following(model, make);
+    else make();
+    return result;
+  }
   for (const name of Object.getOwnPropertyNames(ModelApi.prototype)) {
     const method: unknown = Object.getOwnPropertyDescriptor(ModelApi.prototype, name)?.value;
     if (name === 'constructor' || typeof method !== 'function') continue;
@@ -2939,7 +2983,7 @@ export const useAppStore = create<AppState>((set, get) => {
         // went instead, once the call has made it.
         const outside = sdkIntoLibrary(model, name, asked);
         const call = (): unknown => {
-          const result = method.apply(this, outside?.args ?? asked);
+          const result = asCommand(model, name, outside?.args ?? asked, (args) => method.apply(this, args));
           if (outside) sayNotIntoLibrary(outside.what);
           return result;
         };
@@ -4403,12 +4447,13 @@ export const useAppStore = create<AppState>((set, get) => {
           await projectStore.saveProject(target, data, { over });
           project.name = target;
           project.stamp = stamp;
+          project.outsideRoom = false;
         } catch (err) {
           // The browser refused to store it, or holds another copy: it is not saved after all.
           if (get().savedText === mark.saved) {
             set({ savedText: before, savedPins: pinsBefore, savedInVersions: inVersionsBefore, savedIn: inBefore });
           }
-          if (err instanceof ProjectInTheWay && project === inHand) await askSaveOver(err, own ? 'changed' : 'other');
+          if (err instanceof ProjectInTheWay && project === inHand) await askSaveOver(err, own ? 'changed' : project.outsideRoom === true ? 'room' : 'other');
           throw err;
         } finally {
           project.storing = project.storing?.filter((s) => s !== stamp);
@@ -4653,7 +4698,9 @@ export const useAppStore = create<AppState>((set, get) => {
         const theirs = docHoldsModel(doc);
         // The project on screen joined this room before: the room's model is that project, further on.
         const same = theirs && userRootIds(model).some((id) => doc.getMap('elements').has(id));
+        if (theirs) flushRecompute(); // whether the model is saved is read off its text
         const own = theirs ? model.toJSONWhere(isUserEl) : null;
+        const [kept, nameBefore] = [saveState(get()), inHand.name ?? get().projectName];
         if (theirs) {
           stopAnalysis(); // of the model this replaces
           if (get().simSession) get().simStop();
@@ -4685,8 +4732,13 @@ export const useAppStore = create<AppState>((set, get) => {
         // The room's peers change the model from now on: the attached Drive file
         // can no longer be said to hold it.
         get().driveDetach();
-        if (theirs) {
+        if (own !== null) {
+          // The copy this browser holds is of the model before: where that had anything the room's has not, it is another
+          // version, and Save asks before it replaces it.
+          const without = same && !holdsAllOf(model, own);
+          const more = model.toJSONWhere(isUserEl).elements.length - own.elements.length;
           if (!same) workOn();
+          else if (without) workOn({ name: null, stamp: null, outsideRoom: true });
           const root = userRootIds(model).map((id) => model.get(id)).find((el) => el?.declaredName);
           set((s) => ({
             ...(same ? {} : { projectName: root?.declaredName ?? s.projectName, diagramPins: {}, savedIn: null }),
@@ -4703,8 +4755,9 @@ export const useAppStore = create<AppState>((set, get) => {
           afterMutation();
           if (!same) {
             set((s) => ({ savedText: savedTextNow(), savedPins: pinsMark(s.diagramPins) }));
-            sayLibraryNote(DRIVE_MESSAGES.roomModelOpened(trimmed));
-          }
+            sayLibraryNote(DRIVE_MESSAGES.roomModelOpened(trimmed, nameBefore, kept));
+          } else if (without) sayLibraryNote(DRIVE_MESSAGES.roomVersionOpened(trimmed, nameBefore, kept));
+          else if (more > 0) sayLibraryNote(DRIVE_MESSAGES.roomHasMore(trimmed, nameBefore, more));
         }
 
         // Remote CRDT applies mutate the shared Model directly (via the doc→model
@@ -4741,16 +4794,18 @@ export const useAppStore = create<AppState>((set, get) => {
       };
 
       // Nothing of the model goes into the room before the page knows what the room holds. A room that holds a model
-      // opens it here, and a page that put its own beside it gave everyone both. So it waits for the relay's first answer,
-      // or for this browser's copy of the room; work begun meanwhile is asked about, as before joining.
+      // opens it here, and a page that put its own beside it gave everyone both. So it waits for the relay's first answer
+      // and for this browser's copy of the room, which may have changes the relay never got; for the copy alone where the
+      // relay does not answer. Work begun meanwhile is asked about, as before joining.
       const { model: before, textBuffer: textBefore, undoStack: undoBefore } = get();
       let copyRead = conn.persistence === null;
       let synced = (conn.provider as { synced?: boolean }).synced === true;
+      let waited = false;
       let asked = false;
       const look = (): void => {
         if (rt !== collabRuntime || rt.binding !== null || asked) return;
         const theirs = docHoldsModel(doc);
-        if (!theirs && !(synced && copyRead)) return;
+        if (!copyRead || !(synced || (waited && theirs))) return;
         const now = get();
         if (theirs && (now.model !== before || now.undoStack !== undoBefore || now.textBuffer !== textBefore)) {
           asked = true;
@@ -4779,6 +4834,12 @@ export const useAppStore = create<AppState>((set, get) => {
         copyRead = true;
         look();
       });
+      if (conn.persistence !== null) {
+        setTimeout(() => {
+          waited = true;
+          look();
+        }, RELAY_FIRST_ANSWER_MS);
+      }
       look();
     },
 
@@ -5983,7 +6044,7 @@ export function applyTypedText(): void {
  * Another copy is stored under the name a save asked for ({@link ProjectInTheWay}): the strip asks what to do, and
  * proposes a name nothing is stored under.
  */
-async function askSaveOver(err: ProjectInTheWay, why: 'other' | 'changed'): Promise<void> {
+async function askSaveOver(err: ProjectInTheWay, why: SaveOverWhy): Promise<void> {
   let taken: string[] = [];
   try {
     taken = await projectStore.listProjects();

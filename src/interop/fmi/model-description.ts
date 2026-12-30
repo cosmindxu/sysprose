@@ -25,6 +25,7 @@
  * exportFmu} packages it into the `.fmu` zip.
  */
 
+import { isStringLiteral } from '@core/strings';
 import { hasOtherNames } from '@semantics/reading-names';
 import { pathValuesNested, inItsNames, writtenModel } from '@semantics/path-values';
 import { statedBy } from '@semantics/connected-ends';
@@ -154,7 +155,7 @@ function writesLiteral(feat: ElementRecord): boolean {
   return (
     typeof written === 'number' ||
     typeof written === 'boolean' ||
-    (typeof written === 'string' && /^"[^"]*"$/.test(written.trim()))
+    (typeof written === 'string' && isStringLiteral(written))
   );
 }
 
@@ -243,8 +244,9 @@ const directionOf = (model: Model, f: ElementRecord): unknown => lineOf(model, f
 
 /** The name a feature has in the model: the reading the checks are handed may have another ({@link ../../semantics/names-put-in}). */
 function nameIn(model: Model, f: ElementRecord): string | undefined {
-  const own = writtenModel(model);
-  return effectiveNameOf(own, own.get(f.id) ?? f);
+  const written = writtenModel(model);
+  const own = written.get(f.id);
+  return own === undefined ? effectiveNameOf(model, f) : effectiveNameOf(written, own);
 }
 
 /** The causality of a feature from its direction + metaclass. */
@@ -401,7 +403,9 @@ function xmlEscape(s: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    // A line end or a tab as it stands is read back as a space.
+    .replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 /** A valid C identifier for the FMI modelIdentifier (used as the binary name). */

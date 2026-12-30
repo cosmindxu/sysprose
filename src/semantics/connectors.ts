@@ -23,6 +23,7 @@
  * algorithms.
  */
 
+import { stringValue } from '@core/strings';
 import { isUsage } from '@core/index';
 import { evaluateFeatureValues } from './evaluate-model';
 import { isAddedForEnds } from './connected-ends';
@@ -620,9 +621,8 @@ function literalValueOf(feat: ElementRecord | undefined): unknown {
   if (typeof raw === 'number' || typeof raw === 'boolean') return raw;
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return s.slice(1, -1);
-  }
+  const string = stringValue(s);
+  if (string !== undefined) return string;
   // A self-contained literal expression (e.g. "5", "true") with no references.
   try {
     const r = evaluate(parseExpr(s), () => undefined);
