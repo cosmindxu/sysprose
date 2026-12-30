@@ -50,7 +50,16 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
       const e = m.require(f.id);
       // As `bind b.u = a.y;` is held: what is given stands first, each end with what is said of it.
       const turned = Object.fromEntries(Object.entries(e.attrs).map(([k, v]) => [k.replace(/^(?:source|target)(?=[A-Z])/, (end) => (end === 'source' ? 'target' : 'source')), v]));
-      ends.set(`${f.id}::equality`, endsOf(m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: turned })));
+      const [to, from] = [f.target, f.source].map((id) => partsOf(model, id));
+      const [toPath, fromPath] = [pathTo(model, e.ownerId, f.target, e.attrs.targetChain), pathTo(model, e.ownerId, f.source, e.attrs.sourceChain)];
+      // A whole is given with each number in it, whether or not one is known of the other.
+      const each = to!.size > 0 && toPath !== undefined && fromPath !== undefined && [...to!.keys()].every((way) => from!.has(way)) ? [...to!] : [];
+      each.forEach(([way, id], k) => m.create('BindingConnectorAsUsage', {
+        id: `${f.id}::equality${k === 0 ? '' : k}`, ownerId: e.ownerId, source: [id], target: [from!.get(way)!], attrs: { ...turned, sourceChain: `${toPath}.${way}`, targetChain: `${fromPath}.${way}`, carries: true },
+      }));
+      if (each.length > 0) continue;
+      ends.set(`${f.id}::equality`, endsOf(m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: { ...turned, carries: true } })));
+      withoutDefault(m, e.ownerId, f.target);
     }
   });
   // A flow to `r.x`, where r is w, is one to `w.x`: no other name of a value is read on where a binding would hold it back.
@@ -58,6 +67,20 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
   memo.readings.set(key, reading);
   return reading;
 }
+/** The numbers in the whole `id`, by the way to each: `x` of `v`. */
+function partsOf(model: Model, id: string, on: ReadonlySet<string> = new Set()): Map<string, string> {
+  const out = new Map<string, string>();
+  if (on.has(id)) return out;
+  for (const f of effectiveFeatures(model, id)) {
+    const name = effectiveNameOf(model, f);
+    if (name === undefined || f.attrs.isLibrary === true || !hasValue(model, f.id)) continue;
+    const below = partsOf(model, f.id, new Set([...on, id]));
+    if (below.size === 0) out.set(spelledName(name), f.id);
+    for (const [way, x] of below) out.set(`${spelledName(name)}.${way}`, x);
+  }
+  return out;
+}
+
 /** The readings with the flows as equalities where one gives a value that has another name by a reference. */
 const notCarried = new WeakSet<Model>();
 const endsOf = (e: ElementRecord): string => JSON.stringify([e.source, e.target, e.attrs.sourceChain, e.attrs.targetChain]);
@@ -202,7 +225,7 @@ function flowsReached(model: Model, flows: readonly ValueFlow[], { rows, all }: 
     reads(r);
     for (const v of r.vars) symbols.add(v.qualifiedName);
   }
-  const joined = flows.filter((f) => met.has(`${f.id}::equality`));
+  const joined = flows.filter((f) => [...met].some((id) => id.startsWith(`${f.id}::equality`)));
   // What a condition read to choose which thing a name is, no row reads.
   const choosing = new Set(model.all().flatMap((e) => Object.keys(e.attrs.chosenOn ?? {})));
   const near = anything ? [...flows] : flows.filter((f) => joined.includes(f) || inEnd(f.target).some((g) => choosing.has(g)) || [f.source, f.target].some((id) => inEnd(id).some((g) => features.has(g))));

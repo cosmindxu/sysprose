@@ -544,7 +544,7 @@ function typeNamesOf(model: Model, id: ElementId): Set<string> {
  * reached below the type's own (`min n = -2` for a `Natural` asserted `n > -3`), and a set was consistent only at
  * a negative Natural.
  */
-function restrictedDomainOf(model: Model, id: ElementId): string | undefined {
+export function restrictedDomainOf(model: Model, id: ElementId): string | undefined {
   const names = typeNamesOf(model, id);
   return ['Positive', 'Natural', 'UnlimitedNatural'].find((n) => names.has(n));
 }

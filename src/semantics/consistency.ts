@@ -108,7 +108,7 @@ import { sharedDefinitions } from './defining-equation';
 import { effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
-import { listedNumberRows } from './listed-numbers';
+import { isListedNumber, listedNumberRows } from './listed-numbers';
 import { askedBack, counts, type Back } from './asked-back';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
@@ -1375,6 +1375,9 @@ export async function checkConsistency(
     const filed = obligationsOf(stated);
     /** The check holds it true at the values the model states, and none of those it reads is released here. */
     const isMet = (id: ElementId): boolean => {
+      // Which numbers a value of an enumeration may be, a set asserts itself.
+      const el = stated.get(id);
+      if (el !== undefined && isListedNumber(stated, el)) return true;
       if ((swept ??= checksByRow(checkConstraints(stated))).get(id)?.result !== 'satisfied') return false;
       if (withValues) return true;
       open ??= new Set(filed.filter((r) => isDesignValueAxiom(stated, r)).map((r) => r.instance?.baseId ?? r.element.id));

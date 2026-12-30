@@ -63,19 +63,23 @@ const SAME: Record<string, string> = {
   itsLike: `${W} part w : W { ref part :>> r = c; }`,
   another: `${W} part w : W; part w0 { ref part r : A0 = a; }`,
 };
-const packs = (of: Record<string, string>, more = ''): string => Object.entries(of).map(([name, body]) => `package ${name} { private import ScalarValues::*; ${body} ${more} }`).join('\n');
+const packs = (of: Record<string, string>, more = ''): string => Object.entries(of).map(([name, body]) => `package by_${name} { private import ScalarValues::*; ${body} ${more} }`).join('\n');
 
 describe('a way to give a part of a type another part', () => {
   beforeAll(async () => { const z3 = await loadZ3(); if (z3.absent) throw new Error('z3 is a devDependency'); }, 60_000);
   const loaded = async (text: string) => { const { model } = await loadModelText(text, { fileName: 'm.sysml' }); if (model === undefined) throw new Error('not loaded'); return model; };
 
   it.each(['smt', 'literal'] as const)('is none by which a word of the whole type stands (%s)', async (engine) => {
-    const { results } = await verifyModel(await loaded(packs({ ...WAYS, ...SAME })), { engine });
-    const of = (way: string) => results.filter((r) => r.clause.qualifiedName.startsWith(`${way}::`));
+    // One that asserts what a default denies, or that is not read at all, is asked by itself: nothing beside it is said.
+    const apart = Object.keys(WAYS).filter((way) => way.startsWith('asserted'));
+    const beside = Object.fromEntries(Object.entries({ ...WAYS, ...SAME }).filter(([way]) => !apart.includes(way)));
+    const results: Awaited<ReturnType<typeof verifyModel>>['results'] = [];
+    for (const some of [beside, ...apart.map((way) => ({ [way]: WAYS[way]! }))]) results.push(...(await verifyModel(await loaded(packs(some)), { engine })).results);
+    const of = (way: string) => results.filter((r) => r.clause.qualifiedName.startsWith(`by_${way}::`));
     const wrong = Object.keys(WAYS).flatMap((way) => of(way).filter((r) => ['proved', 'holds-at-values'].includes(r.claim) || (r.claim === 'holds-at-default' && / in /.test(r.clause.qualifiedName))).map((r) => `${r.clause.qualifiedName}: ${r.claim}`));
     expect(wrong).toEqual([]);
     expect(Object.keys(WAYS).filter((way) => of(way).length === 0)).toEqual([]);
-    expect(Object.keys(SAME).flatMap((way) => of(way).filter((r) => r.clause.qualifiedName === `${way}::W::ok`).map((r) => r.claim))).toEqual(Array(3).fill(engine === 'smt' ? 'proved' : 'holds-at-values'));
+    expect(Object.keys(SAME).flatMap((way) => of(way).filter((r) => r.clause.qualifiedName === `by_${way}::W::ok`).map((r) => r.claim))).toEqual(Array(3).fill(engine === 'smt' ? 'proved' : 'holds-at-values'));
   }, 240_000);
 
   it('is none by which no W is said to meet what w meets', async () => {

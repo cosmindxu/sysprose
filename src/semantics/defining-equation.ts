@@ -6448,6 +6448,13 @@ const MAX_ASKED = 50;
 /** The mark a reading followed past {@link MAX_LANDS_DEPTH} ends in, and the answer it lists a context with. */
 const LANDS_CAP = '…';
 
+/** Is `path` an end a flow is taken to have carried a value to ({@link BindingEnds.givenAt}), or in the whole that one is? */
+function isCarriedTo(givenAt: ReadonlySet<string>, root: string, path: string): boolean {
+  if (givenAt.size === 0) return false;
+  const steps = path.split('.');
+  return steps.some((_, k) => givenAt.has(`${root} ${steps.slice(0, k + 1).join('.')}`));
+}
+
 function bindingEnds(model: Model): BindingEnds {
   const hit = BINDING_ENDS.get(model);
   if (hit && hit.rev === model.rev) return hit;
@@ -11625,7 +11632,7 @@ function heldDefaults(
   for (const [rootId, { root, components }] of byRoot) {
     for (const [key, all] of components) {
       // What a flow is taken to have carried is in the place of a default whether or not a number tells it ({@link BindingEnds.givenAt}).
-      const isGiven = (m: Member): boolean => m.value.kind === 'default' && givenAt.has(`${rootId} ${m.path}`);
+      const isGiven = (m: Member): boolean => m.value.kind === 'default' && isCarriedTo(givenAt, rootId, m.path);
       const members = givenAt.size === 0 ? all : all.filter((m) => !isGiven(m));
       for (const m of members === all ? [] : all) {
         if (m.value.kind === 'default' && isGiven(m)) holdDefault(model, held, heldIn, heldSomewhere, m.f, heldInstance(definitions, rootId, m.path), fallsToDefault(model, m.f, root, m.path, asserted, m.value.source));
@@ -14459,7 +14466,7 @@ export function classified(model: Model, root: ElementId, component: string): Co
       const f = r ? model.get(r.feature) : undefined;
       if (!f) continue;
       const v = endValue(model, f, rootEl, path);
-      if (v.kind === 'default' && givenAt.has(`${root} ${path}`)) continue;
+      if (v.kind === 'default' && isCarriedTo(givenAt, root, path)) continue;
       // A `default` that stands against an end an asserted equation defines is one of the values, as `=` is —
       // here, where it is held only in another context ({@link BindingEnds.standingAt}), too.
       if (v.kind === 'value' || (v.kind === 'default' && (standing.has(f.id) || standingAt.has(`${root} ${path}`)))) valued.push(path);
@@ -16373,7 +16380,7 @@ function standingDefaultOf(
       if (against && v.asserted === true) continue;
       return undefined;
     }
-    if (v.kind !== 'default' || givenAt.has(`${root} ${path}`)) continue;
+    if (v.kind !== 'default' || isCarriedTo(givenAt, root, path)) continue;
     // Beside one that stands here, a default given way here is no value of the component's.
     if (against && !standingAt.has(`${root} ${path}`) && !standing.has(f.id)) return undefined;
     // A member read through a reference lands where the reference stands: w's

@@ -48,6 +48,8 @@ describe('a flow gives what it goes to another value, whatever the ends are', ()
       part def S { part a : A; part b : B; flow a.v to b.v; constraint d { b.v.x <= 2.0 } }`, [], { bounds: ['P::S::b::v::x'] }],
     ['from an attribute that is redefined without the word', `part def Tank { attribute y : Real default = 3.0; } part def Pump { attribute z : Real; } part a : Tank; part b : Pump { :>> z = 9.0; } flow from b.z to a.y;
       requirement r { subject s : Tank; require constraint { s.y <= 5.0 } } satisfy r by a;`, ['consistency: consistent Tank'], { bounds: ['P::a::y'] }],
+    ['of the whole of a value there is no number of', `attribute def V { attribute x : Real; } part def A { attribute v : V; } part def B { attribute v : V { attribute :>> x default = 1.0; } } part def S { part a : A; part b : B; flow a.v to b.v; } part s : S;
+      requirement r { subject y : S; require constraint { y.b.v.x <= 2.0 } }`, [], { bounds: ['P::s.b.v.x'] }],
   ]);
   // Both are 9: the flow, and the binding, say no more than the type.
   const same = (joined: string): string => `part def C { attribute x : Real = 9.0; attribute y : Real default = 3.0; } part p0 : C; part p1 : C { attribute :>> y = 9.0; } ${joined}
@@ -101,11 +103,21 @@ describe('that there is such a thing is said only where all that is said of it i
     ['what an interface binds of its ends', `${ENDS} interface def I { end p1 : Pt; end p2 : Pt; bind p1.v = p2.v; } ${Q}
       part q2 : Q { port :>> a { attribute :>> v = m * 2.0; } port :>> b { attribute :>> v = 7.0; } } ${OF_A('q.a.m >= 10.0')}`, [], { bounds: ['P::q2.a.m'] }],
     ['a binding inside a part of it', `part def Q { attribute a : Real; attribute b : Real default = 7.0; part c { bind a = b; } } part q2 : Q { attribute :>> b = 9.0; }
-      ${OF_A('q.a >= 10.0')}`, [], { bounds: ['P::q2::a'] }],
+      ${OF_A('q.a >= 10.0')}`, ['check: violated r', 'literal: refuted r in q2'], { bounds: ['P::q2::a'] }],
     ['two values of one attribute, one worked out', `part def A { attribute load : Real = 5.0; } part def B { attribute load : Real = x * 2.0; attribute x : Real; } part def C :> A, B { attribute load :>> A::load, B::load; } part c : C;
-      requirement r { subject q : C; require constraint { q.x >= 10.0 } } satisfy r by c;`, [], { bounds: ['P::c::x'] }],
+      requirement r { subject q : C; require constraint { q.x >= 10.0 } } satisfy r by c;`, ['consistency: consistent C'], { bounds: ['P::c::x'] }],
     ['what a connection asserts of what it connects', `part def A { attribute v : Real; } part a : A; part b : A { attribute :>> v = 8.0; } connection n connect a to b { assert constraint { a.v == b.v } }
       requirement r { subject q : A; require constraint { q.v <= 5.0 } } satisfy r by a;`, ['bounds asked: vacuous min', 'bounds asked: vacuous max'], { bounds: ['P::a::v'] }],
+  ]);
+  // Another name of b, by which more is said of it.
+  const NAMED = (more: string): string => `part def A { attribute x : Real; } part def S :> A { assert constraint { x <= 5.0 } } part def W { ref part r : A; } part b : A; ${more}`;
+  const [UP_TO_5, OF_B] = ['{ assert constraint { x <= 5.0 } }', { bounds: ['P::b.x'] }];
+  each([
+    ['a reference that subsets it', NAMED(`part w1 : W { ref part :>> r :> b ${UP_TO_5} }`), [], OF_B],
+    ['a reference that is it', NAMED(`part w1 : W { ref part :>> r ::> b ${UP_TO_5} }`), [], OF_B],
+    ['one in a type there is one of', NAMED(`part def H { ref part one :> b ${UP_TO_5} } part h : H;`), [], OF_B],
+    ['a part of a narrower type', NAMED('part one : S :> b;'), [], OF_B],
+    ['and nothing by one in a type there is none of', NAMED(`part def H { ref part one :> b ${UP_TO_5} }`), ['bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: unbounded max'], OF_B],
   ]);
   // Read, or about something else, it leaves the word.
   each([

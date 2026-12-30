@@ -14,13 +14,14 @@
  *  - `A4` a requirement was taken out of a set, and no other one of the set says what it says ({@link leftOutOfSets}).
  *
  * `verify` asks the places of `A2` as well (./obligations, `places`), and what `A3` finds is withheld, with the statement named
- * (./withheld). `A1` and `A4` are told by scripts/account.ts alone, and change no answer.
+ * (./withheld). By `A1` every word that says there is such a thing is left open ({@link unsaidOf}, asked by ./bounds and ./there-is).
+ * `A4` is told by scripts/account.ts alone, and changes no answer.
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { drain, isDefinition, isRelationship, isUsage, refSegments, type Steps } from '@core/index';
 import { resolveFullName } from './bind';
 import { holdsOne } from './calculation-kinds';
-import type { Contract } from './contracts';
+import { restrictedDomainOf, type Contract } from './contracts';
 import { isBindingEdge } from './connectors';
 import { constantText, sharedDefinitions } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
@@ -1362,8 +1363,17 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
       const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
       out.set(x, { statement, of: [...new Set(ends.map(lineOfKey))], isRefused: named.has(x), why: `${model.qualifiedName(x) || x} ${filed.has(x) ? 'is not read there' : 'has no row'}` });
     }
+    // A value that is worked out and that nothing else reads limits nothing: `attribute ok : Boolean = levelOk;` with no word on `ok`.
+    const readers = new Map<string, ElementId[]>();
+    for (const said of bears.said.values()) for (const s of said) if (s.id !== '') for (const to of s.value === undefined ? s.to : s.to.slice(1)) push(readers, lineOfKey(to), s.id);
+    for (const [x, { statement }] of out) if (isWorkedOut(model, statement) && (readers.get(things.lineOf(x)) ?? []).length === 0) out.delete(x);
   }
   return [...out.values()];
+}
+
+/** Is `f` an attribute with a value for each value of what it reads? A function may have none for some, a quotient too, and `Natural` takes not every one. */
+function isWorkedOut(model: Model, f: ElementRecord): boolean {
+  return f.eClass === 'AttributeUsage' && restrictedDomainOf(model, f.id) === undefined && !model.typesOf(f.id).some((t) => t.declaredName === 'Integer') && typeof f.attrs.value === 'string' && !/[(/%^[]|\*\*/.test(f.attrs.value);
 }
 
 /** The nearest place with a row that `at` is one of. */
