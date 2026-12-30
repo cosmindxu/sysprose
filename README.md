@@ -271,7 +271,7 @@ examples/uav-isr.sysml: 0 inconclusive, 2 discharged, 0 refuted — engine smt
     proved: A ∧ P ∧ ¬G unsat, QF_LRA, 1 fixed / 0 free, timeout 5000 ms; assumptions satisfiable
     bound: every feature at the value the model binds it to; 1 symbol(s), 0 free; compared as 18.5 vs 25 in M, coherent SI; decided by z3 5.3.3, seed 0
     digest sha256:24296a7c6a06b2e66207cc2c3f3dac028f58123a199b55cbf7842f45ef02d545
-  model sha256:4b48f0ed02c1e05425881beb3b29f0cce8f3a7cff55605eb12759174ba31e9a2
+  model sha256:5405dbc2fc0c3a71890f7ae66faefb2b116a4a11c2aa85ca9ad2fd3ef3b46e30
   sysprose 0.1.0 (git …) · standard library 38761 element(s)
 ```
 
@@ -298,7 +298,8 @@ Develop block below, and every flag is in
 - **`proved` means one thing** — the negation of the goal is unsatisfiable under an axiom set that
   is itself satisfiable, non-vacuously. Never from a point evaluation, never from a bounded walk,
   never from a solver that was not there. `--engine literal` evaluates at the values you wrote and
-  says `holds-at-values`, which is a different sentence.
+  says `holds-at-values`, which is a different sentence. A type that holds only at a default, where a part
+  of the model has another value, `holds-at-default`.
 - **A missing solver turns the build red, not green.** With no z3 available, `--engine auto` and
   `--engine smt` report `verification/tool-absent` on every obligation and exit **2** —
   inconclusive — and `--allow-inconclusive` does not lower it: that flag reaches only timeouts and

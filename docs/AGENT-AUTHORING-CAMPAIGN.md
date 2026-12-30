@@ -2943,14 +2943,15 @@ The VERDICT is then taken from the unit-aware evaluator where it has one, and
 from the residual where the unit-aware answer is IGNORANCE (`unresolved`,
 `dimension`, `parse`) rather than a refusal; only a refusal (`offset`,
 `mismatch`) is preserved as `unknown`. That distinction is exactly what keeps
-the declared-unit contract: `range = 5 [km]` against a bare `<= 10.0` is
-unscaled, the unit-aware evaluator declines the comparison, and the residual
-answers `satisfied` in kilometres — the reading the author wrote. A relation
+the declared-unit contract. (Changed on 2026-12-30: a bare number is read only
+beside a value in the SI unit of its kind. `range = 5 [km]` against a bare
+`<= 10.0` was read in kilometres and is `unknown` now, on every surface.) A relation
 whose body mixes a `[unit]` literal with an unscalable variable is reported
 `unknown` rather than guessed.
 
 **An EQUALITY between a bare number and a dimensioned value reads the literal
-in the feature's own unit, as an ordering does.** The unit-aware evaluator
+in the feature's own unit, as an ordering does** (since 2026-12-30 only where that
+is the SI unit of its kind; beside km, min or °C both are `unknown`). The unit-aware evaluator
 answers `unknown` (`dimension`) on a dimensionless side for `==` and `!=`
 exactly as for `<`, `<=`, `>`, `>=`, and the residual — on the validation
 surface, the scalar path — reads the literal in the declared unit, so
@@ -3471,9 +3472,8 @@ The encoder's four load-bearing decisions are about what a number MEANS by the
 time a solver sees it. One variable per feature, **declared in its storage unit
 and read as `factor·x + offset`** from the gates' own `ScaleMap` — so
 `45.0 [min]` meets `2700` and a witness stays a number a reader can find in the
-file; and where the gates granted no scale, the read is the bare symbol, because
-`range = 5.0 [km]` against a bare `10.0` is ten kilometres on every surface of
-this tool and scaling it would publish `5000 <= 10` for a constraint that holds.
+file. A bare `10.0` against `range = 5.0 [km]` was read as ten kilometres on every
+surface of this tool; since 2026-12-30 it is not read, for it could be ten metres.
 **Numerals are exact rationals of the decimals written**: every one, in a body,
 a value axiom or a premise, is the decimal it is written as — `18.5` is
 `(/ 37.0 2.0)` and `0.1` is `(/ 1.0 10.0)` — in every relation and every proof

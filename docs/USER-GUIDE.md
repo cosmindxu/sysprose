@@ -4340,13 +4340,14 @@ carrier is written, so a refused run leaves your model exactly as it found it.
 
 ```console
 $ npm run sysprose -- evidence-status examples/uav-isr.sysml
-examples/uav-isr.sysml: 2 stale, 0 current, 0 unrecorded — model sha256:196f8a85…
+examples/uav-isr.sysml: 2 stale, 0 current, 0 unrecorded — model sha256:bbfad0fe…
   recorded, not re-run: a record is shown with the claim it was made under, as written in the file — `holds-at-values` is never shown as `proved`
+  …
   UAVSurveillanceSystem::MassRequirement  stale
-      stale — recorded at sha256:4b48f0ed…, the model is now sha256:196f8a85…; 3 element(s)
-      in this requirement's slice must be re-read, and the digest is over the whole model so
+      stale — recorded at sha256:5405dbc2…, the model is now sha256:bbfad0fe…; 3 element(s)
+      in this requirement’s slice must be re-read, and the digest is over the whole model so
       this tool cannot say which of them moved. Re-run `verify --record`.
-      slice: UAVSurveillanceSystem::uav, UAVSurveillanceSystem::EnduranceRequirement, UAVSurveillanceSystem::AirVehicle
+      slice: UAVSurveillanceSystem::uav, UAVSurveillanceSystem::AirVehicle, UAVSurveillanceSystem::EnduranceRequirement
 ```
 
 You do not have to run `evidence-status` to be told: `npm run check` raises
