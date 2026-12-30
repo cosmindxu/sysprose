@@ -3944,6 +3944,12 @@ export function unitReadIn(model: Model, contextId: ElementId, name: string): St
   return units.get(key);
 }
 
+/** Does the check find `expression` true, written in `contextId`? No where it is false there, or undecided. */
+export function checkedHolds(model: Model, contextId: ElementId, expression: string): boolean {
+  const el: ElementRecord = { id: `${contextId}~holds`, eClass: 'ConstraintUsage', ownerId: contextId, attrs: { expression } };
+  return usageOwnedRefusal(model, el, []) === undefined && judgeConstraint(model, el, expression, checkedOf(model).pass).result === 'satisfied';
+}
+
 interface CheckedRead {
   refused: boolean;
   /** For a name of a true or false: which it is there, where the check says. */
