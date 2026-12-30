@@ -164,6 +164,8 @@ class Things {
   private readonly byPath = new Map<ElementId, { f: ElementRecord; chain: string }[]>();
   private readonly names = new Map<ElementId, readonly [ReadonlyMap<string, ElementId>, ReadonlyMap<string, ElementId>]>();
   private readonly subsets = new Map<ElementId, ElementRecord[]>();
+  /** The same by `::>`: that one leads on by itself ({@link follow}). */
+  private readonly references = new Map<ElementId, ElementRecord[]>();
   private readonly told = new Map<string, readonly Way[]>();
   private everywhere: Map<string, Fact[]> | undefined;
   /** What is one of an element, by any way: a special, a usage, a `satisfy`, a clause that names it. */
@@ -179,9 +181,9 @@ class Things {
         if (f === undefined) continue;
         if (typeof e.attrs.chain === 'string' && f.ownerId !== null) push(this.byPath, f.ownerId, { f, chain: e.attrs.chain });
         for (const t of e.target ?? []) if (model.get(t) !== undefined && isOfUser(model.require(t))) this.join(f.id, t);
-      } else if (e.eClass === 'Subsetting') {
+      } else if (e.eClass === 'Subsetting' || e.eClass === 'ReferenceSubsetting') {
         const f = model.get(e.source?.[0] ?? '');
-        if (f !== undefined && isUsage(f.eClass)) for (const t of e.target ?? []) push(this.subsets, t, f);
+        if (f !== undefined && isUsage(f.eClass) && f.attrs.isEnd !== true) for (const t of e.target ?? []) push(e.eClass === 'Subsetting' ? this.subsets : this.references, t, f);
       }
     }
     for (const e of users) {
@@ -639,22 +641,39 @@ class Things {
   }
 
   /**
-   * The other names of `c` where it is one of another feature of the same thing, `part b1 :> ba`, or that one is one of it. `isIt`: what
-   * is said of that one is said of `c`; of one of many it is not.
+   * The other names of `c` where it is one of another feature, `part b1 :> ba` or `part w1 : W { ref part :>> r :> b; }`, or that one is
+   * one of it. `isIt`: what is said of that one is said of `c`; of one of many it is not.
    */
   alsoIs(c: Thing): { at: Thing; isIt: boolean }[] {
     const { up } = c;
-    if (up === undefined) return [];
     const out: { at: Thing; isIt: boolean }[] = [];
-    const has = (f: ElementRecord, isIt: boolean): void => {
-      const at = up.is.some((x) => x.id === f.ownerId) && this.lineOf(f.id) !== c.line ? this.step(up, this.lineOf(f.id)) : undefined;
-      if (at !== undefined) out.push({ at, isIt });
+    const isBeside = (f: ElementRecord): boolean => up?.is.some((x) => x.id === f.ownerId) === true;
+    const isOne = (t: Thing): boolean => t.is.every((x) => !isUsage(x.eClass) || holdsOne(this.model, x));
+    const has = (f: ElementRecord, isIt: (at: Thing) => boolean): void => {
+      if (this.lineOf(f.id) === c.line) return;
+      const beside = isBeside(f) ? this.step(up!, this.lineOf(f.id)) : undefined;
+      for (const at of isBeside(f) ? (beside === undefined ? [] : [beside]) : this.placesOf(f)) out.push({ at, isIt: isIt(at) });
     };
+    const one = isOne(c);
     for (const f of c.is) {
-      for (const s of this.subsets.get(f.id) ?? []) has(s, c.is.every((x) => !isUsage(x.eClass) || holdsOne(this.model, x)));
-      if (this.lineOf(f.id) === c.line) for (const r of this.model.relationshipsFrom(f.id)) if (r.eClass === 'Subsetting') for (const g of r.target ?? []) { const t = this.model.get(g); if (t !== undefined) has(t, true); }
+      for (const s of this.subsets.get(f.id) ?? []) has(s, () => one);
+      for (const s of this.references.get(f.id) ?? []) if (!isBeside(s)) has(s, () => one);
+      if (this.lineOf(f.id) !== c.line) continue;
+      for (const r of this.model.relationshipsFrom(f.id)) if (r.eClass === 'Subsetting') for (const g of r.target ?? []) { const t = this.model.get(g); if (t !== undefined) has(t, (at) => isBeside(t) || isOne(at)); }
     }
     return out;
+  }
+
+  /** Where the feature `f` is: in the thing it is written in, and where that is a type in each there is of it. */
+  private placesOf(f: ElementRecord): readonly Thing[] {
+    const at = this.thingOf(f);
+    if (at === undefined) return [];
+    const way: ElementId[] = [];
+    let root = at;
+    for (; root.up !== undefined; root = root.up) way.unshift(root.line);
+    const type = root.is.find((x) => x.id === root.line || this.lineOf(x.id) === root.line);
+    if (type === undefined || !isDefinition(type.eClass)) return [at];
+    return (this.specials.get(type.id) ?? []).filter((e) => isUsage(e.eClass)).flatMap((e) => { const t = this.thingOf(e); const there = t === undefined ? undefined : way.reduce<Thing | undefined>((x, line) => (x === undefined ? undefined : this.step(x, line)), t); return there === undefined ? [] : [there]; });
   }
 }
 
