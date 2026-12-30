@@ -86,6 +86,10 @@ export interface ResolveFullNameOptions {
    * feature, not V's. Asked by the `:>`/`::>` binder and by Save, which has to spell what that binder reads back.
    */
   current?: boolean;
+  /** Told what the first step of the name is, where the whole of it is found: a nearer thing of that name that has not the rest is passed by. */
+  onStart?: (first: ElementRecord) => void;
+  /** Only this may the first step be: the beginning of a name whose whole starts there. */
+  start?: ElementId;
 }
 
 /**
@@ -306,10 +310,12 @@ export function resolveFullName(
    * path enters is entered from outside ({@link descendFrom}).
    */
   const insider = new Set<ElementId>(written.filter((s): s is ElementId => s !== null));
-  const fromAnchor = (anchor: ElementRecord | undefined): ElementRecord | undefined =>
-    anchor === undefined
-      ? undefined
-      : ok(rest.length === 0 ? anchor : descendFrom(model, anchor, rest, allowNonPublicImports, insider, opts.current === true, exclude));
+  const fromAnchor = (anchor: ElementRecord | undefined): ElementRecord | undefined => {
+    if (anchor === undefined || (opts.start !== undefined && anchor.id !== opts.start)) return undefined;
+    const hit = ok(rest.length === 0 ? anchor : descendFrom(model, anchor, rest, allowNonPublicImports, insider, opts.current === true, exclude));
+    if (hit) opts.onStart?.(anchor);
+    return hit;
+  };
 
   // (1) Local resolution at each namespace, walking outward.
   for (const scope of scopes) {

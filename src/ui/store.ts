@@ -226,7 +226,7 @@ import {
   type SimSample,
 } from '@semantics/index';
 import { resolveFullName } from '@semantics/bind';
-import { followNames, namesReadOtherwise, type NameReadOtherwise } from '@text/follow-names';
+import { followNames, namesReadOtherwise, nameTaken, type NameReadOtherwise } from '@text/follow-names';
 import { quoteName } from '@text/serializer';
 import { said } from '@semantics/written-text';
 import { parseModelDescription, importFmiBlock, notImported } from '@interop/index';
@@ -2457,8 +2457,13 @@ export const useAppStore = create<AppState>((set, get) => {
   /** Make a rename, a move or a deletion with the names in the model's texts following it ({@link followNames}), and say of which none could. */
   function following(model: Model, change: () => void, renamed?: { id: ElementId; to: (string | undefined)[] }): void {
     let otherwise: NameReadOtherwise[] = [];
-    withCommandMutation(() => (otherwise = followNames(model, change, renamed)));
-    if (otherwise.length > 0) sayLibraryNote(namesReadOtherwise(model, otherwise));
+    withCommandMutation(() => (otherwise = followNames(model, change, renamed, () => {
+      model.adoptSerialOrder();
+      settleEdit(model);
+    })));
+    const taken = renamed === undefined || !model.has(renamed.id) ? undefined : nameTaken(model, renamed.id, renamed.to);
+    const notes = [...(taken === undefined ? [] : [taken]), ...(otherwise.length > 0 ? [namesReadOtherwise(model, otherwise)] : [])];
+    if (notes.length > 0) sayLibraryNote(notes.join(' '));
   }
 
   /** Start listening to `model` for the changes of the command that is beginning. */
