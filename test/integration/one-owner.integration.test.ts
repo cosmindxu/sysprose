@@ -269,29 +269,50 @@ describe('a relation that reads a statement another one takes the place of is un
   const GIVEN = 'part def Pump { attribute flow : Real default = 1.0; } part left : Pump { attribute :>> flow = 3.0; } ref part r : Pump = (left); constraint k1 { r.flow == 3.0 } constraint k2 { r.flow == 1.0 }';
   const BOUND = 'part def W { attribute dia : Real default = 1.0; } part def S { part w : W; ref part r : W = w; } part a : S; part b : S { part :>> w { attribute :>> dia = 5.0; } } bind a.r.dia = b.r.dia; constraint k1 { a.w.dia == 5.0 } constraint k2 { a.w.dia == 1.0 }';
   const TWO = 'part def Ba { attribute v : Real default = 12.0; } part def Boat { part ba : Ba; part b1 :> ba { attribute :>> v = 10.0; } attribute z : Real; assert constraint { z == ba.v } constraint k1 { z == 10.0 } constraint k2 { z == 12.0 } }';
+  const RENAMED = 'part def Q { attribute m : Real default = 1.0; } part def R :> Q { attribute n redefines m default = 2.0; } part v : R { attribute :>> Q::m = 5.0; } constraint k1 { v.n == 5.0 } constraint k2 { v.n == 2.0 }';
   const TOLD = /it is read with `\w+ = [\d.]+` of P::\w+, and `\w+ = [\d.]+` of P::[\w:]+ takes the place of that here/;
 
-  it.each([['a port of a special', PORT, 'b::'], ['a reference given in brackets', GIVEN, ''], ['two references that are bound', BOUND, ''], ['a part that is another one as well', TWO, 'Boat::']])('%s', async (_name, body, at) => {
+  it.each<[string, string, string, RegExp]>([
+    ['a feature that has another name in the special', RENAMED, '', TOLD],
+    // These the reading leaves out by itself, and says why.
+    ['a port of a special', PORT, 'b::', /`lamp` in P::b is subsetted by `spare`/],
+    ['two references that are bound', BOUND, '', /a binding of P gives its `dia` a value in place of the default it has/],
+    ['a part that is another one as well', TWO, 'Boat::', /`ba` in P::Boat is subsetted by `b1`/],
+  ])('%s', async (_name, body, at, why) => {
     const names = [`${at}k1`, `${at}k2`];
     const all = await asked(body);
     expect(names.map((n) => all[n])).toEqual(['inconclusive', 'inconclusive']);
-    for (const n of names) expect((await told(body, n)).detail).toMatch(TOLD);
+    for (const n of names) expect((await told(body, n)).detail).toMatch(why);
     const words = await checked(body);
     expect(names.map((n) => words[n])).toEqual(['unknown', 'unknown']);
     const found = validate(await load(body)).filter((d) => d.ruleId === 'constraint-violation');
     expect(found.filter((d) => d.severity === 'warning')).toEqual([]);
-    expect(found.filter((d) => TOLD.test(d.message)).length).toBeGreaterThanOrEqual(2);
+    expect(found.filter((d) => d.message.startsWith('Constraint could not be evaluated')).length).toBeGreaterThanOrEqual(2);
+    if (why === TOLD) expect(found.filter((d) => TOLD.test(d.message)).length).toBeGreaterThanOrEqual(2);
   }, 90_000);
 
   it('at the values of the model as well, with no solver', async () => {
-    const { results } = await verifyModel(await load(GIVEN), { engine: 'literal' });
+    const { results } = await verifyModel(await load(RENAMED), { engine: 'literal' });
     expect(results.map((r) => r.claim)).toEqual(['inconclusive', 'inconclusive']);
+  }, 60_000);
+
+  it('and a reference given in brackets is what they hold', async () => {
+    expect(await asked(GIVEN)).toEqual({ k1: 'proved', k2: 'refuted' });
+    expect(await checked(GIVEN)).toEqual({ k1: 'satisfied', k2: 'violated' });
   }, 60_000);
 
   it('and a number that is given in its place is read where there is one name for it', async () => {
     const plain = GIVEN.replace('(left)', 'left');
     expect(await asked(plain)).toEqual({ k1: 'proved', k2: 'refuted' });
     expect(await checked(plain)).toEqual({ k1: 'satisfied', k2: 'violated' });
+  }, 60_000);
+});
+
+describe('the end of an interface that is written two types up', () => {
+  // o is at most 0 by the interface, in any E. F names it once more, and says nothing of it.
+  const BASE = 'port def O { attribute v : Real; } port def I { attribute v : Real; } interface def L { end port x : O; end port y : I; assert constraint { y.v == x.v + 0.5 } } part def E { port o : O; port i : I; interface l : L connect o to i; assert constraint { i.v <= 0.5 } } part def F :> E { port :>> o; } part def G :> F { }';
+  it.each(['E', 'F', 'G'])('is what is connected to it, in %s', async (type) => {
+    expect(await asked(`${BASE} requirement r { subject e : ${type}; require constraint { e.o.v <= 0.0 } }`)).toEqual({ r: 'proved' });
   }, 60_000);
 });
 
