@@ -26,7 +26,8 @@ import { constantText } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
-import { writtenModel } from './path-values';
+import { AGAIN } from './one-thing';
+import { writtenContext, writtenModel } from './path-values';
 
 /* ───────────────────────────── the statements ───────────────────────────── */
 
@@ -1124,6 +1125,8 @@ const inPackage = (at: Thing): Thing => at.up ?? { key: '', up: undefined, line:
 
 /** The element of the written model a reading made `id` of. */
 function originOf(reading: Model, id: ElementId): ElementId {
+  // What the reading writes again in a part that inherits it is the statement it is written as.
+  if (id.includes(AGAIN)) return originOf(reading, id.slice(id.lastIndexOf(AGAIN) + AGAIN.length));
   const e = reading.get(id);
   const of = e?.attrs.relationOf ?? e?.attrs.addedForEnds;
   return typeof of === 'string' ? of.replace(/::end::\d+$/, '') : id;
@@ -1132,7 +1135,9 @@ function originOf(reading: Model, id: ElementId): ElementId {
 function placeOfRow(things: Things, reading: Model, r: Obligation): Thing | undefined {
   const { model } = things;
   if (r.instance === undefined) return undefined;
-  const { contextId, path, through } = r.instance;
+  const { contextId, through } = r.instance;
+  // A part that the reading alone writes again is told by its path, as a report tells it.
+  const path = r.instance.path ?? (contextId.includes(AGAIN) ? writtenContext(reading, contextId).path : undefined);
   let at: Thing | undefined;
   const file = path === undefined ? undefined : reading.roots().find((e) => e.attrs.isFile === true)?.declaredName;
   if (path !== undefined) at = thingAt(things, file !== undefined && path.startsWith(`${file}::`) ? path.slice(file.length + 2) : path);
