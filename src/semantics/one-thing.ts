@@ -1051,11 +1051,43 @@ function choicesPutIn(reading: Model): Model {
     for (const { place, by, path, needs } of choices) {
       const id = writeAgain(m, place, path);
       if (id === undefined) continue;
-      m.setAttrs(id, { chosenBy: by.attrs.value });
+      m.setAttrs(id, { chosenBy: by.attrs.value, chosenOn: Object.fromEntries(needs) });
       put.push({ id, field: 'value', written: writtenText(by, 'value'), formula: path, needs: new Map([...needs].map(([of, name]) => [of, { how: 'in', name }])) });
     }
   });
   return new Names(chosen).confirms(choices) ? noted(chosen, new Map(), new Map(), put) : reading;
+}
+
+/**
+ * For who reads the model as it is written and follows a reference by a plain name alone ({@link ./account}): the references that
+ * `reading`, of the model `written`, follows by a longer text (`M::lamp as Lamp`, `if amp > 2.0 ? lamp else two`), each with that name
+ * as its value, and in `more` those written again where a condition chooses for one place, with what they stand in there.
+ */
+export function referencesFollowed(reading: Model, written: Model): { changes: Map<ElementId, Record<string, AttrValue | undefined>>; more: ElementRecord[] } {
+  const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
+  const more = new Map<ElementId, ElementRecord>();
+  const inFull = new Map(reading.ofKind('Membership').flatMap((e) => (typeof e.attrs.inFull === 'string' ? [[e.declaredName!, e.attrs.inFull]] : [])));
+  const asSaid = (path: string): string => path.replace(/^[A-Za-z_]\w*/, (name) => inFull.get(name) ?? name);
+  // What its value is, and by which numbers a condition chose that: their names, by the statements that say them.
+  const asRead = ({ attrs: { value, chosenBy, chosenOn } }: ElementRecord): Record<string, AttrValue> => ({
+    value: asSaid(value as string),
+    ...(chosenBy === undefined ? {} : { chosenBy, chosenOn: Object.fromEntries(Object.entries(chosenOn ?? {}).map(([of, name]) => [of, asSaid(String(name))])) }),
+  });
+  const add = (id: ElementId | null): void => {
+    const e = id === null || written.has(id) || more.has(id) ? undefined : reading.get(id);
+    if (e === undefined) return;
+    add(e.ownerId);
+    more.set(e.id, typeof e.attrs.value === 'string' ? { ...e, attrs: { ...e.attrs, ...asRead(e) } } : e);
+    for (const r of reading.relationshipsFrom(e.id)) if (r.eClass === 'Redefinition') more.set(r.id, r);
+  };
+  for (const e of reading.all()) {
+    const { value, chosenBy } = e.attrs;
+    if (e.attrs.isLibrary === true || typeof value !== 'string' || !isNamed(e) || unreadHere(e) !== undefined) continue;
+    const was = written.get(e.id);
+    if (was === undefined) { if (chosenBy !== undefined) add(e.id); }
+    else if (was.attrs.value !== value && (chosenBy !== undefined || typeof was.attrs.value === 'string') && namesOf(value) !== undefined) changes.set(e.id, asRead(e));
+  }
+  return { changes, more: [...more.values()] };
 }
 
 /** `reading` with each value unread that a name does not lead to, by the rule above; `reading` itself where there is none. */

@@ -77,6 +77,25 @@ describe('a row that reads something else (A3)', () => {
     expect((await flagged(`${pump} ref part r : Pump = (left); constraint k { r.flow == 3.0 }`)).filter((f) => f.startsWith('A3'))).toEqual([]);
     expect((await flagged(`${pump} part right : Pump; ref part r : Pump = if true ? left else right; constraint k { r.flow == 3.0 }`)).filter((f) => f.startsWith('A3'))).toEqual([]);
   }, 60_000);
+  it('a reference that a condition chooses, or that is written in full: what is said of the chosen part is asked for, and of the condition', async () => {
+    const boat = (ref: string, inB: string): string => `part def L { attribute v : Real default = 1.0; } part far : L { attribute :>> v = 5.0; }
+      part def Boat { attribute amp : Real default = 1.0; part lamp : L { attribute :>> v = 7.0; } part two : L { attribute :>> v = 9.0; } ref part r : L = ${ref}; }
+      part b : Boat { attribute g : Real; ${inB} } part asks { constraint k { b.r.v >= 8.0 } }`;
+    const says = (text: string): Without => (r) => r.expression === text;
+    for (const ref of ['if amp > 2.0 ? lamp else two', 'two as L', 'two ?? lamp', '(two)', 'if amp > 2.0 ? two else two']) {
+      // In b it is two, 9: with its row the assertion about two is accounted for, without it is missed. No answer hangs on one about lamp.
+      const [two, lamp] = ['two.v <= g', 'lamp.v <= g'];
+      expect([ref, await flagged(boat(ref, `assert constraint { ${two} }`)), await flagged(boat(ref, `assert constraint { ${two} }`), says(two))]).toEqual([ref, [], [`A1 asks::k in asks: ${two}`]]);
+      expect([ref, await flagged(boat(ref, `assert constraint { ${lamp} }`)), await flagged(boat(ref, `assert constraint { ${lamp} }`), says(lamp))]).toEqual([ref, [], []]);
+    }
+    // With an amp of 3 it is the other one.
+    const three = (text: string): string => boat('if amp > 2.0 ? lamp else two', `attribute :>> amp = 3.0; assert constraint { ${text} }`);
+    expect(await flagged(three('lamp.v <= g'), says('lamp.v <= g'))).toEqual(['A1 asks::k in asks: lamp.v <= g']);
+    expect(await flagged(three('two.v <= g'), says('two.v <= g'))).toEqual([]);
+    // And what else is said of the amp may be what makes it another: no row that the question reaches says it.
+    expect(await flagged(three('amp <= 9.0'))).toEqual(['A1 asks::k in asks: amp <= 9.0']);
+    expect(await flagged(boat('P::far as L', 'assert constraint { lamp.v <= g }'), says('lamp.v <= g'))).toEqual([]);
+  }, 120_000);
   it('but not a list that is given to a parameter: it is each of what stands in it', async () => {
     const pump = 'part def Pump { attribute flow : Real default = 1.0; } part a : Pump { attribute :>> flow = 3.0; } part b : Pump;';
     const all = 'constraint def Under { in ps : Pump[*]; in top : Real; sum(ps.flow) <= top }';

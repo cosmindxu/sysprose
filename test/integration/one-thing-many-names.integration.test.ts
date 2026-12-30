@@ -114,6 +114,25 @@ describe('a reference that a condition chooses', () => {
   }, 60_000);
 });
 
+describe('what is said beside a reference that a condition chooses', () => {
+  const LAMPS = 'part def L { attribute v : Real default = 1.0; }';
+  const boat = (inB: string): string => `package M { private import ScalarValues::*; ${LAMPS} part def Boat { attribute amp : Real default = 1.0; part lamp : L { attribute :>> v = 7.0; } part two : L { attribute :>> v = 9.0; } ref part r : L = if amp > 2.0 ? lamp else two; }
+    part b : Boat { attribute q : Real = 5.0; ${inB} } part asks { constraint k { b.r.v >= 8.0 } constraint n { b.r.v <= 8.0 } } }`;
+  // The binding gives a part a second number, 5 beside the one it states.
+  it.each([
+    ['of the part it is: undecided', 'bind two.v = q;', 'unknown unknown', 'inconclusive inconclusive'],
+    ['of the other one: it is 9', 'bind lamp.v = q;', 'satisfied violated', 'holds-at-values refuted'],
+    ['of the part it is, by another number', 'attribute :>> amp = 3.0; bind lamp.v = q;', 'unknown unknown', 'inconclusive inconclusive'],
+    ['of the other one, by another number: it is 7', 'attribute :>> amp = 3.0; bind two.v = q;', 'violated satisfied', 'refuted holds-at-values'],
+    ['of the number of the condition: undecided', 'bind amp = q;', 'unknown unknown', 'inconclusive inconclusive'],
+  ])('%s', async (_name, inB, check, literal) => {
+    const model = await load(boat(inB));
+    const isAsked = (id: string): boolean => model.qualifiedName(id).startsWith('M::asks::');
+    expect(new ModelApi(model).checkConstraints().filter((c) => isAsked(c.id)).map((c) => c.result).join(' ')).toBe(check);
+    expect((await verifyModel(model, { engine: 'literal' })).results.filter((r) => r.clause.qualifiedName.startsWith('M::asks::')).map((r) => r.claim).join(' ')).toBe(literal);
+  }, 60_000);
+});
+
 describe('a part of the package that a reference names in full', () => {
   const LAMPS = 'part def L { attribute v : Real default = 1.0; } part lamp : L { attribute :>> v = 5.0; }';
   const HAS = 'attribute amp : Real default = 1.0; part lamp : L { attribute :>> v = 7.0; }';
