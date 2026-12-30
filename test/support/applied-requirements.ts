@@ -54,8 +54,8 @@ export function appliedRequirements(): Applied[] {
             `${keyword} ${name} { subject s : H; ${at.member ? near : ''} ${at.inside ? `part e { ${near} }` : ''} ${form === 'x = v' ? 'attribute x : Real = v;' : ''} ${form === 'assumed' ? 'assume constraint { v > 0.0 }' : ''} ${clause} }`;
           const typed = `part def H { ${at.type ? (at.redefined ? `attribute v : ${type} default = 1.0${unit};` : near) : ''} }`;
           const used = apply(r, at.redefined ? `{ ${v(other, ':>> ')} }` : ';');
-          // The solver reads no qualified name. A name one clause reads from the package and another has as its parameter is left open.
-          const open = global ? ['solver'] : form === 'assumed' && at.parameter ? ['smt', 'literal', 'evidence', 'consistency'] : [];
+          // A name one clause reads from the package and another has as its parameter is left open.
+          const open = form === 'assumed' && at.parameter ? ['smt', 'literal', 'evidence', 'consistency'] : [];
           const body = `${v(outermost ? meant : other)} ${typed} ${at.around ? `package Q { ${near} ${used} }` : used}`;
           out.push({ name: `${applied}, ${place}, ${form}, ${meant}`, body, truth: meant > 100 ? 'T' : 'F', open });
         }
