@@ -120,6 +120,8 @@ export class Named {
   private textsElsewhere(el: ElementRecord): { node: ExprNode | undefined; scope: ElementId }[] | undefined {
     if (el.eClass !== 'ConstraintUsage' || (typeof el.attrs.expression === 'string' && el.attrs.bodyElsewhere !== true)) return undefined;
     const from = [el, ...generalizationsOf(this.model, el.id).filter((g) => g.attrs.isLibrary !== true)];
+    // One that names another constraint, `assert b2.ok;`, is about what that one is of.
+    if (from.length === 1 || from.some((g) => g !== el && g.eClass !== 'ConstraintDefinition') || this.model.children(el.id).some((c) => c.eClass === 'ReferenceSubsetting')) return undefined;
     const texts = from.flatMap((g) => [...(g === el ? [] : [{ says: g, scope: g.id }]), ...this.model.children(g.id).filter((c) => c.attrs.implicit !== true && isUsage(c.eClass)).map((c) => ({ says: c, scope: g.id }))]);
     return texts.flatMap(({ says, scope }) => {
       const nested = !from.includes(says) && this.model.children(says.id).some((c) => isUsage(c.eClass));
