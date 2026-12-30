@@ -19,7 +19,7 @@ import { emitBeside, everyRun, goesRound, type Beside } from '../independent/bes
 import { drawRegions, eventsOf } from '../independent/region-models';
 import { TooManyOrders, emitRegions, everyOrder, type RMachine } from '../independent/region-runs';
 import { Draw } from '../independent/draw';
-import { drawWaits, type Seen } from '../independent/wait-runs';
+import { drawSideBySide, drawWaits, type Seen } from '../independent/wait-runs';
 import { executionReport, simulationReport } from '../../../src/api/analytics';
 import { drawRunOfValues } from '../independent/run-values';
 import { Tally, loaded, packageOf, seedOf, type Compared, type Seeds } from './compared';
@@ -232,9 +232,9 @@ export const compareRegions = (seeds: Seeds): Promise<Compared> => regionsAgains
 
 /** The same with the guard of one transition over a value nobody gives: what is told holds whether it is true or not. */
 /** What `reach` answers of machines that wait: `yes` only where some run in time stands in every state and takes every transition. */
-export async function compareWaits(seeds: Seeds): Promise<Compared> {
+export async function compareWaits(seeds: Seeds, draw: typeof drawSideBySide = drawWaits): Promise<Compared> {
   const tally = new Tally('walk');
-  for await (const { model, drawn } of loaded(seeds, 15, drawWaits, tally)) {
+  for await (const { model, drawn } of loaded(seeds, 15, draw, tally)) {
     for (const walked of reachReport(model).machines) {
       const seed = seedOf(walked.machine.qualifiedName);
       const { text, states, steps, reached } = drawn.get(seed)!;
@@ -248,10 +248,23 @@ export async function compareWaits(seeds: Seeds): Promise<Compared> {
         tally.definite('never reached');
         if (reached.has(n)) tally.wrong(seed, 'SAID TO BE NEVER REACHED', n, text);
       }
+      for (const { name } of walked.states.reachable) {
+        tally.definite('state reached');
+        if (!reached.has(name)) tally.wrong(seed, 'SAID TO BE REACHED', name, text);
+      }
+      for (const { name } of walked.states.undecided) tally.open(reached.has(name) ? 'state not told, and it is reached' : 'state not told, and it is not reached');
+      // What leads nowhere on is told of a state some run comes to.
+      for (const { leaf } of walked.deadlocks) if (!reached.has(leaf.name)) tally.wrong(seed, 'SAID TO HAVE NO WAY OUT, AND IS NEVER REACHED', leaf.name, text);
+      const taken = steps.filter((n) => reached.has(n)).length;
+      tally.definite('transitions taken');
+      if (walked.transitions.fired > taken) tally.wrong(seed, 'MORE TRANSITIONS TAKEN THAN ARE', `${walked.transitions.fired} of ${taken}`, text);
     }
   }
   return tally.result;
 }
+
+/** The same of machines with two rows of states side by side. */
+export const compareWaitsBeside = (seeds: Seeds): Promise<Compared> => compareWaits(seeds, drawSideBySide);
 
 /** The time and the order of every step of a machine that waits: the run a report shows, one that is driven, and what they end in. */
 export async function compareWaitRuns(seeds: Seeds): Promise<Compared> {

@@ -146,7 +146,7 @@ import {
 } from './config';
 import type { PerformedAction } from '../execute';
 import { dispatchRefusal } from './dispatch';
-import { WAIT_SENTENCE, waitsNotCompared } from './waits';
+import { comeToWithout, OVER_WAIT, timedRuns, WAIT_SENTENCE, waitsNotCompared } from './waits';
 import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasCoupledRegions, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
 import { onlyWhile, outsideOf, redefinersOf } from './outside';
 import { assertsOf, startsFrom, valuedSubsets } from '../run-scope';
@@ -355,6 +355,18 @@ export interface NondeterministicChoice {
   taken: TransitionRef;
   /** The ones a simulation never takes. */
   notTaken: readonly TransitionRef[];
+}
+
+/** Why a machine is not told for its waits: the waits themselves, or what comes after them. */
+export function whyWait(m: MachineReach): string | undefined {
+  if (m.waitsOpen !== undefined) return `${m.waitsOpen.map(transitionLabel).join(', ')}: ${WAIT_SENTENCE}`;
+  const after = [...m.states.undecided, ...m.transitions.undecided].filter((x) => x.overWait === true);
+  return after.length === 0 ? undefined : `${after.map((x) => `\`${x.qualifiedName}\``).join(', ')}: ${OVER_WAIT}`;
+}
+
+/** Of a state or a transition that is told neither reached nor unreachable: whether a wait is the reason (`./waits`), or else an event between two steps. */
+export interface NotTold {
+  overWait?: true;
 }
 
 /** A reachable configuration nothing leaves. */
@@ -3541,8 +3553,8 @@ export interface MachineReach {
     reachable: readonly StateRef[];
     /** EMPTY whenever the walk was not exhaustive — suppressed, never partial. */
     unreachable: readonly StateRef[];
-    /** Neither: a run comes to it only by an event taken between two steps without one ({@link ExploreResult.doubtful}). */
-    undecided: readonly StateRef[];
+    /** Neither: a run comes to it only by an event taken between two steps without one ({@link ExploreResult.doubtful}), or over a wait of `waitsOpen`. */
+    undecided: readonly (StateRef & NotTold)[];
   };
   transitions: {
     /** The {@link walkableTransitions} census, not every edge in the machine. */
@@ -3567,8 +3579,8 @@ export interface MachineReach {
      * shown `65 of 70 fired, 4 dead` had no way to find the 70th.
      */
     enabledNeverFired: readonly TransitionRef[];
-    /** Taken only by such a run ({@link ExploreResult.doubtful}): neither fired nor dead. */
-    undecided: readonly TransitionRef[];
+    /** Taken only by such a run: neither fired nor dead. */
+    undecided: readonly (TransitionRef & NotTold)[];
   };
   /**
    * Event completeness, as a READING and never a finding: per reachable state, the events of the machine's alphabet
@@ -4053,12 +4065,22 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
   // the qualification, the trailing report line and the guard finding may say
   // *the no-way-out list is withheld* at all, and it is what the report prints
   // the store sentence against (A0's `otherwise` cell).
-  const deadlocks = walk.deadlocks.filter((row) => nothingUndecidedLeaves(row, undecidedExits));
+  const doubtful = walk.doubtful ?? { states: new Set<ElementId>(), transitions: new Set<ElementId>() };
+  // What the walk comes to over a wait only of which it is not told whether it is ever over (`./waits`): not told either.
+  const notCompared = walk.timedTransitions.size === 0 ? [] : waitsNotCompared(model, machine.id, transitions.filter((t) => walk.fired.has(t.id)));
+  const timed = notCompared.length === 0 ? undefined : timedRuns(model, machine.id, walk);
+  const waits = notCompared.filter((t) => timed?.transitions.has(t.id) !== true);
+  const without = timed && comeToWithout(walk, new Set(notCompared.map((t) => t.id)));
+  const sure = timed && without && { states: new Set([...timed.states, ...without.states]), transitions: new Set([...timed.transitions, ...without.transitions]) };
+  const overWait = {
+    states: new Set(sure === undefined ? [] : [...walk.reachable].filter((s) => !sure.states.has(s) && !doubtful.states.has(s))),
+    transitions: new Set(sure === undefined ? [] : [...walk.fired].filter((t) => !sure.transitions.has(t) && !doubtful.transitions.has(t))),
+  };
+  const deadlocks = walk.deadlocks.filter((row) => nothingUndecidedLeaves(row, undecidedExits) && !overWait.states.has(row.leaf.id));
   const deadlocksWithheld = walk.deadlocks.filter(
     (row) => !nothingUndecidedLeaves(row, undecidedExits),
   );
-  const doubtful = walk.doubtful ?? { states: new Set<ElementId>(), transitions: new Set<ElementId>() };
-  const reachable = states.filter((s) => walk.reachable.has(s.id) && !doubtful.states.has(s.id)).map((s) => stateRef(model, s.id));
+  const reachable = states.filter((s) => walk.reachable.has(s.id) && !doubtful.states.has(s.id) && !overWait.states.has(s.id)).map((s) => stateRef(model, s.id));
   const unreachable = publishable
     ? states.filter((s) => !walk.reachable.has(s.id)).map((s) => stateRef(model, s.id))
     : [];
@@ -4109,7 +4131,9 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
   const qualification =
     (defaults.length === 0 ? qualification0 : `${qualification0}; the guards read ${defaults.join(', ')}`) + onlyWhile(model, machine.id);
 
-  const waits = walk.timedTransitions.size === 0 ? [] : waitsNotCompared(model, machine.id, transitions.filter((t) => walk.fired.has(t.id)));
+  /** The rows not told, and which of them for a wait. */
+  const notTold = <T extends StateRef | TransitionRef>(all: readonly ElementRecord[], of: (e: ElementRecord) => T, between: ReadonlySet<ElementId>, wait: ReadonlySet<ElementId>): (T & NotTold)[] =>
+    all.filter((e) => between.has(e.id) || wait.has(e.id)).map((e) => ({ ...of(e), ...(wait.has(e.id) ? { overWait: true as const } : {}) }));
 
   return {
     machine: {
@@ -4128,13 +4152,13 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     ...(walk.betweenOpen === undefined ? {} : { betweenOpen: walk.betweenOpen }),
     ...(waits.length === 0 ? {} : { waitsOpen: waits.map((t) => transitionRef(model, t)) }),
     ...(walk.shared.size === 0 ? {} : { oneTakes: [...walk.shared].map(([event, regions]) => ({ event, regions: [...regions].map((r) => stateRef(model, r)) })) }),
-    states: { total: states.length, reachable, unreachable, undecided: states.filter((s) => doubtful.states.has(s.id)).map((s) => stateRef(model, s.id)) },
+    states: { total: states.length, reachable, unreachable, undecided: notTold(states, (s) => stateRef(model, s.id), doubtful.states, overWait.states) },
     transitions: {
       total: transitions.length,
-      fired: [...walk.fired].filter((t) => !doubtful.transitions.has(t)).length,
+      fired: [...walk.fired].filter((t) => !doubtful.transitions.has(t) && !overWait.transitions.has(t)).length,
       dead,
       enabledNeverFired,
-      undecided: transitions.filter((t) => doubtful.transitions.has(t.id)).map((t) => transitionRef(model, t)),
+      undecided: notTold(transitions, (t) => transitionRef(model, t), doubtful.transitions, overWait.transitions),
     },
     // PUBLISHED ON A PARTIAL WALK, and the asymmetry is deliberate. A hidden
     // choice is an EXISTENTIAL claim — two transitions were enabled at once in
@@ -4167,8 +4191,8 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
       walkIsExact: gate.walkIsExact,
       failedClause: gate.failedClause,
     },
-    eventCompleteness: eventCompletenessOf(model, machine.id, walk, transitions, states),
-    nondeterminism: walk.nondeterminism,
+    eventCompleteness: eventCompletenessOf(model, machine.id, walk, transitions, states.filter((s) => !overWait.states.has(s.id))),
+    nondeterminism: walk.nondeterminism.filter((n) => !overWait.states.has(n.state.id)),
     // Gated on the guards ALONE, not on `publishable`. A deadlock row says one
     // configuration the walk REACHED had no enabled edge out, and a bound
     // cannot make that wrong — the walk evaluates every input at a
@@ -4660,7 +4684,7 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
     });
 
   const said = answered(machines, (m) =>
-    answerOfMachine(m, m.betweenOpen === true ? BETWEEN_OPEN : `reached ${EVENT_BETWEEN}`, m.waitsOpen && `${m.waitsOpen.map(transitionLabel).join(', ')}: ${WAIT_SENTENCE}`),
+    answerOfMachine(m, m.betweenOpen === true ? BETWEEN_OPEN : `reached ${EVENT_BETWEEN}`, whyWait(m)),
  );
   const named = answered(
     notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),

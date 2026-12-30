@@ -131,11 +131,11 @@ export const SEMANTIC_PROFILE: readonly ProfileField[] = [
       'discrete. `after(n)` is a dwell measured against an integer clock that only an explicit ' +
       'time step advances. The explorer advances no clock: it offers each `after(n)` label, and each ' +
       'SysML v2 §7.18.3 time trigger (`accept after 5`, `accept after 5[min]`, offered as `after 5`, ' +
-      '`after 5[min]`), as a named event at any time, which over-approximates time — a state reachable only ' +
-      'after a dwell is treated as reachable, so the unreachable and dead lists stay lower bounds, and every ' +
+      '`after 5[min]`), as a named event at any time, which over-approximates time, ' +
+      'so the unreachable and dead lists stay lower bounds, and every ' +
       'report of such a machine carries a `timing` line saying so. A dwell that a shorter one without a guard, out of ' +
-      'the same state or one around it, always comes before is not offered: it never fires. `reach` answers yes over a ' +
-      'dwell only where nothing else can end its wait first, and is undecided elsewhere. A safety pass holds under every timing. ' +
+      'the same state or one around it, always comes before is not offered: it never fires. `reach` tells a state or a transition ' +
+      'behind a dwell reached only where nothing else can end its wait first, or a run with its time counted comes there, and names it undecided elsewhere. A safety pass holds under every timing. ' +
       'The interpreter runs a literal positive-integer dwell on an abstract tick (a state\u2019s counter resets on ' +
       'every entry, `after n` fires once n ticks have passed in it), and a cover, a refutation or a liveness ' +
       'witness through such a dwell is published only where it replays on that clock, ticks inserted; a dwell ' +

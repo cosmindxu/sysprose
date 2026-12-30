@@ -16,6 +16,51 @@ export interface WaitMachine { text: string; states: string[]; steps: string[]; 
 /** What a run shows at one time: the innermost state, `q`, and what was taken there, in order. */
 export interface Seen { clock: number; event: string | null; state: string; q: number; taken: string[] }
 
+/**
+ * Two rows of states side by side in a state that may be left as a whole, each step a wait or an event: every run in whole seconds.
+ * No guard and no value, so the two only share the time.
+ */
+export function drawSideBySide(seed: number): Pick<WaitMachine, 'text' | 'states' | 'steps' | 'reached'> {
+  const d = new Draw(seed * 7793 + 11);
+  interface Move { name: string; to: number; after?: number }
+  let n = 0;
+  const move = (to: number, waits: number): Move => ({ name: `t${n++}`, to, ...(d.chance(waits) ? { after: 1 + d.upTo(6) } : {}) });
+  const rows = ['a', 'b'].map((row) => {
+    const size = 2 + d.upTo(3);
+    const moves: Move[][] = Array.from({ length: size }, () => []);
+    for (let i = 1; i < size; i++) moves[d.upTo(i)]!.push(move(i, 0.8));
+    if (d.chance(0.5)) moves[d.upTo(size)]!.push(move(d.upTo(size), 0.7));
+    return { row, moves };
+  });
+  const whole = d.chance(0.7) ? move(0, 0.8) : undefined;
+  const accept = (m: Move): string => (m.after === undefined ? `accept E${m.name}` : `accept after ${m.after} [s]`);
+  const text = `part h { exhibit state m { entry; then p; state p parallel { ${rows.map(({ row, moves }) => `state ${row} { entry; then ${row}0; ${moves.map((_, i) => `state ${row}${i};`).join(' ')} ${moves.map((ms, i) => ms.map((m) => `transition ${m.name} first ${row}${i} ${accept(m)} then ${row}${m.to};`).join(' ')).join(' ')} }`).join(' ')} } state f; ${whole === undefined ? '' : `transition ${whole.name} first p ${accept(whole)} then f;`} } } ${Array.from({ length: n }, (_, i) => `item def Et${i};`).join(' ')}`;
+  const reached = new Set(['p', 'a', 'b']);
+  const seen = new Set<string>();
+  // Where each row stands and for how long, and how long the whole has been entered.
+  const open: number[][] = [[0, 0, 0, 0, 0]];
+  while (open.length > 0) {
+    const [a, aAge, b, bAge, age] = open.pop()! as [number, number, number, number, number];
+    const key = [a, aAge, b, bAge, age].join();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    reached.add(`a${a}`).add(`b${b}`);
+    let due = false;
+    const goes = (m: Move, since: number, then?: number[]): void => {
+      if (m.after !== undefined && m.after !== since) return;
+      due ||= m.after !== undefined;
+      reached.add(m.name);
+      if (then === undefined) reached.add('f');
+      else open.push(then);
+    };
+    for (const m of rows[0]!.moves[a]!) goes(m, aAge, [m.to, 0, b, bAge, age]);
+    for (const m of rows[1]!.moves[b]!) goes(m, bAge, [a, aAge, m.to, 0, age]);
+    if (whole !== undefined) goes(whole, age);
+    if (!due) open.push([a, Math.min(aAge + 1, 8), b, Math.min(bAge + 1, 8), Math.min(age + 1, 8)]);
+  }
+  return { text, states: ['p', 'f', ...rows.flatMap(({ row, moves }) => [row, ...moves.map((_, i) => `${row}${i}`)])], steps: Array.from({ length: n }, (_, i) => `t${i}`), reached };
+}
+
 export function drawWaits(seed: number): WaitMachine {
   const d = new Draw(seed * 6301 + 7);
   const all: State[] = [];

@@ -334,22 +334,23 @@ export const answerOfProperty = (row: { claim: keyof typeof PROPERTY; code: stri
 
 /**
  * A machine of `reach`: `no` names the states or steps; nothing is said of what is missing where the walk was cut short.
- * `whyOpen`: why the states and steps are neither claimed nor denied that are not.
+ * `whyOpen`: why the states and steps are neither claimed nor denied that are not; `whyWait`: why, where a wait is the reason.
  */
 export function answerOfMachine(row: {
   suppressed: boolean;
   exhaustive: boolean;
   qualification: string;
-  states: { total: number; reachable: readonly unknown[]; unreachable: readonly unknown[]; undecided: readonly { qualifiedName: string }[] };
-  transitions: { total: number; dead: readonly unknown[]; enabledNeverFired: readonly unknown[]; undecided: readonly unknown[] };
+  states: { total: number; reachable: readonly unknown[]; unreachable: readonly unknown[]; undecided: readonly { qualifiedName: string; overWait?: true }[] };
+  transitions: { total: number; dead: readonly unknown[]; enabledNeverFired: readonly unknown[]; undecided: readonly { overWait?: true }[] };
   unsupported: readonly { detail: string }[];
 }, whyOpen: string, whyWait?: string): Answered {
   if (row.unsupported.length > 0) return undecided(row.unsupported[0]!.detail, 'verification/behaviour-unsupported-construct');
   if (row.suppressed || !row.exhaustive) return undecided(row.qualification);
   if (row.states.unreachable.length + row.transitions.dead.length + row.transitions.enabledNeverFired.length > 0) return no('walk');
-  const open = row.states.undecided.length + row.transitions.undecided.length;
+  const named = row.states.undecided.filter((s) => s.overWait !== true);
+  const open = named.length + row.transitions.undecided.filter((t) => t.overWait !== true).length;
   if (open === 0) return whyWait === undefined ? yes('walk') : undecided(whyWait);
-  const what = row.states.undecided.length > 0 ? row.states.undecided.map((s) => `\`${s.qualifiedName}\``).join(', ') : `${open} ${open === 1 ? 'transition' : 'transitions'}`;
+  const what = named.length > 0 ? named.map((s) => `\`${s.qualifiedName}\``).join(', ') : `${open} ${open === 1 ? 'transition' : 'transitions'}`;
   return undecided(`${what}: ${whyOpen}`);
 }
 
