@@ -341,14 +341,16 @@ describe('a requirement that never applies to one of those it is asked of', () =
   const R7 = 'requirement r7 { subject e : E; assume constraint { e.b >= 6.0 } require constraint { e.a <= 9.0 } }';
   it.each([
     // It applies to another E, and p meets what is asked of it: p5 said so, and it was undecided.
-    ['applies, where it does to another', E(LOW, `${r2()} ${R7}`), 'consistent'],
+    ['applies, where it does to another', E(LOW, `${r2()} ${R7}`), 'consistent', 'P::p'],
     ['applies, where of two each has one that does', E(LOW, `part q : E { assert constraint { b >= 7.0 } } requirement r1 { subject e : E; assume constraint { e.b <= 5.0 } require constraint { e.a <= 9.0 } } ${R7} satisfy r1 by p; satisfy r1 by q; satisfy r7 by p; satisfy r7 by q;`), 'consistent'],
     ['does not apply, where that is all it is asked of', E(LOW, `${R7} satisfy r7 by p;`), 'inconclusive'],
     // The set is asked again and not only told otherwise: a clause of p's that is not read may exclude the design.
     ['applies, and what is not read of p is still in doubt', E(LOW, `${r2('e.a.foo(3) == e.b')} ${R7}`), 'inconclusive'],
     ['applies, and p cannot meet another', E(`${LOW} assert constraint { a >= 3.0 }`, `${r2()} ${R7}`), 'inconsistent'],
-  ])('%s', async (_name, body, outcome) => {
-    expect((await consistencyReport(await load(body))).groups.map((g) => g.outcome)).toEqual([outcome]);
+  ])('%s', async (_name, body, outcome, who?: string) => {
+    const { groups } = await consistencyReport(await load(body));
+    expect(groups.map((g) => g.outcome)).toEqual([outcome]);
+    if (who !== undefined) expect(groups[0]!.detail).toMatch(new RegExp(`[^.]\\. P::r7 \\(assume \`e\\.b >= 6\\.0\`\\) never applies to \`${who}\`, and to another it is asked of it does\\.$`));
   }, 60_000);
 });
 

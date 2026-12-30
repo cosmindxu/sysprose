@@ -1598,7 +1598,7 @@ function together(judged: readonly { input: JudgeInput; group: ConsistencyGroup 
   const group = { ...by.group, ...shared, witness: [...by.group.witness, ...rest.flatMap(({ own }) => own.filter((w) => !known.has(w.symbol)))] };
   if (group.outcome !== 'consistent' || open.length === 0) {
     const who = group.outcome === 'consistent' ? `each asked of whom it is asked of (${judged.map(({ input, group: g }) => `${whom(input)}: ${g.requirements.map((r) => r.qualifiedName).join(', ')}`).join('; ')})` : `asked of ${whom(by.input)}`;
-    return { ...group, detail: `${who}: ${group.detail}${rest.map(({ who: name, own }) => ` Of ${name}: witness ${witnessSentence(own)}.`).join('')}` };
+    return { ...group, detail: `${who}: ${group.detail}${rest.map(({ who: name, own }) => `. Of ${name}: witness ${witnessSentence(own)}`).join('')}` };
   }
   return { ...group, outcome: 'inconclusive', code: 'verification/not-evaluable', witnessConfirmed: false, detail: `${[...new Set(open)].join('; ')}, so the set has not been shown consistent. ${refusedSentence(shared.refused)}` };
 }
