@@ -130,12 +130,12 @@ describe('one answer in every row', () => {
     expect(code).toBe(counts.no > 0 ? 1 : counts.undecided > 0 && !UNDECIDED_IS_NO_EXIT.has(name) ? 2 : 0);
   }, 60_000);
 
-  it('`reach` leaves a machine undecided of which a state is reached only while steps without an event go round for ever', async () => {
+  it('`reach` leaves a machine undecided of which a state is reached only by an event between two steps that need none', async () => {
     const machine = (more: string): string => P(`attribute def go; attribute def e; state def M { state s0; state a; state b; state c; ${more} transition t0 first s0 accept go then a; transition ab first a then b; transition ba first b then a; transition ac first a accept e then c; }`);
     const [m] = (await ask(['reach'], machine(''))).body.reach.machines;
     expect(m.states.undecided.map((s: Payload) => s.name)).toEqual(['c']);
     expect(m.answer).toBe('undecided');
-    expect(m.whyUndecided.reason).toContain('`P::M::c`: reached only by an event taken while steps without one go round for ever');
+    expect(m.whyUndecided.reason).toContain('`P::M::c`: reached only by an event that comes between two steps that need none');
     // One that nothing leads to is not reached, whatever is open beside it.
     const [n] = (await ask(['reach'], machine('state d;'))).body.reach.machines;
     expect([n.states.unreachable.map((s: Payload) => s.name), n.answer]).toEqual([['d'], 'no']);

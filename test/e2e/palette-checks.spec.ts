@@ -997,6 +997,9 @@ const MISSION_FAIL = `package MissionDag { part def Mission { state def Modes { 
 const MISSION_RESP =
   'package MissionDag { part def Mission { state def Modes { @SysproseVerification::PropertyPattern { attribute pattern = "response"; attribute scope = "globally"; attribute p = "state takeoff"; attribute s = "state landed"; } state takeoff; state cruise; state landed; transition takeoff then cruise; transition cruise then landed; } } }';
 const MISSION_RESP_UNDECIDED = MISSION_RESP.replace('transition cruise then landed;', 'transition cruise then landed if k > 0;');
+/** Nothing leads to `c`. */
+const NEVER_C = `package P { state def M { ${carrier('cover', 'state c')} state a; state b; state c; transition a_b first a accept e then b; transition b_a first b accept e then a; } }`;
+/** `c` is come to only by an `e` that is there before the step from `a` that needs none: undecided. */
 const A15_COVER = `package P { state def M { ${carrier('cover', 'state c')} state a; state b; state c; transition a_b first a then b; transition a_c first a accept e then c; transition b_a first b accept back then a; } }`;
 /** Review B's `nest6-prop`: a `state def` written inside the machine that carries the property. */
 const NEST6 = `package Nest6 { state def Outer { ${carrier('absence', 'state b')} state a; state b; transition ab first a accept e then b; state def Inner { state x; state y; transition xy first x accept go then y; } } }`;
@@ -1051,10 +1054,10 @@ test('a fail property shows every run? and its three witness steps (missionFail)
   expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 
-test('a15 cover reads not-covered, with no witness and no walk-only note (a15)', async ({ page }) => {
+test('a cover nothing leads to reads not-covered, with no witness and no walk-only note', async ({ page }) => {
   const errors = captureErrors(page);
   await gotoApp(page);
-  await loadText(page, A15_COVER);
+  await loadText(page, NEVER_C);
   await page.getByTestId('tb-view-state').click();
   await selectByQualifiedName(page, 'P::M');
   await page
@@ -1132,7 +1135,7 @@ test('a definition that is no machine and carries a property is offered by the p
 /* ════════════ behaviour verification: the state-view marks (E8, E9) ════════ */
 
 const TERM = 'package Q { state def Term { state a; state b; transition a then b; transition b then done; } }';
-const SPURIOUS = 'package P { state def M { state a; state b; state c; state d; transition a_b first a then b; transition a_c first a accept e then c; transition a_d first a accept e then d; transition b_a first b accept e then a; } }';
+const UNREACHABLE = 'package P { state def M { state a; state b; state c; state d; transition a_b first a accept e then b; transition b_a first b accept e then a; transition c_d first c accept e then d; transition d_c first d accept e then c; } }';
 const LONELY = 'package Q { state def Lonely { state a; state b; } state def M { state x; state y; transition first x then y; transition first y then x; } part def Drone { exhibit state modes : M; } }';
 
 /** The node of an element, by qualified name, through the live SDK. */
@@ -1210,8 +1213,8 @@ test('marks show findings, withheld, not-decided and not-walked, beside the simu
   await runReach(page);
   await expect(marksPanel).toContainText('no state marked');
 
-  // spurious: two unreachable marks (the walk is exact, so no walk-only mark).
-  await loadText(page, SPURIOUS);
+  // Two unreachable marks (the walk is exact, so no walk-only mark).
+  await loadText(page, UNREACHABLE);
   await runReach(page);
   await expect(page.locator('.react-flow__node.rf-beh-unreachable')).toHaveCount(2);
   await expect(marksPanel).toContainText('2 unreachable');
@@ -1310,7 +1313,7 @@ test('witness steps paint the state view and leave a live simulation and the sel
   expect(await page.getByTestId('sim-index').textContent()).toBe(simIndexBefore);
   expect(await selectedId()).toBe(selectionBefore);
 
-  // a15: the walk is exact, so cover reads not-covered and there is no witness to step.
+  // a15: cover is undecided, so there is no witness to step.
   await loadText(page, A15_COVER);
   await page.getByTestId('tb-view-state').click();
   await selectByQualifiedName(page, 'P::M');
@@ -1318,7 +1321,7 @@ test('witness steps paint the state view and leave a live simulation and the sel
     .locator('[data-testid="palette-check"][data-check="check-behaviour"]')
     .getByTestId('palette-check-run')
     .click();
-  const a15Block = page.locator('[data-testid="checks-report"] [data-claim="not-covered"]');
+  const a15Block = page.locator('[data-testid="checks-report"] [data-claim="inconclusive"]');
   await expect(a15Block).toBeVisible();
   await expect(a15Block.locator('.checks-witness-step')).toHaveCount(0);
   await expect(a15Block).not.toContainText('walk only');

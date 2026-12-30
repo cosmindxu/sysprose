@@ -82,7 +82,8 @@ describe('coupled regions are explored in every order', () => {
     );
     const w = exploreMachine(model, find(model, 'P::M').id);
     expect(w.exhaustive).toBe(true);
-    expect(w.configRegionLeaves.length).toBe(2);
+    // One `f` moves one of them: {a c}, {b c}, {a d}, {b d}.
+    expect(w.configRegionLeaves.length).toBe(4);
   });
 
   it('more than 4 coupled regions are refused with a stated reason', async () => {
@@ -123,7 +124,7 @@ describe('what the regions do on being entered and left, and in one step', () =>
     (await loadModelText(`package P { part x { attribute g : Integer := 0; attribute h : Integer := 0; exhibit state st { ${body} } } }`, { fileName: 'ro.sysml' })).model;
   const machine = (model: any): string => model.all().find((e: any) => e.declaredName === 'st').id;
 
-  async function walk(body: string): Promise<{ whole: boolean; configs: number; unreachable: string[]; dead: string[]; reached: string[]; why: string; refused: string[]; report: any }> {
+  async function walk(body: string): Promise<{ whole: boolean; configs: number; unreachable: string[]; dead: string[]; open: string[]; reached: string[]; why: string; refused: string[]; report: any }> {
     const report = reachReport(await load(body));
     const m = report.machines[0]!;
     return {
@@ -131,6 +132,7 @@ describe('what the regions do on being entered and left, and in one step', () =>
       configs: m.configs,
       unreachable: m.states.unreachable.map((s) => s.name).sort(),
       dead: m.transitions.dead.map((t) => t.name ?? '').sort(),
+      open: m.states.undecided.map((s) => s.name).sort(),
       reached: m.states.reachable.map((s) => s.name),
       why: m.ordersUnread ?? '',
       refused: m.unsupported.map((u) => u.detail),
@@ -216,8 +218,11 @@ describe('what the regions do on being entered and left, and in one step', () =>
       // Three writers at two depths: any of them may be the last.
       const m = (k: number): string =>
         into(`state r1 { entry; then n; state n parallel { state n1 { entry assign g := 1; } state n2 { entry assign g := 2; } } } state r2 { entry assign g := 3; } ${asks('r3', `g == ${k}`)}`);
-      for (const k of [1, 2, 3]) expect((await walk(m(k))).unreachable, String(k)).toEqual([]);
-      const never = await walk(m(0));
+      for (const k of [1, 2, 3]) expect((await walk(m(k))).reached, String(k)).toContain('c');
+      // Still 0 only before the others are entered, where an `f` may come or not (KerML 9.2.11.1).
+      const early = await walk(m(0));
+      expect([early.whole, early.unreachable, early.open]).toEqual([true, [], ['c']]);
+      const never = await walk(m(5));
       expect([never.whole, never.unreachable]).toEqual([true, ['c']]);
     });
 
@@ -300,9 +305,9 @@ describe('what the regions do on being entered and left, and in one step', () =>
     }
 
     it('an event is accepted only by a state that was active when it came', async () => {
-      // b2 is entered after e has come, and g is 1 within that step only.
+      // b2 is entered after e has come, and g is 1 within that step only: another e would have to come in it, which the text leaves open.
       const w = await walk(both(EXIT_EFFECT, B('g == 1', 'state b3; transition tc first b2 accept e if g == 1 then b3;')));
-      expect([w.whole, w.unreachable, w.dead]).toEqual([true, ['b3'], ['tc']]);
+      expect([w.whole, w.unreachable, w.open]).toEqual([true, [], ['b3']]);
     });
 
     it('a state passed within one step is reached, and no order of states is answered over it', async () => {
@@ -319,21 +324,27 @@ describe('what the regions do on being entered and left, and in one step', () =>
 
   describe('where an entry of another region may fall in a transition (KerML 9.2.10.1, 9.2.11.1, 9.2.11.2.2)', () => {
     const b = 'state B { entry; then b1; state b1; state b2 { entry assign g := (g * 2) % 4; } transition tb first b1 accept e then b2; }';
-    const told = async (m: (k: number) => string, can: number[], never: number[]): Promise<void> => {
-      for (const k of can) expect((await walk(m(k))).unreachable, `g == ${k}`).toEqual([]);
+    // `open`: only where an event comes between two actions of the other region, which the text leaves open. Each event moves one region.
+    const told = async (m: (k: number) => string, can: number[], open: number[], never: number[]): Promise<void> => {
+      for (const k of can) expect((await walk(m(k))).reached, `g == ${k}`).toContain('c');
+      for (const k of open) {
+        const w = await walk(m(k));
+        expect([w.whole, w.unreachable, w.open], `g == ${k}`).toEqual([true, [], ['c']]);
+      }
       for (const k of never) {
         const w = await walk(m(k));
         expect([w.whole, w.unreachable], `g == ${k}`).toEqual([true, ['c']]);
       }
     };
     // The states inside the source end before the performance of the transition begins. From 0: := 1 on leaving c1, + 1 on leaving C.
-    // * 2 before both 2, between them 3, after both 0.
+    // * 2 before both 2, after both 0. Between them 3, where the second e comes there; 1 is so only between the two.
     for (const [name, effect] of [['with an effect', ' do assign g := g'], ['without one', '']] as const) {
       it(`between the exit of a state inside the source and that of the source, ${name}`, async () => {
         await told(
           (k) => `entry; then p; state p parallel { state A { entry; then C; state C { entry; then c1; exit assign g := (g + 1) % 4; state c1 { exit assign g := 1; } } state a2; transition ta first C accept e${effect} then a2; } ${b} ${asks('r3', `g == ${k}`)} }`,
-          [2, 3, 0],
-          [1],
+          [2, 0],
+          [3, 1],
+          [],
         );
       });
     }
@@ -341,21 +352,22 @@ describe('what the regions do on being entered and left, and in one step', () =>
       await told(
         (k) =>
           `entry; then p; state p parallel { state A { entry; then P; state P parallel { exit assign g := (g + 1) % 4; state r { entry; then r1; state r1 { exit assign g := 1; } } state s { entry; then s1; state s1; } } state a2; transition ta first P accept e do assign g := g then a2; } ${b} ${asks('r3', `g == ${k}`)} }`,
-        [2, 3, 0],
-        [1],
+        [2, 0],
+        [3, 1],
+        [],
       );
     });
     const two = (guard: string) => (k: number): string =>
-      `entry; then p; state p parallel {
-        state A { entry; then a0; state a0; state a1; state a2 { entry assign g := (g * 2) % 4; } transition ta0 first a0 accept e then a1; transition ta first a1 then a2; }
-        state B { entry; then b0; state b0; state b1 { exit assign g := 1; } state b2; transition tb0 first b0 accept e then b1; transition tb first b1${guard} do assign g := (g + 1) % 4 then b2; }
+      `entry; then i; state i; transition go first i accept e then p; state p parallel {
+        state A { entry; then a1; state a1; state a2 { entry assign g := (g * 2) % 4; } transition ta first a1 then a2; }
+        state B { entry; then b1; state b1 { exit assign g := 1; } state b2; transition tb first b1${guard} do assign g := (g + 1) % 4 then b2; }
         ${asks('r3', `g == ${k}`)} }`;
     it('between the exit of the source and the effect, where the transition has no trigger and no guard', async () => {
       // It holds the effect alone. := 1, * 2, + 1 is 3; * 2 last is 0; * 2 first is 2.
-      await told(two(''), [3, 0, 2], [1]);
+      await told(two(''), [3, 0, 2], [1], []);
     });
     it('not there where it has a guard, which begins it', async () => {
-      await told(two(' if h == 0'), [0, 2], [3, 1]);
+      await told(two(' if h == 0'), [0, 2], [1], [3]);
     });
   });
 
@@ -422,17 +434,17 @@ describe('what the regions do on being entered and left, and in one step', () =>
       expect([r.in, r.g]).toEqual([['q'], 2]);
       expect(r.notes[0]).toMatch(NOTE);
     });
-    it('on one event', async () => {
+    it('not on an event, which moves one region alone', async () => {
       const r = await run(
         'entry; then p; state p parallel { state r1 { entry; then a; state a; state a2; transition t1 first a accept e do assign g := 1 then a2; } state r2 { entry; then b; state b; state b2; transition t2 first b accept e if g == 1 then b2; } }',
         ['e'],
       );
-      expect(r.in).toEqual(['a2', 'b2']);
-      expect(r.notes[0]).toMatch(NOTE);
+      // Only r1 can take it, as g is 0 when it comes, and it is spent: nothing is one of several here.
+      expect([r.in, r.notes]).toEqual([['a2', 'b'], []]);
     });
     it('with no event, one after the other', async () => {
       const r = await run(
-        'entry; then p; state p parallel { state r1 { entry; then a; state a; state a2; transition t0 first a accept e then a1; state a1; transition t1 first a1 do assign g := 1 then a2; } state r2 { entry; then b; state b; state b1; state b2; transition t3 first b accept e then b1; transition t2 first b1 do assign g := 2 then b2; } }',
+        into('state r1 { entry; then a1; state a1; state a2; transition t1 first a1 do assign g := 1 then a2; } state r2 { entry; then b1; state b1; state b2; transition t2 first b1 do assign g := 2 then b2; }'),
         ['e'],
       );
       expect(r.in).toEqual(['a2', 'b2']);

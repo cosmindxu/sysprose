@@ -52,6 +52,12 @@ const MACHINES: Record<string, { src: string; effects?: Record<string, string> }
   'three regions, one of them without substates': { src: wrap(region('r1', 'a1', 'a2', 'f') + region('r2', 'b1', 'b2', 'g') + 'state r3;') },
 };
 
+/** What a run does not come to by itself: it gives the event two regions wait for to the first one written, and the other could take it. */
+const OTHER_TAKER: Record<string, string[]> = {
+  'two regions on one event': ['P::M::p::r1::a1 | P::M::p::r2::b2'],
+  'a region guarded by an attribute nobody writes': ['P::M::p::r1::a1 | P::M::p::r2::b2'],
+};
+
 const EVENTS = ['e', 'f', 'g'];
 const sequences = (len: number): string[][] => {
   let out: string[][] = [[]];
@@ -105,7 +111,7 @@ describe('the explorer agrees with the interpreter on parallel states', () => {
         expect(got.store, `${name} store after ${seq.join(',')}`).toEqual(Object.fromEntries(run.valueStore));
       }
     });
-    it(`${name}: the walk's configurations are exactly the interpreter's reachable leaf sets`, async () => {
+    it(`${name}: the walk's configurations are exactly the leaf sets a run comes to, with either region taking an event both wait for`, async () => {
       const model = await load(src, effects);
       const id = find(model, 'P::M').id;
       const walk = exploreMachine(model, id);
@@ -119,7 +125,7 @@ describe('the explorer agrees with the interpreter on parallel states', () => {
       }
       // The interpreter's set is quiescent configurations; the walk may add the steps of a chase it passes through.
       for (const k of run) expect(walked.has(k), `the walk lacks ${k}`).toBe(true);
-      if (!name.includes('trigger-less')) expect([...walked].sort()).toEqual([...run].sort());
+      if (!name.includes('trigger-less')) expect([...walked].sort()).toEqual([...run, ...(OTHER_TAKER[name] ?? [])].sort());
     });
   }
 
@@ -185,7 +191,7 @@ describe('what stays refused, with a reason', () => {
     expect(walk.exhaustive).toBe(true);
   });
 
-  it('coupled regions are explored in every order: the fixed order decides the interpreter\'s outcome, the walk keeps both', async () => {
+  it('coupled regions: an event moves one of them, so the order they are written in decides nothing here', async () => {
     const r1 = 'state r1 { entry; then a1; state a1; state a2; transition t first a1 accept f then a2; }';
     const r2 = 'state r2 { entry; then b1; state b1; state b2; transition u first b1 accept f if n == 1 then b2; }';
     const src = `package P { item def f; state def M { attribute n : Integer = 0; entry; then p; state p parallel { ${r1} ${r2} } } }`;
@@ -194,11 +200,12 @@ describe('what stays refused, with a reason', () => {
     const walk = exploreMachine(model, id);
     expect(walk.exhaustive).toBe(true);
     expect(walk.unsupported).toEqual([]);
-    // the interpreter's result depends on the declaration order — the reason the explorer takes every order
+    // the first `f` can only be r1's, as n is 0; the second is r2's
     const swapped = await load(src.replace(`${r1} ${r2}`, `${r2} ${r1}`), { 'P::M::p::r1::t': 'n = 1' });
-    const a = runStateMachine(model, id, ['f']).activeStates.map((s: string) => model.qualifiedName(s)).sort();
-    const b = runStateMachine(swapped, find(swapped, 'P::M').id, ['f']).activeStates.map((s: string) => swapped.qualifiedName(s)).sort();
-    expect(a).not.toEqual(b);
+    const a = runStateMachine(model, id, ['f', 'f']).activeStates.map((s: string) => model.qualifiedName(s)).sort();
+    const b = runStateMachine(swapped, find(swapped, 'P::M').id, ['f', 'f']).activeStates.map((s: string) => swapped.qualifiedName(s)).sort();
+    expect(a).toEqual(['P::M::p::r1::a2', 'P::M::p::r2::b2']);
+    expect(b).toEqual(a);
     const rep = reachReport(model, { scopeId: id });
     // (reach's own gate may still hold the guard over `n` undecided; what it no longer says is `not explored`)
     expect(rep.machines[0].qualification).not.toMatch(/not explored/);

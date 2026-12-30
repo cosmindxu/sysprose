@@ -714,7 +714,7 @@ export function marksStatusLine(s: MarkSummary, at: number): string {
   );
   // The edge marks read after the state marks, in their own words (S7).
   if ((s.edgeMarked.dead ?? 0) > 0) words.push(`${s.edgeMarked.dead} dead transition(s)`);
-  if ((s.edgeMarked.undecided ?? 0) > 0) words.push(`${s.edgeMarked.undecided} undecided guard(s)`);
+  if ((s.edgeMarked.undecided ?? 0) > 0) words.push(`${s.edgeMarked.undecided} undecided transition(s)`);
   const line = `Reachability, ${clock(at)} — ${words.length > 0 ? words.join(', ') : 'no state marked'}`;
   const clauses: string[] = [];
   if (s.trapWithheld > 0) clauses.push(`trap answer withheld on ${s.trapWithheld} of ${s.machines}`);
@@ -729,7 +729,7 @@ export function marksStatusLine(s: MarkSummary, at: number): string {
  */
 export function marksStatusText(s: MarkSummary): string {
   const base =
-    'Each mark except "not decided" and "not walked" names a row in the Checks tab; "not decided" marks the unreached states of a machine whose lists were withheld — that machine\u2019s SUPPRESSED or not-explored line says why — and "not walked" marks a state that belongs to no machine the walk covered. A `dead` or `undecided` edge mark names a row the same way, drawn on the transition itself: `dead` on a transition the walk proved never fires and `undecided` on one whose guard it could not evaluate. An unmarked state of a walked machine is one this walk reached — it obeys run-to-completion, so it takes no event while a trigger-less transition is due — but it explores both branches of a nondeterministic choice and advances no clock, so that is not a claim that a simulation run gets there.';
+    'Each mark except "not decided" and "not walked" names a row in the Checks tab; "not decided" marks the unreached states of a machine whose lists were withheld — that machine\u2019s SUPPRESSED or not-explored line says why — and "not walked" marks a state that belongs to no machine the walk covered. A `dead` or `undecided` edge mark names a row the same way, drawn on the transition itself: `dead` on a transition the walk proved never fires and `undecided` on one whose guard it could not evaluate, or that only an event between two steps that need none leads to. An unmarked state of a walked machine is one this walk reached — it obeys run-to-completion, so it takes no event while a trigger-less transition is due — but it explores both branches of a nondeterministic choice and advances no clock, so that is not a claim that a simulation run gets there.';
   const clauses: string[] = [];
   if (s.trapWithheld > 0) {
     clauses.push(

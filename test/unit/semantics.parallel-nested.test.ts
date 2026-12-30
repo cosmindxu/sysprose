@@ -33,9 +33,10 @@ describe('nested parallel state, performed concurrently', () => {
     expect(x.r.unopened).toBeUndefined();
     expect(x.act).toEqual(['p::r1::a1', 'p::r2::b1']);
   });
-  it('offers an event to every region', async () => {
-    const x = await run(two(), ['f']);
-    expect(x.act).toEqual(['p::r1::a2', 'p::r2::b2']);
+  // One transfer is accepted once in a machine (KerML 9.2.11.1).
+  it('gives an event to one region, and the next one to the other', async () => {
+    expect((await run(two(), ['f'])).act).toEqual(['p::r1::a2', 'p::r2::b1']);
+    expect((await run(two(), ['f', 'f'])).act).toEqual(['p::r1::a2', 'p::r2::b2']);
   });
   it('a region with no enabled transition stays', async () => {
     const src = two().replace('accept f then b2', 'accept g then b2');
@@ -57,16 +58,17 @@ describe('nested parallel state, performed concurrently', () => {
     expect((await run(src, [])).act).toEqual(['p::r1', 'p::r2']);
     expect((await run(src, ['e'])).act).toEqual(['q']);
   });
-  it('regions are applied in declaration order, each seeing the store the previous one left', async () => {
+  it('an event goes to the first region written that can take it, and the next region sees the store that one left', async () => {
     const r1 = 'state r1 { entry; then a1; state a1; state a2; transition t first a1 accept f then a2; }';
     const r2 = 'state r2 { entry; then b1; state b1; state b2; transition u first b1 accept f if n == 1 then b2; }';
     const mk = (body: string): string =>
       `package P { item def f; state def M { attribute n : Integer = 0; entry; then p; state p parallel { ${body} } } }`;
     const eff = { 'P::M::p::r1::t': 'n = 1' };
     const x = await run(mk(r1 + r2), ['f'], eff);
-    expect(x.act).toEqual(['p::r1::a2', 'p::r2::b2']);
+    expect(x.act).toEqual(['p::r1::a2', 'p::r2::b1']);
     expect(x.store.n).toBe(1);
-    // r2 declared first: it is offered the event before r1 has written n, its guard does not hold, and it stays
+    expect((await run(mk(r1 + r2), ['f', 'f'], eff)).act).toEqual(['p::r1::a2', 'p::r2::b2']);
+    // r2 declared first: its guard does not hold before r1 has written n, so r1 has the event
     const y = await run(mk(r2 + r1), ['f'], eff);
     expect(y.act).toEqual(['p::r2::b1', 'p::r1::a2']);
     expect(y.store.n).toBe(1);

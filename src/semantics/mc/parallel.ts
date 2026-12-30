@@ -3,11 +3,10 @@
  * (`../execute.ts`) performs, so that `reach` and `check-behaviour` decide the machine the simulator runs.
  *
  * WHAT IS EXPLORED. A parallel state `p` nested in an ordinary machine, entered as a whole. A configuration that is in
- * `p` carries one active stack per region (`MachineConfig.par`). A step on an event offers it to every region in
- * declaration order; each region takes the transition the interpreter takes (innermost level first, declaration order
- * — every enabled one at that level is explored, as everywhere else in this walk, the first being the interpreter's);
- * a region with none stays; each region sees the store the previous one left. An event that leaves `p` (or a state
- * that holds it) exits every region first. Trigger-less transitions of a region are chased, region by region, as
+ * `p` carries one active stack per region (`MachineConfig.par`). An event is taken by ONE region (`./dispatch`), any that
+ * has a transition enabled on it: each is explored, the first written being the interpreter's, and within the region the
+ * innermost level first, every enabled one there. The end of a wait is each region's own, and so is offered to all of them,
+ * each seeing the store the previous one left. An event that leaves `p` (or a state that holds it) exits every region first. Trigger-less transitions of a region are chased, region by region, as
  * ordinary completion steps.
  *
  * A PARALLEL MACHINE ROOT (`state def M parallel { state nav {…} state comms {…} }`) is that same parallel state with
@@ -16,7 +15,7 @@
  *
  * NESTED PARALLEL STATES. A region whose active stack ends in a parallel state enters that state's regions too
  * (depth first; `ParRegion.par`), so the active regions form a tree. Declaration order is FLATTENED depth first: an
- * event is offered to the first region, then to the regions of the parallel state that region ends in, then to the
+ * event is looked for a taker in the first region, then to the regions of the parallel state that region ends in, then to the
  * next region, and so on. A region's own transitions (those that leave the nested state or a state that holds it)
  * and the nested regions are never both enabled on one event (refused statically, below), so within a region the
  * nested regions follow it. A completion chases the nested regions first, then the region. The nested parallel state
@@ -77,8 +76,9 @@ import {
   undecidedNow,
 } from './config';
 
+import { goesToOne } from './dispatch';
 import type { Outside } from './outside';
-import { type OrderOutcome, type Orders, entryOrders, inputOrders, regionTouches, regionsAfter, stepOrders } from './region-orders';
+import { type Followed, type OrderOutcome, type Orders, entryOrders, inputOrders, regionTouches, regionsAfter, stepOrders, toldOnce, withEvents } from './region-orders';
 
 export { regionsAllFinal };
 
@@ -433,8 +433,8 @@ export interface Openings {
   readonly passed?: ElementId;
 }
 
-export function openConfigs(model: Model, regionId: ElementId, seed: Parameters<typeof initialConfig>[2] = {}, of?: Outside): Openings {
-  const found = openingsOf(model, regionId, seed, of);
+export function openConfigs(model: Model, regionId: ElementId, seed: Parameters<typeof initialConfig>[2] = {}, of?: Outside, coming: readonly string[] = [], followed?: Followed): Openings {
+  const found = withEvents(coming, followed, () => openingsOf(model, regionId, seed, of));
   if (of === undefined) return found;
   return {
     ...found,
@@ -543,6 +543,8 @@ function exitRegions(model: Model, cfg: MachineConfig): StepResult {
 export interface ParCandidates extends StepCandidates {
   /** Per region, the alternatives at its innermost level where it has more than one: a hidden choice inside the region. */
   readonly regionChoices: readonly { cfg: MachineConfig; enabled: EnabledTransition[] }[];
+  /** The regions that could each take this event, of which one does (`./dispatch`), in declaration order; absent for input that is not one event. */
+  readonly takers?: readonly ElementId[];
   /** Why a step from here may come to more than these choices do: an order of the regions that is not followed ({@link Orders.unread}). */
   readonly unread?: string;
   /** A state one of these choices comes to and leaves again ({@link OrderOutcome.passed}). */
@@ -554,10 +556,17 @@ export interface ParCandidates extends StepCandidates {
  * `stepCandidates`. With it: a TRIGGER enabled outside the regions (it leaves `p` or a state holding it) is that
  * transition alone; otherwise the regions' steps, one macro choice per combination of alternatives. A COMPLETION is
  * the regions' trigger-less steps first (each region that has one takes it), the outer ones only when no region has
- * any — the interpreter's `settle`. A TIMEOUT is the outer one's (a region's `after` is refused).
+ * any — the interpreter's `settle`. A TIMEOUT is the outer one's (a region's `after` is refused). With `coming`, those events may also
+ * be taken by a region while another is between two of its actions; and where `followed` is given, what it has is left out.
  */
-export function candidatesOf(model: Model, cfg: MachineConfig, input: StepInput, resolveNames = false): ParCandidates {
-  return withOrders(model, cfg, declaredCandidates(model, cfg, input, resolveNames, true));
+export function candidatesOf(model: Model, cfg: MachineConfig, input: StepInput, resolveNames = false, coming: readonly string[] = [], followed?: Followed): ParCandidates {
+  return withEvents(coming, followed, () => withOrders(model, cfg, declaredCandidates(model, cfg, input, resolveNames, true)));
+}
+
+/** Has the machine regions side by side that touch one value: may what one does between two actions of another matter? */
+export function hasCoupledRegions(model: Model, machineId: ElementId): boolean {
+  const states = [machineId, ...machineRegion(model, machineId).descendants.filter((e) => e.eClass !== 'TransitionUsage').map((e) => e.id)];
+  return states.some((s) => isParallelState(model, s) && regionsCoupled(model, parallelRegions(model, s).map((r) => r.id)));
 }
 
 /** `found`, the steps of `cfg` region by region, with what the regions do in them in another order. */
@@ -570,7 +579,7 @@ function withOrders(model: Model, cfg: MachineConfig, found: ParCandidates): Par
     if (choice.macro !== undefined || choice.outcome !== undefined || !(cfg.par !== undefined || entersRegions(model, cfg, choice))) continue;
     const orders = stepOrders(model, cfg, choice);
     unread ??= orders.unread;
-    if (orders.outcomes.length < 2) continue;
+    if (orders.outcomes.length < 2 && !toldOnce()) continue;
     const written = advance(model, cfg, choice);
     for (const o of orders.outcomes) {
       passed ??= o.passed;
@@ -614,6 +623,7 @@ function declaredCandidates(model: Model, cfg: MachineConfig, input: StepInput, 
   if (cfg.par === undefined) return { ...stepCandidates(model, cfg, input, resolveNames), regionChoices: [] };
   const outer = stepCandidates(model, cfg, input, resolveNames);
   if (input.kind === 'timeout') return { ...outer, regionChoices: [] };
+  if (input.kind === 'trigger' && goesToOne(input.trigger)) return oneTakes(model, cfg, input, resolveNames, withOthers, outer);
   const undetermined: UndeterminedGuard[] = [...outer.undetermined];
   const regionChoices: { cfg: MachineConfig; enabled: EnabledTransition[] }[] = [];
   const n = cfg.par.regs.length;
@@ -660,7 +670,7 @@ function declaredCandidates(model: Model, cfg: MachineConfig, input: StepInput, 
         // A dwell is offered to each region independently: under the clock a region takes it only once its own state's
         // count is met, so two regions carrying one dwell label need not fire together. The skip branch keeps the walk a
         // superset of the clocked runs (an existential result still has to replay through the interpreter).
-        if (input.kind === 'trigger' && isDwellLabel(input.trigger)) next.push(b);
+        if ((input.kind === 'trigger' && isDwellLabel(input.trigger)) || alts.every((a) => a.maybe === true)) next.push(b);
         if (oi === 0) regionChoices.push(...found.regionChoices);
         const hidden = found.enabled.filter((e) => e.level === innermost && e.outcome === undefined);
         if (!nestedMacros && hidden.length > 1 && oi === 0) regionChoices.push({ cfg: regionView(b.at, i), enabled: hidden });
@@ -690,17 +700,70 @@ function declaredCandidates(model: Model, cfg: MachineConfig, input: StepInput, 
   const why = { ...(unread === undefined ? {} : { unread }), ...(passed === undefined ? {} : { passed }) };
   // Whether a region goes on by what another beside the machine has done is not known, and so not where the step comes to.
   if (cfg.beside?.moved === true && undecidedNow(undetermined)) return { enabled: [], undetermined, regionChoices: [], ...why };
-  if (input.kind === 'completion' && macros.length === 0) return { ...outer, undetermined, regionChoices: [], ...why };
-  // One event goes to the outer state that takes it; a dwell of its own is one more thing that may come due.
+  if (input.kind === 'completion' && macros.length === 0) {
+    // (Where events come at any moment, one taken while a region asks whether it goes on: asked of the event as well, and told once.)
+    return { ...outer, enabled: toldOnce() ? [...outer.enabled, ...(more?.others ?? [])] : outer.enabled, undetermined, regionChoices: [], ...why };
+  }
+  // Not one event: a wait of a state around the regions is one more thing that may come due.
   const dwell = input.kind === 'trigger' && isDwellLabel(input.trigger);
-  if (input.kind === 'trigger' && outer.enabled.length > 0 && !dwell) return { ...outer, regionChoices: [] };
+  if (input.kind === 'trigger' && outer.enabled.length > 0 && !dwell && !outer.enabled.every((e) => e.maybe === true)) return { ...outer, regionChoices: [] };
   const level = cfg.stack.length - 1;
   const enabled: EnabledTransition[] = macros.map((b) => {
     const rep = b.picks.find((p) => p !== null)!;
-    return { transition: rep.transition, level, label: rep.label, macro: { picks: b.picks, order: b.order } };
+    return { transition: rep.transition, level, label: rep.label, macro: { picks: b.picks, order: b.order }, ...(b.picks.every((p) => p === null || p.maybe === true) ? { maybe: true as const } : {}) };
   });
   if (more !== undefined) enabled.push(...more.others);
-  return { enabled: dwell ? [...enabled, ...outer.enabled] : enabled, undetermined, regionChoices, ...why };
+  const both = dwell || [...enabled, ...outer.enabled].some((e) => e.maybe === true);
+  return { enabled: both ? [...enabled, ...outer.enabled] : enabled, undetermined, regionChoices, ...why };
+}
+
+/** {@link declaredCandidates} for one event: a step for each transition of each region that may take it (`./dispatch`). */
+function oneTakes(model: Model, cfg: MachineConfig, input: StepInput, resolveNames: boolean, withOthers: boolean, outer: StepCandidates): ParCandidates {
+  const par = cfg.par!;
+  const n = par.regs.length;
+  const coupled = n > 1 && regionsCoupled(model, par.regs.map((r) => r.id));
+  const level = cfg.stack.length - 1;
+  const undetermined: UndeterminedGuard[] = [...outer.undetermined];
+  const regionChoices: { cfg: MachineConfig; enabled: EnabledTransition[] }[] = [];
+  const takers: ElementId[] = [];
+  const enabled: EnabledTransition[] = [];
+  const ends = new Set<string>();
+  let unread: string | undefined;
+  let passed: ElementId | undefined;
+  for (let i = 0; i < n; i++) {
+    const view = regionView(cfg, i);
+    const inner = declaredCandidates(model, view, input, resolveNames, withOthers && !coupled);
+    const found = withOthers && !coupled ? withOrders(model, view, inner) : inner;
+    unread ??= found.unread;
+    passed ??= found.passed;
+    for (const u of found.undetermined) undetermined.push({ ...u, level: cfg.stack.length });
+    if (found.enabled.length === 0) continue;
+    regionChoices.push(...found.regionChoices);
+    // A region that ends in a parallel state of its own answers with the steps of that state's regions.
+    const nested = found.enabled[0]!.macro !== undefined;
+    takers.push(...(nested ? found.takers ?? [] : [par.regs[i]!.id]));
+    const innermost = found.enabled[0]!.level;
+    const hidden = found.enabled.filter((e) => e.level === innermost && e.outcome === undefined);
+    if (!nested && hidden.length > 1) regionChoices.push({ cfg: view, enabled: hidden });
+    const priority = priorityLevel(found.enabled);
+    for (const a of nested ? found.enabled : found.enabled.filter((e) => e.level >= priority)) {
+      const picks = par.regs.map((_, k) => (k === i ? a : null));
+      const choice: EnabledTransition = { transition: a.transition, level, label: a.label, macro: { picks }, ...(a.maybe === true ? { maybe: true as const } : {}) };
+      if (coupled && withOthers) ends.add(endOf(advance(model, cfg, choice).config, transitionsOf(a)));
+      enabled.push(choice);
+    }
+  }
+  if (coupled && withOthers) {
+    const more = otherOrders(model, cfg, input, ends);
+    unread ??= more.orders.unread;
+    passed ??= more.passed;
+    for (const u of more.orders.undetermined) if (!undetermined.some((x) => x.transition.id === u.transition.id)) undetermined.push({ ...u, level: cfg.stack.length });
+    enabled.push(...more.others);
+  }
+  const why = { ...(unread === undefined ? {} : { unread }), ...(passed === undefined ? {} : { passed }) };
+  if (cfg.beside?.moved === true && undecidedNow(undetermined)) return { enabled: [], undetermined, regionChoices: [], ...why };
+  if (outer.enabled.some((e) => e.maybe !== true)) return { ...outer, regionChoices: [] };
+  return { enabled: [...enabled, ...outer.enabled], undetermined, regionChoices, takers, ...why };
 }
 
 /** Take one step of the machine ({@link advance}); one that brings it to its end performs its own exit. */
@@ -709,7 +772,8 @@ export function advanceConfig(model: Model, cfg: MachineConfig, choice: EnabledT
   if (cfg.beside === undefined) return r;
   // What waits for the same event as the machine may have taken it too.
   const { of } = cfg.beside;
-  const moved = cfg.beside.moved || (choice.label !== '' && of.wakes(choice.label));
+  // (Of every event in the step: another region may have taken one in the middle of it.)
+  const moved = cfg.beside.moved || [choice, ...transitionsOf(choice)].some((t) => t.label !== '' && of.wakes(t.label));
   const active = activeStatesOf(r.config);
   const open = of.doing?.after(cfg.beside.open, cfg.beside.active, transitionsOf(choice).map((t) => t.transition), r.effects, active) ?? cfg.beside.open;
   return { ...r, config: { ...r.config, beside: { of, moved, active, open } } };

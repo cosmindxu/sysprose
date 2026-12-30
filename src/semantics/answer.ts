@@ -334,7 +334,7 @@ export const answerOfProperty = (row: { claim: keyof typeof PROPERTY; code: stri
 
 /**
  * A machine of `reach`: `no` names the states or steps; nothing is said of what is missing where the walk was cut short.
- * `howUndecided`: how the states and steps are reached that are neither claimed nor denied.
+ * `whyOpen`: why the states and steps are neither claimed nor denied that are not.
  */
 export function answerOfMachine(row: {
   suppressed: boolean;
@@ -343,14 +343,14 @@ export function answerOfMachine(row: {
   states: { total: number; reachable: readonly unknown[]; unreachable: readonly unknown[]; undecided: readonly { qualifiedName: string }[] };
   transitions: { total: number; dead: readonly unknown[]; enabledNeverFired: readonly unknown[]; undecided: readonly unknown[] };
   unsupported: readonly { detail: string }[];
-}, howUndecided: string): Answered {
+}, whyOpen: string): Answered {
   if (row.unsupported.length > 0) return undecided(row.unsupported[0]!.detail, 'verification/behaviour-unsupported-construct');
   if (row.suppressed || !row.exhaustive) return undecided(row.qualification);
   if (row.states.unreachable.length + row.transitions.dead.length + row.transitions.enabledNeverFired.length > 0) return no('walk');
   const open = row.states.undecided.length + row.transitions.undecided.length;
   if (open === 0) return yes('walk');
   const what = row.states.undecided.length > 0 ? row.states.undecided.map((s) => `\`${s.qualifiedName}\``).join(', ') : `${open} ${open === 1 ? 'transition' : 'transitions'}`;
-  return undecided(`${what}: reached ${howUndecided}`);
+  return undecided(`${what}: ${whyOpen}`);
 }
 
 /** A machine `reach` names and does not walk. */

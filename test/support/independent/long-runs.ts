@@ -3,8 +3,8 @@
  *
  * Chains and loops without an event of up to some hundred steps, counters in decimals and thirds and beside a value of another size,
  * guards at the very value a counter comes to. Numbers are ratios of whole numbers here (KerML 9.3.2: a Rational is exact), and a step
- * without an event comes before the next event (run to completion). Where such steps go round for ever nothing says whether an event is
- * ever taken: what only that leads to is in `perhaps`.
+ * without an event comes before the next event. The text does not say that it does (`isRunToCompletion` keeps transitions out of an
+ * entry and no more, KerML 9.2.11.1): what only an event between two of them leads to is in `perhaps`.
  *
  * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
  */
@@ -26,7 +26,7 @@ type Op = '==' | '<' | '>=' | '>';
 const holds = (op: Op, c: number): boolean => (op === '==' ? c === 0 : op === '<' ? c < 0 : op === '>' ? c > 0 : c >= 0);
 
 interface Way { from: number; to: number; event?: string; guard?: { op: Op; text: string; is: Q }; add?: { text: string; by: Q }; reset?: boolean }
-export interface LongRun { text: string; /** Entered on some run. */ entered: Set<string>; /** Entered on some run, or on one that takes an event in a round without end. */ perhaps: Set<string>; /** The most steps without an event one after the other. */ longest: number }
+export interface LongRun { text: string; /** Entered on some run. */ entered: Set<string>; /** Entered on some run, or on one that takes an event between two steps without one. */ perhaps: Set<string>; /** The most steps without an event one after the other. */ longest: number }
 
 export function drawLongRun(seed: number): LongRun | undefined {
   const d = new Draw(seed);
@@ -64,7 +64,7 @@ export function drawLongRun(seed: number): LongRun | undefined {
   const key = (c: At): string => `${c.s}|${c.x[0]}/${c.x[1]}`;
   const next = (c: At, event: string | undefined): At[] => ways.filter((w) => w.from === c.s && w.event === event && (w.guard === undefined || holds(w.guard.op, cmp(c.x, w.guard.is)))).map((w) => ({ s: w.to, x: w.reset ? start.is : w.add === undefined ? c.x : plus(c.x, w.add.by) }));
   const CAP = 6000;
-  const walk = (inARound: ReadonlySet<string>): Map<string, At> | undefined => {
+  const walk = (anytime: boolean): Map<string, At> | undefined => {
     const seen = new Map<string, At>();
     for (const queue: At[] = [{ s: 0, x: start.is }]; queue.length > 0; ) {
       const c = queue.pop()!;
@@ -72,32 +72,24 @@ export function drawLongRun(seed: number): LongRun | undefined {
       if (seen.size > CAP) return undefined;
       seen.set(key(c), c);
       const due = next(c, undefined);
-      queue.push(...due, ...(due.length === 0 || inARound.has(key(c)) ? [...next(c, 'e1'), ...next(c, 'e2')] : []));
+      queue.push(...due, ...(due.length === 0 || anytime ? [...next(c, 'e1'), ...next(c, 'e2')] : []));
     }
     return seen;
   };
-  const plain = walk(new Set());
+  const plain = walk(false);
   if (plain === undefined) return undefined;
-  /** Those that steps without an event lead back to, or into such a round, and the longest way to where they rest. */
-  const rounding = (of: ReadonlyMap<string, At>): { round: Set<string>; longest: number } => {
+  const all = walk(true);
+  if (all === undefined) return undefined;
+  /** The longest way of steps without an event to where they rest. */
+  const longestTo = (of: ReadonlyMap<string, At>): number => {
     const left = new Map([...of].map(([k, c]) => [k, next(c, undefined).map(key)]));
     const far = new Map<string, number>();
     for (let more = true; more; ) {
       more = false;
       for (const [k, to] of left) if (to.every((t) => far.has(t))) far.set(k, to.length === 0 ? 0 : 1 + Math.max(...to.map((t) => far.get(t)!))), left.delete(k), (more = true);
     }
-    return { round: new Set(left.keys()), longest: Math.max(0, ...far.values()) };
+    return Math.max(0, ...far.values());
   };
-  const { round: first, longest } = rounding(plain);
-  let round = first;
-  let all = plain;
-  for (let size = -1; size !== all.size; ) {
-    size = all.size;
-    const wider = walk(round);
-    if (wider === undefined) return undefined;
-    all = wider;
-    round = rounding(all).round;
-  }
   const of = (m: ReadonlyMap<string, At>): Set<string> => new Set([...m.values()].map((c) => name(c.s)));
-  return { text, entered: of(plain), perhaps: of(all), longest };
+  return { text, entered: of(plain), perhaps: of(all), longest: longestTo(plain) };
 }

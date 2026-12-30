@@ -6,7 +6,8 @@
  * Reads: machines of simple states with entry, do and exit actions, transitions on an event or on none, a guard and an effect.
  * Written from SysML 7.17.6 and 7.18:
  *  - the part exhibits both machines and performs the action at once, and nothing puts a step of one before a step of another;
- *  - an event reaches both, each when it is at rest, and one it does not accept is dropped;
+ *  - an event reaches both, for each is a whole of its own (`dispatchScope`, KerML 9.2.11.1), and one it does not accept is dropped. Each
+ *    takes it when it is at rest; with `anytime` also before that, for the text does not say that it waits;
  *  - a do action goes on while its state is active: an event may come before it has given its value, and then it never does, or
  *    after that and before the action is over;
  *  - a part written in a state is there, and its machine runs, from when that state is entered until it is left, and anew each time;
@@ -113,8 +114,9 @@ export function goesRound(m: BMachine): boolean {
 /**
  * Every state the first machine stands in on some run, every transition it takes, and every pair of values met while it is there. With
  * `stays`, the state that holds its part may also stay active where an event would leave it: what is reached "while that state is active".
+ * With `anytime` an event may come between two transitions that need none.
  */
-export function everyRun(b: Beside, events: readonly string[], stays = false): { states: Set<string>; fired: Set<string>; values: Record<BName, Set<number>> } {
+export function everyRun(b: Beside, events: readonly string[], stays = false, anytime = false): { states: Set<string>; fired: Set<string>; values: Record<BName, Set<number>> } {
   const machines = b.twice !== undefined ? [b.st, b.st] : b.other === undefined ? [b.st] : b.also === true ? [b.st, b.other, b.st] : [b.st, b.other];
   /** The machines asked about: the first, and where the definition is used beside it the one of that use. */
   const asked = b.also === true ? [0, 2] : [0];
@@ -176,10 +178,10 @@ export function everyRun(b: Beside, events: readonly string[], stays = false): {
       const free = at.does !== 'over' ? [] : from.filter((t) => t.trig === undefined);
       for (const t of free) take(i, t, false);
       if (stays && i === 1 && at.s === b.within && at.event !== null) { const x = copy(n); x.at[i]!.event = null; meet(x); }
-      if (at.event === null || free.length > 0) return;
+      if (at.event === null || (free.length > 0 && !anytime)) return;
       const on = from.filter((t) => t.trig === at.event);
       for (const t of on) take(i, t, true);
-      if (on.length === 0) { const x = copy(n); x.at[i]!.event = null; meet(x); }
+      if (on.length === 0 && (free.length === 0 || anytime)) { const x = copy(n); x.at[i]!.event = null; meet(x); }
     });
     if (n.at.every((a) => a.event === null)) for (const e of events) { const x = copy(n); for (const a of x.at) if (a.s !== NOT_THERE) a.event = e; meet(x); }
   }

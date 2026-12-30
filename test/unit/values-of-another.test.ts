@@ -152,6 +152,20 @@ describe('the row of a machine of a definition', () => {
       expect(r[0]!.detail, g).toContain(ONLY);
     }
   });
+
+  it('nor where a definition in between has redefined what is subset there', async () => {
+    const K = 'part def K :> H { attribute :>> m default = 3; }';
+    for (const [parts, at, more] of [
+      [`${K} part h1 : K { attribute c :> m = 1; }`, 'P::h1', []],
+      [`${K} part def K2 :> K { attribute c :> m = 1; } part h1 : K2;`, 'P::K2', []],
+      [`${K} part def K2 :> K { attribute :>> m; } part h1 : K2 { attribute c :> m = 1; }`, 'P::h1', []],
+    ] as const) {
+      const m = await load(`item def E; part def H { attribute m : Integer default = 0; attribute g : Integer := m; ${st('g == 1')} } ${parts}`);
+      const r = behaviourReport(m, { machineId: id(m, 'st'), pattern: 'pattern=absence, scope=globally, p=g == 3' }).properties;
+      expect(r.filter((p) => p.machine.qualifiedName.endsWith(at)).map((p) => p.claim), parts).toEqual(['inconclusive', ...more]);
+      expect(r.filter((p) => p.machine.qualifiedName.endsWith('P::K')).map((p) => p.claim), parts).toEqual(['fail']);
+    }
+  });
 });
 
 describe('a state definition whose every use begins later', () => {
