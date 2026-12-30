@@ -32,6 +32,8 @@ export interface OtherValue {
   value: string | null;
   /** What it has there is not read: it may be the default, and may be another. */
   unread?: true;
+  /** The element it is, where one says so. */
+  id?: ElementId;
   /** Has this place a row of its own? A requirement no `satisfy` names it for is not asked of it. */
   asked: boolean;
 }
@@ -126,7 +128,7 @@ export class DefaultsRestedOn {
    * a word about all of that type that used `f` does not hold of.
    */
   ofType(type: ElementRecord, f: ElementRecord): AtDefault | undefined {
-    const otherwise = this.otherwiseIn(type, f, this.pathsTo(type, f)).map(({ places, value, unread }) => ({ place: places[0]!.name, value, asked: true, ...(unread === undefined ? {} : { unread }) }));
+    const otherwise = this.otherwiseIn(type, f, this.pathsTo(type, f)).map(({ places, value, unread }) => ({ place: places[0]!.name, ...(places[0]!.id === undefined ? {} : { id: places[0]!.id }), value, asked: true, ...(unread === undefined ? {} : { unread }) }));
     return otherwise.length === 0 ? undefined : { feature: sharedDefinitions(this.model).qualifiedNameOf(f.id), value: valueOf(f), otherwise };
   }
 

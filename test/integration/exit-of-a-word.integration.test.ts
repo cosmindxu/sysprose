@@ -213,6 +213,27 @@ describe('a question that an exit asks comes to an end', () => {
   ]);
 });
 
+/** An E has 5.0 by default, which does not meet r. What a special has in its place is asked too, and that of a special of it. */
+describe('that no one of a type meets a set, where a special has another number', () => {
+  const E = 'part def E { attribute b : Real default = 5.0; } requirement r { subject e : E; require constraint { e.b >= 5.5 } }';
+  const G = 'part def G :> E { attribute :>> b default = 1.0; }';
+  it.each([
+    ['stands where that does not meet it either', 'part def G :> E { attribute :>> b = 1.0; }', 'inconsistent'],
+    ['nor one of it with another again', `${G} part def H :> G { attribute :>> b = 2.0; }`, 'inconsistent'],
+    ['beside what is asked of the special alone', 'part def G :> E { attribute :>> b = 1.0; } requirement r2 { subject g : G; require constraint { g.b >= 0.5 } }', 'inconsistent'],
+    ['is not said where it does', 'part def G :> E { attribute :>> b = 9.0; }', 'inconclusive'],
+    ['nor where a special of it does', `${G} part def H :> G { attribute :>> b = 9.0; }`, 'inconclusive'],
+    ['nor where a part does', `${G} part g : G { attribute :>> b = 9.0; }`, 'inconclusive'],
+    ['nor where one does by what its number is worked out from', 'part def G :> E { attribute c : Real default = 1.0; attribute :>> b = c; } part def H :> G { attribute :>> c = 9.0; }', 'inconclusive'],
+    ['nor where a flow gives it one that does', `part def G :> E { attribute :>> b default = 1.0; attribute a : Real = 9.0; flow from a to b; }`, 'inconclusive'],
+  ])('%s', async (_name, more, word) => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; ${E} ${more} }`, { fileName: 'm.sysml' });
+    asked = 0;
+    const { groups } = await consistencyReport(model!, { withValues: true });
+    expect(groups.find((g) => g.subject?.typeQualifiedName === 'P::E')?.outcome).toBe(word);
+  }, 60_000);
+});
+
 describe('what is asserted inside an asserted condition, or in a requirement a part has, is not left out in silence', () => {
   each([
     ['in a condition', 'part def Boat { attribute load : Real; assert constraint q { assert constraint { load <= 10.0 } load >= 0.0 } } part b2 : Boat;', [], { bounds: ['P::b2.load'] }],

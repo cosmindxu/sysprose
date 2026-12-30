@@ -90,7 +90,7 @@
  * solver is `verification/tool-absent` rather than a fallback to anything.
  */
 
-import { type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { conforms } from './conformance';
 import {
   contractsOf,
@@ -1095,6 +1095,9 @@ function distinctProseOnly(groups: readonly ConsistencyGroup[]): number {
   return prose.size;
 }
 
+/** How many specials with a number of their own one run asks whether they meet a set. */
+const MOST_SPECIALS = 24;
+
 /** Does something other than a value say something of what is not any one of the type `g` is about? Of a part of it, then, that may say more than the type. */
 function saysOfAnother(model: Model, g: ConsistencyGroup, { rows, free }: Prepared): boolean {
   const type = g.subject?.typeId;
@@ -1345,8 +1348,8 @@ export async function checkConsistency(
   // it is asked again of each there is.
   if (isWhole) {
     const defaults = new DefaultsRestedOn(stated, [], new Set());
-    const restsOn = (g: ConsistencyGroup, i: number): AtDefault[] => {
-      const types = askedAbout[i]!.flatMap((a) => a.things.flatMap((t) => ('id' in t ? [stated.require(t.id)] : [])));
+    const typesOf = (i: number): ElementRecord[] => askedAbout[i]!.flatMap((a) => a.things.flatMap((t) => ('id' in t ? [stated.require(t.id)] : [])));
+    const restsOn = (g: ConsistencyGroup, types: readonly ElementRecord[]): AtDefault[] => {
       const isDefault = (id: ElementId): [ElementId, ElementRecord][] => { const f = statingOf(stated, id); return f?.attrs.defaultValue === true ? [[f.id, f]] : []; };
       const used = new Map(g.core.flatMap((c) => isDefault(c.id.split('@')[0]!)));
       // And what a part is by default, on the way to what the set reads: `ref part r : L default = lampA;`.
@@ -1355,7 +1358,7 @@ export async function checkConsistency(
       for (const type of types) for (const steps of paths) steps.forEach((_, k) => { const d = sharedDefinitions(stated).denote(type.id).get(steps.slice(0, k + 1).join('.')); for (const [id, f] of d === undefined ? [] : isDefault(d.feature.id)) used.set(id, f); });
       return types.flatMap((type) => [...used.values()].flatMap((f) => defaults.ofType(type, f) ?? []));
     };
-    const resting = out.map((g, i) => (g.outcome === 'inconsistent' ? restsOn(g, i) : []));
+    const resting = out.map((g, i) => (g.outcome === 'inconsistent' ? restsOn(g, typesOf(i)) : []));
     if (resting.some((r) => r.length > 0)) {
       // It asks each part, which asks no more, and at values the same with the numbers released, which asks each part at most. The second
       // is a whole question with an exit of its own: that none can meet the set with no number stated may rest on a default as well.
@@ -1369,11 +1372,35 @@ export async function checkConsistency(
       const isNever = (g: ConsistencyGroup): boolean => loose?.get(keyOf(g))?.outcome === 'inconsistent';
       // A part that is asked at its own values and cannot meet them is one, whatever the others have.
       const ofPlaces = new Set<string>();
-      const its = resting.some((r, i) => r.length > 0 && !isNever(out[i]!)) ? await ask(withValues, { needed: true, each: true, atPlaces: ofPlaces }) : undefined;
+      let its: Map<string, ConsistencyGroup> | undefined;
+      // And a special that has another number is asked at that, with each special of it that has another one again.
+      let left = MOST_SPECIALS;
+      const asked = new Map<string, Promise<boolean>>();
+      const noneMeets = async (rests: readonly AtDefault[], set: ReadonlySet<ElementId>): Promise<boolean> => {
+        for (const { id } of rests.flatMap((r) => r.otherwise)) {
+          if (id === undefined || !isDefinition(stated.require(id).eClass)) return false;
+          const key = [id, ...set].join(' ');
+          if (!asked.has(key)) asked.set(key, left-- <= 0 ? Promise.resolve(false) : (async () => {
+            const again = await checkConsistency(stated, { ...opts, subjectId: id }, { among: set });
+            checks += again.checks;
+            const its = again.groups.find((x) => x.subject?.typeId === id);
+            return its?.outcome === 'inconsistent' && noneMeets(restsOn(its, [stated.require(id)]), set);
+          })());
+          if (!(await asked.get(key)!)) return false;
+        }
+        return true;
+      };
       for (const [i, rests] of resting.entries()) {
         if (rests.length === 0 || isNever(out[i]!)) continue;
-        const there = its?.get(keyOf(out[i]!));
-        out[i] = there?.outcome === 'inconsistent' && (ofPlaces.has(keyOf(there)) || restsOn(there, i).length === 0) ? there : undecided(out[i]!, `none meets them that has the defaults they ${atDefaultSentence(rests).replace(/^holds at/, 'are read at:')}; whether one of the others does is not decided`);
+        const [about, ...more] = askedAbout[i]!;
+        if (more.length === 0 && await noneMeets(rests, about!.requirements)) {
+          const others = [...new Set(rests.flatMap((r) => r.otherwise.map((o) => `\`${o.place}\``)))];
+          out[i] = keepClasses({ ...out[i]!, detail: `${out[i]!.detail}. Nor does one that has another number meet it: ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` and ${others.length - 3} more` : ''}` }, out[i]!);
+          continue;
+        }
+        its ??= await ask(withValues, { needed: true, each: true, atPlaces: ofPlaces });
+        const there = its.get(keyOf(out[i]!));
+        out[i] = there?.outcome === 'inconsistent' && (ofPlaces.has(keyOf(there)) || restsOn(there, typesOf(i)).length === 0) ? there : undecided(out[i]!, `none meets them that has the defaults they ${atDefaultSentence(rests).replace(/^holds at/, 'are read at:')}; whether one of the others does is not decided`);
       }
     }
   }
