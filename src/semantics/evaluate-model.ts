@@ -3921,12 +3921,13 @@ export function checkedRead(model: Model, contextId: ElementId, name: string): C
     if (usageOwnedRefusal(model, el, [name]) !== undefined) hit = { refused: true };
     else {
       const judged = judgeConstraint(model, el, expression, kept.pass);
-      const si = judged.reads?.find((r) => r.path === name)?.value;
+      const read = judged.reads?.find((r) => r.path === name);
+      const si = read?.value;
       // A temperature in [°C] has no `==`, and is ordered all the same.
       const ordered = `${said} <= ${said}`;
       const refused =
         judged.result === 'unknown' && !judged.gap && judgeConstraint(model, { ...el, attrs: { expression: ordered } }, ordered, kept.pass).result === 'unknown';
-      hit = { refused, ...(typeof si === 'number' ? { si } : {}) };
+      hit = { refused, ...(typeof si === 'number' ? { si } : {}), ...(read === undefined ? {} : { read }) };
       const itself = { ...el, attrs: { expression: said } };
       if (!refused) hit.holds = () => ((r) => (r === 'unknown' ? undefined : r === 'satisfied'))(judgeConstraint(model, itself, said, kept.pass).result);
     }
@@ -3957,6 +3958,8 @@ interface CheckedRead {
   /** For a name of a true or false: which it is there, where the check says. */
   holds?: () => boolean | undefined;
   si?: number;
+  /** All that is known of {@link si}: its exact value, and what it is counted in. */
+  read?: InstanceRead;
 }
 /**
  * Why a name `expression` reads in `contextId` has no value: the model gives it two there, by an equation and by a binding

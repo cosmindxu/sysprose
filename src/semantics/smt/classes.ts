@@ -372,7 +372,7 @@ export const CONSTRAINT_CLASSES: Record<ClassId, ClassDef> = (() => {
       logic: 'QF_LRA',
       limits: [
         { text: 'division by the literal zero is `unsupported-operator`, `not-evaluable`, not forgivable' },
-        { text: 'a numeral is the written decimal (`0.1` is `(/ 1.0 10.0)`); beyond 15 significant digits, the double’s own rational' },
+        { text: 'a numeral is the written decimal (`0.1` is `(/ 1.0 10.0)`), whatever its digits; one too large or too small for a double is not read' },
       ],
     }),
     lira: def('lira', 'shape', {

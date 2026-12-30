@@ -2920,9 +2920,9 @@ function literalAxiom(
   const nameToId = new Map<string, ElementId>(idScopeFor(model, el.id));
   nameToId.set(keySegment(name), el.id);
   // The parser's lexeme, where the double does not determine it (`text` on a
-  // `num` node of ./expr): `m = 0.30000000000000001 [kg]` is read by the SMT
-  // encoder as the double it parsed to, exactly as the same numeral written
-  // in a relation body is, and never as the `0.3` that double prints as.
+  // `num` node of ./expr): `m = 0.30000000000000001 [kg]` is that
+  // decimal, exactly as the same numeral written in a relation body is, and
+  // never the `0.3` its double prints as.
   const text = longLexemeOf(value, el.attrs.valueText);
   const node: ExprNode = {
     kind: 'binary',

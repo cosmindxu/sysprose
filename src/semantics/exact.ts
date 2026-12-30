@@ -35,11 +35,9 @@
  * surfaces, which abstain in both directions rather than publish what the
  * band cannot tell.
  *
- * Two readings are binary64 by definition, as they are in the encoder: a
- * numeral written with more than fifteen significant digits (`DOUBLE_DIGITS`
- * of ./expr) is the double it parses to, and a unit factor that is no decimal
- * the registry wrote and no small ratio (the hartley and the nat, whose
- * factors are logarithms) is that double's own rational.
+ * One reading is binary64 by definition, as it is in the encoder: a unit factor
+ * that is no decimal the registry wrote and no small ratio (the hartley and
+ * the nat, whose factors are logarithms) is that double's own rational.
  */
 
 import { connective, exprEqual, refText, remainderOf, type ExprNode, type Tri } from './expr';
@@ -277,8 +275,8 @@ export function compareRationals(a: Rational, b: Rational): -1 | 0 | 1 {
 
 /**
  * The exact number a numeral denotes — the encoder's own reading of it
- * ({@link numeralRational}): the decimal it prints as, or, written past
- * fifteen significant digits (`text`), the double it parsed to.
+ * ({@link numeralRational}): the decimal it is written as, by its `text`
+ * where the double does not determine it.
  * `undefined` for a value that is no number.
  */
 export function writtenRational(value: number, text?: string): Rational | undefined {
