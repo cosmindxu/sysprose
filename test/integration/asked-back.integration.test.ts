@@ -96,3 +96,12 @@ describe('what is read through a reference that is not followed', () => {
     expect(await wordOf(`${boat(';')} ${asks('b.r.v <= 2.0')}`)).toEqual(['inconclusive']);
   }, 60_000);
 });
+
+it('a relation of a type that is proved so rests on a default no less, where the place that has another value is the one put aside', async () => {
+  // i joins 3.5 to 7. What J works out from its ends is not read there, `one` having another name, so its own row is undecided.
+  const { results } = await verifyModel(await load(`port def E { attribute m : Real default = 7.0; }
+    interface def I { end one : E; end two : E; attribute both : Real = one.m + two.m; constraint c { both <= 20.0 } }
+    interface def J :> I { end onex : E; end twox : E; constraint e { twox.m == onex.m } }
+    part s { port p : E; port q : E { attribute :>> m = 3.5; } interface i : J { end onex ::> q; end twox ::> p; } constraint o { i.both > 1.0 } }`), { engine: 'smt' });
+  expect(results.filter((r) => r.clause.qualifiedName.startsWith('P::J::e')).map((r) => [r.clause.qualifiedName, r.claim])).toEqual([['P::J::e', 'holds-at-default'], ['P::J::e in P::s::i', 'inconclusive']]);
+}, 60_000);

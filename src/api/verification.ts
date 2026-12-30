@@ -58,6 +58,7 @@ import {
   type Refusal,
 } from '../semantics/contracts';
 import { askedBack, counts, type Back } from '../semantics/asked-back';
+import { statedBy } from '../semantics/connected-ends';
 import { releasedRows } from '../semantics/released-values';
 import { sidesText } from '../semantics/units-eval';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from '../semantics/value-flows';
@@ -92,6 +93,7 @@ import {
   freeableFeatures,
   judgeBySmt,
   resolveFreeFeatures,
+  TAUTOLOGY_SAID,
   type AxiomCensus,
   type SmtOutcome,
 } from '../semantics/engines/smt';
@@ -2030,7 +2032,7 @@ async function judgeBack(how: typeof judge, input: Parameters<typeof judge>[0]):
   const found = new Map<ElementId, ObligationVerdict>();
   const again = async (back: Back, of: ReadonlySet<ElementId>): Promise<Map<ElementId, ObligationVerdict>> => {
     const rows = askedBack(input.rows, back, input.free.size > 0, of).filter((r) => r.role !== 'obligation' || of.has(r.element.id));
-    return new Map((await how({ ...input, rows })).map((r) => [r.clause.id, r] as const));
+    return new Map((await how({ ...input, rows, askedInAll: input.askedInAll ?? input.rows })).map((r) => [r.clause.id, r] as const));
   };
   const isProof = (r: ObligationVerdict): boolean => r.claim === 'proved' || r.claim === 'holds-at-default' || r.claim === 'vacuous';
   for (const of of asked.values()) {
@@ -2058,11 +2060,27 @@ const holdingAt = (r: ObligationVerdict, atDefault: readonly AtDefault[], byFlow
  * {@link judge}, and the word for a relation of a type that rests on a default another place gives another value
  * (../semantics/at-default): `holds-at-default`, in both engines. A proof is asked once more without those defaults:
  * where it still stands it does not rest on them, and keeps its word.
+ *
+ * A default is one number under one name wherever it is read, and without it no longer one: the v of `a` and that of `b` are as many
+ * values as things. So a proof stands without it only where each thing has a name of its own ({@link ../semantics/released-values}).
+ * With the one name `a.v == b.v` was true of every model, and what is asserted of `a.v` held of `b.v`.
  */
 async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<ObligationVerdict[]> {
-  const judged = await judge(input);
-  const rests = new DefaultsRestedOn(input.model, input.rows, input.free);
+  const rests = new DefaultsRestedOn(input.model, input.rows, input.free, input.askedInAll);
   const rowOf = new Map(input.rows.map((r) => [r.element.id, r] as const));
+  /** The rows `of` where the features `without` state no value. */
+  const askedWithout = async (without: ReadonlySet<ElementId>, of: ReadonlySet<ElementId>): Promise<ObligationVerdict[]> => {
+    const run = releasedRows(input.model, input.rows, input.free, { ids: without, worklist: { places: true } });
+    return judge({ ...input, rows: withinBudget(run.model, askedRows(run.model, run.rows)).filter((r) => r.role !== 'obligation' || of.has(r.element.id)) });
+  };
+  let judged = await judge(input);
+  // What two names of one number make true is no truth of every model.
+  for (const r of judged.filter((x) => x.tautology)) {
+    const vars = rowOf.get(r.clause.id)?.vars ?? [];
+    const shared = new Set(vars.filter((v) => vars.some((o) => o.qualifiedName === v.qualifiedName && o.path !== v.path)).map((v) => statedBy(input.model, input.model.require(v.featureId))?.id ?? v.featureId));
+    if (shared.size === 0 || (await askedWithout(shared, new Set([r.clause.id]))).some((x) => x.clause.id === r.clause.id && x.tautology)) continue;
+    judged = judged.map((x) => (x === r ? { ...r, tautology: false, detail: r.detail.replace(TAUTOLOGY_SAID, '') } : x));
+  }
   const resting = new Map<ElementId, readonly AtDefault[]>();
   const asked = new Map<string, { without: ReadonlySet<ElementId>; rows: Set<ElementId> }>();
   for (const r of judged) {
@@ -2080,8 +2098,11 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
   }
   if (input.engine === 'smt') {
     for (const { without, rows } of asked.values()) {
+      // Under the one name first, which needs no reading of its own: what does not stand there stands nowhere.
       const open = input.rows.filter((r) => (r.role === 'obligation' ? rows.has(r.element.id) : !(r.source === 'feature-value' && without.has(valueRowOf(r)))));
-      for (const r of await judge({ ...input, rows: open })) if (r.claim === 'proved') resting.delete(r.clause.id);
+      const standing = new Set((await judge({ ...input, rows: open })).filter((r) => r.claim === 'proved').map((r) => r.clause.id));
+      if (standing.size === 0) continue;
+      for (const r of await askedWithout(without, standing)) if (r.claim === 'proved') resting.delete(r.clause.id);
     }
   }
   // Of nothing that exists: the default of an abstract definition which every special replaces ({@link falseAtAbstractDefault}).
@@ -2109,6 +2130,8 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
 async function judge(input: {
   model: Model;
   rows: readonly Obligation[];
+  /** The worklist `rows` is a part of, where they are asked again by themselves. */
+  askedInAll?: readonly Obligation[];
   engine: VerifyEngine;
   load: Z3Load | null;
   free: ReadonlySet<string>;

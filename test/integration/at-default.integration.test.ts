@@ -256,3 +256,54 @@ describe('a default by which a condition chooses what a reference is', () => {
     expect(bounds.map((b) => b.value ?? b.outcome)).toEqual(word === 'proved' ? [9, 9] : [word, word]);
   }, 60_000);
 });
+
+describe('a relation of two things of one type that have one default', () => {
+  // To the solver both are the one number of the text, so `a.v == b.v` looked true of every model, and was "proved" beside "refuted" in c.
+  const PAIR = 'part def B { attribute v : Real default 7.0; } part def C { part a : B; part b : B; ref part r : B = a;';
+  const PORTS = 'port def E { attribute v : Real default 7.0; } interface def C { end x : E; end y : E; constraint e { x.v == y.v } }';
+  const SUM = PORTS.replace('constraint', 'attribute both : Real = x.v + y.v; constraint');
+  const JOINED = 'part s { port p : E { attribute :>> v = 3.5; } port q : E;';
+
+  it.each([
+    ['in a part', `${PAIR} constraint e { a.v == b.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, [`C::e ${DEFAULT} B::v=7.0 not c=3.5`, 'C::e in c refuted']],
+    ['in a special', `${PAIR} constraint e { a.v == b.v } } part def D :> C { part :>> b { attribute :>> v = 3.5; } } part d : D;`, [`C::e ${DEFAULT} B::v=7.0 not D=3.5`, 'C::e in D refuted']],
+    ['with a number between them', `${PAIR} constraint e { a.v <= b.v + 1.0 } } part c : C { part :>> b { attribute :>> v = 3.5; } }`, [`C::e ${DEFAULT} B::v=7.0 not c=3.5`, 'C::e in c refuted']],
+    ['by a requirement', `${PAIR} } requirement e { subject s : C; require constraint { s.a.v == s.b.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, [`e ${DEFAULT} B::v=7.0 not c=3.5`, 'e in c refuted']],
+    ['of the ends of an interface', `${PORTS} ${JOINED} interface i : C { end x ::> p; end y ::> q; } }`, [`C::e ${DEFAULT} E::v=7.0 not s::i=3.5`, 'C::e in s::i refuted']],
+    ['of the ends of one that is joined in short', `${PORTS} ${JOINED} interface i : C connect q to p; }`, [`C::e ${DEFAULT} E::v=7.0 not s::i=3.5`, 'C::e in s::i refuted']],
+    ['beside a value worked out from both', `${SUM} ${JOINED} interface i : C connect p to q; }`, [`C::e ${DEFAULT} E::v=7.0 not s::i=3.5`, 'C::e in s::i refuted']],
+    ['and nothing gives another value', `${PAIR} constraint e { a.v == b.v } } part c : C;`, ['C::e proved']],
+    ['and one of them alone is read', `${PAIR} constraint e { a.v >= a.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, ['C::e proved']],
+    ['and the two names are of one thing', `${PAIR} constraint e { r.v == a.v } } part c : C { part :>> a { attribute :>> v = 3.5; } }`, ['C::e proved']],
+  ])('%s', async (_name, body, expected) => {
+    // The literal engine proves nothing, so a default given otherwise is one for it whatever the relation is.
+    const said = expected.length > 1 ? await both(body) : told(await verifyModel(await load(body), { engine: 'smt' }));
+    expect(said.filter((row) => !/ in \S+ proved$/.test(row))).toEqual(expected);
+  }, 60_000);
+
+  it('is true of every model only where it is whatever the two are', async () => {
+    const flagged = async (relation: string): Promise<boolean[]> =>
+      (await verifyModel(await load(`${PAIR} constraint e { ${relation} } } part c : C;`), { engine: 'smt' })).results.map((r) => r.tautology);
+    expect(await flagged('a.v == b.v')).toEqual([false]);
+    expect(await flagged('a.v >= b.v or a.v < b.v')).toEqual([true]);
+    expect(await flagged('a.v == a.v')).toEqual([true]);
+  }, 60_000);
+});
+
+describe('a default that a special has under another name', () => {
+  const ENDS = 'port def E { attribute m : Real default 7.0; } interface def I { end one : E; end two : E; constraint c { two.m >= 5.0 } }';
+  const JOINED = 'part s { port p : E; port q : E { attribute :>> m = 3.5; } interface i : J connect p to q; }';
+  const PART = 'part def B { attribute v : Real default 7.0; } part def C { part a : B; constraint c { a.v >= 5.0 } }';
+
+  it.each([
+    // The ends of J are those of I, one by one, whether that is written or not (KerML, checkFeatureEndRedefinition).
+    ['the ends of an interface', `${ENDS} interface def J :> I { end onex : E; end twox : E; } ${JOINED}`, [`I::c ${DEFAULT} E::m=7.0 not s::i=3.5`, 'I::c in s::i refuted']],
+    ['ends that say which they are', `${ENDS} interface def J :> I { end onex : E :>> one; end twox : E :>> two; } ${JOINED}`, [`I::c ${DEFAULT} E::m=7.0 not s::i=3.5`, 'I::c in s::i refuted']],
+    ['that nothing gives another value', `${ENDS} interface def J :> I { end onex : E; end twox : E; } part s { port p : E; port q : E; interface i : J connect p to q; }`, ['I::c proved']],
+    ['a part', `${PART} part d : C { part z :>> a { attribute :>> v = 3.5; } }`, [`C::c ${DEFAULT} B::v=7.0 not d=3.5`, 'C::c in d refuted']],
+    ['a part that is another one', `${PART} part big : B { attribute :>> v = 3.5; } part d : C { ref part z :>> a = big; }`, [`C::c ${DEFAULT} B::v=7.0 not d=3.5`, 'C::c in d refuted']],
+    ['a part that a binding gives it to', `${PART} part d : C { part z :>> a; attribute t : Real = 3.5; bind z.v = t; }`, [`C::c ${DEFAULT} B::v=7.0 not d=null`, 'C::c in d refuted']],
+  ])('%s', async (_name, body, expected) => {
+    expect((await both(body)).filter((row) => !/ in \S+ proved$/.test(row))).toEqual(expected);
+  }, 60_000);
+});

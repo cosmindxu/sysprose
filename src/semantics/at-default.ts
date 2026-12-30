@@ -16,7 +16,7 @@
  * Where nothing gives it another value the row keeps its own word: every Boat this model states has the 12 V.
  */
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
-import { compareWrittenValues, defaultGivesWayIn, defaultGivesWaySomewhere, hasStatedValue, placesGivenWay, sharedDefinitions, type GivenWay } from './defining-equation';
+import { compareWrittenValues, defaultGivesWayIn, defaultGivesWaySomewhere, hasStatedValue, placesGivenWay, sharedDefinitions, spelledIn, type GivenWay } from './defining-equation';
 import { footprintOf, type Obligation } from './obligations';
 import { effectiveNameOf, generalizationsOf } from './inheritance';
 import { unreadHere, writtenModel } from './path-values';
@@ -65,13 +65,15 @@ export class DefaultsRestedOn {
     private readonly model: Model,
     private readonly rows: readonly Obligation[],
     private readonly free: ReadonlySet<string>,
+    /** What is asked in all, where `rows` leaves some of it out. */
+    private readonly askedInAll: readonly Obligation[] = rows,
   ) {}
 
   /** `isChosen`: a condition reads the default and chooses which thing a name of the row is, so the row itself is another one without it. */
   of(row: Obligation): readonly { feature: ElementId; said: AtDefault; isChosen: boolean }[] {
     const varied = this.typesOf(row).flatMap((t) => this.variedIn(t).map(([, v]) => [t, v] as const));
     // The rows of the same relation in other places: a part of a part that a binding gives another value has one, and is no special.
-    const asked = this.rows.filter((r) => r.role === 'obligation' && r !== row && r.instance !== undefined && (r.instance.baseId === row.element.id || r.instance.baseId === row.instance?.baseId));
+    const asked = this.askedInAll.filter((r) => r.role === 'obligation' && r !== row && r.instance !== undefined && (r.instance.baseId === row.element.id || r.instance.baseId === row.instance?.baseId));
     if (varied.length === 0 && (asked.length === 0 || row.instance !== undefined)) return [];
     const kept = footprintOf(this.model, row, { rows: this.rows, free: this.free });
     const read = new Set(this.rows.filter((r) => r.source === 'feature-value' && kept.has(r.element.id)).map((r) => valueRowOf(r)));
@@ -191,13 +193,13 @@ export class DefaultsRestedOn {
   private readsAsWritten(type: ElementRecord, link: { by: ElementId; statement: ElementId }): boolean {
     const by = this.model.get(link.by);
     if (!by || isDefinition(by.eClass)) return false;
-    if (this.rows.some((r) => r.instance !== undefined && (r.instance.contextId === link.statement || r.instance.contextId === by.id))) return false;
+    if (this.askedInAll.some((r) => r.instance !== undefined && (r.instance.contextId === link.statement || r.instance.contextId === by.id))) return false;
     const defs = sharedDefinitions(this.model);
     if (!defs.specialisersOf(type.id).some((s) => s.id === by.id)) return false;
     const there = defs.denote(by.id);
     return this.variedIn(type).every(([name, v]) => {
-      const d = there.get(name);
-      return d !== undefined && this.otherThere(v.feature, name, there) === undefined;
+      const named = spelledIn(defs, by.id, name);
+      return there.has(named) && this.otherThere(v.feature, named, there) === undefined;
     });
   }
 
@@ -220,11 +222,13 @@ export class DefaultsRestedOn {
         if (defs.satisfaction(special.id) !== undefined || special.attrs.isVariation === true) continue;
         const there = defs.denote(special.id);
         for (const [name, { feature }] of defaults) {
-          const value = this.otherThere(feature, name, there);
+          // By the name it has there: `two` of an interface is `twox` in one that gives its ends names of its own.
+          const named = spelledIn(defs, special.id, name);
+          const value = this.otherThere(feature, named, there);
           if (value === undefined) continue;
           const varied = variedOf(name, feature);
           // What states it: the other feature, or the first general that has it from a binding or an `assert`.
-          const by = there.get(name)!.feature.id;
+          const by = there.get(named)!.feature.id;
           const place = { id: special.id, name: defs.contextName(special.id) };
           const isOf = (x: ElementId, y: ElementId | undefined): boolean => y !== undefined && defs.specialisersOf(y).some((z) => z.id === x);
           const same = varied.otherwise.find((o) => o.by === by && o.places.some((p) => isOf(special.id, p.id) || (p.id !== undefined && isOf(p.id, special.id))));
@@ -257,7 +261,7 @@ export class DefaultsRestedOn {
       const way = steps.slice(0, k).join('.');
       // What the type says of itself is no other thing's.
       if (!isOne(k === 0 ? this.model.get(root) : there.get(way)?.feature) || (k === 0 && root === type.id)) return [];
-      if (there.get(k === 0 ? name : `${way}.${name}`)?.instance !== lands) return [];
+      if (there.get(spelledIn(defs, root, k === 0 ? name : `${way}.${name}`))?.instance !== lands) return [];
       return [k === 0 ? { id: root, name: defs.contextName(root) } : { name: `${defs.instanceNameOf(root)}::${steps.slice(0, k).join('::')}` }];
     });
   }
