@@ -685,7 +685,9 @@ export function satisfiesPutInPlaces(model: Model): Model {
   const more: ElementRecord[] = [];
   for (const s of written) {
     const its = at.get(s.id)!;
-    const all = [...its, ...(again.get(s.id) ?? [])];
+    // One by a definition is said of any one of it as well, and is not said by what a part of it is asked.
+    const source = model.get(s.source?.[0] ?? '');
+    const all = [...its, ...(source !== undefined && isType(source) ? [] : (again.get(s.id) ?? []))];
     if (all.length === 0 || open.has(s.id)) continue;
     const isInType = model.ancestors(s.id).some((a) => isType(a));
     const [one] = all;
