@@ -59,7 +59,7 @@ describe('a flow gives what it goes to another value, whatever the ends are', ()
     ['from an attribute that is redefined without the word', `part def Tank { attribute y : Real default = 3.0; } part def Pump { attribute z : Real; } part a : Tank; part b : Pump { :>> z = 9.0; } flow from b.z to a.y;
       requirement r { subject s : Tank; require constraint { s.y <= 5.0 } } satisfy r by a;`, ['consistency: consistent Tank'], { bounds: ['P::a::y'] }],
     ['of the whole of a value there is no number of', `attribute def V { attribute x : Real; } part def A { attribute v : V; } part def B { attribute v : V { attribute :>> x default = 1.0; } } part def S { part a : A; part b : B; flow a.v to b.v; } part s : S;
-      requirement r { subject y : S; require constraint { y.b.v.x <= 2.0 } }`, [], { bounds: ['P::s.b.v.x'] }],
+      requirement r { subject y : S; require constraint { y.b.v.x <= 2.0 } }`, ['consistency: consistent S'], { bounds: ['P::s.b.v.x'] }],
   ]);
   // Both are 9: the flow, and the binding, say no more than the type.
   const same = (joined: string): string => `part def C { attribute x : Real = 9.0; attribute y : Real default = 3.0; } part p0 : C; part p1 : C { attribute :>> y = 9.0; } ${joined}
@@ -183,7 +183,7 @@ describe('a value that is only the one it starts with proves nothing of those it
     ['by a reference that is given another part', `part def L { attribute load : Real; } part l1 : L { attribute :>> load = 3.0; } part l2 : L { attribute :>> load = 9.0; }
       part def Tank { ref part r : L := l1; constraint c { r.load <= 5.0 } action fill { assign r := l2; } } part tank : Tank;`, NOW],
     ['by a flow of the whole', `attribute def V { attribute x : Real; } part def Pump { out attribute v : V { attribute :>> x = 9.0; } } part def Tank { in attribute v : V { attribute :>> x := 3.0; } constraint c { v.x <= 5.0 } }
-      part def Plant { part pump : Pump; part tank : Tank; flow pump.v to tank.v; } part plant : Plant;`, []],
+      part def Plant { part pump : Pump; part tank : Tank; flow pump.v to tank.v; } part plant : Plant;`, NOW],
     ['but not where another whole is given', WHOLE('constraint c { v.x <= 5.0 } action fill { assign w := v; }'), STILL],
   ]);
 });
@@ -203,11 +203,12 @@ describe('a question that an exit asks comes to an end', () => {
   const S = 'part def S { attribute a : Real; attribute t : Real default = a * 2.0; }';
   const BOTH = 'requirement r1 { subject s : S; require constraint { s.a >= 10.0 } } requirement r2 { subject s : S; require constraint { s.t <= 5.0 } }';
   const ALONE = 'part def S { attribute t : Real default = 20.0; } part s2 : S { attribute :>> t = 5.0; } requirement r { subject s : S; require constraint { s.t <= 5.0 } }';
-  const [OF_S2, ASKED] = [['proved', 'holds-at-values'], { bounds: ['P::s2.t'], free: ['P::S::a'], solve: true }];
+  const OF_S2 = ['check: satisfied', 'smt: proved', 'literal: holds-at-values'].flatMap((w) => ['r1', 'r2'].map((r) => `${w} ${r} in s2`));
+  const EXACTLY = (n: number): string[] => ['bounds', 'bounds asked'].flatMap((b) => [`${b}: optimum min ${n}`, `${b}: optimum max ${n}`]);
   each([
     ['where no one that has the default meets the set', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } ${BOTH}`,
-      ['check: satisfied r1 in s2', 'check: satisfied r2 in s2', ...OF_S2.flatMap((word, k) => ['r1', 'r2'].map((r) => `${['smt', 'literal'][k]}: ${word} ${r} in s2`)), 'free: proved r1 in s2', 'free: proved r2 in s2', ...['bounds', 'bounds asked'].flatMap((b) => [`${b}: optimum min 5`, `${b}: optimum max 5`]), 'solve: feasible'], ASKED],
-    ['and where a flow comes beside it', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } part from : S; flow from from.a to s2.a; ${BOTH}`, [], { bounds: ['P::s2.a'] }],
+      [...OF_S2, 'free: proved r1 in s2', 'free: proved r2 in s2', ...EXACTLY(5)], { bounds: ['P::s2.t'], free: ['P::S::a'], solve: true }],
+    ['and where a flow comes beside it', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } part from : S; flow from from.a to s2.a; ${BOTH}`, [...OF_S2, ...EXACTLY(10)], { bounds: ['P::s2.a'] }],
     ['where the numbers released leave it open', ALONE, ['check: violated r', 'check: satisfied r in s2', 'smt: refuted r', 'smt: proved r in s2', 'literal: refuted r', 'literal: holds-at-values r in s2', 'consistency: consistent S']],
   ]);
 });
@@ -232,4 +233,40 @@ describe('a number that is found is one its type has', () => {
   it.each([['Integer', 'n > 1, n < 3'], ['Natural', 'n < 1'], ['Integer', '2 * n == 4'], ['Real', 'n > 1, n < 2']])('one %s with %s', async (typed, asserts) => {
     expect(await says(typed, asserts)).toBe(true);
   }, 30_000);
+});
+
+/** `ref part r : A = a { … }`: r is a, so a name in its body is a's. Read by its type, a proof stood on the default of A where a has 5. */
+describe('what is written in the body of a reference is said of the thing it is', () => {
+  const A = 'part def A { attribute x : Real default = 1.0; attribute y : Real = x + 1.0; attribute z : Real; } part a : A { attribute :>> x = 5.0; }';
+  const three = (words: [string, string, string], of: string): string[] => ['check', 'smt', 'literal'].map((c, k) => `${c}: ${words[k]} ${of}`);
+  const [NO, YES] = [['violated', 'refuted', 'refuted'], ['satisfied', 'proved', 'holds-at-values']] as [string, string, string][];
+  each([
+    ['a value, broken', `${A} ref part r : A = a { constraint ok { x <= 2.0 } }`, three(NO!, 'r::ok')],
+    ['a value, kept', `${A} ref part r : A = a { constraint ok { x >= 4.0 } }`, three(YES!, 'r::ok')],
+    ['a value worked out from it, which is not read there', `${A} ref part r : A = a { constraint ok { y == 2.0 } }`, []],
+    ['what it refers to', `${A} ref part r : A ::> a { constraint ok { x <= 2.0 } }`, three(NO!, 'r::ok')],
+    ['by a parameter of the constraint', `${A} ref part r : A = a { constraint ok { in m : Real = 2.0; x <= m } }`, three(NO!, 'r::ok')],
+    ['by one of a constraint definition', `constraint def C { in v : Real; v <= 2.0 } ${A} ref part r : A = a { constraint ok : C { in v = x; } }`, three(NO!, 'r::ok')],
+    ['through a binding in the body', `${A} ref part r : A = a { attribute k : Real; bind k = x; constraint ok { k <= 2.0 } }`, three(NO!, 'r::ok')],
+    ['through one of a value around it', `${A} attribute k : Real; ref part r : A = a { bind k = x; } constraint ok { k <= 2.0 }`, three(NO!, 'ok')],
+    ['of a part of it, and through a binding', `part def B { part p : A; } ${A} part b : B { part :>> p { attribute :>> x = 5.0; } } ref part r : B = b { attribute k : Real; bind k = p.x; constraint ok { k <= 2.0 } constraint has { p.x >= 4.0 } }
+      ref part s : B = b { part :>> p { constraint ok { x <= 2.0 } } }`,
+      [...['check: violated r::ok', 'check: satisfied r::has', 'check: violated s::«PartUsage»::ok'], ...['smt: refuted r::ok', 'smt: proved r::has', 'smt: refuted s::p::ok'], ...['literal: refuted r::ok', 'literal: holds-at-values r::has', 'literal: refuted s::p::ok']]],
+    ['no less where the body gives the name another value', `${A} ref part r : A = a { attribute :>> x = 2.0; constraint ok { x <= 2.0 } }`, []],
+    ['but not of a feature the body adds', `${A} ref part r : A = a { attribute k : Real = 1.0; constraint ok { k <= 2.0 } }`, three(YES!, 'r::ok')],
+    ['nor of one around it', `${A} attribute k : Real = 1.0; ref part r : A = a { constraint ok { k <= 2.0 } }`, three(YES!, 'r::ok')],
+    ['and by nothing where it is given none', `${A} ref part r : A { constraint ok { x <= 2.0 } }`, three(YES!, 'r::ok')],
+  ]);
+
+  // With what a says itself there is no such thing.
+  const L = 'part def L { attribute x : Real; }';
+  const LEFT = 'part left : L { assert constraint { x <= 1.0 } }';
+  const MEETS = 'requirement q { subject d : D; require constraint { d.z >= 1.0 } }';
+  const NONE = ['bounds', 'bounds asked'].flatMap((b) => ['min', 'max'].map((s) => `${b}: vacuous ${s}`));
+  each([
+    ['an assertion, in a type', `${L} part def D { ${LEFT} ref part r : L = left { assert constraint { x >= 2.0 } } attribute z : Real; } part d : D; ${MEETS}`, NONE, { bounds: ['P::d.z'] }],
+    ['an assertion, about a part of another', `${L} part def D { ${LEFT} attribute z : Real; } part d : D; ref part r : L = d.left { assert constraint { x >= 2.0 } } ${MEETS} satisfy q by d;`, NONE, { bounds: ['P::d.z'] }],
+    ['one that a binding makes the other', `${L} part def D { ${LEFT} ref part r : L { assert constraint { x >= 2.0 } } bind r = left; attribute z : Real; } ${MEETS}`, []],
+    ['a value', `part def D { attribute x : Real; attribute z : Real; } part d : D { attribute :>> x = 5.0; } ref part r : D = d { attribute :>> x = 2.0; } ${MEETS} satisfy q by d;`, [], { bounds: ['P::d.z'] }],
+  ]);
 });

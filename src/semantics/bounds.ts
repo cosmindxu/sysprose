@@ -561,6 +561,8 @@ interface Prepared {
    * or `undefined`.
    */
   equated?: string;
+  /** The statement that says so, where it is one. */
+  equatedBy?: ElementId;
   /** Why there can be no such thing, where a value it is given says so by itself ({@link ./values-of-none}). */
   none?: string;
   released: string[];
@@ -965,9 +967,10 @@ function gather(
     const listed = (near: boolean): RefusedAxiom[] => [...once(concerning.filter((r) => r.near === near).flatMap((r) => r.rows.map(refusalOf))), ...silent.filter((t) => t.near === near && (near || t.isOwn !== true)).map((t) => t.axiom), ...unsaid.filter((u) => u.near === near).map((u) => u.axiom)];
     // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
     const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);
+    // The one more of a type that is put there for the question is known to that reading alone.
+    const carried = equatedPartsMeasureRefusal(read.named === undefined ? model : read.model, measureId, measureName, opts.measureSpelling);
     const equated =
-      // The one more of a type that is put there for the question is known to that reading alone.
-      equatedPartsMeasureRefusal(read.named === undefined ? model : read.model, measureId, measureName, opts.measureSpelling) ??
+      carried?.why ??
       (value !== undefined ? refusalSentence(value.derivation, measureName, value.byDefinition) : undefined) ??
       // Nor has one an asserted relation gives it over a name of two values: of those the model states for a feature,
       // these axioms may hold one alone, the other being of the part it is bound to (`f.u` beside `:>> e.u = 2 [kg]; bind e.u = f.u`).
@@ -999,6 +1002,7 @@ function gather(
       relevantRefusals: listed(true),
       relevantRefusedRows: concerning.filter((r) => r.near).flatMap((r) => r.rows),
       ...(equated !== undefined ? { equated } : {}),
+      ...(carried?.by !== undefined ? { equatedBy: carried.by } : {}),
       ...(none !== undefined ? { none } : {}),
       released,
       requirements: [...new Set(readable.flatMap(({ s: { contract }, assertions: made }) => (contract !== undefined && made.some((a) => kept.includes(a)) ? [contract.qualifiedName] : [])))],

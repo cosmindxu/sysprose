@@ -9248,18 +9248,20 @@ export function equatedPartsMeasureRefusal(
   featureId: ElementId,
   symbol: string,
   spelled?: string,
-): string | undefined {
+): NotCarried | undefined {
   return unreadMeasureRefusal(model, featureId, symbol, spelled) ?? satisfierMeasureRefusal(model, featureId, symbol, spelled);
 }
+/** Why a value is not claimed, and the statement that is not read, where it is one. */
+interface NotCarried { why: string; by?: ElementId }
 
 /** {@link equatedPartsMeasureRefusal} for a measure read through what {@link satisfierTaint} holds. */
-function satisfierMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): string | undefined {
+function satisfierMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): NotCarried | undefined {
   const { taint, why, failed } = satisfierTaint(model);
-  if (failed !== undefined) return `${failed}, so no bound of a value read through one is claimed`;
+  if (failed !== undefined) return { why: `${failed}, so no bound of a value read through one is claimed` };
   if (taint.size === 0) return undefined;
   const b = measureTainted(model, taint, featureId, symbol, spelled);
   const answer = b ? why.get(b.id) : undefined;
-  return answer ? satisfierSentence(model, answer, true) : undefined;
+  return answer ? { why: satisfierSentence(model, answer, true), by: b!.id } : undefined;
 }
 
 /**
@@ -9289,12 +9291,12 @@ function measureTainted(model: Model, taint: ScopedTaint, featureId: ElementId, 
 }
 
 /** {@link equatedPartsMeasureRefusal} for what {@link equatedParts} leaves unread. */
-function unreadMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): string | undefined {
+function unreadMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): NotCarried | undefined {
   const { unread, failed } = equatedParts(model);
-  if (failed !== undefined) return `${failed}, so no bound of a value one may give is claimed`;
+  if (failed !== undefined) return { why: `${failed}, so no bound of a value one may give is claimed` };
   if (unread.length === 0) return undefined;
   const b = measureTainted(model, equatedTaint(model), featureId, symbol, spelled) ?? (sharedDefinitions(model).framesAbove(symbol) === undefined ? unread[0] : undefined);
-  return b ? `${equatedSentence(model, b)}, so no bound of a value it may carry is claimed` : undefined;
+  return b ? { why: `${equatedSentence(model, b)}, so no bound of a value it may carry is claimed`, by: b.id } : undefined;
 }
 
 /**

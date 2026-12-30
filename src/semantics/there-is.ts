@@ -74,9 +74,11 @@ export function unreadOf(model: Model, thing: Asked, how: Question = {}): { unre
   });
   const all = [...prepared.relevantRefusals, ...prepared.beside.refusals].filter((r) => how.isMet?.(r.id) !== true);
   const unread = [...new Map(all.map((r) => [r.id, r])).values()];
-  // Any one of a type is no certain other thing: that another is one with a subject or a reference is said of that one.
-  const isAnyOne = model.has(id) && isDefinition(model.require(id).eClass);
-  const why = prepared.none ?? (isAnyOne ? undefined : prepared.equated);
+  // What says of a certain one that it is another, `subject t = p.tank;`, says it of that one, and not of any one of its type.
+  const type = model.has(id) && isDefinition(model.require(id).eClass) ? [id, ...generalizationsOf(model, id).map((g) => g.id)] : undefined;
+  const by = prepared.equatedBy;
+  const isOfAnother = type !== undefined && by !== undefined && ![by, ...model.ancestors(by).map((a) => a.id)].some((x) => type.includes(x));
+  const why = prepared.none ?? (isOfAnother ? undefined : prepared.equated);
   return { unread, ...(why === undefined ? {} : { why }), prepared };
 }
 

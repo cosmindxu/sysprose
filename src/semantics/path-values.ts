@@ -42,6 +42,7 @@ import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
 import { satisfiesPutInPlaces } from './asked-of';
 import { AGAIN, plainNamesPutIn, readAsOneThing, referencesPutIn } from './one-thing';
+import { bodiesSaidOfWhatItIs } from './reference-bodies';
 import { askedOf, inStrings, namesBack, namesOfOnePiece } from './reading-names';
 import { fileRead } from './file-read';
 import { namesPutIn } from './names-put-in';
@@ -161,7 +162,7 @@ export function familyReading(model: Model): Model {
   // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
   // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
   const named = referencesPutIn(namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model))))));
-  const ends = assertedWithTheirGenerals(connectedEndsPutIn(plainNamesPutIn(read(named))));
+  const ends = assertedWithTheirGenerals(connectedEndsPutIn(bodiesSaidOfWhatItIs(plainNamesPutIn(read(named)))));
   if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = readAsOneThing(endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends)));
   families.set(model, { rev: model.rev, reading });

@@ -47,7 +47,7 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
   const ends = new Map<string, string>();
   const reading = flows.length === 0 ? undefined : withWritten(model, (m) => {
     for (const f of flows) {
-      const e = m.require(f.id);
+      const e = m.require(writtenAs(model, f));
       // As `bind b.u = a.y;` is held: what is given stands first, each end with what is said of it.
       const turned = Object.fromEntries(Object.entries(e.attrs).map(([k, v]) => [k.replace(/^(?:source|target)(?=[A-Z])/, (end) => (end === 'source' ? 'target' : 'source')), v]));
       const [to, from] = [f.target, f.source].map((id) => partsOf(model, id));
@@ -67,6 +67,9 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
   memo.readings.set(key, reading);
   return reading;
 }
+/** The flow in the text: one with ends of its own has its relation beside it in a reading. */
+const writtenAs = (model: Model, f: ValueFlow): string => String(model.get(f.id)?.attrs.relationOf ?? f.id);
+
 /** The numbers in the whole `id`, by the way to each: `x` of `v`. */
 function partsOf(model: Model, id: string, on: ReadonlySet<string> = new Set()): Map<string, string> {
   const out = new Map<string, string>();
@@ -108,8 +111,8 @@ function flowsAsserted(model: Model, flows: readonly ValueFlow[]): { reading: Mo
     said.push({ f, expression: `${to} == ${from}` });
   }
   const reading = withWritten(model, (m) => {
-    for (const { f, expression } of said) m.create('ConstraintUsage', { id: `${f.id}::equality`, ownerId: m.require(f.id).ownerId, attrs: { requirementRole: 'assert', declares: 'constraint', expression } });
-    for (const { f } of said) withoutDefault(m, m.require(f.id).ownerId, f.target);
+    for (const { f, expression } of said) m.create('ConstraintUsage', { id: `${f.id}::equality`, ownerId: m.require(writtenAs(model, f)).ownerId, attrs: { requirementRole: 'assert', declares: 'constraint', expression } });
+    for (const { f } of said) withoutDefault(m, m.require(writtenAs(model, f)).ownerId, f.target);
   });
   // One that redefines what is given is given it too, and may say a default of its own.
   const given = new Set(flows.flatMap((f) => [f.target, ...redefinedClosure(model, model.require(f.target)).map((g) => g.id)]));
