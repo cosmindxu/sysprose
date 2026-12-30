@@ -94,7 +94,7 @@ import { idScopeFor, mergeMaps } from '../relations';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../inheritance';
 import { atTheStartSentence, onlyAtTheStart } from '../mc/outside';
 import { dimToString } from '../units';
-import { evaluateConstraintQuantityDetailed, type DerivationMemo } from '../units-eval';
+import { evaluateConstraintQuantityDetailed, sidesText, type DerivationMemo } from '../units-eval';
 import {
   encodeRelation,
   encodeScript,
@@ -254,6 +254,8 @@ export interface SmtJudgement {
   /** The two sides in coherent SI, when the unit-aware evaluator had them. */
   lhsSI?: number;
   rhsSI?: number;
+  /** Both to their last digit, where the two above print alike and are not ({@link sidesText}). */
+  exactSides?: readonly [string, string];
   dimension?: string;
   /** `check(¬G)` alone was unsat: proved, and true of every model. */
   tautology: boolean;
@@ -1032,7 +1034,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
           `refuted with every feature at its model value: \`${row.row.expression}\` is false on the ` +
           'check' +
           (si.lhsSI !== undefined && si.rhsSI !== undefined
-            ? ` (${si.lhsSI} vs ${si.rhsSI}${si.dimension ? ` in ${si.dimension}` : ''}, coherent SI)`
+            ? ` (${sidesText(si)}${si.dimension ? ` in ${si.dimension}` : ''}, coherent SI)`
             : '') +
           ` — a gate refuses this relation for the solver lane (${refusal.reason}: ${refusal.detail}), ` +
           'so no proof is available for it either way, but a requirement that is false at the values ' +
@@ -1105,7 +1107,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
   // pair (2835.69 vs 2700) that reads as the requirement HOLDING, on the row
   // reporting that it fails. Where the context released anything, there is no
   // single point to name and none is offered.
-  const si: { lhsSI?: number; rhsSI?: number; dimension?: string } =
+  const si: Sides =
     countFree(variables) === 0 ? quantities(model, row.row, input.memo, input.checks.get(row.row.element.id)) : {};
   const point = countFree(variables) === 0 ? { bindings: modelBindings(model, row.row, input.checks.get(row.row.element.id)), ...si } : {};
   const axiomAssertions = assertionsOf(axioms, 'axiom');
@@ -1665,7 +1667,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
     detail:
       `refuted with every feature at its model value: \`${row.row.expression}\` is false here` +
       (si.lhsSI !== undefined && si.rhsSI !== undefined
-        ? ` (${si.lhsSI} vs ${si.rhsSI}${si.dimension ? ` in ${si.dimension}` : ''}, coherent SI)`
+        ? ` (${sidesText(si)}${si.dimension ? ` in ${si.dimension}` : ''}, coherent SI)`
         : '') +
       ', confirmed by re-evaluation on the check',
     ...bound(
@@ -2161,9 +2163,9 @@ function countFree(variables: readonly EncodeVariable[]): number {
 }
 
 /** The SI pair, printed beside a bound so a reader can check the comparison. */
-function siSentence(si: { lhsSI?: number; rhsSI?: number; dimension?: string }): string {
+function siSentence(si: Sides): string {
   if (si.lhsSI === undefined || si.rhsSI === undefined) return '';
-  return `; compared as ${si.lhsSI} vs ${si.rhsSI}${si.dimension !== undefined ? ` in ${si.dimension}` : ''}, coherent SI`;
+  return `; compared as ${sidesText(si)}${si.dimension !== undefined ? ` in ${si.dimension}` : ''}, coherent SI`;
 }
 
 /** The freed features' witness values, for the bound sentence. Never for `detail`. */
@@ -2393,13 +2395,21 @@ function copyReadIn(model: Model, v: ContractVariable, id: ElementId): boolean {
   return read !== undefined && read.target.id === id && read.at === copy.ownerId;
 }
 
+/** What {@link quantities} gives. */
+interface Sides {
+  lhsSI?: number;
+  rhsSI?: number;
+  exactSides?: readonly [string, string];
+  dimension?: string;
+}
+
 /** The two SI magnitudes and the dimension, when the unit-aware evaluator has them. */
 function quantities(
   model: Model,
   row: Obligation,
   memo: DerivationMemo = new Map(),
   check?: ConstraintCheck,
-): { lhsSI?: number; rhsSI?: number; dimension?: string } {
+): Sides {
   // A value a binding carried in was compared as the quantity it is: those are the sides.
   if (check?.sides) return check.sides;
   // A path two asserted equations give two values has none (`readsContradictedDefinition`): the evaluators'
@@ -2416,6 +2426,7 @@ function quantities(
   return {
     ...(q.lhsSI !== undefined ? { lhsSI: q.lhsSI } : {}),
     ...(q.rhsSI !== undefined ? { rhsSI: q.rhsSI } : {}),
+    ...(q.exactSides !== undefined ? { exactSides: q.exactSides } : {}),
     ...(q.dimension !== undefined ? { dimension: dimToString(q.dimension) } : {}),
   };
 }

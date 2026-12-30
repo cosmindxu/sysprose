@@ -56,8 +56,11 @@ export const exactOf = (v: unknown): Rational | undefined => (v instanceof RunNu
 
 /** The digits of a number a run holds that is known and is not the decimal it prints as: `9007199254740993`, or `1/3`; else `undefined`. */
 export function exactDigits(v: unknown): string | undefined {
-  if (!(v instanceof RunNumber) || v.exact === undefined) return undefined;
-  const { num, den } = v.exact;
+  return v instanceof RunNumber && v.exact !== undefined ? digitsOf(v.exact) : undefined;
+}
+
+/** Every digit of `r` where it has an end of them, else the fraction. */
+export function digitsOf({ num, den }: Rational): string {
   let places = 0;
   for (let d = den; d !== 1n; places++) {
     const by = d % 10n === 0n ? 10n : d % 5n === 0n ? 5n : d % 2n === 0n ? 2n : 0n;
