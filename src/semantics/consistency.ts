@@ -1351,12 +1351,18 @@ export async function checkConsistency(
     };
     const resting = out.map((g, i) => (g.outcome === 'inconsistent' ? restsOn(g, i) : []));
     if (resting.some((r) => r.length > 0)) {
-      const again = await checkConsistency(stated, opts, { needed: true, each: true });
-      checks += again.checks;
-      const its = new Map(again.groups.map((g) => [keyOf(g), g]));
+      const asked = async (values: boolean): Promise<Map<string, ConsistencyGroup>> => {
+        const again = await checkConsistency(stated, { ...opts, withValues: values }, values ? { needed: true, each: true } : {});
+        checks += again.checks;
+        return new Map(again.groups.map((g) => [keyOf(g), g]));
+      };
+      // What no numbers at all can meet, these cannot.
+      const loose = withValues ? await asked(false) : undefined;
+      const isNever = (g: ConsistencyGroup): boolean => loose?.get(keyOf(g))?.outcome === 'inconsistent';
+      const its = resting.some((r, i) => r.length > 0 && !isNever(out[i]!)) ? await asked(withValues) : undefined;
       for (const [i, rests] of resting.entries()) {
-        if (rests.length === 0) continue;
-        const there = its.get(keyOf(out[i]!));
+        if (rests.length === 0 || isNever(out[i]!)) continue;
+        const there = its?.get(keyOf(out[i]!));
         out[i] = there?.outcome === 'inconsistent' && restsOn(there, i).length === 0 ? there : undecided(out[i]!, `none meets them that has the defaults they ${atDefaultSentence(rests).replace(/^holds at/, 'are read at:')}; whether one of the others does is not decided`);
       }
     }
