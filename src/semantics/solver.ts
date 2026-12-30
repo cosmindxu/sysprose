@@ -59,6 +59,7 @@
 import { isStringLiteral } from '@core/strings';
 import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
+import { isMoreSaid } from './there-is';
 import { withheldRowsSteps } from './withheld';
 import { heldBack, statedBy } from './connected-ends';
 import { AGAIN } from './one-thing';
@@ -6529,7 +6530,8 @@ function leftOpen(model: Model, opts: FeasibilityOptions, found: FeasibilityResu
   };
   const rows = drain(withheldRowsSteps(model, rowsOf(found), function* (equal) { return rowsOf(feasibleFrom(equal, opts, solveCore(equal, opts))); }, (r): Row => ({ ...r, result: 'unknown' })));
   const open = new Set(rows.flatMap((r) => (r.result === 'unknown' ? [r.id] : [])));
-  if (open.size === 0) return found;
+  // A point is one of a design that is there: what is said of its things and read by no relation may rule it out.
+  if (open.size === 0) return found.feasible && isMoreSaid(model, inScope) ? { ...found, decided: false } : found;
   const violations = found.violations.filter((v) => !open.has(v.id));
   return { ...found, violations, decided: violations.length > 0 };
 }

@@ -65,9 +65,10 @@ import {
   sharedDefinitions,
   type ContradictedDefinition,
 } from '../defining-equation';
+import { isRead } from '../account';
 import { effectiveQualifiedName, redefinedClosure } from '../inheritance';
 import { evaluateFeatureValue, featuresWithoutValue, valueAtPath } from '../evaluate-model';
-import { axiomCheckOf, checksOfRows, rowElement, type Obligation } from '../obligations';
+import { axiomCheckOf, checksOfRows, footprintOf, reachedBy, reachOfRow, refusalReaches, rowElement, type Obligation, type ReachedSet, type RefusalReach } from '../obligations';
 import {
   type ContractRef,
   type ContractVariable,
@@ -77,6 +78,7 @@ import {
 } from '../contracts';
 import { withinTolerance } from '../exact';
 import { atTheStartSentence, onlyAtTheStart } from '../mc/outside';
+import { waysRead } from '../read-paths';
 import { refText } from '../expr';
 import { dimToString } from '../units';
 import { evaluateConstraintQuantityDetailed, sidesText, type DerivationMemo } from '../units-eval';
@@ -474,20 +476,35 @@ function contradictionsOf(
   unplaced: UnplacedContradiction[];
   unread: UnreadAssert[];
   reach: (row: Obligation, premises: readonly Obligation[]) => ContradictedRead | undefined;
+  /** What `row` rests on: itself, its assumptions, and all that is joined to them. */
+  closure: (row: Obligation, premises: readonly Obligation[]) => readonly Obligation[];
+  /** What those read. */
+  context: (row: Obligation, premises: readonly Obligation[]) => ReachedSet;
 } {
+  const closure = (row: Obligation, premises: readonly Obligation[]): Obligation[] => {
+    const kept = footprintOf(model, row, { rows });
+    return [row, ...premises, ...rows.filter((r) => r.role === 'axiom' && r.encodable === true && kept.has(r.element.id))];
+  };
+  const contexts = new Map<Obligation, ReachedSet>();
+  const context = (row: Obligation, premises: readonly Obligation[]): ReachedSet => {
+    let hit = contexts.get(row);
+    if (hit === undefined) contexts.set(row, (hit = reachedBy(closure(row, premises))));
+    return hit;
+  };
   const unread: UnreadAssert[] = [];
   for (const row of rows) {
-    if (row.role !== 'axiom' || row.source !== 'assert' || row.encodable === true) continue;
-    // A row read in part (`vars`) and left out because a value gives way (a `default` no assertion replaces, a binding this
-    // tool does not read through) is no fact of the model that a value contradicts, as the SMT engine reads it. One left out
-    // because a name or a body cannot be read (`q2.p.x + p.x == 52.0`, p.x read and q2.p.x not) may be, as one read in no part is.
-    if (row.vars.length > 0 && (row.encodable.reason === 'unread-definition' || row.encodable.reason === 'unread-binding')) continue;
+    // Encodable is not read: `sqrt(load) <= 3.0` is a row that calls what no engine works out.
+    if (row.role !== 'axiom' || row.source !== 'assert' || isRead(row)) continue;
     if (axiomCheckOf(model, checks, row.element.id)?.result === 'satisfied') continue;
     const qualifiedName = model.qualifiedName(row.instance?.baseId ?? row.element.id) || row.element.qualifiedName;
     if (unread.some((u) => u.qualifiedName === qualifiedName)) continue;
-    unread.push({ expression: row.expression, qualifiedName, why: `${row.encodable.reason}: ${row.encodable.detail}` });
+    // One of which it is known what it reads (`w.r == a`, a value given by a binding this tool does not read through) is a fact of the
+    // model too, about what it reads: it stands against what reads that, as in the SMT engine, and against nothing else.
+    const why = row.encodable === true ? 'it calls what this tool does not work out' : `${row.encodable.reason}: ${row.encodable.detail}`;
+    const isKnown = row.readsAnything !== true && (row.vars.length > 0 || row.encodable === true) && (row.encodable === true || row.encodable.reason === 'unread-definition' || row.encodable.reason === 'unread-binding');
+    unread.push({ expression: row.expression, qualifiedName, why, ...(isKnown ? { reach: reachOfRow(row) } : {}) });
   }
-  const none = { unplaced: [], unread, reach: () => undefined };
+  const none = { unplaced: [], unread, reach: () => undefined, closure, context };
   // The asserts the check reports violated, anywhere, and the row ids (with their aliases, as
   // `checksByRow` keys them) of each violated reading.
   const violatedAnywhere = new Set<ElementId>();
@@ -671,6 +688,8 @@ function contradictionsOf(
   return {
     unplaced,
     unread,
+    closure,
+    context,
     reach: (row, premises) => {
       const asserts = new Set<Obligation>();
       const paths = reached(row, asserts);
@@ -772,6 +791,8 @@ function instanceReach(
 /** An `assert` the worklist cannot read ({@link contradictionsOf}), and why. */
 interface UnreadAssert extends ContradictingAssert {
   why: string;
+  /** What it reads, where that is known: it may contradict that, and nothing else. */
+  reach?: RefusalReach;
 }
 
 /** A binding the check reports violated: one of its readings, whether it is violated where it is written, and the contexts it is read violated in. */
@@ -969,7 +990,7 @@ function judgeOne(
   checks: ReadonlyMap<ElementId, ConstraintCheck>,
   premisesByRequirement: ReadonlyMap<ElementId, Obligation[]>,
   memo: DerivationMemo = new Map(),
-  contradicted: ReturnType<typeof contradictionsOf> = { unplaced: [], unread: [], reach: () => undefined },
+  contradicted: ReturnType<typeof contradictionsOf> = { unplaced: [], unread: [], reach: () => undefined, closure: (r, p) => [r, ...p], context: () => ({ features: new Set(), symbols: new Set() }) },
 ): LiteralJudgement {
   const premises = (row.requirement ? premisesByRequirement.get(row.requirement.id) : undefined) ?? [];
   const readings = premises.map((p) => readPremise(p, checks));
@@ -985,6 +1006,9 @@ function judgeOne(
       detail: `nothing to evaluate: ${refusal.detail}`,
     };
   }
+
+  // What it reads is not what stands there ({@link ../account}): a value at hand is that of another thing.
+  if (row.withheld !== undefined) return { ...base, outcome: 'not-evaluable', detail: `not judged at the model's values: ${row.withheld}` };
 
   // Assumptions first. A false assumption makes the guarantee's own verdict
   // irrelevant: the requirement is discharged by an antecedent that does not
@@ -1039,7 +1063,7 @@ function judgeOne(
     const against = contradicted.reach(row, premises);
     if (against !== undefined && against.asserts.length + against.sets.length + against.bindings.length + against.values.length > 0) return { ...base, outcome: 'contradicted', detail: contradictedDetail(model, against, holds) };
     if (against !== undefined) return { ...base, outcome: 'not-evaluable', detail: `not judged at the model's values: the model states a value of what this relation reads twice, and may contradict itself: ${against.open[0]}` };
-    const [unread, ...more] = contradicted.unread;
+    const [unread, ...more] = contradicted.unread.filter((u) => u.reach === undefined || refusalReaches(u.reach, contradicted.context(row, premises)));
     if (unread !== undefined) {
       return {
         ...base,
@@ -1054,7 +1078,7 @@ function judgeOne(
   }
 
   if (check?.result === 'satisfied') {
-    const start = onlyAtTheStart(model, [row, ...premises].flatMap((r) => r.vars.map((v) => v.featureId)));
+    const start = onlyAtTheStart(model, [row, ...premises].flatMap((r) => r.vars.map((v) => v.featureId)), () => waysRead(model, contradicted.closure(row, premises)));
     if (start !== undefined) return { ...base, ...detailed, outcome: 'not-evaluable', detail: `holds with the values the model states, but ${atTheStartSentence(start)}` };
     return {
       ...base,

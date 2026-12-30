@@ -1,0 +1,121 @@
+/**
+ * MAY A WORD THAT SAYS "THERE IS ONE" LEAVE? `consistent`, `refuted` with a number released, `design-admitted`, `feasible`: each stands on
+ * there being such a thing as the witness describes. A relation that was left out may be the one no such thing meets, so the word needs
+ * every statement about the thing, and not only those that share a value with what was asked. A proof needs none of this: what is left out
+ * only makes it weaker.
+ *
+ * `bounds` asks this already before it gives an end ({@link ./bounds}): of the thing itself, with all that is in it, under each name it
+ * has, and by the account of what is written ({@link ./account}), which knows of a statement that no row says. The same question is asked
+ * here for every other command. None of them looks for refused relations by itself.
+ */
+import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { unsaidOf } from './account';
+import { canHoldTogether, prepareBounds, type RefusedAxiom } from './bounds';
+import { isPackage, isPlainName, Named, namesIn, spelledName } from './asked-names';
+import { placeNamed } from './asked-thing';
+import { isBindingEdge } from './connectors';
+import { sharedDefinitions } from './defining-equation';
+import { generalizationsOf } from './inheritance';
+import { obligationsOf, type Obligation } from './obligations';
+import { STEP_KINDS } from './path-values';
+import { satisfyNaming } from './requirement-readings';
+import { valueFlowsOf } from './value-flows';
+import type { Z3Backend } from './smt/z3-bridge';
+
+/** What a word is about: a part by its name, `P::s.a`, or an element, where a type is any one of it. */
+export type Asked = { name: string } | { id: ElementId };
+
+export interface Question {
+  /** The numbers the design states are released, as `consistency` and `bounds --free all` do. */
+  freeAll?: boolean;
+  free?: ReadonlySet<string>;
+  /** The requirements the thing is said to meet as well. */
+  among?: ReadonlySet<ElementId>;
+  /** Is this statement known to hold, though it is not read: does the check of the values find it satisfied? */
+  isMet?: (id: ElementId) => boolean;
+}
+
+/**
+ * The things a relation is about: the part it is read in, or the one its requirement is bound to, or any one of its type; and a relation
+ * of a package is about each part it names.
+ */
+export function thingsOf(model: Model, row: Obligation): Asked[] {
+  const defs = sharedDefinitions(model);
+  const at = row.instance;
+  if (at?.path !== undefined && placeNamed(model, at.path) !== undefined) return [{ name: at.path }];
+  const by = at?.contextId ?? row.requirement?.id;
+  if (by !== undefined) {
+    // What a `satisfy` names something for is asked of that.
+    const named = [...new Set((satisfyNaming(model).get(by) ?? []).flatMap((s) => defs.satisfaction(s.id)?.satisfier.id ?? []))];
+    if (named.length > 0) return named.map((id) => ({ id }));
+    const bound = defs.satisfaction(by)?.satisfier ?? defs.subjectInstance(by)?.bound ?? defs.subjectTypeOf(by);
+    if (bound !== undefined) return [{ id: bound.id }];
+  }
+  const line = [...(at === undefined ? [] : [at.contextId]), row.element.id].flatMap((id) => (model.has(id) ? [model.require(id), ...model.ancestors(id)] : []));
+  const holder = line.find((e) => STEP_KINDS.has(e.eClass) || isStructuralDefinition(e));
+  if (holder !== undefined) return [{ id: holder.id }];
+  const scope = model.get(row.element.id)?.ownerId ?? null;
+  const named = new Named(model);
+  return [...new Set(row.vars.flatMap((v) => named.start(namesIn(v.path), scope)?.id ?? []))].map((id) => ({ id }));
+}
+const isStructuralDefinition = (e: ElementRecord): boolean => isDefinition(e.eClass) && !['ConstraintDefinition', 'RequirementDefinition'].includes(e.eClass);
+
+/** What is said of `thing` and was not read, each once; or why it is not known what is said of it. */
+export function unreadOf(model: Model, thing: Asked, how: Question = {}): { unread: readonly RefusedAxiom[]; why?: string; prepared?: ReturnType<typeof prepareBounds> } {
+  const [id, name] = 'id' in thing ? [thing.id, spelledName(model, thing.id)] : [placeNamed(model, thing.name)?.feature.id ?? model.resolveQualifiedName(thing.name)?.id, thing.name];
+  if (id === undefined) return { unread: [], why: `\`${name}\` is not found in what it is a part of` };
+  const prepared = prepareBounds(model, {
+    measureId: id,
+    measureSpelling: name,
+    isAlongside: true,
+    ...(how.freeAll === true ? { freeAll: true } : {}),
+    ...(how.free === undefined ? {} : { free: how.free }),
+    ...(how.among === undefined ? {} : { withRequirements: true, among: how.among }),
+  });
+  const all = [...prepared.relevantRefusals, ...prepared.beside.refusals].filter((r) => how.isMet?.(r.id) !== true);
+  const unread = [...new Map(all.map((r) => [r.id, r])).values()];
+  const why = prepared.none ?? prepared.equated;
+  return { unread, ...(why === undefined ? {} : { why }), prepared };
+}
+
+/** Why it is not known that there can be such a `thing`; nothing where there can. `checks`: how often the solver was asked. */
+export async function whyNotKnown(model: Model, thing: Asked, how: Question, backend: Z3Backend, timeoutMs?: number): Promise<{ why?: string; checks: number }> {
+  const { unread, why, prepared } = unreadOf(model, thing, how);
+  const said = prepared?.thing ?? ('name' in thing ? thing.name : thing.id);
+  if (unread.length > 0) return { why: unreadSentence(said, unread), checks: 0 };
+  if (why !== undefined || prepared === undefined) return { why: `whether there can be such a \`${said}\` is not known: ${why}`, checks: 0 };
+  const { status, core, checks } = await canHoldTogether([...prepared.assertions, ...prepared.beside.assertions], backend, timeoutMs);
+  if (status === 'sat') return { checks };
+  return { checks, why: status === 'unsat' ? `what is said of \`${said}\` in the model, all of it read, cannot hold together (${core.join(', ')})` : `whether all that is said of \`${said}\` in the model can hold together is not known` };
+}
+
+/** The sentence beside a word that is left open for what was not read. */
+export function unreadSentence(thing: string, unread: readonly RefusedAxiom[]): string {
+  const shown = unread.slice(0, 3).map((r) => `${r.qualifiedName} (${r.detail || r.reason})`).join('; ');
+  return `whether there can be such a \`${thing}\` is not known: ${unread.length} statement(s) about it ${unread.length === 1 ? 'is' : 'are'} not read: ${shown}${unread.length > 3 ? `; and ${unread.length - 3} more` : ''}`;
+}
+
+/**
+ * Is there something said of the things of `model` that a solver for one design does not read? It works out the relations at one point,
+ * each over the value of its own names; so what is asked here is the rest: a statement no row says, and what is said of a thing under
+ * another name, where a reference that is given it has a type or a body of its own (`ref part light : SmallLamp = lamp;`).
+ */
+export function isMoreSaid(model: Model, inScope: (el: ElementRecord) => boolean): boolean {
+  const own = model.all().filter((el) => el.attrs.isLibrary !== true && STEP_KINDS.has(el.eClass) && inScope(el));
+  const isTop = (el: ElementRecord): boolean => el.ownerId === null || isPackage(model.get(el.ownerId));
+  const flows = new Set(valueFlowsOf(model).map((f) => f.id));
+  const things = own.filter(isTop).map((el) => el.id);
+  const unsaid = things.length === 0 ? [] : unsaidOf(model, obligationsOf(model), things);
+  if (unsaid === null || unsaid.some((u) => typeof u.statement.attrs.expression !== 'string' && !flows.has(u.statement.id))) return true;
+  const named = new Named(model);
+  const given = new Set<ElementId>();
+  for (const el of own) {
+    const { value } = el.attrs;
+    const to = typeof value === 'string' && isPlainName(value) ? named.follow(namesIn(value), el.ownerId) : undefined;
+    if (to === undefined || !STEP_KINDS.has(to.eClass)) continue;
+    const line = new Set([to.id, ...generalizationsOf(model, to.id).map((g) => g.id)]);
+    const saysMore = generalizationsOf(model, el.id).some((g) => g.attrs.isLibrary !== true && isDefinition(g.eClass) && !line.has(g.id)) || model.children(el.id).some((c) => c.attrs.implicit !== true && (isUsage(c.eClass) || isBindingEdge(c)));
+    if (saysMore) given.add(to.id);
+  }
+  return [...given].some((id) => { const { unread, why } = unreadOf(model, { id }); return unread.length > 0 || why !== undefined; });
+}
