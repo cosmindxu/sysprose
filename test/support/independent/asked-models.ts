@@ -212,7 +212,8 @@ export function drawAsked(seed: number): AskedModel | undefined {
     // A whole that is asked something of this part through a reference is one of those it is asked with.
     const alone = new Set([topOf(p.path), ...claimed.filter((c) => c.reads.includes(topOf(p.path))).map((c) => topOf(c.place))]);
     const tied = new Set(alone);
-    for (let n = 0; n < tied.size; ) { n = tied.size; for (const c of claimed) if (c.reads.some((t) => tied.has(t)) || tied.has(c.place)) for (const t of [c.place, ...c.reads]) tied.add(topOf(t)); for (const r of across) if (topsIn(r).some((t) => tied.has(t))) for (const t of topsIn(r)) tied.add(t); }
+    // And without the part a whole refers to there is no such whole.
+    for (let n = 0; n < tied.size; ) { n = tied.size; for (const w of wholes) if (tied.has(w) && refersTo.get(w) !== '') tied.add(topOf(refersTo.get(w)!)); for (const c of claimed) if (c.reads.some((t) => tied.has(t)) || tied.has(topOf(c.place))) for (const t of [c.place, ...c.reads]) tied.add(topOf(t)); for (const r of across) if (topsIn(r).some((t) => tied.has(t))) for (const t of topsIn(r)) tied.add(t); }
     const where = (base: readonly Relation[], of: ReadonlySet<string>): Ends =>
       rangeOf(measure, { all: [...base.filter((r) => topsIn(r).every((t) => of.has(t))), ...[...claims.values()].flat().filter((c) => of.has(topOf(c.place))).map((c) => c.claim)] }) ?? 'none';
     return { measure: measure.replace('.', '::'), at: [tied, alone].map((of) => where([...facts, ...values], of)), released: [tied, alone].map((of) => where(facts, of)) };

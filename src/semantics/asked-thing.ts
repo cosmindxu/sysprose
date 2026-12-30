@@ -667,12 +667,28 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     return join(effectiveQualifiedName(model, (holders[0] ?? type).id), true);
   };
   const named = new Named(model);
-  // What is asked of every one of a type is asked of each part there is of it, and says of these what that part reads of them.
+  // What is asked of every one of a type is asked of each part there is of it, and says of these what it reads of them there: `s.r.y`, of
+  // the part that r of that one is. That the whole of it refers to these otherwise says nothing of them.
   if (near === undefined && r.roots.some((id) => isThing(model.require(id)))) {
-    const kindsAsked = [...new Set([...r.onEvery].flatMap((id) => { const type = sharedDefinitions(model).subjectTypeOf(id); return type === undefined ? [] : [type.id]; }))];
-    for (const type of kindsAsked) for (const el of holdersOf(model.require(type))) {
-      const isReader = !roots.has(el.id) && [...definitions.denote(el.id).values()].some((d) => { const of = tops.of(d.instance); return of !== undefined && of.id !== el.id && roots.has(of.id); });
-      if (isReader) join(effectiveQualifiedName(model, el.id));
+    const isOfThese = (instance: string): boolean => roots.has(tops.of(instance)?.id ?? '');
+    /** The references by which one of `type`, in each thing that is or has one, comes to these. */
+    const waysOf = (type: ElementRecord): { el: ElementRecord; by: Set<ElementId> }[] => holdersOf(type).filter((el) => !roots.has(el.id)).flatMap((el) => {
+      const values = definitions.denote(el.id);
+      const by = new Set<ElementId>();
+      for (const [path, d] of values) {
+        if (!isOfThese(d.instance)) continue;
+        const way = stepsOf(path).map((_, i, all) => values.get(pathOf(all.slice(0, i + 1))));
+        const at = way.findIndex((x) => x !== undefined && isOfThese(x.instance)) - 1;
+        if (at >= 0 && way[at] !== undefined && (conforms(model, el.id, type.id) || way.slice(0, at).some((x) => x !== undefined && conforms(model, x.feature.id, type.id)))) by.add(way[at]!.feature.id);
+      }
+      return by.size === 0 ? [] : [{ el, by }];
+    });
+    const ways = new Map<ElementId, ReturnType<typeof waysOf>>();
+    for (const st of statements) {
+      const type = st.contract !== undefined && r.onEvery.has(st.contract.id) ? definitions.subjectTypeOf(st.contract.id) : undefined;
+      if (type === undefined) continue;
+      if (!ways.has(type.id)) ways.set(type.id, waysOf(type));
+      for (const { el, by } of ways.get(type.id)!) if ([...by].some((f) => st.rows.some((row) => named.mentions(row, f)))) join(effectiveQualifiedName(model, el.id));
     }
   }
   /** References whose thing is not found. */

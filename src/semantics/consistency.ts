@@ -1109,11 +1109,12 @@ export async function checkConsistency(
   /**
    * `needed`: of the parts of a type, those only are asked of which there has to be one. `among`: these requirements alone are asked, of any
    * one of their type alone. `each`: with the values released too, a requirement on every one of a type is asked of each part. `back`: what
-   * is withheld for what is said of another part alone is asked ({@link ./asked-back}).
+   * is withheld for what is said of another part alone is asked ({@link ./asked-back}). `atPlaces`: of a group with a part that has a
+   * reading of its own, those readings alone are asked, and it is put in here.
    */
-  asked: { needed?: boolean; among?: ReadonlySet<ElementId>; each?: boolean; back?: Back } = {},
+  asked: { needed?: boolean; among?: ReadonlySet<ElementId>; each?: boolean; back?: Back; atPlaces?: Set<string> } = {},
 ): Promise<ConsistencyResult> {
-  const { needed = false, among, each = false, back } = asked;
+  const { needed = false, among, each = false, back, atPlaces } = asked;
   const withValues = opts.withValues === true;
   // At the values of the model a requirement on every one of a type is asked of each at its own.
   const model = (withValues || each) && among === undefined ? askedOfEach(stated, needed) : stated;
@@ -1175,21 +1176,24 @@ export async function checkConsistency(
     const classes = classesOf(g);
     return classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
   };
-  const keyOf = (g: ConsistencyGroup): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
+  const keyOf = (g: { subject: ConsistencyGroup['subject']; requirements: readonly { id: ElementId }[] }): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
   const out: ConsistencyGroup[] = [];
   /** By group, what each of its sets is asked of. */
   const askedAbout: { things: readonly Asked[]; requirements: ReadonlySet<ElementId> }[][] = [];
   /** The groups at `at` that are undecided for a clause not read in a part, and the sets asked there. */
   const unread: { at: number; type: ElementId; sets: ReadonlySet<ElementId>[] }[] = [];
-  for (const { group, sets, joint, same, whose, untold } of askedOf(model, groups, prepared, withValues, back)) {
-    const inputOf = (set: AskedSet): JudgeInput => {
+  for (const { group, sets: all, joint: together, same, whose, untold } of askedOf(model, groups, prepared, withValues, back)) {
+    const placed = atPlaces === undefined ? [] : all.flatMap((set) => { const clauses = clausesAtPlaces(set); return clauses.size > 0 ? [{ ...set, clauses }] : []; });
+    const [sets, joint]: [(AskedSet & { clauses?: ReadonlyMap<ElementId, EncodedRow[]> })[], AskedSet | undefined] = placed.length > 0 ? [placed, undefined] : [all, together];
+    if (placed.length > 0) atPlaces!.add(keyOf({ subject: group.subject, requirements: group.contracts }));
+    const inputOf = (set: (typeof sets)[number]): JudgeInput => {
       const { contracts, asked, own, at } = set;
       if (!atValues.has(asked)) atValues.set(asked, readAtValues(asked, own.rows));
       return {
         subject: group.subject,
         contracts,
         ...(at === undefined ? {} : { at: at.names }),
-        clausesOf: clausesIn(set),
+        clausesOf: set.clauses ?? clausesIn(set),
         axiomUnits: own.axiomUnits,
         axiomsRefused: own.axiomsRefused,
         axiomsRefusedReach: own.axiomsRefusedReach,
@@ -1355,7 +1359,7 @@ export async function checkConsistency(
     if (resting.some((r) => r.length > 0)) {
       // It asks each part, which asks no more, and at values the same with the numbers released, which asks each part at most. The second
       // is a whole question with an exit of its own: that none can meet the set with no number stated may rest on a default as well.
-      const ask = async (values: boolean, how: { needed?: boolean; each?: boolean }): Promise<Map<string, ConsistencyGroup>> => {
+      const ask = async (values: boolean, how: { needed?: boolean; each?: boolean; atPlaces?: Set<string> }): Promise<Map<string, ConsistencyGroup>> => {
         const again = await checkConsistency(stated, { ...opts, withValues: values }, how);
         checks += again.checks;
         return new Map(again.groups.map((g) => [keyOf(g), g]));
@@ -1363,11 +1367,13 @@ export async function checkConsistency(
       // What no numbers at all can meet, these cannot.
       const loose = withValues ? await ask(false, {}) : undefined;
       const isNever = (g: ConsistencyGroup): boolean => loose?.get(keyOf(g))?.outcome === 'inconsistent';
-      const its = resting.some((r, i) => r.length > 0 && !isNever(out[i]!)) ? await ask(withValues, { needed: true, each: true }) : undefined;
+      // A part that is asked at its own values and cannot meet them is one, whatever the others have.
+      const ofPlaces = new Set<string>();
+      const its = resting.some((r, i) => r.length > 0 && !isNever(out[i]!)) ? await ask(withValues, { needed: true, each: true, atPlaces: ofPlaces }) : undefined;
       for (const [i, rests] of resting.entries()) {
         if (rests.length === 0 || isNever(out[i]!)) continue;
         const there = its?.get(keyOf(out[i]!));
-        out[i] = there?.outcome === 'inconsistent' && restsOn(there, i).length === 0 ? there : undecided(out[i]!, `none meets them that has the defaults they ${atDefaultSentence(rests).replace(/^holds at/, 'are read at:')}; whether one of the others does is not decided`);
+        out[i] = there?.outcome === 'inconsistent' && (ofPlaces.has(keyOf(there)) || restsOn(there, i).length === 0) ? there : undecided(out[i]!, `none meets them that has the defaults they ${atDefaultSentence(rests).replace(/^holds at/, 'are read at:')}; whether one of the others does is not decided`);
       }
     }
   }
@@ -1566,6 +1572,12 @@ function clausesIn({ contracts, asked: model, own: { clausesOf }, at }: AskedSet
     return heir === undefined || heir === id || members.has(heir) || (model.has(id) && generalizationsOf(model, id).some((g) => g.id === heir));
   };
   return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row) && model.get(e.row.instance?.contextId ?? '')?.attrs.asked !== true)]));
+}
+
+/** Of the clauses of a set those that are read at a part, and not as they are written; none of a requirement that has no such reading. */
+function clausesAtPlaces(set: AskedSet): ReadonlyMap<ElementId, EncodedRow[]> {
+  const isAtPart = ({ row }: EncodedRow): boolean => set.asked.get(row.instance?.contextId ?? '')?.eClass === 'Satisfy';
+  return new Map([...clausesIn(set)].flatMap(([id, rows]) => { const its = rows.filter(isAtPart); return its.length === 0 ? [] : [[id, its] as const]; }));
 }
 
 /**

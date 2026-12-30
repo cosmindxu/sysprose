@@ -279,6 +279,22 @@ export const CASES: readonly Case[] = [
     sets: ['consistent', 'inconsistent'],
     bounds: { 'P::a::y': { at: [11, 11], released: ['none', 'none'] }, 'P::b::y': { at: NEVER, released: ['none', 9] } },
   },
+  {
+    says: 'a part that refers to another than the default cannot meet it, though one with the default can',
+    model: LINKED.replace('default = 2.0', 'default = 0.0'),
+    goals: { 'P::q | v.r.y <= 9.0': 'holds', 'P::q in P::w1 | v.r.y <= 9.0': 'fails' },
+    broken: 1,
+    sets: ['consistent', 'inconsistent'],
+  },
+  {
+    says: 'and what is asked of a part of a whole is not said of another part that the whole refers to',
+    model: `${C} part def W { part a : C { attribute :>> y = 2.0; } ref part u : C = p; } part p : C { attribute :>> y = 7.0; } part w : W;
+      requirement q { subject s : C; require constraint { s.y >= 5.0 } } satisfy q by w.a;`,
+    goals: { 'P::q in P::w::a | s.y >= 5.0': 'fails' },
+    broken: 1,
+    sets: ['consistent', 'inconsistent'],
+    bounds: { 'P::p::y': { at: [7, 7], released: ['none', 'none'] }, 'P::w::a::y': { at: NEVER, released: [5, 'none'] } },
+  },
   ...([['p : T0 { attribute :>> load = 50.0; }', '<=', 'fails', ['inconclusive', 'inconsistent']], ['p : T0;', '>=', 'fails', ['consistent', 'inconsistent']], ['p : T0;', '<=', 'holds', ['consistent', 'consistent']]] as const).map(([part, op, word, sets]): Case => ({
     // `bind m = s.load;` is of the part it is asked of: 50, and 1 by the default.
     says: `what the requirement binds to a value of its subject is that of the part: ${part} ${op}`,
