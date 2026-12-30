@@ -1674,11 +1674,16 @@ function soleInstance(model: Model, definitions: Definitions, o: ElementId): boo
 /**
  * The package a dotted `name` read in `contextId` resolves through
  * ({@link lexicalPaths}) — where the context's own scope has no feature by the
- * name's first segment — or `undefined`. The check reads the name there.
+ * name's first segment — or `undefined`. The check reads the name there. Read in the instance `inst`, a name of a requirement
+ * around is no other instance's: `q.y` asked of the c of m is that one's y, and never what r's own q has by its type.
  */
-export function lexicalPackageOf(model: Model, contextId: ElementId, name: string): ElementId | undefined {
+export function lexicalPackageOf(model: Model, contextId: ElementId, name: string, inst?: string): ElementId | undefined {
   if (!name.includes('.')) return undefined;
-  return lexicalPaths(model, sharedDefinitions(model), contextId, name).get(name)?.at;
+  const definitions = sharedDefinitions(model);
+  const at = lexicalPaths(model, definitions, contextId, name).get(name)?.at;
+  if (at === undefined || inst === undefined || model.get(at)?.eClass.endsWith('Package') === true) return at;
+  const own = definitions.instanceNameOf(at);
+  return inst === own || inst.startsWith(`${own}::`) ? at : undefined;
 }
 
 /**

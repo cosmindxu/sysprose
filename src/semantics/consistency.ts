@@ -1463,7 +1463,7 @@ function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepar
     if (!made.has(asked)) made.set(asked, prepare(asked, withValues, back));
     return made.get(asked)!;
   };
-  const split = askedSets(model, groups.map((g) => ({ typeId: g.subject?.typeId, contracts: g.contracts })));
+  const split = askedSets(model, groups.map((g, i) => ({ typeId: g.subject?.typeId, contracts: g.contracts, isOfSpecial: readings[i] !== model })));
   const known = new Map(prepared.contracts.map((c) => [c.id, c]));
   return groups.map((group, i) => {
     const sets = split.of[i];

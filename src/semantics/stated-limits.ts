@@ -10,6 +10,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf } from './inheritance';
 import { land, readingFrom } from './path-values';
 import { isRequirementElement, standsOutright, usesOf } from './requirement-clauses';
+import { statesValue } from './states-value';
 
 /** The reading `model` in which each limit and constant has itself the numbers `stated` of its attribute definition; `model` where none has one. */
 export function limitsStated(model: Model, stated: ReadonlySet<ElementId>): Model {
@@ -34,7 +35,7 @@ export function limitsStated(model: Model, stated: ReadonlySet<ElementId>): Mode
       if (its.length === 0 || its.every((g) => around.has(g.id))) return;
       const inside = new Set([...around, ...its.map((g) => g.id)]);
       for (const f of effectiveFeatures(m, at)) {
-        if (f.eClass !== 'AttributeUsage' || f.attrs.isLibrary === true) continue;
+        if (!statesValue(m, f) || f.attrs.isLibrary === true) continue;
         const has = given.has(f.id);
         if (f.ownerId === at) { if (f.attrs.value === undefined) state(f.id, inside); continue; }
         if (!has && (f.attrs.value !== undefined || !generalizationsOf(m, f.id).some((g) => reach.has(g.id)))) continue;

@@ -898,6 +898,15 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
       // relation is the joining equality rather than the expression alone.
       filed.source === 'calculation' && el.declaredName ? el.declaredName : undefined,
     );
+    // What the body of a `satisfy` requires or assumes is asked of what it names, as a clause of its requirement ({@link wholeRequirementRows}).
+    const satisfy = filed.role === 'axiom' ? undefined : model.get(el.ownerId ?? '');
+    const asks = satisfy?.eClass !== 'Satisfy' ? undefined : sharedDefinitions(model).satisfaction(satisfy.id);
+    if (asks !== undefined || (satisfy?.eClass === 'Satisfy' && satisfy.attrs.isInPlaces === true)) {
+      const contract = asks && byId.get(asks.requirement.id);
+      if (contract) withClause.add(contract.id);
+      read.set(el.id, { el, raw, filed, ...(contract ? { contract } : {}) });
+      continue;
+    }
     const contract = owningContract(model, el, byId);
     if (contract) withClause.add(contract.id);
     // A relation OWNED by a usage U (R17c/R17): its own row is U's generic
@@ -2293,8 +2302,14 @@ function wholeRequirementRows(
     if (subject === undefined) continue;
     // Asked of that one by who asks about it: all of it has a row there, whatever tells it apart.
     const isAsked = context.attrs.asked === true;
-    const said = definitions.clausesAt(context.id).filter((c) => c.said.through.length > 0 || c.el.ownerId !== context.id);
-    const members = said.map(relationOf).filter((m): m is FiledRelation => m !== undefined && m.clause!.said.within === m.el.ownerId);
+    const saysClauses = definitions.clausesAt(context.id).some((c) => definitions.addsItself(context.id, c));
+    const said = definitions.clausesAt(context.id).filter((c) => c.said.through.length > 0 || c.el.ownerId !== context.id || definitions.addsItself(context.id, c));
+    const contract = contracts.get(definitions.askedAt(context.id));
+    const all = said.map(relationOf).filter((m): m is FiledRelation => m !== undefined && m.clause!.said.within === m.el.ownerId)
+      .map((m) => (contract !== undefined && definitions.addsItself(context.id, m.clause!) ? { ...m, contract } : m));
+    // Read there already for a value that differs, all but what its own body adds.
+    const isFiled = (m: FiledRelation): boolean => places.has(place(m.clause!.id, context.id));
+    const members = all.some(isFiled) ? all.filter((m) => !isFiled(m) && definitions.addsItself(context.id, m.clause!)) : all;
     // What it asserts of its subject is a fact of each that it is asked of, and no clause of it.
     if (isAsked) {
       const requirement = definitions.askedAt(context.id);
@@ -2302,11 +2317,11 @@ function wholeRequirementRows(
         for (const el of model.descendants(by.id)) if (isAsserted(el) && read.has(el.id)) out.push(...rowsOfRelation(model, read.get(el.id)!, memo, [context]));
       }
     }
-    // None, or read there already for a value that differs.
-    if (members.length === 0 || members.some((m) => places.has(place(m.clause!.id, context.id)))) continue;
+    if (members.length === 0) continue;
     const type = definitions.subjectTypeOf(definitions.askedAt(context.id));
     const kinds = new Set([type?.id, ...(type ? generalizationsOf(model, type.id).map((g) => g.id) : [])]);
     const distinguished =
+      saysClauses ||
       definitions.saysOwn(subject.bound) ||
       generalizationsOf(model, subject.bound.id).some((g) => g.attrs.isLibrary !== true && !kinds.has(g.id)) ||
       subject.enclosing.some((e) => !/Package$/.test(model.get(e.reader)?.eClass ?? 'Package')) ||
@@ -2332,7 +2347,8 @@ function wholeRequirementRows(
       const how = m.clause!.said.through.length === 0 ? definitions.readingsApart(m.el.ownerId!, m.clause!.names) : undefined;
       const as = how?.get(context.id);
       const like = how === undefined ? undefined : as === undefined ? own.get(m.el.id) : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && how.get(r.instance.contextId) === as);
-      const sameAs = (alike ?? like)?.element.id;
+      // What the body of a `satisfy` says is checked as it is written there.
+      const sameAs = m.el.ownerId === context.id ? m.el.id : (alike ?? like)?.element.id;
       add(sameAs === undefined ? rows : rows.map((r) => ({ ...r, instance: { ...r.instance!, sameAs } })), m.clause);
     });
   }

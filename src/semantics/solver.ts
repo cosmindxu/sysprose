@@ -62,6 +62,7 @@ import { namesBack, hasOtherNames } from './reading-names';
 import { withheldRowsSteps } from './withheld';
 import { heldBack, statedBy } from './connected-ends';
 import { AGAIN } from './one-thing';
+import { askedAmong, askedReading } from './asked-of';
 import { asWritten, elementsBack, inItsNames, pathValuesNested, writtenContext } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
@@ -7226,7 +7227,7 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     const reading = pathValuesNested(model);
     return namesBack(reading, yield* checkConstraintsNumericSteps(reading, opts));
   }
-  model = pathValuesNested(model);
+  model = askedReading(model);
   yield;
   return yield* withheldRowsSteps(model, yield* numericChecksSteps(model, opts), (equal) => numericChecksSteps(equal, opts), withoutWord);
 }
@@ -7241,7 +7242,9 @@ function withoutWord(row: NumericConstraintResult, reason: string): NumericConst
 function* numericChecksSteps(model: Model, opts: SolveOptions): Steps<NumericConstraintResult[]> {
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;
   const core = yield* solveCoreSteps(model, opts);
-  const rows = yield* numericRowsSteps(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
+  const all = yield* numericRowsSteps(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
+  // What is asked, and of whom, is what `verify` and `check` ask.
+  const rows = askedAmong(model, all, (r) => (r.conflict !== undefined ? undefined : { clause: r.context?.baseId ?? r.id, context: r.context?.contextId, isOfPath: r.context?.path !== undefined }));
   const out: NumericConstraintResult[] = [];
   for (const r of rows) {
     yield;

@@ -317,6 +317,8 @@ export function resolveFullName(
     let local = resolveMember(model, scope, head, allowNonPublicImports) ?? (rest.length > 0 && scope !== null ? model.children(scope).find((c) => c.eClass === 'Flow' && c.declaredName === head) : undefined);
     // `perform x :>> V::x { … }`: the name an unnamed redefinition goes by is that of the feature it takes the place of.
     if (exclude !== undefined && scope !== null && scope === model.get(exclude)?.ownerId && (local === undefined || (local.id === exclude && !named(local, head)))) local = resolveInherited(model, scope, head, undefined, exclude);
+    // The body of `satisfy r by p { … }` has the members of r, before what is named so further out (SysML v2 7.21.4).
+    if (local === undefined && scope !== null) local = memberOfSatisfied(model, scope, head, exclude);
     const hit = fromAnchor(opts.current === true && scope !== null ? currentFeature(model, scope, local, exclude) : local);
     if (hit) return hit;
   }
@@ -753,6 +755,20 @@ function redefinitionFallback(
   });
 }
 
+/** What a `satisfy` is about: its requirement, also where that is asked at the places it names ({@link ./asked-of}). */
+const satisfiedBy = (s: ElementRecord): readonly ElementId[] => (s.attrs.isInPlaces === true ? [String(s.attrs.isAbout)] : (s.target ?? []));
+
+/** The member `head` that the body of the `satisfy` `scope` has of its requirement; `undefined` where `scope` is no `satisfy`. */
+function memberOfSatisfied(model: Model, scope: ElementId, head: string, exclude: ElementId | undefined): ElementRecord | undefined {
+  const satisfy = model.get(scope);
+  if (satisfy?.eClass !== 'Satisfy') return undefined;
+  for (const r of satisfiedBy(satisfy)) {
+    const hit = !model.has(r) ? undefined : (model.children(r).find((c) => isUsage(c.eClass) && c.id !== exclude && named(c, head)) ?? resolveInherited(model, r, head, undefined, exclude));
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
 /**
  * What `resolveName` finds for `head` in `general` when the implicit end copies are left out, as the parse meets it: the
  * first member named so that is no copy, in `general` and then in each type it specialises, nearest first. A copy the
@@ -798,7 +814,9 @@ export function borrowedGenerals(model: Model, id: ElementId): ElementRecord[] {
   direct.push(...keywordFeatures(model, id));
   // The body of `satisfy r by p { … }` is the satisfied requirement's (§7.21.4).
   if (el.eClass === 'Satisfy') {
-    for (const t of el.target ?? []) if (model.has(t)) direct.push(model.require(t));
+    for (const t of satisfiedBy(el)) if (model.has(t)) direct.push(model.require(t));
+    // One put there to ask the same at another place has that body too.
+    if (typeof el.attrs.bodyOf === 'string' && model.has(el.attrs.bodyOf)) direct.push(model.require(el.attrs.bodyOf));
     // Read while the file is still being bound, its requirement is the name written.
     const named = (el.target ?? []).length === 0 && typeof el.attrs.targetRef === 'string' ? resolveFullName(model, el.attrs.targetRef, el.ownerId, { exclude: id }) : undefined;
     if (named) direct.push(named);

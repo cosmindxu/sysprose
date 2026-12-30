@@ -42,6 +42,8 @@ import {
   hiddenByName,
   inheritedNameClashes,
   maskedByName,
+  bodyOf,
+  featuresSaid,
   ownFeatures,
   redefinedClosure,
   subjectTypeOf,
@@ -620,7 +622,7 @@ export class DefiningEquations {
     if (!hit) {
       // A `satisfy R by x` is a context with R's features ({@link satisfaction}), and with what it says of them in its own body.
       const satisfied = this.satisfaction(contextId);
-      hit = satisfied ? effectiveFeatures(this.model, satisfied.requirement.id, ownFeatures(this.model, contextId)) : effectiveFeatures(this.model, contextId);
+      hit = satisfied ? effectiveFeatures(this.model, satisfied.requirement.id, featuresSaid(this.model, contextId)) : effectiveFeatures(this.model, contextId);
       this.effective.set(contextId, hit);
     }
     return hit;
@@ -870,7 +872,7 @@ export class DefiningEquations {
 
   /** What tells the usage of a requirement that `satisfy r by p { … }` says more of from the others p has of r: `#2`, or nothing where there is one. */
   private usageNumberOf(satisfyId: ElementId, { requirement, satisfier }: { requirement: ElementRecord; satisfier: ElementRecord }): string {
-    if (ownFeatures(this.model, satisfyId).length === 0) return '';
+    if (featuresSaid(this.model, satisfyId).length === 0) return '';
     const same = [...this.satisfying!].filter(([, s]) => s.requirement === requirement && s.satisfier === satisfier).map(([id]) => id);
     return same.length > 1 ? `#${same.indexOf(satisfyId) + 1}` : '';
   }
@@ -1431,7 +1433,7 @@ export class DefiningEquations {
     // A `satisfy r by h` is a context with r's features: r's names are answered where r writes them, never by h. What it says in its
     // own body is written there, and names what is around it.
     const satisfied = this.satisfaction(contextId);
-    if (satisfied && ownFeatures(this.model, contextId).length === 0) {
+    if (satisfied && featuresSaid(this.model, contextId).length === 0) {
       const theirs = this.lexicalNames(satisfied.requirement.id);
       this.lexical.set(contextId, theirs);
       return theirs;
@@ -4083,6 +4085,9 @@ export class DefiningEquations {
         const satisfied = this.satisfaction(x.id);
         if (satisfied) {
           for (const g of [satisfied.requirement, ...generalizationsOf(this.model, satisfied.requirement.id)]) add(g, x);
+          // And what the body it has says, where that is written in another.
+          const body = bodyOf(this.model, x.id);
+          if (body !== x.id && this.model.has(body)) add(this.model.require(body), x);
           continue;
         }
         if (!isUsage(x.eClass) && !isDefinition(x.eClass)) continue;
@@ -4103,7 +4108,7 @@ export class DefiningEquations {
     if (!satisfied) return this.qualifiedNameOf(contextId);
     const by = this.subjectInstance(contextId)?.instance ?? this.qualifiedNameOf(satisfied.satisfier.id);
     // One that says more in its body asks that of the same part, beside what others ask of it.
-    if (ownFeatures(this.model, contextId).length === 0) return by;
+    if (featuresSaid(this.model, contextId).length === 0) return by;
     return `${by} (${this.qualifiedNameOf(contextId).split('::').at(-1)!.replace(/[«»]/g, '')})`;
   }
 
@@ -4375,12 +4380,18 @@ export class DefiningEquations {
     // A binding's own row is the pair its two ends state (`bindingConflicts`): no value a binding gives lists a context for it.
     const relation = this.model.get(el.id);
     const relationIsBinding = relation !== undefined && isBindingConnector(relation);
+    const isSaidElsewhere = this.model.get(owner)?.attrs.isInPlaces === true;
     for (const x of contexts) {
       if (x.id === owner || x.id === el.id) continue;
       const all = this.scope(x.id, 'all');
       const value = this.scope(x.id, 'value');
       let changed = false;
       const reading: string[] = [];
+      // What the body says of a `satisfy` that is asked at the places it names is read there, and nowhere as it is written.
+      if (isSaidElsewhere) {
+        changed = true;
+        reading.push(`at~${x.id}`);
+      }
       // A `satisfy`, or a requirement usage whose subject a value binds, read
       // at the values of the element it is written in where an instance of
       // that element reads its satisfier otherwise ({@link
@@ -5025,20 +5036,29 @@ export class DefiningEquations {
     return this.satisfaction(contextId)?.requirement.id ?? contextId;
   }
 
-  /** The clauses of the requirement a context asks for: all of them, wherever they are written, but those it redefines. */
+  /**
+   * The clauses of the requirement a context asks for: all of them, wherever they are written, but those it redefines. A `satisfy` is a
+   * requirement usage of its own (SysML v2 7.21.4), so what its body requires and assumes is among them.
+   */
   clausesAt(contextId: ElementId): readonly ReadClause[] {
     const asked = this.askedAt(contextId);
     const gone = this.redefinedAt(contextId);
-    return [asked, ...generalizationsOf(this.model, asked).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)]
+    return [asked, ...generalizationsOf(this.model, asked).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id), ...(asked === contextId ? [] : [bodyOf(this.model, contextId)])]
       .flatMap((id) => this.clausesIn(id))
       .filter((c) => !gone.has(c.said.through[0]?.id ?? c.el.id));
+  }
+
+  /** Is `c` one of the clauses that the body of the satisfaction `contextId` adds to its requirement? */
+  addsItself(contextId: ElementId, c: ReadClause): boolean {
+    return c.el.ownerId === bodyOf(this.model, contextId) && this.satisfaction(contextId) !== undefined;
   }
 
   private redefinedAt(contextId: ElementId): ReadonlySet<ElementId> {
     const asked = this.askedAt(contextId);
     let hit = this.redefinedClauses.get(asked);
     if (hit === undefined) this.redefinedClauses.set(asked, (hit = redefinedFor(this.model, this.model.require(asked))));
-    return hit;
+    const own = asked === contextId ? [] : featuresSaid(this.model, contextId).flatMap((f) => redefinedClosure(this.model, f).map((g) => g.id));
+    return own.length === 0 ? hit : new Set([...hit, ...own]);
   }
 
   /**
@@ -6662,7 +6682,11 @@ function isStructuredAttribute(model: Model, e: ElementRecord): boolean {
  * isScalarTyped}).
  */
 export function isStructuredByType(model: Model, e: ElementRecord): boolean {
-  if (e.eClass !== 'AttributeUsage') return false;
+  return e.eClass === 'AttributeUsage' && hasStructuredType(model, e);
+}
+
+/** {@link isStructuredByType} of a value written with another word, or with none: `l : Lims;`. */
+export function hasStructuredType(model: Model, e: ElementRecord): boolean {
   return (
     [e, ...redefinedClosure(model, e)].some((h) =>
       model
@@ -7056,7 +7080,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
     standsFor.has(l.id) ||
     reboundRef(l);
   for (const rel of model.ofKind('Satisfy')) {
-    if (rel.attrs.isLibrary === true || rel.ownerId == null) continue;
+    if (rel.attrs.isLibrary === true || rel.attrs.isInPlaces === true || rel.ownerId == null) continue;
     const satisfier = rel.source?.[0] !== undefined ? model.get(rel.source[0]) : undefined;
     if (!satisfier) continue;
     const chain = rel.attrs.sourceChain ?? rel.attrs.sourceRef;
@@ -7305,7 +7329,7 @@ function spreadTaint(
       if (end && hit) add(end, hit);
     }
     for (const rel of model.ofKind('Satisfy')) {
-      const s = rel.source?.[0] !== undefined ? model.get(rel.source[0]) : undefined;
+      const s = rel.source?.[0] !== undefined && rel.attrs.isInPlaces !== true ? model.get(rel.source[0]) : undefined;
       const hit = s ? taintedAt(model, taint, s) : undefined;
       if (hit) add(rel, hit);
     }
@@ -7919,7 +7943,7 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
   const subjects = model.all().filter(
     (x) => x.attrs.isLibrary !== true && x.attrs.requirementRole === 'subject' && typeof x.attrs.value === 'string' && x.ownerId != null,
   );
-  const satisfies = model.ofKind('Satisfy').filter((x) => x.attrs.isLibrary !== true);
+  const satisfies = model.ofKind('Satisfy').filter((x) => x.attrs.isLibrary !== true && x.attrs.isInPlaces !== true);
   const references = model.all().filter(
     (x) => x.attrs.isLibrary !== true && x.attrs.isRef === true && typeof x.attrs.value === 'string' && x.ownerId != null,
   );
