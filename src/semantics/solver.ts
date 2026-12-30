@@ -58,7 +58,9 @@
 
 import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
-import { pathValuesNested, inItsNames } from './path-values';
+import { heldBack, statedBy } from './connected-ends';
+import { AGAIN } from './one-thing';
+import { asWritten, elementsBack, inItsNames, pathValuesNested, writtenContext } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
@@ -93,6 +95,7 @@ import {
 } from './evaluate-model';
 import {
   carriedEnd,
+  givenAbove,
   assertConjuncts,
   baseIdOf,
   conjunctOf,
@@ -855,6 +858,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
   // (3) BindingConnector / bind / equality connectors — each end read as the
   // feature whose value it is ({@link carriedEnd}).
   const bound: Array<[ElementId, ElementId]> = [];
+  const read: InstanceVariable[] = [];
   const withheld = withheldBindings(model).edges;
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true) continue;
@@ -874,29 +878,34 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
       }
       continue;
     }
-    eqs.push(bindingEquation(model, el.id, s, t, memo));
-    bound.push([s, t]);
+    const own = [endBelowReference(model, el, el.source?.[0], s), endBelowReference(model, el, el.target?.[0], t)] as const;
+    read.push(...own.flatMap((v) => v ?? []));
+    eqs.push(bindingEquation(model, el.id, s, t, memo, own));
+    bound.push([s, t], [own[0]?.key ?? s, own[1]?.key ?? t]);
   }
   for (const id of joinedToUnknown(model)) if (inScope(model.require(id))) unreadable.add(id);
   // A feature bound to one whose value cannot be read has that value, and so
   // none this lane reads either — never a free variable at the solve's
   // starting point (`bind w = q.len` to a copy whose `(k * 2.0) [km]` read in
   // q is refused made w 1, and `w >= 5999.0 [m]` violated).
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const [a, b] of bound) {
-      for (const [from, to] of [
-        [a, b],
-        [b, a],
-      ] as const) {
-        if (!unreadable.has(from) || unreadable.has(to)) continue;
-        const f = model.get(to);
-        if (f && hasStatedValue(model, f)) continue;
-        unreadable.add(to);
-        grew = true;
+  const joinUnread = (): void => {
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [a, b] of bound) {
+        for (const [from, to] of [
+          [a, b],
+          [b, a],
+        ] as const) {
+          if (!unreadable.has(from) || unreadable.has(to)) continue;
+          const f = model.get(to);
+          if (f && hasStatedValue(model, f)) continue;
+          unreadable.add(to);
+          grew = true;
+        }
       }
     }
-  }
+  };
+  joinUnread();
 
   // (4) What every instance read through a variable of its own holds — FIRST:
   // each is a fact of the model (a value, an assert, a binding of the
@@ -908,6 +917,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
   const instances = instanceSystem(model, scopeId);
   yield;
   for (const id of instances.unreadable) unreadable.add(id);
+  if (read.some((v) => unreadable.has(v.key))) joinUnread();
   for (const [v, by] of instances.held) for (const id of by) holdVar(held, v, id);
   const all = [...instances.eqs, ...eqs];
   // An instance's variable of a feature an assert typed by an equation's
@@ -1480,6 +1490,7 @@ function bindingEquation(
   a: ElementId,
   b: ElementId,
   memo: DerivationMemo,
+  own: readonly (InstanceVariable | undefined)[] = [],
 ): Equation {
   const nameToId = new Map<string, ElementId>([
     ['__l', a],
@@ -1500,7 +1511,28 @@ function bindingEquation(
   if (scale) eq.scale = scale;
   const defines = boundEnds(model, vars);
   if (defines.length > 0) eq.defines = defines;
-  return eq;
+  const instances = own.flatMap((v) => v ?? []);
+  if (instances.length === 0) return eq;
+  const keyed = new Map<string, ElementId>([
+    ['__l', own[0]?.key ?? a],
+    ['__r', own[1]?.key ?? b],
+  ]);
+  const keyOf = (id: ElementId): ElementId => keyed.get(id === a ? '__l' : '__r')!;
+  const scaled = rekeyed(eq.scale, nameToId, keyed);
+  INSTANCES.set(eq, instances);
+  return Object.assign(eq, { vars: [...new Set(keyed.values())], nameToId: keyed }, scaled ? { scale: scaled } : {}, eq.defines ? { defines: eq.defines.map(keyOf) } : {});
+}
+
+/**
+ * The variable of the end `id` of the binding `edge`, below a reference (`bind m = pp.load;` over `ref part pp : T0 = top.a;`), where
+ * what the reference names has the value by itself: t50's a has the 50 of t50, and `load` of any a the 1 of its definition.
+ */
+function endBelowReference(model: Model, edge: ElementRecord, id: ElementId | undefined, carried: ElementId): InstanceVariable | undefined {
+  const end = id === undefined ? undefined : model.get(id);
+  if (end === undefined || end.id === carried || edge.ownerId === null || end.ownerId === edge.ownerId || !givenAbove(model, end, edge.ownerId)) return undefined;
+  const path = pathBelow(model, end.id, edge.ownerId);
+  const reading = path === undefined ? undefined : sharedDefinitions(model).instanceReadings(edge, [path]).get(path);
+  return reading?.feature.id === carried ? { key: `${carried}@${reading.symbol}`, reading } : undefined;
 }
 
 /**
@@ -1883,6 +1915,10 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       if (isNonNormativeStatement(model, el.id)) continue;
       const raw = el.attrs.expression;
       if (typeof raw === 'string' && raw.trim() !== '') seed(el, raw);
+      continue;
+    }
+    if (isBindingEdge(el)) {
+      for (const id of [el.source?.[0], el.target?.[0]]) pending.push(...[endBelowReference(model, el, id, carriedEnd(model, id, el.ownerId) ?? '')].flatMap((v) => v ?? []));
       continue;
     }
     if (!isUsage(el.eClass)) continue;
@@ -2373,7 +2409,9 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
       const read = computed || boundTo(model, id, memo).length > 0 ? valueDerivation(model, id, memo) : undefined;
       const own = computed && read?.q !== undefined ? quantityIn(read.q, declaredFacetsOf(model, id).unit)?.magnitude : undefined;
       const other = own !== undefined && Math.abs(own - values.get(id)!) > 1e-6 * Math.max(1, Math.abs(own));
-      if (apart || contradicted || other || read?.reason === 'contradiction' || (computed && own === undefined && readsTwoValues(model, f))) withheld.add(id);
+      // A value left unread is stated all the same, and what a binding gives is one of two.
+      const isOneOfTwo = heldBack(statedBy(model, f) ?? f) !== undefined && [f, ...redefinedClosure(model, f)].map(asWritten).some((g) => g.attrs.value !== undefined && g.attrs.defaultValue !== true);
+      if (apart || contradicted || other || isOneOfTwo || read?.reason === 'contradiction' || (computed && own === undefined && readsTwoValues(model, f))) withheld.add(id);
     }
     // And with each, what is computed from it: the solve moved the one to a number nothing states.
     for (let grown = withheld.size > 0; grown; ) {
@@ -2388,16 +2426,21 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
     }
     for (const id of withheld) values.delete(id);
   }
+  // A feature that only the reading has is nobody's to look up, and the one it is written again of has its own answer.
+  for (const id of [...values.keys()]) if (id.includes(AGAIN)) values.delete(id);
   const severalRoots = new Map([...core.curved].filter(([id]) => values.has(id) && !core.given.has(id)));
   return {
     values,
     converged: core.converged,
     iterations: core.iterations,
     residual: core.residual,
-    free: [...core.free],
+    free: ofTheModel(core.free),
     ...(severalRoots.size > 0 ? { severalRoots } : {}),
   };
 }
+
+/** The ids of `free` that are of the model, none of what its reading alone writes again. */
+const ofTheModel = (free: Iterable<ElementId>): ElementId[] => [...free].filter((id) => !id.includes(AGAIN));
 
 /**
  * Does the value `f` is written as read a name the checks refuse there (`e.r` under `bind e.r = e.u`, which D gives two values),
@@ -6218,7 +6261,7 @@ export function optimize(
   // scored the `b` a least-squares step happened to leave.
   const probe = solveCore(model, { fixed: best });
   const loose = [...probe.free].some((id) => id === objectiveId || ineqs.some((iq) => iq.vars.includes(id)));
-  if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: [...probe.free] };
+  if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: ofTheModel(probe.free) };
 
   // A value the model gives twice, or one computed from it, has no best: which of the two is meant is not said.
   const point = determinedValues(probe);
@@ -6288,7 +6331,7 @@ export function optimize(
       }
     }
     if (violated || !unjudged) result.feasible = !violated;
-    else if (readsFree) result.free = [...fin.free];
+    else if (readsFree) result.free = ofTheModel(fin.free);
   }
   return result;
 }
@@ -7168,7 +7211,9 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     yield;
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
     const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
-    out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
+    const row = opts.fixed !== undefined ? said : withoutTwoValues(model, said);
+    const at = row.context === undefined ? undefined : writtenContext(model, row.context.contextId);
+    out.push(at === undefined || at.contextId === row.context!.contextId ? row : { ...elementsBack(model, row), context: { ...at, ...row.context!, contextId: at.contextId } });
   }
   if (opts.fixed !== undefined) return out;
   const decided = out.filter((r) => r.result !== 'unknown' && r.conflict === undefined && model.get(r.context?.baseId ?? r.id) !== undefined);
@@ -7856,15 +7901,22 @@ function* numericRowsSteps(
   }
   // A relation over a name that two defaults a binding joins leave valueless (GA6's Q's `L == 5.0`): the row is as
   // unknown as it was, but says what the validation surface says — the binding, and that its defaults differ —
-  // where "L has no value in scope" named neither.
+  // where "L has no value in scope" named neither. So is one the solve made hold, and one it judged where it stopped
+  // (`two.v >= 40.0`): it is not free to choose there, for the model gives a value, and two of them. And so is each over a
+  // name that a binding joins to another value than the model states of it: the solve stopped at one of the two.
   for (const r of out) {
     yield;
-    if (
-      r.conflict !== undefined || r.result !== 'unknown' || r.cause !== undefined || r.context !== undefined ||
-      !isUnresolvedSentence(r.reason ?? '')
-    ) continue;
+    if (r.conflict !== undefined || r.context !== undefined) continue;
+    const isUnresolved = r.result === 'unknown' && r.cause === undefined && isUnresolvedSentence(r.reason ?? '');
+    if (!isUnresolved && r.imposed !== true && r.result === 'unknown') continue;
     const said = checkVerdictOf(r.id)?.result === 'unknown' ? checkSentence(r.id) : undefined;
-    if (said !== undefined && said.includes(' joins defaults that differ or are not constants ')) r.reason = said;
+    if (said === undefined || !(said.includes(' joins defaults that differ or are not constants ') || (!isUnresolved && said.includes(' joins two values the model states ')))) continue;
+    r.reason = said;
+    if (isUnresolved) continue;
+    r.result = 'unknown';
+    r.slack = null;
+    r.amount = 0;
+    delete r.imposed;
   }
   // A feature with no value that two asserted equations give two values (contradictedDefinitionRefusal): no
   // decided row that may read it, or a value tied to it, is judged, as the validation surface judges none — the
