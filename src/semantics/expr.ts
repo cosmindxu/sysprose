@@ -57,9 +57,10 @@ export type ExprNode =
   /**
    * A name, or a chain of names. A `qualifier` (`Q::x`, `A::B::x`) is read only
    * where the feature it names states an `=` literal ({@link parseExpr}'s PA4
-   * rule): the value one instance cannot change. `inUnit`: it does, in a unit that what stands beside the name is not known to be in.
+   * rule): the value one instance cannot change. `inUnit`: it does, in a unit, and beside the name stands a number that says none
+   * (`bare`), or what is not known to be in the same one (`apart`).
    */
-  | { kind: 'ref'; path: string[]; qualifier?: string; inUnit?: true }
+  | { kind: 'ref'; path: string[]; qualifier?: string; inUnit?: 'bare' | 'apart' }
   /** A call (`sum(...)`, `Lib::f(...)`): parsed, and read by no lane of this tool. One of a calculation of the model is gone before a lane sees it ({@link ./calculation-calls}). */
   | { kind: 'call'; name: string; args: ExprNode[] }
   /** A feature chain's arrow (`xs->forAll(...)`), kept as its text: no lane reads it. */
@@ -626,7 +627,7 @@ export function exprRefusal(
     case 'ref': {
       if (node.qualifier === undefined) return undefined;
       const name = refText(node);
-      if (node.inUnit === true) return { reason: 'unresolved-name', detail: inUnitSentence(name) };
+      if (node.inUnit !== undefined) return { reason: 'unresolved-name', detail: inUnitSentence(name) };
       const kind = resolve?.(name);
       return kind === 'EnumerationLiteral'
         ? { reason: 'unsupported-operator', detail: `the body names \`${name}\`, an enumeration literal, which this lane does not read` }

@@ -116,7 +116,7 @@ import {
   type ReachedSet,
   type RefusalReach,
 } from './obligations';
-import { lowerQualifiedLiterals, namesReadIn } from './relations';
+import { lowerQualifiedBody, namesReadIn, statedByQualifiedName } from './relations';
 import {
   attachClasses,
   keepClasses,
@@ -146,7 +146,7 @@ import {
   type Z3Backend,
 } from './smt/z3-bridge';
 import { linkFailureCensus, withheldEdges, type LinkFailureCensus, type LinkFailureEvent } from './link-failures';
-import { type DerivationMemo } from './units-eval';
+import { isQualified, type DerivationMemo } from './units-eval';
 import { bodySays, goneFrom, isOfKind, pathNames, placeName, promisesIn, type HeldPromise, type WrittenPromise } from './promises';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { featureNamed, STEP_KINDS } from './path-values';
@@ -5602,8 +5602,10 @@ function instantiateInterfaceClause(
   pairs: readonly PairedEnd[],
   memo: DerivationMemo,
 ): InterfaceClauseInstantiation {
-  const body = parseRelationBody(clause.expression);
-  if (!body) return { reason: 'unread-clause', detail: `\`${clause.expression}\` does not parse as a relation` };
+  const written = parseRelationBody(clause.expression);
+  if (!written) return { reason: 'unread-clause', detail: `\`${clause.expression}\` does not parse as a relation` };
+  const clauseEl = model.get(clause.id);
+  const body = lowerQualifiedBody(model, written, clauseEl?.ownerId ?? clause.id);
   const subject = contract.subject?.name;
   if (subject === undefined) {
     return { reason: 'not-through-end', detail: 'the contract names no subject, so no clause path can be re-rooted at an end' };
@@ -5613,7 +5615,7 @@ function instantiateInterfaceClause(
     const name = endNameOf(model, p.end);
     if (name !== undefined) byEnd.set(name, p);
   }
-  const names = namesReadIn(body.node);
+  const names = namesReadIn(body.node).filter((n) => !body.literals.has(n));
   const nameToId = new Map<string, ElementId>();
   const roots = new Map<string, { related: ElementId; suffix: string[] }>();
   for (const name of new Set(names)) {
@@ -5647,7 +5649,6 @@ function instantiateInterfaceClause(
     roots.set(name, { related: pair.related, suffix });
   }
 
-  const clauseEl = model.get(clause.id);
   if (clauseEl !== undefined) {
     const shadowed = shadowedNamesOf(model, clauseEl, names);
     if (shadowed.length > 0) {
@@ -5658,10 +5659,9 @@ function instantiateInterfaceClause(
     }
   }
 
-  const node = lowerQualifiedLiterals(model, body.node, clauseEl?.ownerId ?? clause.id);
   const reading = gateRelation(
     model,
-    node,
+    body.node,
     nameToId,
     body.literals,
     body.hadUnit,
@@ -5726,6 +5726,16 @@ function interfaceRefusalRows(
 }
 
 const sameContractAt = (a: EncodedContract, b: EncodedContract): boolean => a === b;
+
+/** Does the point `witness` give what one of `clauses` calls by its full name another number than the one it has for good? Then it is no counterexample. */
+function movedFromFullName(model: Model, clauses: readonly EncodedRow[], witness: readonly WitnessValue[]): string | undefined {
+  for (const { row } of clauses) for (const v of row.vars.filter((x) => isQualified(x.path))) {
+    const stated = statedByQualifiedName(model, v.path, model.get(row.baseId)?.ownerId ?? row.baseId);
+    const at = witness.find((w) => w.symbol === (v.symbol ?? v.qualifiedName))?.value;
+    if (stated !== undefined && at !== undefined && at !== Number(stated.number)) return `the promises and the connections alone do not give it, and the counterexample found gives \`${v.path}\` another number than the ${stated.number} that is stated for it`;
+  }
+  return undefined;
+}
 
 /** The reads of one row's encoding. */
 const readsOf = (r: EncodedRow): string[] => r.encoded?.reads ?? [];
@@ -6171,6 +6181,11 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
           witness: second.witness,
           checks: checks - before,
         });
+        continue;
+      }
+      const moved = movedFromFullName(model, [a, ...clausesOf(chain)], second.witness);
+      if (moved !== undefined) {
+        rows.push(notSaid(moved));
         continue;
       }
       rows.push((await unkept()) ?? {

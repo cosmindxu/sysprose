@@ -15,11 +15,11 @@ import { isMeantElsewhere } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { parseExpr } from './expr';
-import { mixedUnitsFault, storedAs, type Stored } from './relations';
+import { mixedUnitsFault, statedByQualifiedName, storedAs, type Stored } from './relations';
 import { evaluateHeld, rationalValue, statedRational, withinTolerance, type Rational } from './exact';
 import { errOf, exactOf, kept, plainOf, sameHeldValue } from './run-number';
 import { unreadHere } from './path-values';
-import { declaredFacetsOf, isRefusalReason, quantityIn, quantityRefsIn, readText, readingsIn, unitRefsIn, valueDerivation, type DerivationMemo, type Quantity, type Reading } from './units-eval';
+import { declaredFacetsOf, isQualified, isRefusalReason, quantityIn, quantityRefsIn, readText, readingsIn, unitRefsIn, valueDerivation, type DerivationMemo, type Quantity, type Reading } from './units-eval';
 import { DIMENSIONLESS, dimEqual, dimensionOf, resolveUnit } from './units';
 
 type Facets = ReturnType<typeof declaredFacetsOf>;
@@ -110,8 +110,21 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     }
     return ids.get(name);
   };
+  // A qualified name, `P::R::m`, is read as the checks read it, at the `=` number its feature states. A start value (`:=`) is not one: a
+  // run gives it others.
+  const inFull = new Map<string, ElementRecord | undefined>();
+  const statedInFull = (name: string): ElementRecord | undefined => {
+    if (!isQualified(name)) return undefined;
+    if (!inFull.has(name)) {
+      const f = model.get(statedByQualifiedName(model, name, contextId)?.id ?? '');
+      inFull.set(name, f?.attrs.initialValue === true ? undefined : f);
+    }
+    return inFull.get(name);
+  };
   let held: Map<string, ElementRecord> | undefined;
   const feature = (name: string): ElementRecord | undefined => {
+    const full = statedInFull(name);
+    if (full !== undefined) return full;
     const id = idOf(name);
     return id === undefined ? undefined : model.get(id);
   };
@@ -134,6 +147,12 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
   const kept = new Map<string, Reading | undefined>();
   const reading = (name: string): Reading | undefined => {
     if (kept.has(name)) return kept.get(name);
+    const full = statedInFull(name);
+    if (full !== undefined) {
+      const { q } = valueDerivation(model, full.id, memo);
+      kept.set(name, q && { q });
+      return kept.get(name);
+    }
     const id = idOf(name);
     if ((id === undefined && names.has(name)) || ofArrival(name)) return undefined;
     const f = id === undefined ? undefined : model.get(id);
@@ -961,7 +980,7 @@ export function bareNumberFault(text: string, scope: RunScope, into?: string, as
  * the name of this scope for one of the text, where it is written elsewhere.
  */
 export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, scope: RunScope, into?: string, reader: Reader = readerOf(store, scope), as: (name: string) => string = (n) => n): unknown {
-  const names = quantityRefsIn(text)?.map(as);
+  const names = quantityRefsIn(text, true)?.map(as);
   const { holds, held } = reader;
   const plainly = (): unknown => {
     const value = (name: string): unknown => (holds(name) ? held(name) : scope(name));

@@ -116,7 +116,7 @@ import {
   type DecideOptions,
   type Rational,
 } from './exact';
-import { lexicalPackageOf } from './relations';
+import { lexicalPackageOf, statedByQualifiedName } from './relations';
 import { resolveQualifiedNameFull } from './resolve-names';
 import {
   AMOUNT_UNIT,
@@ -588,6 +588,10 @@ function isIdentPart(c: string): boolean {
   return isIdentStart(c) || isDigit(c) || c === '.';
 }
 
+/** The global scope a qualified name may start with, and the `::` between two names of one. */
+const GLOBAL = /^\$\s*::\s*(?=[A-Za-z_'])/;
+const QUALIFIES = /\s*::\s*(?=[A-Za-z_'])/y;
+
 /** Tokenise a unit-aware expression (numbers, `[unit]` literals, refs, ops). */
 function lexQ(src: string): QTok[] {
   const toks: QTok[] = [];
@@ -659,28 +663,43 @@ function lexQ(src: string): QTok[] {
     // single-quoted unrestricted name (`'max load'.x`, `a.'c d'`): a name
     // reference, unquoted here — a single quote never opens a string — and a
     // lone quoted name is never a keyword (`'in'` names a feature).
-    if (isIdentStart(c) || c === "'") {
-      let j = i;
+    // Before it may stand a qualifier (`P::x`, `$::P::x`), kept in the name as the expression reader keeps it ({@link refText}).
+    const global = c === '$' ? GLOBAL.exec(src.slice(i)) : null;
+    if (isIdentStart(c) || c === "'" || global !== null) {
+      let j = i + (global?.[0].length ?? 0);
+      let before = global === null ? '' : '$::';
       let word = '';
       let quoted = false;
-      let closed = false; // just after a quoted segment: only a `.` continues the chain (`'a b'and` is two tokens)
-      while (j < n) {
-        if (src[j] === "'" && (j === i || src[j - 1] === '.')) {
-          const q = readQuotedName(src, j);
-          // A quoted name's key keeps its quotes where it holds `.` or `:` (PA5), as the expression reader keys it.
-          word += keySegment(q.name);
-          j = q.end;
-          quoted = true;
-          closed = true;
-        } else if (closed && src[j] !== '.') {
-          break;
-        } else if (j === i ? isIdentStart(src[j]) : isIdentPart(src[j])) {
-          word += src[j];
-          j++;
-          closed = false;
-        } else break;
+      for (;;) {
+        const from = j;
+        let closed = false; // just after a quoted segment: only a `.` continues the chain (`'a b'and` is two tokens)
+        let chain = false;
+        while (j < n) {
+          if (src[j] === "'" && (j === from || src[j - 1] === '.')) {
+            const q = readQuotedName(src, j);
+            // A quoted name's key keeps its quotes where it holds `.` or `:` (PA5), as the expression reader keys it.
+            word += keySegment(q.name);
+            j = q.end;
+            quoted = true;
+            closed = true;
+          } else if (closed && src[j] !== '.') {
+            break;
+          } else if (j === from ? isIdentStart(src[j]) : isIdentPart(src[j])) {
+            if (src[j] === '.') chain = true;
+            word += src[j];
+            j++;
+            closed = false;
+          } else break;
+        }
+        QUALIFIES.lastIndex = j;
+        const more = chain || (Q_KEYWORDS.has(word) && !quoted) ? null : QUALIFIES.exec(src);
+        if (more === null) break;
+        before += `${word === '$' ? "'$'" : word}::`;
+        word = '';
+        quoted = false;
+        j = QUALIFIES.lastIndex;
       }
-      toks.push(Q_KEYWORDS.has(word) && !quoted ? { t: 'kw', v: word } : { t: 'name', v: word });
+      toks.push(Q_KEYWORDS.has(word) && !quoted && before === '' ? { t: 'kw', v: word } : { t: 'name', v: before + word });
       i = j;
       continue;
     }
@@ -751,9 +770,10 @@ export function unitRefsIn(text: string): string[] {
  * The (possibly dotted) names a unit-aware expression reads, in source order,
  * or `undefined` when the text is not one. The scalar grammar rejects a unit
  * literal (`m <= 60 [min]`), so a caller that must know WHICH features such a
- * body reads asks here rather than through `parseExpr`.
+ * body reads asks here rather than through `parseExpr`. A text with a qualified
+ * name (`P::x`) is none either, but for a caller that says it knows one from a path (`qualified`).
  */
-export function quantityRefsIn(text: string): string[] | undefined {
+export function quantityRefsIn(text: string, qualified = false): string[] | undefined {
   let node: QNode;
   try {
     node = new QParser(lexQ(text)).parse();
@@ -774,8 +794,11 @@ export function quantityRefsIn(text: string): string[] | undefined {
     }
   };
   walk(node);
-  return out;
+  return !qualified && out.some(isQualified) ? undefined : out;
 }
+
+/** Is `name`, as {@link refText} keys it, a qualified one? A `::` within quotes is part of a name. */
+export const isQualified = (name: string): boolean => name.includes('::') && name.replace(/'(?:\\.|[^'\\])*'/g, '').includes('::');
 
 const Q_PRECEDENCE: Record<string, number> = {
   implies: 1,
@@ -3295,6 +3318,11 @@ function constraintScope(model: Model, el: ElementRecord, opts: ConstraintQuanti
   return (name) => {
     const bound = opts.bind?.(name);
     if (bound !== undefined) return { q: bound };
+    // A qualified name is read where its feature is declared, at the one value it has everywhere, or not at all.
+    if (isQualified(name)) {
+      const stated = statedByQualifiedName(model, name, el.ownerId ?? el.id);
+      return stated === undefined ? undefined : derivationEval(deriveFeature(model, stated.id, inFlight, memo), name);
+    }
     const fromOwner = ownerScope?.(name);
     if (fromOwner !== undefined) return fromOwner;
     const fromSelf = selfScope?.(name);
