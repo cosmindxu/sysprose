@@ -307,7 +307,8 @@ describe('fmiModelDescription — a feature two asserted equations give two valu
         `${L} attribute W : ScalarValues::Real; in attribute I : ScalarValues::Real; ${eqs} ` +
           'assert constraint cw { W == 2.0 * L } assert constraint ci { I == L + 1.0 }',
       );
-      expect(starts(md)).toEqual({ L: '0', W: '0', I: '0' });
+      // W is worked out from L: no value to set, and so none is made up for it.
+      expect(starts(md)).toEqual({ L: '0', W: undefined, I: '0' });
     }
   });
 

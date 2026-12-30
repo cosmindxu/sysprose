@@ -14,18 +14,21 @@
  *  - `A4` a requirement was taken out of a set, and no other one of the set says what it says ({@link leftOutOfSets}).
  *
  * `verify` asks the places of `A2` as well (./obligations, `places`), and what `A3` finds is withheld, with the statement named
- * (./withheld). `A1` and `A4` are told by scripts/account.ts alone, and change no answer.
+ * (./withheld). By `A1` every word that says there is such a thing is left open ({@link unsaidOf}, asked by ./bounds and ./there-is).
+ * `A4` is told by scripts/account.ts alone, and changes no answer.
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { drain, isDefinition, isRelationship, isUsage, refSegments, type Steps } from '@core/index';
 import { resolveFullName } from './bind';
 import { holdsOne } from './calculation-kinds';
-import type { Contract } from './contracts';
+import { restrictedDomainOf, sortOf, type Contract } from './contracts';
+import { sameNumber } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { constantText, sharedDefinitions } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Apart } from './asked-back';
+import { hasNoBody, idleValues, isInMetadata } from './limits-nothing';
 import type { Obligation } from './obligations';
 import { AGAIN, referencesFollowed } from './one-thing';
 import { writtenContext, writtenModel } from './path-values';
@@ -164,6 +167,8 @@ class Things {
   private readonly byPath = new Map<ElementId, { f: ElementRecord; chain: string }[]>();
   private readonly names = new Map<ElementId, readonly [ReadonlyMap<string, ElementId>, ReadonlyMap<string, ElementId>]>();
   private readonly subsets = new Map<ElementId, ElementRecord[]>();
+  /** The same by `::>`: that one leads on by itself ({@link follow}). */
+  private readonly references = new Map<ElementId, ElementRecord[]>();
   private readonly told = new Map<string, readonly Way[]>();
   private everywhere: Map<string, Fact[]> | undefined;
   /** What is one of an element, by any way: a special, a usage, a `satisfy`, a clause that names it. */
@@ -179,9 +184,9 @@ class Things {
         if (f === undefined) continue;
         if (typeof e.attrs.chain === 'string' && f.ownerId !== null) push(this.byPath, f.ownerId, { f, chain: e.attrs.chain });
         for (const t of e.target ?? []) if (model.get(t) !== undefined && isOfUser(model.require(t))) this.join(f.id, t);
-      } else if (e.eClass === 'Subsetting') {
+      } else if (e.eClass === 'Subsetting' || e.eClass === 'ReferenceSubsetting') {
         const f = model.get(e.source?.[0] ?? '');
-        if (f !== undefined && isUsage(f.eClass)) for (const t of e.target ?? []) push(this.subsets, t, f);
+        if (f !== undefined && isUsage(f.eClass) && f.attrs.isEnd !== true) for (const t of e.target ?? []) push(e.eClass === 'Subsetting' ? this.subsets : this.references, t, f);
       }
     }
     for (const e of users) {
@@ -639,22 +644,39 @@ class Things {
   }
 
   /**
-   * The other names of `c` where it is one of another feature of the same thing, `part b1 :> ba`, or that one is one of it. `isIt`: what
-   * is said of that one is said of `c`; of one of many it is not.
+   * The other names of `c` where it is one of another feature, `part b1 :> ba` or `part w1 : W { ref part :>> r :> b; }`, or that one is
+   * one of it. `isIt`: what is said of that one is said of `c`; of one of many it is not.
    */
   alsoIs(c: Thing): { at: Thing; isIt: boolean }[] {
     const { up } = c;
-    if (up === undefined) return [];
     const out: { at: Thing; isIt: boolean }[] = [];
-    const has = (f: ElementRecord, isIt: boolean): void => {
-      const at = up.is.some((x) => x.id === f.ownerId) && this.lineOf(f.id) !== c.line ? this.step(up, this.lineOf(f.id)) : undefined;
-      if (at !== undefined) out.push({ at, isIt });
+    const isBeside = (f: ElementRecord): boolean => up?.is.some((x) => x.id === f.ownerId) === true;
+    const isOne = (t: Thing): boolean => t.is.every((x) => !isUsage(x.eClass) || holdsOne(this.model, x));
+    const has = (f: ElementRecord, isIt: (at: Thing) => boolean): void => {
+      if (this.lineOf(f.id) === c.line) return;
+      const beside = isBeside(f) ? this.step(up!, this.lineOf(f.id)) : undefined;
+      for (const at of isBeside(f) ? (beside === undefined ? [] : [beside]) : this.placesOf(f)) out.push({ at, isIt: isIt(at) });
     };
+    const one = isOne(c);
     for (const f of c.is) {
-      for (const s of this.subsets.get(f.id) ?? []) has(s, c.is.every((x) => !isUsage(x.eClass) || holdsOne(this.model, x)));
-      if (this.lineOf(f.id) === c.line) for (const r of this.model.relationshipsFrom(f.id)) if (r.eClass === 'Subsetting') for (const g of r.target ?? []) { const t = this.model.get(g); if (t !== undefined) has(t, true); }
+      for (const s of this.subsets.get(f.id) ?? []) has(s, () => one);
+      for (const s of this.references.get(f.id) ?? []) if (!isBeside(s)) has(s, () => one);
+      if (this.lineOf(f.id) !== c.line) continue;
+      for (const r of this.model.relationshipsFrom(f.id)) if (r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting') for (const g of r.target ?? []) { const t = this.model.get(g); if (t !== undefined) has(t, (at) => isBeside(t) || isOne(at)); }
     }
     return out;
+  }
+
+  /** Where the feature `f` is: in the thing it is written in, and where that is a type in each there is of it. */
+  private placesOf(f: ElementRecord): readonly Thing[] {
+    const at = this.thingOf(f);
+    if (at === undefined) return [];
+    const way: ElementId[] = [];
+    let root = at;
+    for (; root.up !== undefined; root = root.up) way.unshift(root.line);
+    const type = root.is.find((x) => x.id === root.line || this.lineOf(x.id) === root.line);
+    if (type === undefined || !isDefinition(type.eClass)) return [at];
+    return (this.specials.get(type.id) ?? []).filter((e) => isUsage(e.eClass)).flatMap((e) => { const t = this.thingOf(e); const there = t === undefined ? undefined : way.reduce<Thing | undefined>((x, line) => (x === undefined ? undefined : this.step(x, line)), t); return there === undefined ? [] : [there]; });
   }
 }
 
@@ -757,6 +779,8 @@ function bearing(things: Things, asked: ElementRecord | readonly Thing[], place:
     const wholes: { t: Thing; way: ElementId[] }[] = [];
     for (let t = c.up, way: ElementId[] = [c.line]; t !== undefined; way = [t.line, ...way], t = t.up) wholes.push({ t, way });
     for (const { t, way } of wholes) for (const m of things.alsoIs(t)) { const at = inside(m.at, way); if (at !== undefined) alsoIt.push({ ...m, at }); }
+    // `bind pp = top;`: the load of top is that of pp.
+    for (const { t, way } of wholes) for (const s of things.factsAbout(t, place)) if (s.same && s.value === undefined && holds(s)) for (const w of s.ends) { const at = w.at === t ? undefined : inside(w.at, way); if (at !== undefined) alsoIt.push({ at, isIt: true }); }
     const values = [...told.filter(ofIt), ...alsoIt.flatMap((m) => (m.isIt ? things.factsAbout(m.at, place).filter((s) => holds(s) && s.value !== undefined && s.ends[0]!.at === m.at) : []))];
     for (const s of told) {
       // Two fixed values hold both, and contradict each other: only a default gives way.
@@ -1326,6 +1350,9 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
   const reached = new Reached(rows);
   const filed = new Set(rows.flatMap((r) => [baseOf(r), r.instance?.featureId, r.instance?.contextId, ...(r.instance?.through ?? [])].flatMap((id) => (id === undefined ? [] : [written(id)]))));
   const out = new Map<ElementId, Unsaid>();
+  const symbolsIn = (id: ElementId): string[] => [reading.qualifiedName(id), ...[...definitions.denote(id).values()].map((d) => definitions.symbolOf(d))];
+  // A number that every one of a type has is said once, by its name in the type, where nobody has another.
+  const ofType = new Set(rows.filter((r) => r.source === 'feature-value' && r.instance === undefined && isRead(r)).map((r) => written(r.element.id)));
   for (const id of of) {
     // The one more of a type that a question puts there is written nowhere: the type says what is said of it.
     const el = model.get(id) ?? model.get(reading.typesOf(id)[0]?.id ?? '');
@@ -1334,17 +1361,49 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
     const all = things.allIn(at, MOST_PARTS);
     if (all === undefined) return null;
     const bears = bearing(things, all, at, false);
-    const got = reached.ofSymbols(new Set([...definitions.denote(id).values()].map((d) => definitions.symbolOf(d))));
+    // A value of a package is one itself, and has none in it. And with a part goes the one that is this one by a binding.
+    const got = reached.ofSymbols(new Set([id, ...of.filter((o) => o !== id && bears.about.has(o))].flatMap(symbolsIn)));
     const [read, named] = [got.read, got.named].map((s) => new Set([...s].map(written))) as [Set<ElementId>, Set<ElementId>];
+    // Of a value that is released the row says what a general gives it.
+    for (const x of [...read].filter((x) => released.has(x) && model.has(x))) { const by = redefinedClosure(model, model.require(x)).find((g) => g.attrs.value !== undefined); if (by !== undefined) read.add(by.id); }
+    const has = new Set([...definitions.denote(id).values()].flatMap((d) => [d.feature.id, ...redefinedClosure(reading, d.feature).map((g) => g.id)]).map(written));
+    for (const x of ofType) if (!has.has(x)) read.add(x);
     for (const id of released) read.add(id);
     for (const x of notReached(bears, read, new Set(), new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
       const statement = model.get(x);
-      if (statement === undefined || out.has(x)) continue;
+      // What a step assigns is no value of the design, which is asked at the values it starts with.
+      if (statement === undefined || out.has(x) || statement.eClass === 'AssignmentActionUsage' || hasNoBody(model, statement) || isInMetadata(model, statement)) continue;
+      // The same number said of it twice is read once.
+      if ([...bears.said.values()].some((said) => said.some((s) => s.id === x && s.value !== undefined && said.some((o) => o.value !== undefined && o.to[0] === s.to[0] && read.has(o.id) && sameNumber(o.value, s.value!))))) continue;
       const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
       out.set(x, { statement, of: [...new Set(ends.map(lineOfKey))], isRefused: named.has(x), why: `${model.qualifiedName(x) || x} ${filed.has(x) ? 'is not read there' : 'has no row'}` });
     }
+    const dropped = new Set<ElementId>();
+    const drop = (x: ElementId): void => { dropped.add(x); out.delete(x); };
+    // Nor does a text, `mode : String = "auto"`, that nothing else gives a value to: what reads it is told of by itself.
+    const gives = [...bears.said.values()].flat().filter((s) => s.value !== undefined || (model.has(s.id) && (isBindingEdge(model.require(s.id)) || LINKS.test(model.require(s.id).eClass))));
+    for (const [x, { statement }] of out) if (isText(statement) && !gives.some((s) => s.id !== x && s.to.some((to) => lineOfKey(to) === things.lineOf(x)))) drop(x);
+    // A value that is worked out, or a default, and that nothing else reads limits nothing: `attribute ok : Boolean = levelOk;` with no word on `ok`.
+    const readers = new Map<string, ElementId[]>();
+    for (const said of bears.said.values()) for (const s of said) if (s.id !== '') for (const to of s.value === undefined ? s.to : s.to.slice(1)) push(readers, lineOfKey(to), s.id);
+    for (const [x, { statement }] of out) if ((isWorkedOut(model, statement) || statement.attrs.defaultValue === true) && (readers.get(things.lineOf(x)) ?? []).length === 0) drop(x);
+    // And a value whose type takes any, where all who read it are such ones again. What a requirement reads is no fact, and reads it.
+    for (const r of rows) for (const v of r.vars) push(readers, things.lineOf(written(v.featureId)), written(baseOf(r)));
+    const line = (f: ElementRecord): string => things.lineOf(f.id);
+    for (const x of idleValues(model, [...out.values()].map((u) => u.statement), {
+      of: (f) => readers.get(line(f)) ?? [],
+      isGivenElse: (f) => gives.some((s) => s.id !== f.id && (s.value === undefined ? s.to : s.to.slice(0, 1)).some((to) => lineOfKey(to) === line(f))),
+    }, dropped)) out.delete(x);
   }
   return [...out.values()];
+}
+
+/** Is it given a text? */
+export const isText = (el: ElementRecord): boolean => typeof el.attrs.value === 'string' && /^"[^"]*"$/.test(el.attrs.value);
+
+/** Is `f` an attribute with a value for each value of what it reads? A function may have none for some, a quotient too, and `Natural` takes not every one. */
+function isWorkedOut(model: Model, f: ElementRecord): boolean {
+  return f.eClass === 'AttributeUsage' && restrictedDomainOf(model, f.id) === undefined && sortOf(model, f.id) !== 'Int' && typeof f.attrs.value === 'string' && !/[(/%^[]|\*\*/.test(f.attrs.value);
 }
 
 /** The nearest place with a row that `at` is one of. */

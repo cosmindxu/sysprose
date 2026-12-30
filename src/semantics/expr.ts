@@ -45,9 +45,8 @@ export type ExprNode =
        * significant digits than a double carries ({@link DOUBLE_DIGITS}) — the
        * one case where `value` does not determine the decimal that was
        * written: `0.29999999999999999` parses to the double `0.3` prints as.
-       * Every evaluator reads `value`; the SMT encoder reads such a numeral
-       * as that double's own rational, never as the shorter decimal it
-       * prints as. Absent, the numeral is the decimal `String(value)` prints.
+       * It is the decimal of this text (`numeralRational` of ./smt/encode),
+       * in a proof and in a comparison at a point. Absent, the numeral is the decimal `String(value)` prints.
        */
       text?: string;
     }
@@ -118,7 +117,7 @@ export function connective(op: 'and' | 'or' | 'xor' | 'implies', left: Tri, righ
  * The significant digits a binary64 carries (`DBL_DIG`): every decimal with at
  * most this many is, in value, the decimal its double prints as, so the double
  * determines it. A numeral written with more is not determined by its double —
- * `0.29999999999999999` and `0.3` are one double — and is read as that double.
+ * `0.29999999999999999` and `0.3` are one double — and keeps its text, which is what it is read from.
  */
 export const DOUBLE_DIGITS = 15;
 

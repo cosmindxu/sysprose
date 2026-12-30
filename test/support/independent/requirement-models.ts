@@ -231,6 +231,17 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
   // A requirement says what each one of a type has to meet, unless something names whom it is about: with no `satisfy`, no value for
   // its subject and no requirement around it, it is asked of each part of the model that is one, at the values that part has. What a
   // definition says is asked by the requirements of it, where there are any: that it is asked of others as well is right, and need not be.
+  /** The parts that a part of the package has from its type, `h.n`: each a part of its own, with what h says of the things it reads. */
+  const places: { part: Inst; keys: string[] }[] = [];
+  const inside = (inst: Inst, name: string, depth: number): void => {
+    for (const [, n] of ref.members(inst.node)) {
+      if (n.ast.k !== 'part' || depth > 4) continue;
+      const at: Inst = { node: n, parent: inst };
+      if (`${name}::${n.name}` !== qname(n)) places.push({ part: at, keys: [`${name}::${n.name}`] });
+      inside(at, `${name}::${n.name}`, depth + 1);
+    }
+  };
+  for (const top of ref.all((n) => n.ast.k === 'part' && n.owner?.ast.k === 'pkg')) inside({ node: top, static: true }, qname(top), 0);
   const each: { req: Node; part: Inst; keys: string[]; must: boolean }[] = [];
   for (const req of reqs) {
     const subject = ref.subjectOf(req);
@@ -238,7 +249,11 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
     const generals = ref.generals(subject);
     if ([subject, ...generals].some((x) => x.ast.k === 'subject' && x.ast.bound !== undefined)) continue;
     const must = !reqs.some((o) => o !== req && ref.isA(o, req));
-    for (const part of ref.all((n) => n.ast.k === 'part' && generals.every((t) => t.ast.k === 'subject' || ref.isA(n, t)))) each.push({ req, part: { node: part, static: true }, keys: [qname(part)], must });
+    const isOne = (n: Node): boolean => n.ast.k === 'part' && generals.every((t) => t.ast.k === 'subject' || ref.isA(n, t));
+    const here = places.filter((p) => isOne(p.part.node));
+    for (const p of here) each.push({ req, ...p, must });
+    // A part that a definition has is asked in each part of that one, and by itself where there is none.
+    for (const part of ref.all(isOne)) each.push({ req, part: { node: part, static: true }, keys: [qname(part)], must: must && !here.some((p) => p.part.node === part) });
   }
   const out: Ctx[] = [];
   const truthOf = (c: Clause, owner: Node, inst: Inst, assumes: { c: Clause; owner: Node; inst: Inst }[]): Told => {

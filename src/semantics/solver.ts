@@ -59,10 +59,12 @@
 import { isStringLiteral } from '@core/strings';
 import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-values';
 import { namesBack, hasOtherNames } from './reading-names';
+import { isOfItsType, leastOfItsType } from './contracts';
 import { isMoreSaid } from './there-is';
 import { withheldRowsSteps } from './withheld';
 import { heldBack, statedBy } from './connected-ends';
 import { AGAIN } from './one-thing';
+import { askedAmong, askedReading } from './asked-of';
 import { asWritten, elementsBack, inItsNames, pathValuesNested, writtenContext } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
@@ -6511,7 +6513,25 @@ function normalizeBounds(
 export function solveFeasible(model: Model, opts: FeasibilityOptions = {}): FeasibilityResult {
   if (hasOtherNames(model)) return inItsNames(model, solveFeasible, opts);
   model = pathValuesNested(model);
-  return leftOpen(model, opts, feasibleFrom(model, opts, solveCore(model, opts)));
+  return leftOpen(model, opts, inItsTypes(model, opts, feasibleFrom(model, opts, solveCore(model, opts))));
+}
+
+/**
+ * `found`, with no answer where its point has a value that the type of a feature has not: the search moves every number as a real one.
+ * The whole numbers beside those are asked first.
+ */
+function inItsTypes(model: Model, opts: FeasibilityOptions, found: FeasibilityResult): FeasibilityResult {
+  const outside = (r: FeasibilityResult): [ElementId, number][] => [...r.values].filter(([id, v]) => model.has(id) && !isOfItsType(model, id, v));
+  const none = found.feasible && found.decided ? outside(found) : [];
+  if (none.length === 0) return found;
+  const given = opts.fixed instanceof Map ? [...opts.fixed] : Object.entries(opts.fixed ?? {});
+  for (const by of [0, 1, -1]) {
+    const beside = none.map(([id, v]) => [id, Math.max(Math.round(v) + by, leastOfItsType(model, id))] as const);
+    const whole = { ...opts, fixed: new Map([...given, ...beside]) };
+    const again = feasibleFrom(model, whole, solveCore(model, whole));
+    if (again.feasible && again.decided && outside(again).length === 0) return again;
+  }
+  return { ...found, decided: false };
 }
 
 /**
@@ -7228,7 +7248,7 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     const reading = pathValuesNested(model);
     return namesBack(reading, yield* checkConstraintsNumericSteps(reading, opts));
   }
-  model = pathValuesNested(model);
+  model = askedReading(model);
   yield;
   return yield* withheldRowsSteps(model, yield* numericChecksSteps(model, opts), (equal) => numericChecksSteps(equal, opts), withoutWord);
 }
@@ -7243,7 +7263,9 @@ function withoutWord(row: NumericConstraintResult, reason: string): NumericConst
 function* numericChecksSteps(model: Model, opts: SolveOptions): Steps<NumericConstraintResult[]> {
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;
   const core = yield* solveCoreSteps(model, opts);
-  const rows = yield* numericRowsSteps(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
+  const all = yield* numericRowsSteps(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
+  // What is asked, and of whom, is what `verify` and `check` ask.
+  const rows = askedAmong(model, all, (r) => (r.conflict !== undefined ? undefined : { clause: r.context?.baseId ?? r.id, context: r.context?.contextId, isOfPath: r.context?.path !== undefined }));
   const out: NumericConstraintResult[] = [];
   for (const r of rows) {
     yield;

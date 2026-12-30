@@ -17,7 +17,9 @@
  *
  * Where each of them has it from the same default the row keeps its own word: every Boat this model states has the 12 V.
  */
-import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isPackage, Named, namesIn } from './asked-names';
+import { keySegment } from './expr';
 import { compareWrittenValues, defaultGivesWayIn, equatedPartsRefusal, hasStatedValue, placesGivenWay, sharedDefinitions, spelledIn, type GivenWay } from './defining-equation';
 import { footprintOf, type Obligation } from './obligations';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
@@ -31,6 +33,8 @@ export interface OtherValue {
   value: string | null;
   /** What it has there is not read: it may be the default, and may be another. */
   unread?: true;
+  /** The element it is, where one says so. */
+  id?: ElementId;
   /** Has this place a row of its own? A requirement no `satisfy` names it for is not asked of it. */
   asked: boolean;
 }
@@ -68,6 +72,7 @@ export function statingOf(model: Model, id: ElementId): ElementRecord | undefine
 
 /** The defaults the rows of one worklist rest on and that are given another value elsewhere, by row. */
 export class DefaultsRestedOn {
+  private readonly named: Named;
   private readonly varied = new Map<string, Varied['otherwise']>();
   private readonly paths = new Map<ElementId, ReadonlyMap<ElementId, readonly string[]>>();
 
@@ -77,7 +82,9 @@ export class DefaultsRestedOn {
     private readonly free: ReadonlySet<string>,
     /** What is asked in all, where `rows` leaves some of it out. */
     private readonly askedInAll: readonly Obligation[] = rows,
-  ) {}
+  ) {
+    this.named = new Named(model);
+  }
 
   /** `isChosen`: a condition reads the default and chooses which thing a name of the row is, so the row itself is another one without it. */
   of(row: Obligation): readonly { feature: ElementId; said: AtDefault; isChosen: boolean }[] {
@@ -89,10 +96,14 @@ export class DefaultsRestedOn {
     const chosen = this.choosing(row, kept);
     const read = [...this.rows.filter((r) => r.source === 'feature-value' && kept.has(r.element.id)).map(valueRowOf), ...row.vars.map((v) => v.featureId), ...chosen];
     const used = new Map<ElementId, ElementRecord>();
-    for (const f of read.map((id) => statingOf(this.model, id))) if (f?.attrs.defaultValue === true) used.set(f.id, f);
+    // What its variants give a variation is no number, and nothing is proved by it.
+    for (const f of read.map((id) => statingOf(this.model, id))) if (f?.attrs.defaultValue === true && f.attrs.noOne !== true) used.set(f.id, f);
     if (used.size === 0) return [];
     const resting = [row, ...this.saidBeside(row), ...this.rows.filter((r) => kept.has(r.element.id))];
     const types = this.typesOf(row, { used, resting });
+    // A part that has them as they stand is said to satisfy it: the row is that part's, and what another has is no concern of it.
+    const isOfAPart = types.length < this.typesOf(row).length;
+    if (types.length === 0 && isOfAPart) return [];
     const defs = sharedDefinitions(this.model);
     const placeOf = (r: Obligation): string => r.element.qualifiedName.slice(r.element.qualifiedName.lastIndexOf(' in ') + 4);
     const isIn = (r: Obligation, name: string): boolean => [name, `${name}::`, `${name}.`, `${name} (`].some((n, k) => (k === 0 ? placeOf(r) === n : placeOf(r).startsWith(n)));
@@ -104,7 +115,7 @@ export class DefaultsRestedOn {
         if (!otherwise.some((o) => o.place === names[0])) otherwise.push({ place: names[0]!, value, asked: names.some((name) => asked.some((r) => isIn(r, name))), ...(unread === undefined ? {} : { unread }) });
       }
       // A place that has a row of its own: what it reads there, or that it reads none.
-      if (row.instance === undefined) for (const r of asked) {
+      if (row.instance === undefined && !isOfAPart) for (const r of asked) {
         if (otherwise.some((o) => isIn(r, o.place))) continue;
         const its = this.atRow(row, r, f, resting);
         if (its !== undefined) otherwise.push({ place: placeOf(r), asked: true, ...its });
@@ -118,7 +129,7 @@ export class DefaultsRestedOn {
    * a word about all of that type that used `f` does not hold of.
    */
   ofType(type: ElementRecord, f: ElementRecord): AtDefault | undefined {
-    const otherwise = this.otherwiseIn(type, f, this.pathsTo(type, f)).map(({ places, value, unread }) => ({ place: places[0]!.name, value, asked: true, ...(unread === undefined ? {} : { unread }) }));
+    const otherwise = this.otherwiseIn(type, f, this.pathsTo(type, f)).map(({ places, value, unread }) => ({ place: places[0]!.name, ...(places[0]!.id === undefined ? {} : { id: places[0]!.id }), value, asked: true, ...(unread === undefined ? {} : { unread }) }));
     return otherwise.length === 0 ? undefined : { feature: sharedDefinitions(this.model).qualifiedNameOf(f.id), value: valueOf(f), otherwise };
   }
 
@@ -142,23 +153,84 @@ export class DefaultsRestedOn {
    */
   private namesFrom(type: ElementRecord, f: ElementRecord, resting: readonly Obligation[], row: Obligation): readonly string[] {
     const all = this.pathsTo(type, f);
+    // Each relation that reads it reads that of one certain part, `fast.v`: it says nothing of the others of the type.
+    const readers = resting.flatMap((r) => r.vars.flatMap((v) => (r.source !== 'feature-value' && statingOf(this.model, v.featureId)?.id === f.id ? [{ r, v }] : [])));
+    if (readers.length > 0 && readers.every(({ r, v }) => this.isOfPackage(v.path, r)) && !resting.some((r) => r.source === 'feature-value' && r.element.id !== f.id && r.vars.some((v) => statingOf(this.model, v.featureId)?.id === f.id))) return [];
     if (all.length < 2) return all;
+    const defs = sharedDefinitions(this.model);
+    const has = defs.denote(type.id);
+    const isOf = (id: ElementId, of: ElementId): boolean => id === of || generalizationsOf(this.model, id).some((g) => g.id === of);
     const by = this.withSubject(row);
     const subject = by === undefined ? undefined : this.subjectNameOf(row);
     // Of what the requirement asks it, the type is the subject: `me.load` is its `load`.
-    const of = by === undefined ? undefined : sharedDefinitions(this.model).subjectTypeOf(by)?.id;
-    const isSubject = of !== undefined && [type.id, ...generalizationsOf(this.model, type.id).map((g) => g.id)].includes(of);
-    const out = new Set<string>();
-    for (const r of resting) {
-      // A value reads by its own text, and is no reading of itself.
-      for (const v of r.source === 'feature-value' ? r.vars.filter((x) => x.featureId !== (r.instance?.featureId ?? r.element.id)) : r.vars) {
-        if (statingOf(this.model, v.featureId)?.id !== f.id) continue;
-        const names = (isSubject && v.path.startsWith(`${subject}.`) ? [v.path.slice(subject!.length + 1)] : [v.path, ...this.belowOf(type, r).map((way) => `${way}.${v.path}`)]).filter((n) => all.includes(n));
-        if (names.length === 0) return all;
-        for (const n of names) out.add(n);
+    const of = by === undefined ? undefined : defs.subjectTypeOf(by)?.id;
+    const read = new Set<string>();
+    /** The things of the type on the way of a name that is read: '' is itself. */
+    const things = new Set(['']);
+    /** `path`, written in the thing `at` or read out of it, as the type has it. */
+    const nameAt = (at: string, path: string): string | undefined => {
+      const steps = at === '' ? [] : at.split('.');
+      for (let k = steps.length; k >= 0; k--) { const name = [...steps.slice(0, k), path].join('.'); if (has.has(name)) return name; }
+      return undefined;
+    };
+    /** What a name is of, whichever way it is read: `w1.x.v` is the `v` of `b1.o`. */
+    const thingAt = (name: string): string => `${has.get(name)!.instance}.${name.slice(name.lastIndexOf('.') + 1)}`;
+    const take = (name: string): void => { read.add(name); name.split('.').forEach((_, k, all) => { if (k > 0) things.add(all.slice(0, k).join('.')); }); };
+    const add = (at: string, path: string): boolean => { const name = nameAt(at, path); if (name !== undefined) take(name); return name !== undefined; };
+    /** The things of the type that `r` is read in. */
+    const readIn = (r: Obligation): string[] => {
+      const below = this.belowOf(type, r);
+      const home = r.instance?.contextId ?? this.model.get(r.element.id)?.ownerId;
+      return below.length > 0 || home == null ? below : [...things].filter((t) => { const id = t === '' ? type.id : has.get(t)?.feature.id; return id !== undefined && isOf(id, home); });
+    };
+    const isSubject = of !== undefined && isOf(type.id, of);
+    const asks = (r: Obligation): boolean => r === row || r.requirement !== null;
+    const values = new Map(resting.filter((r) => r.source === 'feature-value').map((r) => [r.instance?.featureId ?? r.element.id, r]));
+    const relations = resting.filter((r) => r.source !== 'feature-value');
+    let isLost = false;
+    const followed = new Set<Obligation>();
+    /** What one of the relations that are asked reads: from the type, or by a value of the requirement, or of something else, and what that reads. */
+    const follow = (r: Obligation): void => {
+      followed.add(r);
+      for (const v of r.vars) {
+        if (isSubject && v.path.startsWith(`${subject}.`) ? add('', v.path.slice(subject!.length + 1)) : readIn(r).map((t) => add(t, v.path)).includes(true)) continue;
+        const g = statingOf(this.model, v.featureId);
+        const its = g === undefined ? undefined : values.get(g.id);
+        if (g?.id === f.id) isLost = true;
+        else if (its !== undefined && !followed.has(its)) follow(its);
+      }
+    };
+    relations.filter(asks).forEach(follow);
+    for (let n = -1; n !== read.size; ) {
+      n = read.size;
+      // A value reads by its own text, where the thing that has it is.
+      for (const name of [...read]) {
+        const g = statingOf(this.model, has.get(name)!.feature.id);
+        const its = g === undefined ? undefined : values.get(g.id);
+        for (const v of its?.vars ?? []) if (v.featureId !== g!.id) add(name.split('.').slice(0, -1).join('.'), v.path);
+      }
+      // Another relation is about what is read where one of its names is one of those: `w1`, of two interfaces, says nothing of what `w2` joins.
+      const known = new Set([...read].map(thingAt));
+      for (const r of relations.filter((x) => !asks(x))) {
+        const places = readIn(r);
+        const named = places.map((t) => r.vars.map((v) => nameAt(t, v.path)));
+        for (const names of named) if (names.some((name) => name !== undefined && known.has(thingAt(name)))) names.forEach((name) => name !== undefined && take(name));
+        if (places.length > 0 && r.vars.some((v, k) => statingOf(this.model, v.featureId)?.id === f.id && !named.some((names) => names[k] !== undefined))) isLost = true;
       }
     }
-    return out.size === 0 ? all : [...out];
+    const out = [...read].filter((name) => all.includes(name));
+    return isLost || out.length === 0 ? all : out;
+  }
+
+  /**
+   * Does `path`, a name in the relation `r`, start at a part of a package? Not where the thing `r` is read in has that name: `x.v` of an
+   * interface between o and i is `o.v` there, whatever else is called `o`.
+   */
+  private isOfPackage(path: string, r: Obligation): boolean {
+    const names = namesIn(path);
+    if (r.instance !== undefined && sharedDefinitions(this.model).denote(r.instance.contextId).has(keySegment(names[0]!))) return false;
+    const top = this.named.start(names, this.model.get(r.instance?.baseId ?? r.element.id)?.ownerId ?? null);
+    return top !== undefined && isUsage(top.eClass) && isPackage(this.model.get(top.ownerId ?? ''));
   }
 
   /** The way from `type` to where `r` is written, or to the thing it is read in. */
@@ -282,6 +354,7 @@ export class DefaultsRestedOn {
     const isOf = (x: ElementId, y: ElementId | undefined): boolean => y !== undefined && defs.specialisersOf(y).some((z) => z.id === x);
     const subject = defs.features(type.id).find((x) => x.attrs.requirementRole === 'subject');
     const subjectName = subject === undefined ? undefined : effectiveNameOf(this.model, subject);
+    const has = defs.denote(type.id);
     for (const special of names.length === 0 ? [] : defs.specialisersOf(type.id)) {
       // A variation has no value of its own: its variants are listed.
       if (special.attrs.isVariation === true) continue;
@@ -289,6 +362,8 @@ export class DefaultsRestedOn {
       const isSatisfy = defs.satisfaction(special.id) !== undefined;
       const there = defs.denote(special.id);
       for (const name of names) {
+        // A variant is one of what its variation may be, and no part of it: another has none of it.
+        if (has.get(name.split('.')[0]!)?.feature.attrs.isVariant === true && !there.has(name)) continue;
         if (isSatisfy && (name === subjectName || name.startsWith(`${subjectName}.`))) continue;
         const other = this.otherAtPlace(special.id, f, name, row);
         if (other === undefined) continue;

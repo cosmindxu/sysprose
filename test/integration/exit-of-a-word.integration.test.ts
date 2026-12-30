@@ -2,13 +2,22 @@
  * No definite word leaves a command while something else in the model could change it. Each model is put through every command that
  * answers the same question, and what is expected is all that may be said for certain, worked out by hand.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
 import { boundsReport, consistencyReport, verifyModel } from '../../src/api/verification';
 import { loadZ3 } from '../../src/semantics/smt/z3-bridge';
 import { loadModelText } from '../../src/text/load';
 
-beforeAll(async () => { const z3 = await loadZ3(); if (z3.absent) throw new Error('z3 is a devDependency'); }, 60_000);
+/** What one of these small models may be asked of the solver by all commands together: one that is asked without end fails, and does not hang. */
+const MOST = 400;
+let asked = 0;
+beforeAll(async () => {
+  const z3 = await loadZ3();
+  if (z3.absent) throw new Error('z3 is a devDependency');
+  const check = z3.check.bind(z3);
+  vi.spyOn(z3, 'check').mockImplementation((...of) => { if (++asked > MOST) throw new Error(`more than ${MOST} questions to the solver`); return check(...of); });
+}, 60_000);
+afterAll(() => { vi.restoreAllMocks(); });
 
 const short = (name: string): string => name.replace(/::«ConstraintUsage»/g, '').replace(/P::/g, '');
 
@@ -16,6 +25,7 @@ const short = (name: string): string => name.replace(/::«ConstraintUsage»/g, '
 async function certain(body: string, { bounds = [], free = [], solve = false }: { bounds?: string[]; free?: string[]; solve?: boolean } = {}): Promise<string[]> {
   const { model } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`, { fileName: 'm.sysml' });
   if (model === undefined) throw new Error('not loaded');
+  asked = 0;
   const out: string[] = [];
   const say = (command: string, word: string, of: string): void => { if (!['unknown', 'inconclusive'].includes(word)) out.push(`${command}: ${word} ${short(of)}`.trim()); };
   const api = new ModelApi(model);
@@ -48,6 +58,8 @@ describe('a flow gives what it goes to another value, whatever the ends are', ()
       part def S { part a : A; part b : B; flow a.v to b.v; constraint d { b.v.x <= 2.0 } }`, [], { bounds: ['P::S::b::v::x'] }],
     ['from an attribute that is redefined without the word', `part def Tank { attribute y : Real default = 3.0; } part def Pump { attribute z : Real; } part a : Tank; part b : Pump { :>> z = 9.0; } flow from b.z to a.y;
       requirement r { subject s : Tank; require constraint { s.y <= 5.0 } } satisfy r by a;`, ['consistency: consistent Tank'], { bounds: ['P::a::y'] }],
+    ['of the whole of a value there is no number of', `attribute def V { attribute x : Real; } part def A { attribute v : V; } part def B { attribute v : V { attribute :>> x default = 1.0; } } part def S { part a : A; part b : B; flow a.v to b.v; } part s : S;
+      requirement r { subject y : S; require constraint { y.b.v.x <= 2.0 } }`, ['consistency: consistent S'], { bounds: ['P::s.b.v.x'] }],
   ]);
   // Both are 9: the flow, and the binding, say no more than the type.
   const same = (joined: string): string => `part def C { attribute x : Real = 9.0; attribute y : Real default = 3.0; } part p0 : C; part p1 : C { attribute :>> y = 9.0; } ${joined}
@@ -70,6 +82,70 @@ describe('an assertion that is not read is about the thing whose type, or whose 
   ]);
   // Read, it gives the end.
   each([['by a body that is read', 'part def Boat { attribute load : Real; assert constraint { load <= 10.0 } } part b2 : Boat;', ['bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: unbounded min', 'bounds asked: optimum max 10'], asks]]);
+});
+
+describe('an assertion that nothing gives a body limits nothing', () => {
+  const asks = { bounds: ['P::d.m'] };
+  const asked = (rule: string, holds = 'Rule', given = 'in cap = d.m;'): string => `${rule} part def D { attribute m : Real; } part d : D; assert constraint k : ${holds} { ${given} } requirement r { subject s : D; require constraint { s.m <= 5.0 } } satisfy r by d;`;
+  const FREE = ['consistency: consistent D', 'at values: consistent D', 'bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: optimum max 5'];
+  each([
+    ['where its definition has none', asked('constraint def Rule { in cap : Real; }'), FREE, asks],
+    ['and says something in words', asked('constraint def Rule { in cap : Real; doc /* It has to be enough. */ }'), FREE, asks],
+    ['but in another language it has one', asked('constraint def Rule { in cap : Real; rep inOcl language "ocl" /* cap >= 9.0 */ }'), [], asks],
+    ['and so has one that returns what it says', asked('constraint def Rule { in cap : Real; return : Boolean = cap >= 9.0; }'), [], asks],
+    ['or that has another number for what it is given', asked('constraint def Rule { in cap : Real = 9.0; }', 'Rule', 'in :>> cap = d.m;'), [], asks],
+    ['or takes no number but a natural one', asked('constraint def Rule { in cap : Natural; }'), [], asks],
+    ['a definition that is not there may have one', asked('', 'Missing'), [], asks],
+    ['and so may what the definition is of', asked('constraint def Rule :> Gone { in cap : Real; }'), [], asks],
+  ]);
+});
+
+/** What else D has, beside the m that is asked about, may be such that there is no D. */
+describe('a value that nobody reads limits nothing, and one that may be read does', () => {
+  const asks = { bounds: ['P::d.m'] };
+  const asked = (more: string, before = ''): string => `private import ShapeItems::*; private import SI::*; ${before} part def D { attribute m : Real; ${more} } part d : D; requirement r { subject s : D; require constraint { s.m <= 5.0 } } satisfy r by d;`;
+  const FREE = ['consistency: consistent D', 'at values: consistent D', 'bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: optimum max 5'];
+  const BOX = 'item b : Box { :>> length = 5.0 [mm]; }';
+  const E = 'part def E { attribute w : Real; } part e1 : E { :>> w = 5.0; }';
+  const SMALL = `${E} part def Small :> E { assert constraint { w <= 1.0 } }`;
+  each([
+    ['of a feature of the library', asked(BOX), FREE, asks],
+    ['one that another such one reads', asked('item b : Box { :>> length = 5.0 [mm]; :>> width = length * 2.0; }'), FREE, asks],
+    ['in the metadata of the part', asked('metadata Risk { p = 0.3; }', 'metadata def Risk { attribute p : Real; }'), FREE, asks],
+    ['a text that another text is', asked('attribute n : String = "a"; attribute k : String = n;'), FREE, asks],
+    ['but where an assertion reads it', asked(`${BOX} assert constraint { b.length <= 3.0 [mm] }`), [], asks],
+    ['or a value that an assertion reads', asked(`${BOX} attribute l : ISQ::LengthValue = b.length; assert constraint { l <= 3.0 [mm] }`), [], asks],
+    ['or a binding gives it another', asked(`${BOX} attribute q : ISQ::LengthValue = 3.0 [mm]; bind q = b.length;`), [], asks],
+    ['or a requirement asks for it', asked(BOX).replace('require', 'require constraint { s.b.length <= 3.0 [mm] } require'), [], asks],
+    ['where the library has no such feature', asked('item b : Box { :>> lenght = 5.0 [mm]; }'), [], asks],
+    ['where the type is not there', asked('item b : Crate { :>> length = 5.0 [mm]; }'), [], asks],
+    ['where its name is not there', asked('item b : Box { :>> length = nowhere; }'), [], asks],
+    ['where it is no length', asked('item b : Box { :>> length = 5.0 [kg]; }'), [], asks],
+    ['where a flow gives it another', asked(`${BOX} out attribute q : ISQ::LengthValue = 3.0 [mm]; flow q to b.length;`), [], asks],
+    ['where it may have none', asked('attribute z : Real; item b : Box { :>> length = 5.0 [mm] / z; }'), [], asks],
+  ]);
+  each([
+    ['a part that is another', asked('ref part e : E = e1;', E), FREE, asks],
+    ['and is of a narrower type then', asked('ref part e : Small = e1;', SMALL), [], asks],
+    ['said without the word `part`', asked('ref e : Small = e1;', SMALL), [], asks],
+    ['of one that is in the same part', asked('part e2 : E { :>> w = 5.0; } ref part e : Small = e2;', SMALL), [], asks],
+    ['and without the word `part`', asked('part e2 : E { :>> w = 5.0; } ref e : Small = e2;', SMALL), [], asks],
+    ['one of no narrower type', asked('ref e : E = e1;', SMALL), FREE, asks],
+  ]);
+});
+
+/** K says what it reads by what its parameters are given, and by its own body. The A of the question is any A, so b too. */
+describe('an assertion whose body is that of its definition is about what is given to it, and what the definition reads', () => {
+  const W = 'private import NumericalFunctions::sum; part def W { attribute m : Real; } constraint def K { in u : Real; in v : Real; u >= v } part def A { attribute y : Real; }';
+  const r = 'requirement r { subject s : A; require constraint { s.y <= 4.0 } }';
+  const ask = { bounds: ['P::A::y'] };
+  each([
+    ['of another type, it is of that one', `${W} ${r} part def E { part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = 5.5; } } part def F :> E; part f : F;`,
+      ['consistency: consistent A', 'at values: consistent A', 'bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: optimum max 4'], ask],
+    ['given a value of one of them', `${W} ${r} part b : A; part def E { part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = b.y; } } part e : E;`, []],
+    ['given one through a reference', `${W} ${r} part b : A; part def E { ref part g : A = b; part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = g.y; } } part e : E;`, []],
+    ['which reads one itself', `${W} ${r} part b : A; constraint def L { in u : Real; u >= b.y } part def E { part w : W[3]; assert constraint k : L { in u = sum(w.m); } } part e : E;`, []],
+  ]);
 });
 
 describe('what redefines or subsets an asserted constraint is asserted', () => {
@@ -101,11 +177,21 @@ describe('that there is such a thing is said only where all that is said of it i
     ['what an interface binds of its ends', `${ENDS} interface def I { end p1 : Pt; end p2 : Pt; bind p1.v = p2.v; } ${Q}
       part q2 : Q { port :>> a { attribute :>> v = m * 2.0; } port :>> b { attribute :>> v = 7.0; } } ${OF_A('q.a.m >= 10.0')}`, [], { bounds: ['P::q2.a.m'] }],
     ['a binding inside a part of it', `part def Q { attribute a : Real; attribute b : Real default = 7.0; part c { bind a = b; } } part q2 : Q { attribute :>> b = 9.0; }
-      ${OF_A('q.a >= 10.0')}`, [], { bounds: ['P::q2::a'] }],
+      ${OF_A('q.a >= 10.0')}`, ['check: violated r', 'check: violated r in q2', 'literal: refuted r in q2'], { bounds: ['P::q2::a'] }],
     ['two values of one attribute, one worked out', `part def A { attribute load : Real = 5.0; } part def B { attribute load : Real = x * 2.0; attribute x : Real; } part def C :> A, B { attribute load :>> A::load, B::load; } part c : C;
-      requirement r { subject q : C; require constraint { q.x >= 10.0 } } satisfy r by c;`, [], { bounds: ['P::c::x'] }],
+      requirement r { subject q : C; require constraint { q.x >= 10.0 } } satisfy r by c;`, ['consistency: consistent C'], { bounds: ['P::c::x'] }],
     ['what a connection asserts of what it connects', `part def A { attribute v : Real; } part a : A; part b : A { attribute :>> v = 8.0; } connection n connect a to b { assert constraint { a.v == b.v } }
       requirement r { subject q : A; require constraint { q.v <= 5.0 } } satisfy r by a;`, ['bounds asked: vacuous min', 'bounds asked: vacuous max'], { bounds: ['P::a::v'] }],
+  ]);
+  // Another name of b, by which more is said of it.
+  const NAMED = (more: string): string => `part def A { attribute x : Real; } part def S :> A { assert constraint { x <= 5.0 } } part def W { ref part r : A; } part b : A; ${more}`;
+  const [UP_TO_5, OF_B] = ['{ assert constraint { x <= 5.0 } }', { bounds: ['P::b.x'] }];
+  each([
+    ['a reference that subsets it', NAMED(`part w1 : W { ref part :>> r :> b ${UP_TO_5} }`), [], OF_B],
+    ['a reference that is it', NAMED(`part w1 : W { ref part :>> r ::> b ${UP_TO_5} }`), [], OF_B],
+    ['one in a type there is one of', NAMED(`part def H { ref part one :> b ${UP_TO_5} } part h : H;`), [], OF_B],
+    ['a part of a narrower type', NAMED('part one : S :> b;'), [], OF_B],
+    ['and nothing by one in a type there is none of', NAMED(`part def H { ref part one :> b ${UP_TO_5} }`), ['bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: unbounded max'], OF_B],
   ]);
   // Read, or about something else, it leaves the word.
   each([
@@ -131,7 +217,7 @@ describe('a proof of a type stands on no value that one of the type has otherwis
     ['through a binding', `part def Engine { attribute t : Real default = 20.0; } part def Boat { part e : Engine; attribute load : Real; bind load = e.t; constraint ok { load <= 50.0 } } ${BOAT('part :>> e { attribute :>> t = 90.0; }')}`, both('Boat::ok', 'Boat::ok', 'b2')],
     ['by a requirement written in the type', `part def Boat { attribute load : Real default = 20.0; requirement r { subject me : Boat; require constraint { me.load <= 50.0 } } } ${BOAT('attribute :>> load = 90.0;')}`, both('Boat::r', 'Boat::r', 'b2')],
     ['of a requirement that a satisfy gives another', `part def Boat { attribute load : Real = 20.0; satisfy r { attribute :>> lim = 10.0; } } requirement def R { subject b : Boat; attribute lim : Real default = 50.0; require constraint { b.load <= lim } }
-      requirement r : R; part b2 : Boat;`, both('R', 'R', 'Boat (satisfy r by Boat)')],
+      requirement r : R; part b2 : Boat;`, both('R', 'R', 'b2 (satisfy r by b2)')],
     ['that no solver reads', `part def Boat { attribute name : String default = "a"; constraint ok { name == "a" } } ${BOAT('attribute :>> name = "b";')}`, both('Boat::ok', 'Boat::ok', 'b2').slice(1)],
     // Of two parts of one type it is about the one it reads.
     ['but on that of another part it does', 'part def E { attribute t : Real default = 20.0; } part def Boat { part e1 : E; part e2 : E; constraint ok { e1.t <= 50.0 } } part b1 : Boat; part b2 : Boat { part :>> e2 { attribute :>> t = 90.0; } }',
@@ -161,14 +247,135 @@ describe('a value that is only the one it starts with proves nothing of those it
     ['by a reference that is given another part', `part def L { attribute load : Real; } part l1 : L { attribute :>> load = 3.0; } part l2 : L { attribute :>> load = 9.0; }
       part def Tank { ref part r : L := l1; constraint c { r.load <= 5.0 } action fill { assign r := l2; } } part tank : Tank;`, NOW],
     ['by a flow of the whole', `attribute def V { attribute x : Real; } part def Pump { out attribute v : V { attribute :>> x = 9.0; } } part def Tank { in attribute v : V { attribute :>> x := 3.0; } constraint c { v.x <= 5.0 } }
-      part def Plant { part pump : Pump; part tank : Tank; flow pump.v to tank.v; } part plant : Plant;`, []],
+      part def Plant { part pump : Pump; part tank : Tank; flow pump.v to tank.v; } part plant : Plant;`, NOW],
     ['but not where another whole is given', WHOLE('constraint c { v.x <= 5.0 } action fill { assign w := v; }'), STILL],
   ]);
 });
 
 describe('what a name leads to is the thing whose value is read by it', () => {
   each([
-    ['or there is no word: a reference that is one of another part', `part def A0 { attribute x : Real default = 1.0; } part a : A0 { attribute :>> x = 5.0; } part def W { ref part r : A0; } part w : W { ref part :>> r ::> a; constraint ok { r.x <= 2.0 } }`,
-      [], { bounds: ['P::w.r.x'] }],
+    ['a reference that is another part', `part def A0 { attribute x : Real default = 1.0; } part a : A0 { attribute :>> x = 5.0; } part def W { ref part r : A0; } part w : W { ref part :>> r ::> a; constraint ok { r.x <= 2.0 } }`,
+      ['check: violated w::ok', 'smt: refuted w::ok', 'literal: refuted w::ok', ...['bounds', 'bounds asked'].flatMap((b) => ['min', 'max'].map((s) => `${b}: optimum ${s} 5`))], { bounds: ['P::w.r.x'] }],
+  ]);
+});
+
+/**
+ * A word that is weighed is weighed by further questions, and each of those has an exit too. `t` of an S is `a * 2.0` by default, and of s2
+ * it is 5: no S that has its default meets both, and s2 does.
+ */
+describe('a question that an exit asks comes to an end', () => {
+  const S = 'part def S { attribute a : Real; attribute t : Real default = a * 2.0; }';
+  const BOTH = 'requirement r1 { subject s : S; require constraint { s.a >= 10.0 } } requirement r2 { subject s : S; require constraint { s.t <= 5.0 } }';
+  const ALONE = 'part def S { attribute t : Real default = 20.0; } part s2 : S { attribute :>> t = 5.0; } requirement r { subject s : S; require constraint { s.t <= 5.0 } }';
+  const OF_S2 = ['check: satisfied', 'smt: proved', 'literal: holds-at-values'].flatMap((w) => ['r1', 'r2'].map((r) => `${w} ${r} in s2`));
+  const EXACTLY = (n: number): string[] => ['bounds', 'bounds asked'].flatMap((b) => [`${b}: optimum min ${n}`, `${b}: optimum max ${n}`]);
+  each([
+    ['where no one that has the default meets the set', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } ${BOTH}`,
+      [...OF_S2, 'free: proved r1 in s2', 'free: proved r2 in s2', ...EXACTLY(5)], { bounds: ['P::s2.t'], free: ['P::S::a'], solve: true }],
+    ['and where a flow comes beside it', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } part from : S; flow from from.a to s2.a; ${BOTH}`, [...OF_S2, ...EXACTLY(10)], { bounds: ['P::s2.a'] }],
+    ['where the numbers released leave it open', ALONE, ['check: violated r', 'check: satisfied r in s2', 'smt: refuted r', 'smt: proved r in s2', 'literal: refuted r', 'literal: holds-at-values r in s2', 'consistency: consistent S']],
+  ]);
+});
+
+/** No solver reads a text; the check does. And the one a requirement is about may have more than its type says. The words are by hand. */
+describe('whether requirements can hold together, with the numbers released and at the values', () => {
+  const P = (says: string): string => `part def P { attribute mode : String = "auto"; attribute x : Real; ${says} }`;
+  const r = 'requirement r { subject s : P; require constraint { s.x <= 3.0 } } satisfy r by p;';
+  const Q = 'part def Q { attribute load : Real default = 1.0; attribute rest : Real = 10.0 - load;';
+  const q = (says: string): string => `requirement r { subject s : Q { attribute :>> load = 50.0; } require constraint { ${says} } }`;
+  it.each([
+    ['beside a text the check finds true', `${P('assert constraint { x == 2.0 } assert constraint { mode == "auto" }')} part p : P; ${r}`, ['consistent', 'consistent']],
+    ['and in one condition with a number', `${P('assert constraint { x == 2.0 and mode == "auto" }')} part p : P; ${r}`, ['consistent', 'consistent']],
+    ['a text of the part itself, which is another', `${P('assert constraint { mode == "auto" }')} part p : P { attribute :>> mode = "manual"; } ${r}`, ['inconclusive', 'inconclusive']],
+    ['a text that is not the one asserted', `${P('assert constraint { mode == "manual" }')} part p : P; ${r}`, ['inconclusive', 'inconclusive']],
+    ['of a subject with a value of its own', `${Q} } ${q('s.rest <= 0.0')}`, ['consistent', 'consistent']],
+    ['which does not meet them', `${Q} } ${q('s.rest >= 0.0')}`, ['consistent', 'inconsistent']],
+    ['which its type forbids', `${Q} assert constraint { load <= 40.0 } } ${q('s.rest <= 0.0')}`, ['consistent', 'inconclusive']],
+  ])('%s', async (_name, body, words) => {
+    const { model } = await loadModelText(`package P0 { private import ScalarValues::*; ${body} }`, { fileName: 'm.sysml' });
+    asked = 0;
+    const said = [];
+    for (const withValues of [false, true]) said.push(...(await consistencyReport(model!, { withValues })).groups.map((g) => g.outcome));
+    expect(said).toEqual(words);
+  }, 60_000);
+});
+
+/** An E has 5.0 by default, which does not meet r. What a special has in its place is asked too, and that of a special of it. */
+describe('that no one of a type meets a set, where a special has another number', () => {
+  const E = 'part def E { attribute b : Real default = 5.0; } requirement r { subject e : E; require constraint { e.b >= 5.5 } }';
+  const G = 'part def G :> E { attribute :>> b default = 1.0; }';
+  it.each([
+    ['stands where that does not meet it either', 'part def G :> E { attribute :>> b = 1.0; }', 'inconsistent'],
+    ['nor one of it with another again', `${G} part def H :> G { attribute :>> b = 2.0; }`, 'inconsistent'],
+    ['beside what is asked of the special alone', 'part def G :> E { attribute :>> b = 1.0; } requirement r2 { subject g : G; require constraint { g.b >= 0.5 } }', 'inconsistent'],
+    ['is not said where it does', 'part def G :> E { attribute :>> b = 9.0; }', 'inconclusive'],
+    ['nor where a special of it does', `${G} part def H :> G { attribute :>> b = 9.0; }`, 'inconclusive'],
+    ['nor where a part does', `${G} part g : G { attribute :>> b = 9.0; }`, 'inconclusive'],
+    ['nor where one does by what its number is worked out from', 'part def G :> E { attribute c : Real default = 1.0; attribute :>> b = c; } part def H :> G { attribute :>> c = 9.0; }', 'inconclusive'],
+    ['nor where a flow gives it one that does', `part def G :> E { attribute :>> b default = 1.0; attribute a : Real = 9.0; flow from a to b; }`, 'inconclusive'],
+  ])('%s', async (_name, more, word) => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; ${E} ${more} }`, { fileName: 'm.sysml' });
+    asked = 0;
+    const { groups } = await consistencyReport(model!, { withValues: true });
+    expect(groups.find((g) => g.subject?.typeQualifiedName === 'P::E')?.outcome).toBe(word);
+  }, 60_000);
+});
+
+describe('what is asserted inside an asserted condition, or in a requirement a part has, is not left out in silence', () => {
+  each([
+    ['in a condition', 'part def Boat { attribute load : Real; assert constraint q { assert constraint { load <= 10.0 } load >= 0.0 } } part b2 : Boat;', [], { bounds: ['P::b2.load'] }],
+    ['in a requirement', 'part def Boat { attribute load : Real; assert constraint { load >= 1.0 } requirement q [1] { assert constraint { load <= 10.0 } } } part b2 : Boat;', [], { bounds: ['P::b2.load'] }],
+  ]);
+});
+
+describe('a number that is found is one its type has', () => {
+  const says = async (typed: string, asserts: string): Promise<boolean | undefined> => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; part def S { attribute n : ${typed}; ${asserts.split(',').map((a) => `assert constraint { ${a} }`).join(' ')} } part s : S; }`, { fileName: 'm.sysml' });
+    const { feasible, decided, values } = new ModelApi(model!).solveFeasible();
+    expect(decided && feasible && typed !== 'Real' && [...values.values()].some((v) => !Number.isInteger(v))).toBe(false);
+    return decided ? feasible : undefined;
+  };
+  it.each([['Integer', 'n > 1, n < 2'], ['Natural', 'n < 0'], ['Positive', 'n <= 0'], ['Integer', '2 * n == 3']])('no %s with %s', async (typed, asserts) => {
+    expect(await says(typed, asserts)).not.toBe(true);
+  }, 30_000);
+  it.each([['Integer', 'n > 1, n < 3'], ['Natural', 'n < 1'], ['Integer', '2 * n == 4'], ['Real', 'n > 1, n < 2']])('one %s with %s', async (typed, asserts) => {
+    expect(await says(typed, asserts)).toBe(true);
+  }, 30_000);
+});
+
+/** `ref part r : A = a { … }`: r is a, so a name in its body is a's. Read by its type, a proof stood on the default of A where a has 5. */
+describe('what is written in the body of a reference is said of the thing it is', () => {
+  const A = 'part def A { attribute x : Real default = 1.0; attribute y : Real = x + 1.0; attribute z : Real; } part a : A { attribute :>> x = 5.0; }';
+  const three = (words: [string, string, string], of: string): string[] => ['check', 'smt', 'literal'].map((c, k) => `${c}: ${words[k]} ${of}`);
+  const [NO, YES] = [['violated', 'refuted', 'refuted'], ['satisfied', 'proved', 'holds-at-values']] as [string, string, string][];
+  each([
+    ['a value, broken', `${A} ref part r : A = a { constraint ok { x <= 2.0 } }`, three(NO!, 'r::ok')],
+    ['a value, kept', `${A} ref part r : A = a { constraint ok { x >= 4.0 } }`, three(YES!, 'r::ok')],
+    ['a value worked out from it, which is not read there', `${A} ref part r : A = a { constraint ok { y == 2.0 } }`, []],
+    ['what it refers to', `${A} ref part r : A ::> a { constraint ok { x <= 2.0 } }`, three(NO!, 'r::ok')],
+    ['by a parameter of the constraint', `${A} ref part r : A = a { constraint ok { in m : Real = 2.0; x <= m } }`, three(NO!, 'r::ok')],
+    ['by one of a constraint definition', `constraint def C { in v : Real; v <= 2.0 } ${A} ref part r : A = a { constraint ok : C { in v = x; } }`, three(NO!, 'r::ok')],
+    ['through a binding in the body', `${A} ref part r : A = a { attribute k : Real; bind k = x; constraint ok { k <= 2.0 } }`, three(NO!, 'r::ok')],
+    ['through one of a value around it', `${A} attribute k : Real; ref part r : A = a { bind k = x; } constraint ok { k <= 2.0 }`, three(NO!, 'ok')],
+    ['of a part of it, and through a binding', `part def B { part p : A; } ${A} part b : B { part :>> p { attribute :>> x = 5.0; } } ref part r : B = b { attribute k : Real; bind k = p.x; constraint ok { k <= 2.0 } constraint has { p.x >= 4.0 } }
+      ref part s : B = b { part :>> p { constraint ok { x <= 2.0 } } }`,
+      [...['check: violated r::ok', 'check: satisfied r::has', 'check: violated s::«PartUsage»::ok'], ...['smt: refuted r::ok', 'smt: proved r::has', 'smt: refuted s::p::ok'], ...['literal: refuted r::ok', 'literal: holds-at-values r::has', 'literal: refuted s::p::ok']]],
+    ['no less where the body gives the name another value', `${A} ref part r : A = a { attribute :>> x = 2.0; constraint ok { x <= 2.0 } }`, []],
+    ['but not of a feature the body adds', `${A} ref part r : A = a { attribute k : Real = 1.0; constraint ok { k <= 2.0 } }`, three(YES!, 'r::ok')],
+    ['nor of one around it', `${A} attribute k : Real = 1.0; ref part r : A = a { constraint ok { k <= 2.0 } }`, three(YES!, 'r::ok')],
+    ['and by nothing where it is given none', `${A} ref part r : A { constraint ok { x <= 2.0 } }`, three(YES!, 'r::ok')],
+  ]);
+
+  // With what a says itself there is no such thing.
+  const L = 'part def L { attribute x : Real; }';
+  const LEFT = 'part left : L { assert constraint { x <= 1.0 } }';
+  const MEETS = 'requirement q { subject d : D; require constraint { d.z >= 1.0 } }';
+  const NONE = ['bounds', 'bounds asked'].flatMap((b) => ['min', 'max'].map((s) => `${b}: vacuous ${s}`));
+  each([
+    ['an assertion, in a type', `${L} part def D { ${LEFT} ref part r : L = left { assert constraint { x >= 2.0 } } attribute z : Real; } part d : D; ${MEETS}`, NONE, { bounds: ['P::d.z'] }],
+    ['an assertion, about a part of another', `${L} part def D { ${LEFT} attribute z : Real; } part d : D; ref part r : L = d.left { assert constraint { x >= 2.0 } } ${MEETS} satisfy q by d;`, NONE, { bounds: ['P::d.z'] }],
+    ['one that a binding makes the other', `${L} part def D { ${LEFT} ref part r : L { assert constraint { x >= 2.0 } } bind r = left; attribute z : Real; } ${MEETS}`, []],
+    // `consistency` releases the two numbers, and then there is one.
+    ['a value', `part def D { attribute x : Real; attribute z : Real; } part d : D { attribute :>> x = 5.0; } ref part r : D = d { attribute :>> x = 2.0; } ${MEETS} satisfy q by d;`, ['consistency: consistent D'], { bounds: ['P::d.z'] }],
   ]);
 });

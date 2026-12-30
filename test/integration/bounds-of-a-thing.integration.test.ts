@@ -310,7 +310,9 @@ it('a part of the package that is given another has what that one has', async ()
   // Where both say something of their own this tool reads neither by the other.
   await holds(`${T0} part own : T0 { attribute :>> load = 50.0; } part rest : T0 { assert constraint { free <= 0.5 } } bind own = rest;`, ['own.load, rest.load', ['open', 'open']]);
   await holds(`${T0} part 'p 1' : T0 { attribute :>> load = 50.0; } ref part r1 : T0 = 'p 1'; ref part r2 : T0 = r1; assert constraint { r1.free <= 40.0 }`, ['r2.load', [50, 50]], ['r2.free, r1.free', ['none', 40]]);
-  await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free, own.free, p1.free', ['open', 'open']], ['p2.free', ['none', 1]]);
+  await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free, own.free, p1.free', ['open', 'open']], ['p2.free', ['open', 'open']]);
+  // With the two in a list it is not told which one the body of `own` is about; without the list it is not p2.
+  await holds(`${T0} part p1 : T0; part p2 : T0; ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['own.free, p1.free', ['open', 'open']], ['p2.free', ['none', 1]]);
 }, 60_000);
 
 describe('a binding that names a value by its type', () => {
@@ -337,7 +339,7 @@ describe('a binding that names a value by its type', () => {
   it('leaves what is asked of one of a type as it is, where it joins the parts of a rig', async () => {
     const RIG = 'part def Supply { attribute level : Real = 12.0; } part def Sink { attribute level : Real = 12.0; } part def Rig { part supply : Supply; part sink : Sink; bind Supply::level = Sink::level; } requirement def Top { subject sys : Rig; require constraint { sys.sink.level >= 1.0 } }';
     await holds(`${RIG} requirement def Good { subject k : Sink; require constraint { k.level >= 2.0 } } satisfy Top by Rig; satisfy Good by Rig::sink;`, ['P::Sink::level', [12, 12], REQ]);
-    await holds(`${RIG} requirement def Bad { subject k : Sink; require constraint { k.level <= 5.0 } } satisfy Top by Rig; satisfy Bad by Rig::sink;`, ['P::Rig::sink::level', ['open', 'open'], REQ], ['P::Sink::level', [12, 12], REQ], ['P::Rig::sink::level', [12, 12]]);
+    await holds(`${RIG} requirement def Bad { subject k : Sink; require constraint { k.level <= 5.0 } } satisfy Top by Rig; satisfy Bad by Rig::sink;`, ['P::Rig::sink::level', ['vacuous', 'vacuous'], REQ], ['P::Sink::level', [12, 12], REQ], ['P::Rig::sink::level', [12, 12]]);
   }, 60_000);
 });
 
@@ -535,6 +537,14 @@ describe('a number it reads of another is what that one has, or nothing', () => 
     await holds(`${G} attribute z : Real = NumericalFunctions::max(4.0, 5.0); bind g.w = z; ${H}`, OPEN);
     // By a value that is limited itself, no sum can be met.
     await holds(`part def D { attribute w : Real; attribute u : Real; assert constraint { u >= 100.0 } assert constraint { NumericalFunctions::max(w, 1.0) + u <= 5.0 } } part g : D { attribute :>> w = 3.0; } ${H}`, OPEN);
+  }, 120_000);
+  it('and a type is found by its name with its package and without', () =>
+    holds('part def D { attribute w : Real; assert constraint { w <= 3.0 } } part def G { part d : D; } part g : G;', ['P::D.w, P::D::w, D.w, D::w, G.d.w, G::d::w, P::G::d.w, g.d.w', ['none', 3]]), 60_000);
+  it('and by a path it is the same as by a name: what a redefined reference refers to is not read', async () => {
+    const ALL = 'w2.r.y, P::w2.r.y, P::w2::r.y, P::w2::r::y';
+    // `= a` is so of every W, and `= b` beside it says otherwise: only a default gives way.
+    for (const says of ['default = a', '= a']) for (const it of ['ref part :>> r ::> b;', 'ref part :>> r : A;', 'ref part :>> r = b;'])
+      await holds(`part def A { attribute y : Real default = 7.0; } part def W { ref part r : A ${says}; } part a : A; part b : A { attribute :>> y = 4.0; } part w2 : W { ${it} }`, [ALL, it.includes('=') && says.startsWith('default') ? [4, 4] : ['open', 'open']]);
   }, 120_000);
   it('or it is open, where there can be no such g, or that is not known; and who else reads it is no matter', async () => {
     for (const says of ['a >= 2.0 } assert constraint { a <= 1.0', 'NumericalFunctions::max(a, 1.0) <= 0.5']) {

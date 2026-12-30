@@ -132,7 +132,7 @@ import {
   type ScopedStaleness,
 } from '../api/evidence';
 import { collapsedText } from '../text/visible-text';
-import { askedReadingSteps, satisfiedByStrangers } from '../semantics/asked-of';
+import { askedReadingSteps, isAskedElsewhere, satisfiedByStrangers } from '../semantics/asked-of';
 import type { Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { answerOfConstraint } from '../semantics/answer';
@@ -1841,7 +1841,7 @@ const constraintViolation: ValidationRule = {
       if (kind !== undefined && (el.attrs.implicit !== true || check.instances !== undefined)) kinds.set(el.id, [...(kinds.get(el.id) ?? []), kind]);
       if (check.result === 'violated') {
         out.push({ ...mk(check.message, el.id, 'warning'), ...answerOfCheck(check) });
-      } else if (check.result === 'unknown') {
+      } else if (check.result === 'unknown' && !isAskedElsewhere(check)) {
         const verdict = decided.get(check.id);
         const { message, severity } = unknownFinding(check, verdict);
         out.push({

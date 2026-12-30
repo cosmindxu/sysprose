@@ -648,10 +648,11 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     }
 
     // Node effect against the value store (assignment / accept / send / loop).
-    // What a loop or an `if` with a name leaves in its features is read by their path (`a.k`), as any step's.
+    // What a loop or an `if` with a name, its own or the one of the step it redefines, leaves in its features is read by their path
+    // (`a.k`), as any step's.
     // So is what one that does nothing gives, where it stands in the place of another: `s1.o` is the 5 of `action :>> s1 { out :>> o := 5; }`.
     const subId = subBehaviorOf(model, el);
-    const holds = runsItsBody(el) ? el.declaredName !== undefined || !isLoopNode(el) : subId === undefined && el.eClass === 'ActionUsage' && (redefinedClosure(model, el).length > 0 || [...valuesOf(model, el).values()].some((f) => worksOutItsStart(model, f)));
+    const holds = runsItsBody(el) ? effectiveNameOf(model, el) !== undefined || !isLoopNode(el) : subId === undefined && el.eClass === 'ActionUsage' && (redefinedClosure(model, el).length > 0 || [...valuesOf(model, el).values()].some((f) => worksOutItsStart(model, f)));
     const part = holds && runsItsBody(el) ? bodyNow(model, el, valueStore, scope) : undefined;
     const has = part === undefined ? valuesOf(model, el) : ownOf(model, el, part);
     const who = part === undefined ? el : (isLoopNode(el) ? undefined : bodyAction(model, part)) ?? el;
@@ -1277,7 +1278,7 @@ function runBody(
   const met = unorderedPair(model, body.filter((c) => isActionNode(c) && c.eClass !== 'TransitionUsage' && mayAct(model, c)), order, scope);
   if (met !== undefined) return `${met.map(stepLabel).join(' and ')} in ${here}: one changes a value the other reads or changes, and nothing in the text puts one before the other (SysML v2 §7.17.2), so ${here} was not run`;
   for (const stmt of body) {
-    if (runsItsBody(stmt) && stmt.declaredName !== undefined && valuesOf(model, stmt).size > 0) return `${stmt.declaredName} in ${here} is ${isLoopNode(stmt) ? 'a loop' : 'an `if`'} with features of its own, which this run does not keep inside a branch or a loop`;
+    if (runsItsBody(stmt) && effectiveNameOf(model, stmt) !== undefined && valuesOf(model, stmt).size > 0) return `${effectiveNameOf(model, stmt)} in ${here} is ${isLoopNode(stmt) ? 'a loop' : 'an `if`'} with features of its own, which this run does not keep inside a branch or a loop`;
     if (isStoredLoop(stmt)) return `${stmt.declaredName ?? 'a loop'}: ${STORED_LOOP}`;
     const other = otherStatement(model, stmt);
     if (other !== undefined) return `${otherStatementSaid(model, stmt, other)}, so ${here} was not run past it`;

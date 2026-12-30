@@ -574,7 +574,7 @@ function cacheFor(model: Model): RegionCache {
   return fresh;
 }
 
-const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, storedOf: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, starting: () => undefined, nameOf: () => undefined, isA: () => false, among: () => false, single: () => false, facetsOf: () => ({}) });
+const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, storedOf: () => undefined, unitRead: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, starting: () => undefined, nameOf: () => undefined, isA: () => false, among: () => false, single: () => false, facetsOf: () => ({}) });
 
 /** The value scope a region's guards and effects are evaluated in. */
 export function regionScope(model: Model, regionId: ElementId): RunScope {

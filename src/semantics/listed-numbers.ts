@@ -21,6 +21,12 @@ function numbersOf(model: Model, of: ElementRecord): number[] | undefined {
   return numbers.length === 0 || numbers.length < literals.length ? undefined : numbers;
 }
 
+/** Is `f` one of an enumeration whose numbers are read? */
+export function isListedNumber(model: Model, f: ElementRecord): boolean {
+  const of = enumerationOf(model, f);
+  return of !== undefined && numbersOf(model, of) !== undefined;
+}
+
 /** For each value `rows` read that is one of an enumeration of numbers, a row that says which there are; refused where they are not read. */
 export function listedNumberRows(model: Model, rows: readonly Obligation[]): Obligation[] {
   const values = new Map<string, { v: ContractVariable; sort: Obligation['sortPerVar'][string] }>();

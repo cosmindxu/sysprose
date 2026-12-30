@@ -42,7 +42,6 @@ import {
   encodeVariables,
   encodeVariablesOf,
   exactNumeral,
-  exactRationalOfDouble,
   notTerm,
   numeralRational,
   scaleRational,
@@ -201,20 +200,22 @@ describe('numerals are exact rationals: the decimal written, or a double’s own
     });
   });
 
-  it('reads a numeral written past 15 significant digits as the double it parses to', () => {
+  it('reads a numeral written past 15 significant digits as the decimal written, too', () => {
     // `0.29999999999999999` and `0.3` are one double, which prints as `0.3`.
     // Read as that print, the numeral was three tenths beside decimals, and
-    // `0.1 + 0.2 <= 0.29999999999999999` was PROVED. It is the double: the
-    // number every binary64 surface holds, never a third number.
+    // `0.1 + 0.2 <= 0.29999999999999999` was PROVED. Read as the double, it was
+    // another number than a value that writes it: `t > 1234567.123456789` was
+    // PROVED of `t = 1234567.123456789`.
+    const NEARLY = '(/ 29999999999999999.0 100000000000000000.0)';
     expect(parseExpr('0.29999999999999999')).toEqual({ kind: 'num', value: 0.3, text: '0.29999999999999999' });
     expect(parseExpr('0.3')).toEqual({ kind: 'num', value: 0.3 });
     expect(encode('x <= 0.29999999999999999', [v('x')])).toMatchObject({
       ok: true,
-      term: `(<= |P::x| ${exactNumeral(0.3)})`,
+      term: `(<= |P::x| ${NEARLY})`,
     });
     expect(encode('x <= 0.3', [v('x')])).toMatchObject({ ok: true, term: '(<= |P::x| (/ 3.0 10.0))' });
     const long = encode('x == 0.12345678901234567891', [v('x')]);
-    expect(long.ok && long.term).toBe(`(= |P::x| ${exactNumeral(0.12345678901234568)})`);
+    expect(long.ok && long.term).toBe('(= |P::x| (/ 12345678901234567891.0 100000000000000000000.0))');
     // A `[unit]` literal's magnitude and an author's value text, by the same rule.
     const lowered = {
       kind: 'binary' as const,
@@ -222,8 +223,13 @@ describe('numerals are exact rationals: the decimal written, or a double’s own
       left: parseExpr('x'),
       right: { kind: 'num' as const, value: 0.3, literal: { magnitude: '0.29999999999999999', factor: 1 } },
     };
-    expect(encodeRelation(lowered, [v('x')])).toMatchObject({ ok: true, term: `(<= |P::x| ${exactNumeral(0.3)})` });
-    expect(valueTextNumeral('0.29999999999999999')).toEqual({ ok: true, text: exactNumeral(0.3) });
+    expect(encodeRelation(lowered, [v('x')])).toMatchObject({ ok: true, term: `(<= |P::x| ${NEARLY})` });
+    expect(valueTextNumeral('0.29999999999999999')).toEqual({ ok: true, text: NEARLY });
+    // A value that keeps no text is the decimal its double prints, and that is the same number.
+    const kept = encodeRelation({ kind: 'binary', op: '==', left: parseExpr('x'), right: { kind: 'num', value: 1234567.123456789 } }, [v('x')]);
+    expect(encode('x == 1234567.123456789', [v('x')])).toEqual(kept);
+    // A power of ten the double does not hold is not written out.
+    expect(numeralRational({ kind: 'num', value: 0, text: '1.2345678901234567e-999999999' })).toEqual(decimalRational('0'));
   });
 });
 
@@ -1171,7 +1177,7 @@ describe('every numeral is its decimal, in every proof context', () => {
     expect(encode('x <= 0.2', [v('x')])).toMatchObject({ ok: true, term: '(<= |P::x| (/ 1.0 5.0))' });
   });
 
-  it('reads a value written past 15 digits as the double, in its axiom as in a body', async () => {
+  it('reads a value written past 15 digits as that decimal, in its axiom as in a body', async () => {
     // The axiom once read the double's print (`m == 0.3`) and the `[unit]`
     // literal its text, so `m == 0.30000000000000001 [kg]` beside the value
     // that states it was called INCONSISTENT.
@@ -1187,9 +1193,9 @@ describe('every numeral is its decimal, in every proof context', () => {
       const r = encodeRelation(row.node!, encodeVariables(row.vars, row.sortPerVar, { scaled: row.scaled }));
       return r.ok ? r.term : `refused: ${r.refusal.reason}`;
     };
-    expect(termOf('L::m')).toBe(`(= |L::m| ${exactNumeral(0.3)})`);
-    expect(termOf('L::e')).toBe(`(= |L::m| ${exactNumeral(0.3)})`);
-    expect(termOf('L::f')).toBe(`(= |L::f| ${exactNumeral(0.1)})`);
+    expect(termOf('L::m')).toBe('(= |L::m| (/ 30000000000000001.0 100000000000000000.0))');
+    expect(termOf('L::e')).toBe('(= |L::m| (/ 30000000000000001.0 100000000000000000.0))');
+    expect(termOf('L::f')).toBe('(= |L::f| (/ 10000000000000001.0 100000000000000000.0))');
     // And the axiom is labelled with what the file says, not with the print.
     expect([rowOf('L::m').expression, rowOf('L::f').expression]).toEqual([
       'm == 0.30000000000000001',
@@ -1213,15 +1219,15 @@ describe('the point evaluators read a numeral, a unit and a witness as the encod
   it('reads a numeral as the rational `numeral` writes', () => {
     expect(numeralRational(parseExpr('0.1') as never)).toEqual(r(1n, 10n));
     expect(numeralRational(parseExpr('18.5') as never)).toEqual(r(185n, 10n));
-    // Past 15 significant digits, the double itself — the encoder's reading.
-    expect(numeralRational(parseExpr('0.29999999999999999') as never)).toEqual(exactRationalOfDouble(0.3));
+    // Past 15 significant digits as well, by its text.
+    expect(numeralRational(parseExpr('0.29999999999999999') as never)).toEqual(r(29999999999999999n, 100000000000000000n));
     // A lowered `[unit]` literal is its magnitude times the unit's factor.
     expect(numeralRational({ kind: 'num', value: 0.001, literal: { magnitude: '1.0', factor: 0.001 } })).toEqual(
       r(10n, 10000n),
     );
     expect(numeralRational({ kind: 'num', value: Number.NaN })).toBeUndefined();
     // A stated value reads its lexeme by the same rule.
-    expect(statedRational(0.1, '0.10000000000000001')).toEqual(exactRationalOfDouble(0.1));
+    expect(statedRational(0.1, '0.10000000000000001')).toEqual(r(10000000000000001n, 100000000000000000n));
     expect(statedRational(0.1, '0.1')).toEqual(r(1n, 10n));
     expect(statedRational(0.1, undefined)).toEqual(r(1n, 10n));
   });

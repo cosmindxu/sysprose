@@ -89,6 +89,30 @@ function plainPath(model: Model, r: ElementRecord, text: string): string | undef
   return either.size === 1 && one !== undefined ? plainPath(model, r, one) : undefined;
 }
 
+/**
+ * The reading `model` with each `ref part q : C ::> b;` given b: a reference that refers to b is b, as `ref part q : C = b;`
+ * is, and its type says only what b has to be. Read by its type, q had what a C has by default beside b's own values. One without a type
+ * is not read ({@link ./defining-equation}), nor is one there may be none or several of.
+ */
+export function referencesPutIn(model: Model): Model {
+  const isOneOf = (f: ElementRecord): boolean => isAlways(model, f) && [f, ...redefinedClosure(model, f)].every((g) => g.attrs.value === undefined && g.attrs.isVariation !== true && g.attrs.isVariant !== true);
+  const given = new Map<ElementId, { value: string }>();
+  // What it refers to is said by the value then, and not a second time by the `::>`.
+  const said = new Map<ElementId, readonly ElementId[]>();
+  for (const r of model.ofKind('ReferenceSubsetting')) {
+    const [q, b] = [model.get(r.source?.[0] ?? r.ownerId ?? ''), model.get(r.target?.[0] ?? '')];
+    if (r.attrs.isLibrary === true || q === undefined || b === undefined || q.attrs.isRef !== true || q.attrs.isEnd === true || !STEP_KINDS.has(q.eClass) || !STEP_KINDS.has(b.eClass)) continue;
+    if (model.typesOf(q.id).length === 0 || !isOneOf(q) || !isAlways(model, b)) continue;
+    const name = effectiveNameOf(model, b);
+    const is = (text: string): boolean => resolveFullName(model, text, q.ownerId, { exclude: q.id })?.id === b.id;
+    const text = typeof r.attrs.chain === 'string' ? r.attrs.chain : [name === undefined ? '' : quote(name), effectiveQualifiedName(model, b.id)].find((t) => t !== '' && is(t));
+    if (text === undefined) continue;
+    given.set(q.id, { value: text });
+    said.set(r.id, []);
+  }
+  return given.size === 0 ? model : model.readingWith(given, said);
+}
+
 /** What `node` may give, by its conditions: the text of each that is a name, and `undefined` for any other. */
 function outcomes(node: ExprNode | undefined): (string | undefined)[] {
   if (node?.kind === 'if') return [...outcomes(node.then), ...outcomes(node.else)];

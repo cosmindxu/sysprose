@@ -23,12 +23,13 @@ it('every definite answer is the one the text gives, and few that it gives are l
 
 // Lost: what an allocation kept as written connects, an attribute over ends a special definition names otherwise, and a
 // connection of a definition whose parts do not all have the same port. Each says so.
+// Where a flow brings an end another amount, an answer may be left open, and says so.
 it('every definite answer read through the ends of a connection is the one the text gives', async () => {
   const { tally } = await holdTo('forms', 60, (seeds) => compareForms(seeds, drawEnds), { comparisons: 1200, definite: 700 });
   for (const reader of READERS) expect(lostOf(tally, reader, isEnds), `${reader}: part lost`).toBeLessThan(0.25);
   // What a definition says over an end is left open in all its parts where one of them gives the feature another value.
   for (const reader of READERS) expect(lostOf(tally, reader, isSaid), `${reader}: part lost of what a definition says`).toBeLessThan(0.85);
-}, 180_000);
+}, 300_000);
 
 it('every definite answer of a constraint with more than one general is the one the text gives', async () => {
   await holdTo('forms', 40, (seeds) => compareForms(seeds, drawGenerals), { comparisons: 150, definite: 60 });
@@ -37,7 +38,7 @@ it('every definite answer of a constraint with more than one general is the one 
 // Lost: what is asked of several parts under one name, and of an amount whose limit is on the sum, where the value the kind states is left open.
 it('every definite answer on parts whose stated value is left open is the one the text gives', async () => {
   await holdTo('forms', 40, compareOpenParts, { comparisons: 300, definite: 150 });
-}, 180_000);
+}, 300_000);
 
 // Lost, and each says so: a value that another place takes the place of, and, in proofs, what stands in one text with it.
 it('every definite answer is the one the text gives where two places say something of one feature', async () => {

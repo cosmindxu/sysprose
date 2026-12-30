@@ -29,7 +29,7 @@ import {
   type ElementId,
   type ElementRecord,
 } from '@core/index';
-import { childNamed, definitionNotPackage, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
+import { childNamed, definitionNotPackage, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling, type ResolveFullNameOptions } from '@semantics/bind';
 import { refSegments } from '@core/names';
 import { escaped } from '@core/strings';
 import { NAME } from '@semantics/expression-tokens';
@@ -1353,9 +1353,11 @@ function bodyMembers(model: Model, el: ElementRecord): ElementRecord[] {
 }
 
 const framesConcern = (c: ElementRecord): boolean => c.attrs.requirementRole === 'frame' && c.attrs.declares === 'concern';
-/** `frame`, with its visibility, before a concern that was declared where it is framed (`frame concern c;`). */
+/** `frame`, with its visibility, before a concern that was declared where it is framed (`frame concern c;`): the one next before it. */
 function framePrefix(model: Model, el: ElementRecord): string[] {
-  const frame = el.attrs.framed === true && el.ownerId !== null ? model.children(el.ownerId).find(framesConcern) : undefined;
+  if (el.attrs.framed !== true || el.ownerId === null) return [];
+  const beside = model.children(el.ownerId);
+  const frame = beside.slice(0, beside.findIndex((c) => c.id === el.id)).reverse().find(framesConcern);
   return frame === undefined ? [] : [...visibilityPrefix(frame), 'frame'];
 }
 
@@ -1476,8 +1478,10 @@ function naryListEnds(model: Model, el: ElementRecord): string[] | undefined {
   for (const e of ends) {
     const rel = model.relationshipsFrom(e.id).filter((r) => r.eClass === 'ReferenceSubsetting');
     let ref: string | undefined;
-    if (rel.length === 1 && typeof rel[0]!.attrs.chain === 'string' && rel[0]!.attrs.chain !== '') {
-      ref = rel[0]!.attrs.chain;
+    const [chain, to] = [rel[0]?.attrs.chain, rel[0]?.target?.[0]];
+    // The words an end was written by are kept while they lead to what it joins.
+    if (rel.length === 1 && typeof chain === 'string' && chain !== '' && (to === undefined || isOrCopies(model, resolveFullName(model, chain, el.ownerId, { exclude: e.id }), to))) {
+      ref = chain;
     } else if (rel.length === 1 && rel[0]!.target?.[0]) {
       try {
         ref = refTo(model, rel[0]!.target[0], el.ownerId, undefined, 'chain');
@@ -1902,14 +1906,14 @@ function controlNodeLine(model: Model, el: ElementRecord, indent: number): strin
  * Given the candidate spelling and the scope it will be read from, it answers
  * the element that spelling denotes — or undefined.
  */
-type RefResolver = (simple: string, scopeOwnerId: ElementId | null) => ElementRecord | undefined;
+type RefResolver = (simple: string, scopeOwnerId: ElementId | null, opts?: ResolveFullNameOptions) => ElementRecord | undefined;
 
 /**
  * The resolver for one specialization-family relationship, mirroring
  * `Mapper.resolveSpecTarget` exactly — that symmetry IS the round-trip
  * guarantee, so the two must be changed together.
  */
-function specResolver(model: Model, relClass: string, sourceId: ElementId): RefResolver {
+export function specResolver(model: Model, relClass: string, sourceId: ElementId): RefResolver {
   // A simple name the rule answers by the ORDER of the owner's generals is no spelling of the feature it answers with:
   // the file it is saved in may order them otherwise (`redefinitionNameIsOrderDependent`), so it is spelled by its path.
   if (relClass === 'Redefinition') {
@@ -1924,8 +1928,8 @@ function specResolver(model: Model, relClass: string, sourceId: ElementId): RefR
   const exclude = op === ':' || op === '::>' ? { exclude: sourceId } : {};
   const current = op === ':' ? {} : { current: true };
   const types = relClass === 'FeatureTyping' || relClass === 'Subclassification';
-  return (simple, scope) => {
-    const hit = resolveFullName(model, simple, scope, { ...exclude, ...current });
+  return (simple, scope, opts) => {
+    const hit = resolveFullName(model, simple, scope, { ...exclude, ...current, ...opts });
     return types ? definitionNotPackage(model, simple, scope, hit) : hit;
   };
 }

@@ -42,6 +42,8 @@ import {
   hiddenByName,
   inheritedNameClashes,
   maskedByName,
+  bodyOf,
+  featuresSaid,
   ownFeatures,
   redefinedClosure,
   subjectTypeOf,
@@ -620,7 +622,7 @@ export class DefiningEquations {
     if (!hit) {
       // A `satisfy R by x` is a context with R's features ({@link satisfaction}), and with what it says of them in its own body.
       const satisfied = this.satisfaction(contextId);
-      hit = satisfied ? effectiveFeatures(this.model, satisfied.requirement.id, ownFeatures(this.model, contextId)) : effectiveFeatures(this.model, contextId);
+      hit = satisfied ? effectiveFeatures(this.model, satisfied.requirement.id, featuresSaid(this.model, contextId)) : effectiveFeatures(this.model, contextId);
       this.effective.set(contextId, hit);
     }
     return hit;
@@ -870,7 +872,7 @@ export class DefiningEquations {
 
   /** What tells the usage of a requirement that `satisfy r by p { … }` says more of from the others p has of r: `#2`, or nothing where there is one. */
   private usageNumberOf(satisfyId: ElementId, { requirement, satisfier }: { requirement: ElementRecord; satisfier: ElementRecord }): string {
-    if (ownFeatures(this.model, satisfyId).length === 0) return '';
+    if (featuresSaid(this.model, satisfyId).length === 0) return '';
     const same = [...this.satisfying!].filter(([, s]) => s.requirement === requirement && s.satisfier === satisfier).map(([id]) => id);
     return same.length > 1 ? `#${same.indexOf(satisfyId) + 1}` : '';
   }
@@ -1431,7 +1433,7 @@ export class DefiningEquations {
     // A `satisfy r by h` is a context with r's features: r's names are answered where r writes them, never by h. What it says in its
     // own body is written there, and names what is around it.
     const satisfied = this.satisfaction(contextId);
-    if (satisfied && ownFeatures(this.model, contextId).length === 0) {
+    if (satisfied && featuresSaid(this.model, contextId).length === 0) {
       const theirs = this.lexicalNames(satisfied.requirement.id);
       this.lexical.set(contextId, theirs);
       return theirs;
@@ -3488,7 +3490,8 @@ export class DefiningEquations {
   clashesIn(contextId: ElementId): ReadonlyMap<string, NameClash> {
     let out = this.clashes.get(contextId);
     if (!out) {
-      out = new Map(this.inheritedClashes(contextId));
+      const inherited = this.inheritedClashes(contextId);
+      out = inherited.size > 0 ? new Map(inherited) : new Map();
       const own = this.byName(contextId);
       const transparent = (f: ElementRecord): boolean => f.ownerId === contextId && statesNothing(this.model, f);
       if ([...own.values()].some(transparent)) {
@@ -4083,6 +4086,9 @@ export class DefiningEquations {
         const satisfied = this.satisfaction(x.id);
         if (satisfied) {
           for (const g of [satisfied.requirement, ...generalizationsOf(this.model, satisfied.requirement.id)]) add(g, x);
+          // And what the body it has says, where that is written in another.
+          const body = bodyOf(this.model, x.id);
+          if (body !== x.id && this.model.has(body)) add(this.model.require(body), x);
           continue;
         }
         if (!isUsage(x.eClass) && !isDefinition(x.eClass)) continue;
@@ -4103,7 +4109,7 @@ export class DefiningEquations {
     if (!satisfied) return this.qualifiedNameOf(contextId);
     const by = this.subjectInstance(contextId)?.instance ?? this.qualifiedNameOf(satisfied.satisfier.id);
     // One that says more in its body asks that of the same part, beside what others ask of it.
-    if (ownFeatures(this.model, contextId).length === 0) return by;
+    if (featuresSaid(this.model, contextId).length === 0) return by;
     return `${by} (${this.qualifiedNameOf(contextId).split('::').at(-1)!.replace(/[«»]/g, '')})`;
   }
 
@@ -4329,6 +4335,7 @@ export class DefiningEquations {
     const reads = this.boundReads(owner, names);
     const ownBound = reads.size > 0 ? bindingReadingIn(this.model, owner, owner, reads) : undefined;
     const ownPlain = reads.size > 0 ? bindingReadingIn(this.model, owner, owner, reads, false) : undefined;
+    const joined = ownBound !== undefined ? this.pathsJoinedTo(owner, names) : [];
     const out: ElementRecord[] = [];
     /** The element each listed reading key was first listed by, for a definition's takeover (below). */
     const readingsFirst = new Map<string, ElementId>();
@@ -4375,12 +4382,18 @@ export class DefiningEquations {
     // A binding's own row is the pair its two ends state (`bindingConflicts`): no value a binding gives lists a context for it.
     const relation = this.model.get(el.id);
     const relationIsBinding = relation !== undefined && isBindingConnector(relation);
+    const isSaidElsewhere = this.model.get(owner)?.attrs.isInPlaces === true;
     for (const x of contexts) {
       if (x.id === owner || x.id === el.id) continue;
       const all = this.scope(x.id, 'all');
       const value = this.scope(x.id, 'value');
       let changed = false;
       const reading: string[] = [];
+      // What the body says of a `satisfy` that is asked at the places it names is read there, and nowhere as it is written.
+      if (isSaidElsewhere) {
+        changed = true;
+        reading.push(`at~${x.id}`);
+      }
       // A `satisfy`, or a requirement usage whose subject a value binds, read
       // at the values of the element it is written in where an instance of
       // that element reads its satisfier otherwise ({@link
@@ -4410,7 +4423,16 @@ export class DefiningEquations {
         changed = true;
         reading.push(`subsetting~${x.id}`);
       }
-      for (const n of names) {
+      // What a binding joins to a name gives it its value, and is asked too where the bindings of the context say nothing of it: those
+      // of a `satisfy` are the requirement's own, over the subject's type, and with `bind reach = rail.len` its `s.reach` was read
+      // alike for every satisfier, whatever length one gives its rail.
+      const bound = ownBound !== undefined ? bindingReadingIn(this.model, owner, x.id, reads) : undefined;
+      // And a binding the requirement writes itself, `bind m = s.load;`, is stated of each it is asked of: there is an `m` for each.
+      if (relationIsBinding && this.satisfaction(x.id) !== undefined) {
+        changed = true;
+        reading.push(`bound~${x.id}`);
+      }
+      for (const n of ownBound !== undefined && bound === ownBound ? [...names, ...joined] : names) {
         const idT = ownAll.get(n);
         if (idT === undefined) continue;
         // The name as the context spells it (Q's `p.x` is q's `pp.x` over `part pp :>> p`, {@link respelledIn}):
@@ -4500,7 +4522,6 @@ export class DefiningEquations {
       // by the features it joins (`plain`), or by what a member reads there.
       let listed = false;
       if (ownBound !== undefined) {
-        const bound = bindingReadingIn(this.model, owner, x.id, reads);
         const byFeature = bindingReadingIn(this.model, owner, x.id, reads, false);
         const key = [...reading, byFeature ?? ''].join(' ');
         if (changed || byFeature !== ownPlain) apart.add(x.id);
@@ -4633,6 +4654,18 @@ export class DefiningEquations {
       }
     }
     return { listed: out, plain, apart, keys };
+  }
+
+  /** The other paths a binding joins, in the context `contextId`, to one of `names`. */
+  private pathsJoinedTo(contextId: ElementId, names: readonly string[]): string[] {
+    const own = bindingEnds(this.model).readings.get(contextId);
+    const members = indexOf(this.model).members.get(contextId);
+    const out = new Set<string>();
+    for (const n of names) {
+      const at = own?.get(n);
+      for (const path of (at && members?.get(at.component)) ?? []) if (!names.includes(path)) out.add(path);
+    }
+    return [...out];
   }
 
   /**
@@ -5025,20 +5058,29 @@ export class DefiningEquations {
     return this.satisfaction(contextId)?.requirement.id ?? contextId;
   }
 
-  /** The clauses of the requirement a context asks for: all of them, wherever they are written, but those it redefines. */
+  /**
+   * The clauses of the requirement a context asks for: all of them, wherever they are written, but those it redefines. A `satisfy` is a
+   * requirement usage of its own (SysML v2 7.21.4), so what its body requires and assumes is among them.
+   */
   clausesAt(contextId: ElementId): readonly ReadClause[] {
     const asked = this.askedAt(contextId);
     const gone = this.redefinedAt(contextId);
-    return [asked, ...generalizationsOf(this.model, asked).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)]
+    return [asked, ...generalizationsOf(this.model, asked).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id), ...(asked === contextId ? [] : [bodyOf(this.model, contextId)])]
       .flatMap((id) => this.clausesIn(id))
       .filter((c) => !gone.has(c.said.through[0]?.id ?? c.el.id));
+  }
+
+  /** Is `c` one of the clauses that the body of the satisfaction `contextId` adds to its requirement? */
+  addsItself(contextId: ElementId, c: ReadClause): boolean {
+    return c.el.ownerId === bodyOf(this.model, contextId) && this.satisfaction(contextId) !== undefined;
   }
 
   private redefinedAt(contextId: ElementId): ReadonlySet<ElementId> {
     const asked = this.askedAt(contextId);
     let hit = this.redefinedClauses.get(asked);
     if (hit === undefined) this.redefinedClauses.set(asked, (hit = redefinedFor(this.model, this.model.require(asked))));
-    return hit;
+    const own = asked === contextId ? [] : featuresSaid(this.model, contextId).flatMap((f) => redefinedClosure(this.model, f).map((g) => g.id));
+    return own.length === 0 ? hit : new Set([...hit, ...own]);
   }
 
   /**
@@ -5081,7 +5123,8 @@ export class DefiningEquations {
       for (const id of reads) {
         const met = overCap.get(id);
         if (met !== undefined) return { pastCap: met };
-        if (unread.has(id) && !this.isBoundOfOthers(contextId, id)) return { pastCap: 'outside' };
+        const writers = unread.get(id);
+        if (writers !== undefined && !this.isBoundOfOthers(contextId, id) && !this.isReadInItsType(contextId, writers)) return { pastCap: 'outside' };
       }
     }
     const seen = new Set<ElementId>();
@@ -5118,6 +5161,19 @@ export class DefiningEquations {
     return !model.all().some((el) => el.attrs.isLibrary !== true && (el.eClass === 'BindingConnectorAsUsage'
       ? model.ancestors(el.id).some((a) => types.has(a.id))
       : isThing(el) && [...this.denote(el.id).values()].some((d) => d.feature.id === id)));
+  }
+
+  /**
+   * Is `contextId` about the one more of a type that a question puts beside the model, or about a part of it, and is each of the bindings
+   * written in that type, or in what it specialises: `bind Bus::level = Supply::level;` in a rig, by the names of the types? That one
+   * has what its type has and nothing else, so what is read in the type is read in it.
+   */
+  private isReadInItsType(contextId: ElementId, writers: ReadonlySet<ElementId>): boolean {
+    const { model } = this;
+    const one = model.get(String(model.require(contextId).attrs.askedThing ?? contextId));
+    if (one?.attrs.asked !== true || !isUsage(one.eClass)) return false;
+    const types = new Set(generalizationsOf(model, one.id).map((g) => g.id));
+    return [...writers].every((w) => types.has(w));
   }
 
   /**
@@ -6282,9 +6338,9 @@ interface BindingEnds {
    * The ends of the bindings read in a context where one of their ends is no
    * feature this tool finds ({@link heldDefaults}) — held as past a cap, and
    * read for no one instance ({@link boundPartnerSafe}, {@link
-   * DefiningEquations.boundAbove}): per binding, not model-wide.
+   * DefiningEquations.boundAbove}): per binding, not model-wide. Each with what these bindings are written in.
    */
-  unread: ReadonlySet<ElementId>;
+  unread: ReadonlyMap<ElementId, ReadonlySet<ElementId>>;
   /**
    * The instance spellings at which a held redefinition's fall-through would
    * read the redefined feature's own `default` — the original feature's
@@ -6428,6 +6484,13 @@ const MAX_ASKED = 50;
 /** The mark a reading followed past {@link MAX_LANDS_DEPTH} ends in, and the answer it lists a context with. */
 const LANDS_CAP = '…';
 
+/** Is `path` an end a flow is taken to have carried a value to ({@link BindingEnds.givenAt}), or in the whole that one is? */
+function isCarriedTo(givenAt: ReadonlySet<string>, root: string, path: string): boolean {
+  if (givenAt.size === 0) return false;
+  const steps = path.split('.');
+  return steps.some((_, k) => givenAt.has(`${root} ${steps.slice(0, k + 1).join('.')}`));
+}
+
 function bindingEnds(model: Model): BindingEnds {
   const hit = BINDING_ENDS.get(model);
   if (hit && hit.rev === model.rev) return hit;
@@ -6445,7 +6508,7 @@ function bindingEnds(model: Model): BindingEnds {
   const read: Pick<BindingEnds, 'held' | 'standing' | 'standingAt' | 'headSlots' | 'readings' | 'cap' | 'unread' | 'enclosed' | 'heldIn' | 'heldSomewhere' | 'givenAt' | 'overCap' | 'heads'> =
     bindings.length > 0
       ? heldDefaults(model, bindings)
-      : { held: new Set<ElementId>(), standing: new Set<ElementId>(), standingAt: new Set<string>(), headSlots: new Map(), readings: new Map(), unread: new Set<ElementId>(), enclosed: new Set<ElementId>(), heldIn: new Set<string>(), heldSomewhere: new Set<ElementId>(), givenAt: new Set<string>(), overCap: new Map(), heads: new Map() };
+      : { held: new Set<ElementId>(), standing: new Set<ElementId>(), standingAt: new Set<string>(), headSlots: new Map(), readings: new Map(), unread: new Map(), enclosed: new Set<ElementId>(), heldIn: new Set<string>(), heldSomewhere: new Set<ElementId>(), givenAt: new Set<string>(), overCap: new Map(), heads: new Map() };
   const fresh: BindingEnds = {
     rev: model.rev,
     ends,
@@ -6662,7 +6725,11 @@ function isStructuredAttribute(model: Model, e: ElementRecord): boolean {
  * isScalarTyped}).
  */
 export function isStructuredByType(model: Model, e: ElementRecord): boolean {
-  if (e.eClass !== 'AttributeUsage') return false;
+  return e.eClass === 'AttributeUsage' && hasStructuredType(model, e);
+}
+
+/** {@link isStructuredByType} of a value written with another word, or with none: `l : Lims;`. */
+export function hasStructuredType(model: Model, e: ElementRecord): boolean {
   return (
     [e, ...redefinedClosure(model, e)].some((h) =>
       model
@@ -7056,7 +7123,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
     standsFor.has(l.id) ||
     reboundRef(l);
   for (const rel of model.ofKind('Satisfy')) {
-    if (rel.attrs.isLibrary === true || rel.ownerId == null) continue;
+    if (rel.attrs.isLibrary === true || rel.attrs.isInPlaces === true || rel.ownerId == null) continue;
     const satisfier = rel.source?.[0] !== undefined ? model.get(rel.source[0]) : undefined;
     if (!satisfier) continue;
     const chain = rel.attrs.sourceChain ?? rel.attrs.sourceRef;
@@ -7305,7 +7372,7 @@ function spreadTaint(
       if (end && hit) add(end, hit);
     }
     for (const rel of model.ofKind('Satisfy')) {
-      const s = rel.source?.[0] !== undefined ? model.get(rel.source[0]) : undefined;
+      const s = rel.source?.[0] !== undefined && rel.attrs.isInPlaces !== true ? model.get(rel.source[0]) : undefined;
       const hit = s ? taintedAt(model, taint, s) : undefined;
       if (hit) add(rel, hit);
     }
@@ -7919,7 +7986,7 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
   const subjects = model.all().filter(
     (x) => x.attrs.isLibrary !== true && x.attrs.requirementRole === 'subject' && typeof x.attrs.value === 'string' && x.ownerId != null,
   );
-  const satisfies = model.ofKind('Satisfy').filter((x) => x.attrs.isLibrary !== true);
+  const satisfies = model.ofKind('Satisfy').filter((x) => x.attrs.isLibrary !== true && x.attrs.isInPlaces !== true);
   const references = model.all().filter(
     (x) => x.attrs.isLibrary !== true && x.attrs.isRef === true && typeof x.attrs.value === 'string' && x.ownerId != null,
   );
@@ -9217,18 +9284,20 @@ export function equatedPartsMeasureRefusal(
   featureId: ElementId,
   symbol: string,
   spelled?: string,
-): string | undefined {
+): NotCarried | undefined {
   return unreadMeasureRefusal(model, featureId, symbol, spelled) ?? satisfierMeasureRefusal(model, featureId, symbol, spelled);
 }
+/** Why a value is not claimed, and the statement that is not read, where it is one. */
+interface NotCarried { why: string; by?: ElementId }
 
 /** {@link equatedPartsMeasureRefusal} for a measure read through what {@link satisfierTaint} holds. */
-function satisfierMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): string | undefined {
+function satisfierMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): NotCarried | undefined {
   const { taint, why, failed } = satisfierTaint(model);
-  if (failed !== undefined) return `${failed}, so no bound of a value read through one is claimed`;
+  if (failed !== undefined) return { why: `${failed}, so no bound of a value read through one is claimed` };
   if (taint.size === 0) return undefined;
   const b = measureTainted(model, taint, featureId, symbol, spelled);
   const answer = b ? why.get(b.id) : undefined;
-  return answer ? satisfierSentence(model, answer, true) : undefined;
+  return answer ? { why: satisfierSentence(model, answer, true), by: b!.id } : undefined;
 }
 
 /**
@@ -9258,12 +9327,12 @@ function measureTainted(model: Model, taint: ScopedTaint, featureId: ElementId, 
 }
 
 /** {@link equatedPartsMeasureRefusal} for what {@link equatedParts} leaves unread. */
-function unreadMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): string | undefined {
+function unreadMeasureRefusal(model: Model, featureId: ElementId, symbol: string, spelled?: string): NotCarried | undefined {
   const { unread, failed } = equatedParts(model);
-  if (failed !== undefined) return `${failed}, so no bound of a value one may give is claimed`;
+  if (failed !== undefined) return { why: `${failed}, so no bound of a value one may give is claimed` };
   if (unread.length === 0) return undefined;
   const b = measureTainted(model, equatedTaint(model), featureId, symbol, spelled) ?? (sharedDefinitions(model).framesAbove(symbol) === undefined ? unread[0] : undefined);
-  return b ? `${equatedSentence(model, b)}, so no bound of a value it may carry is claimed` : undefined;
+  return b ? { why: `${equatedSentence(model, b)}, so no bound of a value it may carry is claimed`, by: b.id } : undefined;
 }
 
 /**
@@ -11336,7 +11405,7 @@ function heldDefaults(
   const held = new Set<ElementId>();
   const standing = new Set<ElementId>();
   const replaceable = replaceableDefaults(model);
-  const unread = new Set<ElementId>();
+  const unread = new Map<ElementId, Set<ElementId>>();
   const enclosed = new Set<ElementId>();
   const heldIn = new Set<string>();
   const heldSomewhere = new Set<ElementId>();
@@ -11550,7 +11619,7 @@ function heldDefaults(
     if (pending.some((p, i) => p && reached[i] !== true)) outside = true;
     if (outside) {
       holdEnds(holder, pair);
-      for (const id of pair) unread.add(id);
+      for (const id of pair) unread.set(id, (unread.get(id) ?? new Set()).add(holder.id));
     }
   }
   if (overCap.size > 0) pastCapComponents(model, bindings, overCap, holdEnds);
@@ -11601,7 +11670,7 @@ function heldDefaults(
   for (const [rootId, { root, components }] of byRoot) {
     for (const [key, all] of components) {
       // What a flow is taken to have carried is in the place of a default whether or not a number tells it ({@link BindingEnds.givenAt}).
-      const isGiven = (m: Member): boolean => m.value.kind === 'default' && givenAt.has(`${rootId} ${m.path}`);
+      const isGiven = (m: Member): boolean => m.value.kind === 'default' && isCarriedTo(givenAt, rootId, m.path);
       const members = givenAt.size === 0 ? all : all.filter((m) => !isGiven(m));
       for (const m of members === all ? [] : all) {
         if (m.value.kind === 'default' && isGiven(m)) holdDefault(model, held, heldIn, heldSomewhere, m.f, heldInstance(definitions, rootId, m.path), fallsToDefault(model, m.f, root, m.path, asserted, m.value.source));
@@ -14435,7 +14504,7 @@ export function classified(model: Model, root: ElementId, component: string): Co
       const f = r ? model.get(r.feature) : undefined;
       if (!f) continue;
       const v = endValue(model, f, rootEl, path);
-      if (v.kind === 'default' && givenAt.has(`${root} ${path}`)) continue;
+      if (v.kind === 'default' && isCarriedTo(givenAt, root, path)) continue;
       // A `default` that stands against an end an asserted equation defines is one of the values, as `=` is —
       // here, where it is held only in another context ({@link BindingEnds.standingAt}), too.
       if (v.kind === 'value' || (v.kind === 'default' && (standing.has(f.id) || standingAt.has(`${root} ${path}`)))) valued.push(path);
@@ -16349,7 +16418,7 @@ function standingDefaultOf(
       if (against && v.asserted === true) continue;
       return undefined;
     }
-    if (v.kind !== 'default' || givenAt.has(`${root} ${path}`)) continue;
+    if (v.kind !== 'default' || isCarriedTo(givenAt, root, path)) continue;
     // Beside one that stands here, a default given way here is no value of the component's.
     if (against && !standingAt.has(`${root} ${path}`) && !standing.has(f.id)) return undefined;
     // A member read through a reference lands where the reference stands: w's

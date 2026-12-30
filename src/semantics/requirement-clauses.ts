@@ -22,6 +22,7 @@ import { exprRef } from './expr';
 import { after, headOf, isLiteral, isSign, namesOf, operand, partsOf, resultText, textOf, tokensOf, WORDS } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { isNonNormativeStatement } from './statement-kind';
+import { statesValue } from './states-value';
 import { nameIn } from './written-lists';
 
 export type ClauseRole = 'assume' | 'require';
@@ -51,7 +52,7 @@ export const isRequirementElement = (el: ElementRecord): boolean => REQUIREMENTS
  * only such attributes do. Where a part has one as well, each has a value of its own ({@link ./stated-limits}).
  */
 export function standsOutright(model: Model, el: ElementRecord): boolean {
-  if (el.eClass !== 'AttributeUsage') return false;
+  if (!statesValue(model, el)) return false;
   const owner = el.ownerId === null ? undefined : model.get(el.ownerId);
   if (owner?.eClass === 'AttributeDefinition') return ofLimitsAlone(model, owner.id, new Set());
   return owner === undefined || owner.eClass.endsWith('Package') || inRequirement(model, owner) || standsOutright(model, owner);
@@ -88,7 +89,7 @@ function ofLimitsAlone(model: Model, id: ElementId, on: ReadonlySet<ElementId>):
   const uses = usesOf(model, id);
   return uses.length > 0 && uses.every((f) => {
     const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
-    if (f.eClass !== 'AttributeUsage' || f.attrs.value !== undefined) return false;
+    if (!statesValue(model, f) || f.attrs.value !== undefined) return false;
     return owner?.eClass === 'AttributeDefinition' ? ofLimitsAlone(model, owner.id, around) : standsOutright(model, f);
   });
 }
