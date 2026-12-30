@@ -57,7 +57,7 @@ import {
 import { isDwellLabel, machineRegion } from './config';
 import { profileLines } from './profile';
 import { oneTakesSentence } from './dispatch';
-import { WAIT_SENTENCE } from './waits';
+import { OVER_WAIT, WAIT_SENTENCE } from './waits';
 import { BETWEEN_OPEN, DWELL_SENTENCE, EVENT_BETWEEN, environmentSentence, environmentTriggers } from './publishable';
 
 /* ───────────────────────────────── the lines ────────────────────────────── */
@@ -243,10 +243,11 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
   for (const e of m.oneTakes ?? []) out.push(line('one-takes', `    one event    ${oneTakesSentence(e.event, e.regions.map((r) => r.qualifiedName))}`, { elementId: id }));
   const between = m.betweenOpen === true ? BETWEEN_OPEN : EVENT_BETWEEN;
   for (const s of m.states.undecided) {
-    out.push(line('undecided-chase', `    undecided    ${s.qualifiedName} — ${between}`, { elementId: s.id, withholds: true }));
+    out.push(line('undecided-chase', `    undecided    ${s.qualifiedName} — ${s.overWait === true ? OVER_WAIT : between}`, { elementId: s.id, withholds: true }));
   }
   for (const t of m.transitions.undecided) {
-    out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${between}`, { elementId: t.id, withholds: true }));
+    if (m.waitsOpen?.some((w) => w.id === t.id) === true) continue;
+    out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${t.overWait === true ? OVER_WAIT : between}`, { elementId: t.id, withholds: true }));
   }
   for (const t of m.waitsOpen ?? []) out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${WAIT_SENTENCE}`, { elementId: t.id, withholds: true }));
   for (const s of m.states.unreachable) {
