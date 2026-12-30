@@ -82,6 +82,7 @@
  * product-search conjunct it passes in.
  */
 
+import { storedText } from '@core/strings';
 import { hasOtherNames } from '../reading-names';
 import { pathValuesNested, inItsNames } from '../path-values';
 import { answerOfProperty, withAnswers, type AnswerCounts, type Answered } from '../answer';
@@ -749,17 +750,7 @@ export function parsePropertyText(raw: string, source: PropertySource = 'flag'):
 /** The text a carrier cell holds, unquoted — the lexeme shape facets use. */
 function cellText(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
-  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed === 'string') return parsed;
-    } catch {
-      // A malformed literal is still text somebody wrote: hand it back unquoted
-      // rather than dropping the carrier it is on.
-    }
-    return raw.slice(1, -1);
-  }
-  return raw;
+  return storedText(raw);
 }
 
 /**
@@ -2764,7 +2755,7 @@ function checkPropertyRow(
             ? ` (${g.why})`
             : g.unresolved.length > 0
             ? ` (no value is in scope for ${g.unresolved.map((n) => `\`${n}\``).join(', ')})`
-            : ' (it did not evaluate to a value)'
+            : ` (${g.units ?? 'it did not evaluate to a value'})`
         }. The walk did not decide whether those transitions are enabled, so this ` +
         'property was searched over a graph missing an edge that may well be there — and one of ' +
         // NAMES THE TWO LISTS THAT GO WALK-WISE, and no longer the third. A

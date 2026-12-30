@@ -6,6 +6,7 @@
  * a check. Here a name has the value and the unit the check gives it ({@link readingsIn}), and a value the run set is in
  * the unit of the feature it was set on.
  */
+import { isStringLiteral } from '@core/strings';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
@@ -14,6 +15,7 @@ import { isMeantElsewhere } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { parseExpr } from './expr';
+import { mixedUnitsFault, storedAs, type Stored } from './relations';
 import { evaluateHeld, rationalValue, statedRational, withinTolerance, type Rational } from './exact';
 import { errOf, exactOf, kept, plainOf, sameHeldValue } from './run-number';
 import { unreadHere } from './path-values';
@@ -61,6 +63,8 @@ export interface RunScope extends Scope {
   /** Is `f` in no definition, so that every name that means it means one feature of one thing? */
   single(f: ElementRecord): boolean;
   facetsOf(f: ElementRecord): Facets;
+  /** The unit the magnitude of `f` is written in ({@link storedAs}, `./relations`). */
+  storedOf(f: ElementRecord): Stored | undefined;
   /** The names that stand for a loop's item or a parameter here ({@link withNames}). */
   readonly locals?: ReadonlySet<string>;
 }
@@ -184,6 +188,19 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     const f = feature(name) ?? inside(name) ?? around(name);
     return f === undefined ? undefined : declaredFacetsOf(model, f.id);
   };
+  const stored = new Map<ElementId, Stored | undefined>();
+  const storedOf = (f: ElementRecord): Stored | undefined => {
+    if (stored.has(f.id)) return stored.get(f.id);
+    const of = (id: ElementId): Stored | undefined => storedAs(model, id, effectiveNameOf(model, model.require(id)) ?? id, memo);
+    let s = of(f.id);
+    // A quantity that declares no unit and is worked out from one not in SI (`a = d` over a d of 70 [cm]) is no plainer beside a bare number than d.
+    if (s !== undefined && declaredFacetsOf(model, f.id).unit === undefined) {
+      const from = [...restsOn(model, f.id).on].map(of).find((g) => g !== undefined && (g.factor !== 1 || g.offset !== 0));
+      if (from !== undefined) s = { ...from, dimension: s.dimension };
+    }
+    stored.set(f.id, s);
+    return s;
+  };
   const outer = (name: string): unknown => {
     const f = feature(name) !== undefined || inside(name) !== undefined ? undefined : around(name);
     if (f === undefined || ofArrival(name) || readsContradictedDefinition(model, f.id)) return undefined;
@@ -226,6 +243,7 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     among: (id: ElementId, on: ReadonlySet<ElementId>) => on.has(id) || redefinedClosure(model, model.require(id)).some((x) => on.has(x.id)),
     single: (f: ElementRecord) => !model.ancestors(f.id).some((a) => a.eClass.endsWith('Definition')),
     facetsOf: (f: ElementRecord) => declaredFacetsOf(model, f.id),
+    storedOf,
   });
 }
 
@@ -594,7 +612,7 @@ function restingOn(model: Model, id: ElementId, kept: Kept): Rests {
     const from: Named[] = line.flatMap((g) => (kept.bound.has(g.id) ? [{ ids: kept.bound.get(g.id)!, open: false }] : []));
     const g = statedBy(model, f);
     if (g === undefined) from.push(...line.flatMap((x) => kept.equations.get(x.id) ?? []));
-    else if (typeof g.attrs.value === 'string' && g.attrs.initialValue !== true && g.ownerId !== null && !/^\s*"[^"]*"\s*$/.test(g.attrs.value)) from.push(namedIn(model, g.attrs.value, g.ownerId));
+    else if (typeof g.attrs.value === 'string' && g.attrs.initialValue !== true && g.ownerId !== null && !isStringLiteral(g.attrs.value)) from.push(namedIn(model, g.attrs.value, g.ownerId));
     // No value written, no binding, no equation: if it has a value all the same, where from is not known here.
     if (g === undefined && from.length === 0) open = true;
     for (const n of from) {
@@ -648,6 +666,7 @@ export function scopeOver(first: RunScope, then: RunScope | undefined, elsewhere
     among: first.among,
     single: first.single,
     facetsOf: first.facetsOf,
+    storedOf: first.storedOf,
   });
 }
 
@@ -920,6 +939,23 @@ function statedIn(scope: RunScope, name: string): Rational | undefined {
 }
 
 /**
+ * Why the bare number of `text`, or of `into := text`, says no one thing: the rule of every check for one beside a quantity that is not in
+ * SI ({@link mixedUnitsFault}), an assignment read as the relation it makes true. `undefined` where there is nothing of it, and for a
+ * text that writes a `[unit]`, which is read in amounts and never in bare numbers.
+ */
+export function bareNumberFault(text: string, scope: RunScope, into?: string, as: (name: string) => string = (n) => n): string | undefined {
+  if (unitRefsIn(text).length > 0) return undefined;
+  const INTO = ' into';
+  const node = parseExpr(text);
+  return mixedUnitsFault(into === undefined ? node : { kind: 'binary', op: '==', left: { kind: 'ref', path: [INTO] }, right: node }, (written) => {
+    const name = into !== undefined && written === INTO ? into : as(written);
+    const f = scope.feature(name) ?? scope.inside(name) ?? scope.around(name);
+    const s = f === undefined ? undefined : scope.storedOf(f);
+    return s === undefined ? undefined : { ...s, name };
+  });
+}
+
+/**
  * The value of `text` over the values a run holds, then the scope's; `undefined` where it has none. A number is in the
  * unit of `into`, the name it is assigned to, and one with a dimension and no such name has no value here. `as` gives
  * the name of this scope for one of the text, where it is written elsewhere.
@@ -937,6 +973,8 @@ export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, sc
   const target = into === undefined ? undefined : scope.facets(into);
   const units = unitRefsIn(text).length > 0;
   const withUnits = (names ?? []).filter((n) => dimensioned(scope.facets(n), holds(n) ? undefined : scope.reading(n)));
+  if (!units && withUnits.length === 0 && !dimensioned(target, undefined)) return plainly();
+  if (bareNumberFault(text, scope, into, as) !== undefined) return undefined;
   if (!units && withUnits.length === 0) return plainly();
   const r = readText(text, (name) => (holds(as(name)) ? heldReading(held(as(name)), scope.facets(as(name))) : scope.reading(as(name))));
   if (r !== undefined && 'b' in r) return r.b;
@@ -945,7 +983,7 @@ export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, sc
     const q = dimEqual(r.q.dimension, wanted) ? quantityIn(r.q, target?.unit) : undefined;
     return q && kept(q.magnitude, q.exact, r.q.error === undefined ? undefined : r.q.error / (target?.unit === undefined ? 1 : Math.abs(resolveUnit(target.unit)!.factorToSI)));
   }
-  // A bare number beside quantities of one unit is in that unit, as a check reads `mtow <= 25.0`.
+  // A bare number beside quantities in SI is in that unit, as a check reads `mtow <= 25.0`.
   const one = new Set([...withUnits, ...(into !== undefined && dimensioned(target, undefined) ? [into] : [])].map((n) => scope.facets(n)?.unit ?? ''));
   return !units && one.size === 1 && !/[*/^]/.test(text) ? plainly() : undefined;
 }

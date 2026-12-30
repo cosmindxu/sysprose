@@ -2739,11 +2739,12 @@ export const useAppStore = create<AppState>((set, get) => {
    * (Fable D2). Restores the flag even if `mutate` throws.
    */
   function withCommandMutation(mutate: () => void): void {
+    const before = autoRecomputeSuppressed;
     autoRecomputeSuppressed = true;
     try {
       mutate();
     } finally {
-      autoRecomputeSuppressed = false;
+      autoRecomputeSuppressed = before;
     }
   }
 
@@ -2954,6 +2955,21 @@ export const useAppStore = create<AppState>((set, get) => {
   // only on the model on screen. Installed on the instance, so `window.sysml`
   // stays a `ModelApi`.
   let sdkDepth = 0;
+  /**
+   * The names in the model's texts follow a rename, a move and a deletion through the SDK as they do those in the app. Inside one
+   * `commit(fn)` each rename is followed on its own, and what the moves and deletions left is told once, at its end.
+   */
+  function asCommand(model: Model, name: string, args: unknown[], run: (args: unknown[]) => unknown): unknown {
+    if (model !== get().model) return run(args);
+    let result: unknown;
+    const make = (): void => void (result = run(args));
+    const [id, patch] = args as [ElementId, Partial<ElementRecord> | undefined];
+    const el = name === 'update' ? model.get(id) : undefined;
+    if (el !== undefined && isUserEl(el) && (patch?.declaredName ?? patch?.declaredShortName) !== undefined) following(model, make, { id, to: [patch!.declaredName, patch!.declaredShortName] });
+    else if (sdkDepth === 1 && (name === 'delete' || name === 'reparent' || (name === 'commit' && typeof args[0] === 'function'))) following(model, make);
+    else make();
+    return result;
+  }
   for (const name of Object.getOwnPropertyNames(ModelApi.prototype)) {
     const method: unknown = Object.getOwnPropertyDescriptor(ModelApi.prototype, name)?.value;
     if (name === 'constructor' || typeof method !== 'function') continue;
@@ -2967,7 +2983,7 @@ export const useAppStore = create<AppState>((set, get) => {
         // went instead, once the call has made it.
         const outside = sdkIntoLibrary(model, name, asked);
         const call = (): unknown => {
-          const result = method.apply(this, outside?.args ?? asked);
+          const result = asCommand(model, name, outside?.args ?? asked, (args) => method.apply(this, args));
           if (outside) sayNotIntoLibrary(outside.what);
           return result;
         };

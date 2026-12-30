@@ -2,6 +2,7 @@
  * WHAT A STATEMENT NAMES, for who asks which thing it is about ({@link ./asked-thing}), and the SECOND NAMES a thing has that this tool
  * does not follow ({@link secondNames}): what is said by one of them is said of the thing, and is not read of it.
  */
+import { unescaped } from '@core/strings';
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
@@ -29,7 +30,7 @@ export const spelled = (step: string): string => (/[.:]/.test(step) ? keySegment
 export const spelledName = (model: Model, id: ElementId): string => [model.require(id), ...model.ancestors(id)].reverse().map((el) => spelled(effectiveNameOf(model, el) ?? '')).join('::');
 
 /** The names a path is made of: one that holds a dot is quoted in it. */
-export const stepsOf = (path: string): string[] => (path.match(/'(?:\\.|[^'\\])*'|[^.]+/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
+export const stepsOf = (path: string): string[] => (path.match(/'(?:\\.|[^'\\])*'|[^.]+/g) ?? []).map((s) => (s.startsWith("'") ? unescaped(s.slice(1, -1)) : s));
 
 /** The path they make, as a thing's values are kept by ({@link stepsOf}). */
 export const pathOf = (steps: readonly string[]): string => steps.map(keySegment).join('.');

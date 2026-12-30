@@ -544,7 +544,7 @@ export function foreignUnitFault(node: ExprNode, amountOf: (path: string) => Amo
 }
 
 /** A quantity as its bare magnitude is written: its dimension, the factor and origin of the unit, and the name it came by. */
-interface Stored {
+export interface Stored {
   dimension: Dimension;
   factor: number;
   offset: number;

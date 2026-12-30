@@ -109,6 +109,7 @@ import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure
 import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { BETWEEN_OPEN, EVENT_BETWEEN } from './mc/publishable';
+import { WAIT_SENTENCE } from './mc/waits';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf, payloadOf } from './connectors';
 import { asSelected, exactOf, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
@@ -3132,6 +3133,7 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     if (mr.unsupported.length > 0) return { conclusive: false, why: 'the walk refuses a construct in it', unreachable: [], dead: [] };
     if (!mr.exhaustive) return { conclusive: false, why: mr.boundHit === 'orders' ? `not every order of its regions was followed: ${mr.ordersUnread}` : mr.boundHit !== 'none' ? `the walk hit its ${mr.boundHit} bound` : 'the walk could not decide every guard', unreachable: [], dead: [] };
     if (mr.states.undecided.length + mr.transitions.undecided.length > 0) return { conclusive: false, why: mr.betweenOpen === true ? `a state or transition is not told: ${BETWEEN_OPEN}` : `a state or transition is reached ${EVENT_BETWEEN}`, unreachable: [], dead: [] };
+    if (mr.waitsOpen !== undefined && mr.states.unreachable.length + mr.transitions.dead.length === 0) return { conclusive: false, why: `a transition is taken only after a wait: ${WAIT_SENTENCE}`, unreachable: [], dead: [] };
     return { conclusive: true, unreachable: mr.states.unreachable.map((s) => s.name), dead: mr.transitions.dead.map((t) => t.name || t.qualifiedName) };
   };
   const walk = (m: ElementRecord): Walked => walkIn(model, m);

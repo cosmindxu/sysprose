@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
+import type { Model } from '../../src/core/index';
 import { parseModel } from '../../src/text';
 import { serializeUserModelSignals } from '../../src/text/health';
 import { loadModelText } from '../../src/text/load';
@@ -19,6 +20,8 @@ const notice = (): string => st().drive.notice?.message ?? '';
 const load = (text: string): void => useAppStore.setState({ model: parseModel(text).model!, undoStack: [], redoStack: [], diagnostics: [], drive: { ...st().drive, notice: null } });
 const rename = (path: string, declaredName: string): void => st().updateElement(id(path), { declaredName });
 const results = (): string[] => new ModelApi(st().model).checkConstraints().map((c) => c.result);
+/** Each connection, binding, interface and flow, with how many ends it has. */
+const connectionsOf = (model: Model): string[] => model.all().filter((e) => /^(?:Connection|Interface|Binding|Flow)/.test(e.eClass)).map((e) => `${e.eClass} ${e.source?.length ?? 0} ${e.target?.length ?? 0}`);
 beforeEach(() => load('package P { }'));
 
 describe('a rename', () => {
@@ -100,6 +103,106 @@ describe('a move or a deletion that makes a name mean another feature', () => {
     load(T);
     st().deleteElement(id('P::B'));
     expect(notice()).toBe('');
+  });
+});
+
+describe('a feature named in the path of a redefinition', () => {
+  const T = `package P { part def W { attribute d : ScalarValues::Real default = 1.0; } part def C { part w : W; }
+    part def D :> C { attribute :>> w.d = 5.0; assert constraint k { w.d <= 3 } } part c : C; part again :> c.w; part x : D; }`;
+  it('has its new name there, and the value stays its own', () => {
+    load(T);
+    const before = results();
+    rename('P::W::d', 'dia');
+    expect(saved()).toContain('attribute :>> w.dia = 5.0; assert constraint k { w.dia <= 3 }');
+    expect(results()).toEqual(before);
+    expect(notice()).toBe('');
+    rename('P::C::w', 'wheel');
+    expect(saved()).toContain('attribute :>> wheel.dia = 5.0; assert constraint k { wheel.dia <= 3 }');
+    expect(saved()).toContain('part again :> c.wheel;');
+    st().undo();
+    st().undo();
+    expect(saved()).toContain('attribute :>> w.d = 5.0;');
+  });
+});
+
+describe('a port that connections reach by a path', () => {
+  const T = `package P { part def E { port p; port n { port m; } } part a : E; part b : E; part g { part e : E; } interface a.n.m to b.n.m;
+    connect a.p to b.p; connect g.e.p to b.p; flow a.p to b.p; bind a.p = b.p; requirement r; satisfy r by a.p; package Q; }`;
+  it('has its new name in each of them, and after the file is read again', () => {
+    load(T);
+    const [before, ends] = [saved(), connectionsOf(parseModel(T).model!)];
+    rename('P::E::p', 'power');
+    expect(saved()).toBe(before.replace(/\bp\b/g, 'power'));
+    expect(notice()).toBe('');
+    expect(connectionsOf(parseModel(saved()).model!)).toEqual(ends);
+    rename('P::E::n', 'the net');
+    expect(saved()).toContain("a.'the net'.m to b.'the net'.m");
+  });
+  it.each([
+    ['deleted', () => st().deleteElement(id('P::E::p')), '`a.p` in P was P::E::p and names nothing now'],
+    ['moved', () => st().reparent(id('P::E::p'), id('P::Q')), '`a.p` in P was P::E::p and names nothing now'],
+  ])('%s, it is said that the ends name nothing', (_, edit, says) => {
+    load(T);
+    edit();
+    expect(notice()).toContain(says);
+  });
+  it('is found on its part where that has moved', () => {
+    load(T);
+    st().reparent(id('P::a'), id('P::Q'));
+    expect(saved()).toContain('satisfy r by Q::a.p;');
+    expect(saved()).toContain('connect Q::a.p to b.p;');
+    expect(notice()).toBe('');
+  });
+  it('stays the satisfier that is written, beside a connection of the same port', () => {
+    load(T);
+    expect(saved()).toContain('satisfy r by a.p;');
+  });
+});
+
+describe('a feature that redefines one that is deleted', () => {
+  const T = 'package P { part def A { attribute m default = 5.0; } part b : A { attribute :>> m = 9.0; } }';
+  it('keeps the name its value is written with, and it is told', () => {
+    load(T);
+    st().deleteElement(id('P::A::m'));
+    expect(saved()).toBe('package P { part def A; part b : A { attribute :>> m = 9.0; } }');
+    expect(notice()).toContain('`m` in P::b was P::A::m and names nothing now');
+    st().undo();
+    expect(saved()).toContain('attribute m default = 5.0;');
+  });
+  it('redefines the one that takes its place', () => {
+    load(T);
+    st().deleteElement(id('P::A::m'));
+    st().createElement('AttributeUsage', id('P::A'), 'm');
+    const m = st().model;
+    expect(m.relationshipsTo(id('P::A::m')).map((r) => r.eClass)).toEqual(['Redefinition']);
+    expect(saved()).toContain('part b : A { attribute :>> m = 9.0; }');
+  });
+});
+
+describe('an edit through the SDK', () => {
+  const T = 'package P { attribute limit = 100.0; part def A { attribute limit = 5.0; attribute x = 50.0; assert constraint c { x <= limit } } }';
+  beforeEach(async () => {
+    // The SDK works on the model the store began with.
+    useAppStore.setState({ model: st().api.model });
+    await openText(T, 'sysml');
+    flushRecompute();
+  });
+  it('has the names follow it as one in the app has', () => {
+    st().api.update(id('P::A::limit'), { declaredName: 'top' });
+    expect(saved()).toContain('{ x <= top }');
+    expect(results()).toEqual(['violated']);
+  });
+  it('tells what a deletion leaves', () => {
+    st().api.delete(id('P::A::limit'));
+    expect(notice()).toContain('`limit` in P::A::c was P::A::limit and is P::limit now');
+  });
+  it('does in a commit of several, and tells what the others leave', () => {
+    st().api.commit((api) => {
+      api.update(id('P::A::x'), { declaredName: 'load' });
+      api.delete(id('P::A::limit'));
+    });
+    expect(saved()).toContain('{ load <= limit }');
+    expect(notice()).toContain('`limit` in P::A::c was P::A::limit and is P::limit now');
   });
 });
 

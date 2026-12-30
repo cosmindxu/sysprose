@@ -13,6 +13,7 @@
  *    measure through the features that specialise it, once per context.
  */
 
+import { stringValue } from '@core/strings';
 import { valuesInDispute } from './disputed-values';
 import { propagatedValue } from './connectors';
 import { heldBack, isPackage, usagesDownTo } from './connected-ends';
@@ -1030,9 +1031,8 @@ function valueOfFeature(
   if (typeof raw === 'boolean') return { value: raw, depth: 0 };
   if (typeof raw !== 'string') return NO_ANSWER;
   const s = raw.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return { value: s.slice(1, -1), depth: 0 };
-  }
+  const string = stringValue(s);
+  if (string !== undefined) return { value: string, depth: 0 };
   const key = valueKey(id, inst, at);
   if (pass.inFlight.has(key)) return cameBackTo(returnTo(pass.inFlight, key));
   const hit = pass.answers.get(key);

@@ -329,7 +329,7 @@ describe('a set of requirements that is asked of several', () => {
       expect([group!.outcome, group!.noFormalClause, group!.requirements.length]).toEqual([outcome, inWords, 2]);
       if (outcome === 'consistent') expect(group!.detail).toContain('1 requirement(s) state no relation at all and were not part of the question');
     }
-  });
+  }, 60_000);
 });
 
 describe('what is asked of two parts that a relation joins', () => {

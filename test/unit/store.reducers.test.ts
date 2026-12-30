@@ -2591,16 +2591,16 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
         }
       });
 
-      it('the feature the name finds deleted or renamed', async () => {
+      it('the feature the name finds deleted; renamed, the end goes by the new name', async () => {
         load(EC);
         st().deleteElement(qL());
         expect(stale()).toContain('L');
         await pageIsFile('delete Q::L');
         load(EC);
         oneStep('rename Q::L', () => st().updateElement(qL(), { declaredName: 'LL' }));
-        expect(stale()).toContain('L');
+        expect(stale()).toEqual([]);
+        expect(st().model.children(byName('r').id).map((c) => c.declaredName)).toContain('LL');
         await pageIsFile('rename Q::L to LL');
-        // Renamed back, the copy redefines a feature again.
         st().updateElement(byName('LL').id, { declaredName: 'L' });
         expect(stale()).toEqual([]);
         await pageIsFile('rename Q::LL back to L');
@@ -3649,11 +3649,9 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         expect(await noPageOnlyVerdict('4992 settled')).toEqual({ 'G::c': ['?/?/?/?', '?/?/?/?'] });
       });
 
-      it('seeds 1618 and 4318 (310(12)): a copy a member of its owner claimed stays parted when the member goes or is renamed away', async () => {
-        // The edit's settle asks only the lines its names are in, and the copy parted from its feature (the owner's own
-        // `:>> M` bore its name) is on none of them: it stays stale, its binding marked, where the file makes the copy on
-        // the feature again. The page withholds the owner (and 4318's reads ? where the file reads F: weaker; 293(c),
-        // S9); a full settle finds the copy's feature and the page is the file.
+      it('seeds 1618 and 4318 (310(12)): a copy a member of its owner claimed is made again when a rename gives its end a feature', async () => {
+        // The copy parted from its feature (the owner's own `:>> M` bore its name) stayed stale after the member went, and the
+        // page withheld the owner; the end follows the rename now, so the page holds, and answers, what its file does.
         load(`package G {
   part def Q0 { attribute M default = 11.0; attribute N default = 12.0; }
   part def D1 :> Q0 { attribute N2 default = 13.0; attribute :>> N default = 14.0; attribute Zd1; bind Zd1 = M; }
@@ -3671,8 +3669,7 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         st().deleteElement(feature(st().model, 'D5', 0).id);
         const row = '?/?/?/? ?/?/?/?';
         expect(Object.values(await noPageOnlyVerdict('1618')).map(([p, f]) => `${p} ${f}`)).toEqual([row, row]);
-        expect(held(st().model)).not.toContain('(implicit) G::D5::M -> G::D3#1:M');
-        expect(settleLeft(st().model)).toBe(1);
+        expect(settleLeft(st().model)).toBe(0);
         expect(held(st().model)).toEqual(held(reopened(st().model)));
         expect(held(st().model)).toContain('(implicit) G::D5::M -> G::D3#1:M');
         load(`package G {
@@ -3690,8 +3687,8 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         st().updateElement(general(st().model, 'u2', 'D2').id, { target: [named(st().model, 'D2').id] });
         st().updateElement(feature(st().model, 'D1', 1).id, { declaredName: 'M' });
         st().updateElement(named(st().model, 'M').id, { declaredName: 'K2' });
-        expect(await noPageOnlyVerdict('4318')).toEqual({ 'G::c1': ['?/?/?/?', 'F/F/F/F'], 'G::c2': ['?/?/?/?', 'F/F/F/F'] });
-        expect(settleLeft(st().model)).toBe(1);
+        expect(await noPageOnlyVerdict('4318')).toEqual({ 'G::c1': ['F/F/F/F', 'F/F/F/F'], 'G::c2': ['F/F/F/F', 'F/F/F/F'] });
+        expect(settleLeft(st().model)).toBe(0);
         expect(held(st().model)).toEqual(held(reopened(st().model)));
         expect(held(st().model)).toContain('(implicit) G::u1::M -> G::D1#1:M');
       });
@@ -9560,12 +9557,12 @@ describe('the load health a check is judged under', () => {
     }
   });
 
-  it('a file is judged on the model its text parses to: renaming a connected port leaves the connector one end short', async () => {
+  it('a file is judged on the model its text parses to: deleting a connected port leaves the connector one end short', async () => {
     const WIRED =
       'package P {\n  port def Pw;\n  part def A { port pwrOut : Pw; }\n  part def B { port pwrIn : Pw; }\n  part def S {\n    part a : A;\n    part b : B;\n    connection link connect a.pwrOut to b.pwrIn;\n  }\n}\n';
     await apply(WIRED);
     expect(loadHealth().errors, 'wired, to start from').toBe(0);
-    st().updateElement(byName('pwrOut'), { declaredName: 'C' });
+    st().deleteElement(byName('pwrOut'));
     await whenLibrarySettled();
     flushRecompute();
     // The live connector still holds its end as an element, so the live model is clean…
@@ -9582,7 +9579,7 @@ describe('the load health a check is judged under', () => {
     expect(h.validationErrors, 'the file fails validation').toBeGreaterThan(0);
     expect(h.errors).toBeGreaterThan(0);
     // Put right, it is clean again.
-    st().updateElement(byName('C'), { declaredName: 'pwrOut' });
+    st().undo();
     await whenLibrarySettled();
     flushRecompute();
     expect(loadHealth().errors).toBe(0);
