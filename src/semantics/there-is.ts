@@ -122,6 +122,12 @@ export function unreadSentence(thing: string, unread: readonly RefusedAxiom[]): 
   return `whether there can be such a \`${thing}\` is not known: ${unread.length} statement(s) about it ${unread.length === 1 ? 'is' : 'are'} not read: ${shown}${unread.length > 3 ? `; and ${unread.length - 3} more` : ''}`;
 }
 
+/** Does the model state no value but that one part is another, and no relation, and is all found that its things are ones of? Then nothing in it is at odds. */
+const saysNoNumber = (model: Model): boolean => model.all().every((e) => e.attrs.isLibrary === true || (
+  ['typeRef', 'specializes', 'redefines', 'references'].every((k) => e.attrs[k] === undefined) && (e.attrs.type === undefined || model.typesOf(e.id).length > 0) &&
+  (typeof e.attrs.expression !== 'string' || e.attrs.expression.trim() === '') && (e.attrs.value === undefined || (STEP_KINDS.has(e.eClass) && typeof e.attrs.value === 'string' && isPlainName(e.attrs.value))) &&
+  (e.attrs.multiplicity === undefined || /^(?:[01]\.\.)?(?:1|\*)$/.test(String(e.attrs.multiplicity)))));
+
 /**
  * Is there something said of the things of `model` that a solver for one design does not read? It works out the relations at one point,
  * each over the value of its own names; so what is asked here is the rest: a statement no row says, and what is said of a thing under
@@ -132,6 +138,7 @@ export function isMoreSaid(model: Model, inScope: (el: ElementRecord) => boolean
   const isTop = (el: ElementRecord): boolean => el.ownerId === null || isPackage(model.get(el.ownerId));
   const flows = new Set(valueFlowsOf(model).map((f) => f.id));
   const things = own.filter(isTop).map((el) => el.id);
+  if (saysNoNumber(model)) return false;
   const unsaid = things.length === 0 ? [] : unsaidOf(model, obligationsOf(model), things);
   // A text a feature has, `mode : String = "auto"`, the check of the values reads, and no search sets it.
   if (unsaid === null || unsaid.some((u) => typeof u.statement.attrs.expression !== 'string' && !flows.has(u.statement.id) && !isText(u.statement))) return true;
