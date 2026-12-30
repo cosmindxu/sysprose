@@ -38,6 +38,7 @@
  * confident wrong verdict.
  */
 
+import { isStringLiteral, unescaped } from '@core/strings';
 import { isSpecialization, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   type DefiningEquations,
@@ -618,9 +619,9 @@ function lexQ(src: string): QTok[] {
     // the token stream to find the units a body names.
     if (c === '"') {
       let j = i + 1;
-      while (j < n && src[j] !== c) j++;
+      while (j < n && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
       if (j >= n) throw new SyntaxError('Unterminated string literal');
-      toks.push({ t: 'str', v: src.slice(i + 1, j) });
+      toks.push({ t: 'str', v: unescaped(src.slice(i + 1, j)) });
       i = j + 1;
       continue;
     }
@@ -736,7 +737,7 @@ export function unitRefsIn(text: string): string[] {
     const out: string[] = [];
     const re = /\[([^[\]]*)\]/g;
     let m: RegExpExecArray | null;
-    const unquoted = text.replace(/"[^"]*"|'[^']*'/g, ' ');
+    const unquoted = text.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ');
     while ((m = re.exec(unquoted)) !== null) {
       const v = m[1].trim();
       if (v !== '') out.push(v);
@@ -2085,7 +2086,7 @@ function deriveFeatureUncached(
   if (typeof raw === 'boolean') return { claim: 'unknown', b: raw };
   if (typeof raw !== 'string' || raw.trim() === '') return claimOnly('unknown', 'unresolved');
   const s = raw.trim();
-  if (s.startsWith('"') && s.endsWith('"')) {
+  if (isStringLiteral(s)) {
     return claimOnly('unknown', 'not-quantity');
   }
   const flight = inst !== undefined ? `${id}@${inst}` : at !== undefined ? instanceKey(id, at) : id;

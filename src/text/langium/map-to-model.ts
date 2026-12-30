@@ -1302,6 +1302,8 @@ class Mapper {
   private readonly typingTildes = new Map<ElementId, { first: boolean; mixed: boolean }>();
   /** `perform x;` usages (§7.17.6) by the written name, kept as the usage's name when `x` resolves to nothing. */
   private readonly performByName = new Map<ElementId, string>();
+  /** The concerns written after `frame` ({@link framesNext}). */
+  private readonly framed = new Set<AstNode>();
 
   /**
    * Warnings that are only TRUE if the reference is still unresolved once
@@ -4374,7 +4376,7 @@ class Mapper {
         // the keyword recorded the writer cannot tell them apart, and pushing
         // `constraint` unconditionally rewrote every reference into a
         // declaration on every save.
-        ...(node.declares ? { declares: node.declares } : node.kind === 'verify' && node.isRequirement ? { declares: 'requirement' } : {}),
+        ...(node.declares ? { declares: node.declares } : node.kind === 'verify' && node.isRequirement ? { declares: 'requirement' } : this.framesNext(node) ? { declares: 'concern' } : {}),
         // `assert lim { … }`: the name is that of the constraint it refers to, even where nothing has that name.
         ...(!node.declares && node.name !== undefined && clausePath === undefined && /^(?:assert|require|assume)$/.test(node.kind) ? { refers: true } : {}),
         ...(node.negated ? { negated: true } : {}),
@@ -4386,6 +4388,19 @@ class Mapper {
     // The negated clause's expression is the negation of its body, as the plain clause `{ not (B) }` states it.
     const body = this.model.get(el.id)?.attrs.expression;
     if (node.negated && typeof body === 'string') this.model.setAttrs(el.id, { expression: negatedClauseExpression(body) });
+  }
+
+  /**
+   * `frame concern c { … }` (SysML v2 §7.20.3) is read as a `frame` with no name and the concern beside it. Both keep that
+   * they are one statement, so that the save writes it as one.
+   */
+  private framesNext(node: RequirementClause): boolean {
+    if (node.kind !== 'frame' || node.name !== undefined || /[;{]/.test(node.$cstNode?.text ?? ';')) return false;
+    const siblings = node.$containerProperty ? (node.$container as unknown as Record<string, unknown>)[node.$containerProperty] : undefined;
+    const next = Array.isArray(siblings) && node.$containerIndex !== undefined ? (siblings[node.$containerIndex + 1] as AstNode | undefined) : undefined;
+    if (next?.$type !== 'Definition' || (next as Definition).keyword !== 'concern' || (next as Definition).isDef) return false;
+    this.framed.add(next);
+    return true;
   }
 
   /**
@@ -4803,6 +4818,7 @@ class Mapper {
 
     // Additive descriptors preserved on attrs (do not affect existing shapes:
     // each key is set only when the corresponding syntax is present).
+    if (this.framed.has(node)) attrs.framed = true;
     if (node.keyword === 'render') attrs.viewRendering = node.isRendering ? 'render rendering' : 'render';
     if (node.visibility) attrs.visibility = node.visibility;
     if (node.succession) attrs.succession = node.succession;

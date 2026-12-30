@@ -18,6 +18,7 @@
  *    separator (`'a.b'::c` is two segments, not three), and `\` escapes inside
  *    it are the notation's own escape, not part of the name.
  */
+import { unescaped } from './strings';
 
 /**
  * Strip a single-quoted unrestricted name's surrounding quotes and unescape it.
@@ -27,7 +28,7 @@
 export function unquoteName(s: string | undefined): string | undefined {
   if (s == null) return s;
   if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
-    return s.slice(1, -1).replace(/\\(.)/g, '$1');
+    return unescaped(s.slice(1, -1));
   }
   return s;
 }

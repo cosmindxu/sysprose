@@ -23,6 +23,13 @@ describe('the FMI description', () => {
     expect(Object.fromEntries(md.variables.map((v) => [v.name, v.start]))).toEqual(starts);
   }, 60_000);
 
+  it('calls a private feature as the model does', async () => {
+    const md = await described('part def A { private attribute k : Real = 2.0; attribute j : Real = k + 1.0; } part def B :> A { attribute k : Real = 5.0; }', 'B');
+    expect(md.variables.map((v) => v.name).sort()).toEqual(['j', 'k', 'k_2']);
+    expect(md.variables.find((v) => v.name === 'k')!.start).toBe('5');
+    expect(md.xml).not.toContain('private_in');
+  });
+
   it('makes no parameter of a value worked out from others', async () => {
     const md = await described(PUMP, 'Pump');
     const by = Object.fromEntries(md.variables.map((v) => [v.name, `${v.causality} ${v.variability} ${v.initial}`]));

@@ -3086,6 +3086,8 @@ describe('names with a space in them, and a satisfy with no `by`, survive the sa
     ["an action sent a new 'Start Signal'", "item def 'Start Signal'; action def A { send new 'Start Signal'() to c; }", "send new 'Start Signal'()"],
     ["a reference to an action in 'My Package'", "package 'My Package' { action act; state def M { entry 'My Package'::act; state a; } }", "entry P::'My Package'::act;"],
     ["an accept of a 'Start Signal' in the short form", "item def 'Start Signal'; state def M { entry; then a; state a; accept 'Start Signal' then b; state b; }", "accept 'Start Signal' then b;"],
+    ['a concern declared where it is framed', 'concern def C; viewpoint v { frame concern c1 : C { doc /* noise */ } } requirement q { frame concern c2; concern c3; }', 'frame concern c2;'],
+    ['a satisfier by its part, beside a connection that names the same port', 'part def E { port p; } part a : E; part b : E; connect a.p to b.p; requirement r; satisfy r by a.p; allocate a.p to b.p;', 'satisfy r by a.p;'],
     ['a satisfy that names no `by`', 'requirement r; part p { satisfy r; }', 'satisfy r;'],
   ])('%s', (_what, body, written) => {
     const { model, diagnostics } = parseModel(`package P { ${body} }`);

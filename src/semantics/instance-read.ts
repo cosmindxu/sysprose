@@ -7,6 +7,7 @@
  * per-configuration evaluation of `variability`.
  */
 
+import { storedText } from '@core/strings';
 import { isUsage, type ElementRecord, type Model } from '@core/index';
 import { endUnread } from './connected-ends';
 import { defaultGivesWay, defaultGivesWayIn, sharedDefinitions, statedAgainstBoundSomewhere } from './defining-equation';
@@ -25,8 +26,7 @@ function q(model: Model, id: string): string {
 function cellText(raw: unknown): string | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
   if (typeof raw !== 'string') return undefined;
-  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) return raw.slice(1, -1);
-  return raw;
+  return storedText(raw);
 }
 
 function numericLiteral(value: unknown): number | undefined {

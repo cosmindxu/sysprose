@@ -15,6 +15,7 @@
  * refutes, `unsat` proves, and `unknown`, a timeout or a missing solver abstain.
  */
 
+import { storedText } from '@core/strings';
 import { answered, answerOfLink, withAnswers, type AnswerCounts, type Answered } from './answer';
 import { familyReading, pathValuesNested, relationReading } from './path-values';
 import { asReported } from './written-text';
@@ -258,16 +259,7 @@ function writtenExactly(el: ElementRecord): Rational | undefined {
 function cellText(raw: unknown): string | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
   if (typeof raw !== 'string') return undefined;
-  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed === 'string') return parsed;
-    } catch {
-      // A malformed literal is still text somebody wrote; never drop it quietly.
-    }
-    return raw.slice(1, -1);
-  }
-  return raw;
+  return storedText(raw);
 }
 
 function cellsOf(model: Model, carrier: ElementRecord): { cells: Map<string, Cell>; unknown: string[] } {
