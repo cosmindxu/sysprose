@@ -751,12 +751,23 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     return isOneValue(row) || (row.source === 'assert' && isOfNone(row) && node?.kind === 'binary' && node.op === '==' && (isIt(node.left) || isIt(node.right)));
   };
   const isOfType = (name: string): boolean => { const top = tops.of(name); return top !== undefined && isType(top); };
+  /**
+   * Has what the path of `v` names the value `v` is? The relation of an interface is read by the names of what holds that, `o.v`, and from
+   * where the interface is defined `o` may be a part of the package, or a unit.
+   */
+  const isValueOfNamed = (row: Obligation, v: Obligation['vars'][number]): boolean => {
+    const steps = namesIn(v.path);
+    const at = steps.length === 1 ? undefined : whereNamed(model, steps.slice(0, -1).map(spelled).join('.'), elementOf(model, row)?.ownerId ?? null);
+    if (typeof at !== 'object') return true;
+    const value = definitions.denote(at.top.id).get(pathOf([...stepsOf(at.path), steps.at(-1)!]));
+    return value !== undefined && definitions.symbolOf(value) === v.qualifiedName;
+  };
   /** Whose value `v` is: of a thing, or of any one of a type. A symbol a type's things share is that of the one named, or of where it is said. */
   const holderOf = (row: Obligation, v: Obligation['vars'][number]): ElementRecord | undefined => {
     const top = tops.of(v.qualifiedName);
     if (top === undefined || !isType(top)) return top;
     const by = named.topOf(row, v);
-    return by !== undefined && isThing(by) ? by : namesIn(v.path).length === 1 ? (tops.of(placeOf(model, row)) ?? top) : top;
+    return by !== undefined && isThing(by) && isValueOfNamed(row, v) ? by : namesIn(v.path).length === 1 ? (tops.of(placeOf(model, row)) ?? top) : top;
   };
   /** Is it said, in another or of one a requirement asks it of, of what that one has: `x <= g.w`, with a number alone of these? */
   const isOfAnother = (st: Statement): boolean => (st.contract !== undefined || !isOfNone(st.rows[0]!)) && !(symbolsIn(st.rows).some(isOfType) && namesThrough(st)) && st.rows.every((row) => {
