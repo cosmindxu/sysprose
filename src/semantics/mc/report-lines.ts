@@ -57,6 +57,7 @@ import {
 import { isDwellLabel, machineRegion } from './config';
 import { profileLines } from './profile';
 import { oneTakesSentence } from './dispatch';
+import { WAIT_SENTENCE } from './waits';
 import { BETWEEN_OPEN, DWELL_SENTENCE, EVENT_BETWEEN, environmentSentence, environmentTriggers } from './publishable';
 
 /* ───────────────────────────────── the lines ────────────────────────────── */
@@ -225,7 +226,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
   // not be evaluated and not which name was missing has to guess.
   for (const g of m.undeterminedGuards) {
     const names =
-      g.why !== undefined ? g.why : g.unresolved.length > 0 ? `no value for ${g.unresolved.join(', ')}` : 'not readable as a value';
+      g.why !== undefined ? g.why : g.unresolved.length > 0 ? `no value for ${g.unresolved.join(', ')}` : g.units ?? 'not readable as a value';
     out.push(
       line(
         'undecided',
@@ -247,6 +248,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
   for (const t of m.transitions.undecided) {
     out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${between}`, { elementId: t.id, withholds: true }));
   }
+  for (const t of m.waitsOpen ?? []) out.push(line('undecided-chase', `    undecided    ${transitionLabel(t)} — ${WAIT_SENTENCE}`, { elementId: t.id, withholds: true }));
   for (const s of m.states.unreachable) {
     out.push(
       line('unreachable', `    unreachable  ${s.qualifiedName}`, {

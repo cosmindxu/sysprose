@@ -2764,7 +2764,7 @@ function checkPropertyRow(
             ? ` (${g.why})`
             : g.unresolved.length > 0
             ? ` (no value is in scope for ${g.unresolved.map((n) => `\`${n}\``).join(', ')})`
-            : ' (it did not evaluate to a value)'
+            : ` (${g.units ?? 'it did not evaluate to a value'})`
         }. The walk did not decide whether those transitions are enabled, so this ` +
         'property was searched over a graph missing an edge that may well be there — and one of ' +
         // NAMES THE TWO LISTS THAT GO WALK-WISE, and no longer the third. A

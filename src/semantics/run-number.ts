@@ -54,6 +54,21 @@ export const plainOf = (v: unknown): unknown => (v instanceof RunNumber ? v.valu
 /** The exact value of a number a run holds, where it is known. */
 export const exactOf = (v: unknown): Rational | undefined => (v instanceof RunNumber ? v.exact : typeof v === 'number' ? writtenRational(v) : undefined);
 
+/** The digits of a number a run holds that is known and is not the decimal it prints as: `9007199254740993`, or `1/3`; else `undefined`. */
+export function exactDigits(v: unknown): string | undefined {
+  if (!(v instanceof RunNumber) || v.exact === undefined) return undefined;
+  const { num, den } = v.exact;
+  let places = 0;
+  for (let d = den; d !== 1n; places++) {
+    const by = d % 10n === 0n ? 10n : d % 5n === 0n ? 5n : d % 2n === 0n ? 2n : 0n;
+    if (by === 0n) return `${num}/${den}`;
+    d /= by;
+  }
+  if (places === 0) return String(num);
+  const digits = String(((num < 0n ? -num : num) * 10n ** BigInt(places)) / den).padStart(places + 1, '0');
+  return `${num < 0n ? '-' : ''}${digits.slice(0, -places)}.${digits.slice(-places)}`;
+}
+
 /** How far it may be off, where that is not known. */
 export const errOf = (v: unknown): number | undefined => (v instanceof RunNumber && v.exact === undefined ? v.err : undefined);
 

@@ -3819,8 +3819,9 @@ function reportSimulate(model: Model, name: string, args: ParsedArgs): Report {
   const { trace } = r;
   const lines = [`${name}: ${qname(model, trace.behaviorId)} [${model.get(trace.behaviorId)?.eClass}]: ${r.message}`];
   if (r.ran) {
+    if (trace.clockStep !== undefined) lines.push(`  t counts steps of ${trace.clockStep}`);
     for (const s of trace.samples) {
-      const values = Object.entries(s.values).map(([k, v]) => `${k} = ${valueText(v, s.notFinite?.includes(k) === true)}`);
+      const values = Object.entries(s.values).map(([k, v]) => `${k} = ${s.exact?.[k] !== undefined && !s.exact[k].includes('/') ? s.exact[k] : valueText(v, s.notFinite?.includes(k) === true)}`);
       lines.push(`  ${s.index}  t=${s.clock}  ${s.event ?? (s.index === 0 ? '(start)' : '(time passes)')} -> ${s.activeStateNames.map((n) => n || '(unnamed)').join(', ') || '(no state)'}${values.length > 0 ? `  ${values.join(', ')}` : ''}${s.cutOff !== undefined ? '  (cut off)' : ''}`);
       for (const c of s.constraints) lines.push(`       ${c.name || c.expression}: ${c.status}`);
     }

@@ -146,6 +146,7 @@ import {
 } from './config';
 import type { PerformedAction } from '../execute';
 import { dispatchRefusal } from './dispatch';
+import { WAIT_SENTENCE, waitsNotCompared } from './waits';
 import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasCoupledRegions, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
 import { onlyWhile, outsideOf, redefinersOf } from './outside';
 import { assertsOf, startsFrom, valuedSubsets } from '../run-scope';
@@ -383,6 +384,8 @@ export interface UndeterminedGuardRow {
   unresolved: readonly string[];
   /** Why it is not decided where it has a value ({@link UndeterminedGuard.why}). */
   why?: string;
+  /** Why it has none though every name in it has one: its bare number says no unit ({@link UndeterminedGuard.units}). */
+  units?: string;
 }
 
 /**
@@ -2090,6 +2093,7 @@ function walkConfigurations(
           guard: u.guard,
           unresolved: [...u.unresolved],
           ...(u.why === undefined ? {} : { why: u.why }),
+          ...(u.units === undefined ? {} : { units: u.units }),
         });
       } else {
         // The same guard can be undetermined over DIFFERENT names at
@@ -2740,10 +2744,10 @@ function longestChase(walk: Walked): number {
   return most;
 }
 
-/** May `input`, an event, be taken in `config`, or is it not known? */
+/** May `input`, an event, be taken in `config` on some run: is a guard true, not known, or false only for as long as nothing beside the machine has moved? */
 export function mayTake(model: Model, config: MachineConfig, input: StepInput): boolean {
   const { enabled, undetermined } = candidatesOf(model, config, input);
-  return enabled.length > 0 || undecidedNow(undetermined);
+  return enabled.length + undetermined.length > 0;
 }
 
 /**
@@ -3528,6 +3532,8 @@ export interface MachineReach {
   qualification: string;
   /** The runs that take an event between two steps that need none were not followed to their end: that is why a row is undecided ({@link ExploreResult.betweenOpen}). */
   betweenOpen?: true;
+  /** The transitions the walk takes after a wait that may never be over (`./waits`, 2): what is reached over them is not told. Absent where there is none. */
+  waitsOpen?: readonly TransitionRef[];
   /** The events that several regions wait for at once, of which one takes it, with those regions (`./dispatch`). Absent where there is none. */
   oneTakes?: readonly { event: string; regions: readonly StateRef[] }[];
   states: {
@@ -4103,6 +4109,8 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
   const qualification =
     (defaults.length === 0 ? qualification0 : `${qualification0}; the guards read ${defaults.join(', ')}`) + onlyWhile(model, machine.id);
 
+  const waits = walk.timedTransitions.size === 0 ? [] : waitsNotCompared(model, machine.id, transitions.filter((t) => walk.fired.has(t.id)));
+
   return {
     machine: {
       id: machine.id,
@@ -4118,6 +4126,7 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     ...(walk.ordersUnread === undefined ? {} : { ordersUnread: walk.ordersUnread }),
     qualification,
     ...(walk.betweenOpen === undefined ? {} : { betweenOpen: walk.betweenOpen }),
+    ...(waits.length === 0 ? {} : { waitsOpen: waits.map((t) => transitionRef(model, t)) }),
     ...(walk.shared.size === 0 ? {} : { oneTakes: [...walk.shared].map(([event, regions]) => ({ event, regions: [...regions].map((r) => stateRef(model, r)) })) }),
     states: { total: states.length, reachable, unreachable, undecided: states.filter((s) => doubtful.states.has(s.id)).map((s) => stateRef(model, s.id)) },
     transitions: {
@@ -4499,7 +4508,7 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
           ? g.why
           : g.unresolved.length > 0
           ? `no value is in scope for ${g.unresolved.map((n) => `\`${n}\``).join(', ')}`
-          : 'this walk could not read it as a value at all';
+          : g.units ?? 'this walk could not read it as a value at all';
       findings.push({
         severity: 'warning',
         // THE TAIL NAMES ONLY WHAT WAS WITHHELD, for the reason the
@@ -4530,6 +4539,8 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
             ? 'Let what is named change a feature the guard does not read, or wait for it: an event or a state both take part in; for an exit action, ask the guard of a transition out of the state further in. This is NOT a claim that the guard is false, which is why no absence is reported over it.'
             : g.unresolved.length > 0
             ? 'Give the feature a value the walk can read — `attribute mode : Integer = 3;` — or drive the machine from a state that assigns it. This is NOT a claim that the guard is false: a guard nothing decided is not a guard that never holds, which is why no absence is reported over it.'
+            : g.units !== undefined
+            ? 'Write the unit the number is in: `if x > 50 [cm]`.'
             : 'Every name in this guard resolves, so the guard did not evaluate to a value for some other reason — most often that it is not a predicate (`if mode` needs a comparison), that it compares two different kinds of value, or that its arithmetic is not finite. This is NOT a claim that the guard is false: a guard nothing decided is not a guard that never holds, which is why no absence is reported over it.',
       });
     }
@@ -4648,7 +4659,9 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
       hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
     });
 
-  const said = answered(machines, (m) => answerOfMachine(m, m.betweenOpen === true ? BETWEEN_OPEN : `reached ${EVENT_BETWEEN}`));
+  const said = answered(machines, (m) =>
+    answerOfMachine(m, m.betweenOpen === true ? BETWEEN_OPEN : `reached ${EVENT_BETWEEN}`, m.waitsOpen && `${m.waitsOpen.map(transitionLabel).join(', ')}: ${WAIT_SENTENCE}`),
+ );
   const named = answered(
     notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
     answerOfMachineNotWalked,
