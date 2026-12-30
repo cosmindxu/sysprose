@@ -556,7 +556,7 @@ function answerFor(
     if (lexical !== undefined) return { value: undefined, depth: 0, abstention: { kind: 'two-values', sentence: lexical } };
     // A dotted path to a package's usage (`q2.p.x` in q1's body) is read in the package, as every surface reads it
     // (`lexicalPackageOf` of ./relations): one feature, not one per instance of the context.
-    const pkg = answer === undefined ? lexicalPackageOf(model, contextId, name) : undefined;
+    const pkg = answer === undefined ? lexicalPackageOf(model, contextId, name, inst) : undefined;
     if (pkg !== undefined) return answerFor(model, pkg, name, pass, inst === undefined ? undefined : pass.definitions.instanceNameOf(pkg));
   }
   // A decided answer is never replaced. Only a valueless one is read through
@@ -2218,6 +2218,8 @@ export function checksByRow(checks: readonly ConstraintCheck[]): Map<ElementId, 
 export function anchorFor(model: Model, check: ConstraintCheck, inst: SpecialisationInstance): ElementId {
   if (inst.anchorId !== undefined) return inst.anchorId;
   const f = model.get(inst.featureId);
+  // Asked at a place, of a `satisfy` written in a type: that is the line to look at.
+  if (f?.attrs.isAtPlace === true) return f.id.split('::at::')[0]!;
   if (f && f.attrs.isLibrary !== true && f.attrs.implicit !== true) return inst.featureId;
   let cur = f ?? model.get(inst.contextId);
   while (cur && (cur.attrs.isLibrary === true || cur.attrs.implicit === true)) {
@@ -3468,7 +3470,7 @@ function readInContexts(
         name: n,
         featureId,
         // A reread names the context too: the feature it reads is not the context's own `p1` (`w::p1.load`).
-        ...(through || reread !== undefined ? { instance: instancePathOf(model, satisfied?.satisfier ?? x) } : {}),
+        ...(through || reread !== undefined || (own(n) && placeAskedAt(x) !== undefined) ? { instance: placeAskedAt(x) ?? instancePathOf(model, satisfied?.satisfier ?? x) } : {}),
         // A value read in the context is the context's own: named by it.
         qualifiedName: own(n)
           ? `${pass.definitions.contextName(x.id)}::${n}`
@@ -3480,7 +3482,7 @@ function readInContexts(
             : {}),
       };
     });
-    const contextName = effectiveNameOf(model, satisfied?.satisfier ?? x) ?? nameOf(satisfied?.satisfier ?? x);
+    const contextName = placeAskedAt(x) ?? effectiveNameOf(model, satisfied?.satisfier ?? x) ?? nameOf(satisfied?.satisfier ?? x);
     // The read whose value breaks the relation, where it read several (PI-2); or, where the context is an
     // element of its own instance (`instanceAnchor`'s `mine`), a value it redefines that no read lists (194).
     const ownsFrame =
@@ -6006,6 +6008,10 @@ function standingFor(model: Model, reading: ElementRecord): string | undefined {
   }
 }
 
+/** The place at which `x`, a satisfaction that is put there to ask at each ({@link ./asked-of}), asks: `f::b2` for `f.b2`. */
+const placeAskedAt = (x: ElementRecord): string | undefined =>
+  (x.attrs.ofEvery === true || x.attrs.isAtPlace === true) && typeof x.attrs.sourceChain === 'string' ? namesIn(x.attrs.sourceChain)[0]?.replaceAll('.', '::') : undefined;
+
 /** An element's path from the package that holds it, effective names (`q2::p` for q2's `part :>> p`). */
 function instancePathOf(model: Model, el: ElementRecord): string {
   const parts: string[] = [];
@@ -6355,7 +6361,9 @@ function chainCausesIn(model: Model, el: ElementRecord, expr: string, scope: Sco
 
 /** `Common::t`, or "a constraint in Common" for an unnamed one; `R::b::t` for one that `b` in R says. */
 function targetName(model: Model, el: ElementRecord, through: readonly ElementRecord[] = []): string {
-  const owner = el.ownerId != null ? model.get(el.ownerId) : undefined;
+  const holder = el.ownerId != null ? model.get(el.ownerId) : undefined;
+  // What the body of a `satisfy` says is said of its requirement.
+  const owner = holder?.eClass !== 'Satisfy' ? holder : model.get(holder.target?.[0] ?? String(holder.attrs.isAbout ?? ''));
   const ownerName = [owner, ...through].map(nameOf).join('::');
   const own = el.declaredName ?? el.declaredShortName;
   return own ? quotePath(`${ownerName}::${own}`) : `a constraint in ${quotePath(ownerName)}`;
@@ -6595,7 +6603,9 @@ function combinedScope(model: Model, el: ElementRecord, pass: ScalarPass, inst?:
  * a value, else the element's own. Where the model writes bindings, the scope
  * reads each name in the owner's own instance (A.2.7) — the generic instance
  * the relation is read in — so a name a binding carries into one instance is
- * that instance's own (M2's `q.p.m2` = −40, not Q's 9).
+ * that instance's own (M2's `q.p.m2` = −40, not Q's 9). Read in another place
+ * than it is written in, a name that place has is of that place: where it has
+ * no value there, what is written elsewhere is no value of it.
  */
 function combinedAnswer(
   model: Model,
@@ -6607,6 +6617,7 @@ function combinedAnswer(
   return (name: string) => {
     const fromOwner = el.ownerId != null ? answerFor(model, el.ownerId, name, pass, at) : undefined;
     if (fromOwner?.value !== undefined || !scopesOf(el).includes(el.id)) return fromOwner;
+    if (el.ownerId != null && model.get(el.id)?.ownerId !== el.ownerId && idsIn(pass, el.ownerId).has(name)) return fromOwner;
     const fromSelf = answerFor(model, el.id, name, pass, at);
     return fromSelf?.value !== undefined ? fromSelf : (fromOwner ?? fromSelf);
   };

@@ -46,7 +46,7 @@ describe('Solve says of a relation what the check says of it', () => {
   }, 60_000);
   it('and the budget of a link whose demand a flow changes', async () => {
     const verdict = (cap: string): Promise<string[]> => budgetOf(FLOW.replace(' part s : S;', '').replace('flow from', `${budget(cap, 'b.u')} flow from`));
-    expect(await verdict('2.0')).toEqual([expect.stringMatching(/^undecided: `flow from P::S::a::y to P::S::b::u` carries a value here/)]);
+    expect(await verdict('2.0')).toEqual([expect.stringMatching(/^undecided: .*`flow from P::S::a::y to P::S::b::u` carry values here/)]);
     expect(await verdict('9.0')).toEqual(['proved: within capacity']);
     expect(await verdict('0.5')).toEqual(['refuted: demand exceeds capacity']);
   }, 60_000);

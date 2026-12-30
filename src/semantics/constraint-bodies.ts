@@ -19,7 +19,8 @@
  *  - NAMES. A name is a slot of its level, or it is written as it has to be written in the owner of the usage to name the same
  *    feature. A slot with no value stays a name, `ok.most`.
  *  - KINDS. Each value is of the types its slot declares, and no plain number stands beside a quantity ({@link ./calculation-kinds}).
- * What is not put in is marked `bodyUnread` and keeps a text no reader parses, with the reason in {@link unreadCalls}.
+ * What is not put in is marked `bodyUnread` and keeps a text no reader parses, with the reason in {@link unreadCalls}. One that has none
+ * of its own is marked `bodyElsewhere` too.
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage, unquoteName } from '@core/index';
@@ -33,6 +34,7 @@ import { exprRef } from './expr';
 import { after, argumentsOf, before, closing, headOf, isLiteral, isSign, namesOf, notRead, operandOf, partsOf, readable, refOf, resultText, shown, textOf, tokensOf, trimmed, Unread, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { boundTo, givenElsewhere } from './other-values';
+import { isAnother } from './reference-bodies';
 import { blockEnd, FOR_ALL, isListFunction, isSum, nameIn, SUM, testOf, unvalued, withLists, type Needs } from './written-lists';
 
 const bodyOf = (e: ElementRecord): string | undefined => (e.attrs.isLibrary !== true && typeof e.attrs.expression === 'string' && e.attrs.expression.trim() !== '' ? e.attrs.expression : undefined);
@@ -60,7 +62,7 @@ export function bodiesPutIn(reading: Model, model: Model): Model {
     } catch (e) {
       if (!(e instanceof Unread)) throw e;
       const words = own ?? bodies.written(el);
-      changes.set(el.id, { expression: unreadText(words), bodyUnread: true });
+      changes.set(el.id, { expression: unreadText(words), bodyUnread: true, ...(own === undefined ? { bodyElsewhere: true } : {}) });
       put.push({ id: el.id, field: 'expression', written: words, formula: unreadText(words) });
       unread.set(el.id, [e.message]);
     }
@@ -342,8 +344,8 @@ class Bodies {
     }
     const here = nameIn(model, name, level.e.id, u.el.ownerId, level.place);
     if (here === undefined) throw new No(notRead(name) ?? (meant === undefined ? `\`${name}\` names nothing` : `\`${name}\` means something else where \`${nameOf(u.el) ?? 'it'}\` stands`));
-    // `h.most` in h is its own `most`.
-    if (rest !== '' && meant?.id === u.el.ownerId) {
+    // `h.most` in h is its own `most`, unless h is another thing, whose `most` it is then.
+    if (rest !== '' && meant?.id === u.el.ownerId && !isAnother(model, meant)) {
       const [long, short] = [here, rest.replace(/^\s*\.\s*/, '')].map((t) => this.lastOf(u, t));
       if (long !== undefined && long === short) return tokensOf(rest.replace(/^\s*\.\s*/, ''));
     }

@@ -404,19 +404,33 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
 }
 
 /**
+ * The `satisfy` whose body the satisfaction `id` has: its own, or, for one that is put there to ask the same at another place, that of the
+ * `satisfy` it asks for (`attrs.bodyOf`). What a `satisfy` says between its braces belongs to what is asked, wherever that is.
+ */
+export function bodyOf(model: Model, id: ElementId): ElementId {
+  const of = model.get(id)?.attrs.bodyOf;
+  return typeof of === 'string' ? of : id;
+}
+
+/** The features the body of the satisfaction `id` has ({@link bodyOf}). */
+export const featuresSaid = (model: Model, id: ElementId): ElementRecord[] => ownFeatures(model, bodyOf(model, id));
+
+/**
  * What a `satisfy` with features in its body is called, `«satisfy r by p»`, and `«satisfy r by p»#2` for the second that reads the same:
  * the `lim` of each is a value of its own.
  */
 export function satisfyNameOf(model: Model, el: ElementRecord): string | undefined {
-  if (el.eClass !== 'Satisfy' || el.ownerId === null || ownFeatures(model, el.id).length === 0) return undefined;
+  if (el.eClass !== 'Satisfy' || el.ownerId === null || featuresSaid(model, el.id).length === 0) return undefined;
   const named = (id: ElementId | undefined): string => (id === undefined || !model.has(id) ? '…' : (effectiveNameOf(model, model.require(id)) ?? '…'));
   const spelled = (s: ElementRecord): string => {
     const chain = s.attrs.sourceChain ?? s.attrs.sourceRef;
     const by = typeof chain === 'string' ? chain.trim() : s.source?.[0] === undefined ? '' : named(s.source[0]);
-    return `«satisfy ${named(s.target?.[0])}${by === '' ? '' : ` by ${by.replaceAll('::', '.')}`}»`;
+    // One that is asked at the places it names ({@link ./asked-of}) keeps what it is about.
+    const of = s.target?.[0] ?? (typeof s.attrs.isAbout === 'string' ? s.attrs.isAbout : undefined);
+    return `«satisfy ${named(of)}${by === '' ? '' : ` by ${by.replaceAll('::', '.')}`}»`;
   };
   const own = spelled(el);
-  const alike = model.children(el.ownerId).filter((s) => s.eClass === 'Satisfy' && ownFeatures(model, s.id).length > 0 && spelled(s) === own);
+  const alike = model.children(el.ownerId).filter((s) => s.eClass === 'Satisfy' && featuresSaid(model, s.id).length > 0 && spelled(s) === own);
   const at = alike.indexOf(el);
   return at > 0 ? `${own}#${at + 1}` : own;
 }

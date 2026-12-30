@@ -3,16 +3,17 @@
  * does not follow ({@link secondNames}): what is said by one of them is said of the thing, and is not read of it.
  */
 import { unescaped } from '@core/strings';
-import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { heldBack } from './connected-ends';
-import { isAsserted, isStructuredByType, type Denotation, type sharedDefinitions } from './defining-equation';
+import { isAsserted, hasStructuredType, type Denotation, type sharedDefinitions } from './defining-equation';
 import { exprRef, keySegment, parseExpr, refText, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, namedByVariant, variantGeneral } from './inheritance';
 import { featureOfValue, redefinedLine, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
+import { statesValue } from './states-value';
 import type { Statement } from './asked-thing';
 
 export const isPackage = (el: ElementRecord | undefined): boolean => el === undefined || el.eClass.endsWith('Package');
@@ -103,14 +104,30 @@ export class Named {
   written(row: Obligation): { at: ElementRecord[]; isAll: boolean } {
     const hit = this.texts.get(row);
     if (hit !== undefined) return hit;
-    const scope = elementOf(this.model, row)?.ownerId ?? null;
+    const el = elementOf(this.model, row);
     // One that is refused for a name it holds, `E::x` in a package, has its text alone.
-    const node = row.node ?? parsed(row.expression);
-    const starts = node === undefined ? [] : refsIn(node).map((n) => this.start(namesOf(n), scope));
-    const at = starts.filter((el) => el !== undefined);
-    const out = { at, isAll: node !== undefined && at.length === starts.length && !hasArrow(node) };
+    const texts = (row.node === null && el !== undefined ? this.textsElsewhere(el) : undefined) ?? [{ node: row.node ?? parsed(row.expression), scope: el?.ownerId ?? null }];
+    const starts = texts.flatMap(({ node, scope }) => (node === undefined ? [] : refsIn(node).map((n) => this.start(namesOf(n), scope))));
+    const at = starts.filter((x) => x !== undefined);
+    const out = { at, isAll: at.length === starts.length && texts.every(({ node }) => node !== undefined && !hasArrow(node)) };
     this.texts.set(row, out);
     return out;
+  }
+  /**
+   * `assert constraint k : K { in u = sum(w.m); }` has its body from `K` ({@link ./constraint-bodies}): it names what its parameters are
+   * given, and what the body of `K` names beside them.
+   */
+  private textsElsewhere(el: ElementRecord): { node: ExprNode | undefined; scope: ElementId }[] | undefined {
+    if (el.eClass !== 'ConstraintUsage' || (typeof el.attrs.expression === 'string' && el.attrs.bodyElsewhere !== true)) return undefined;
+    const from = [el, ...generalizationsOf(this.model, el.id).filter((g) => g.attrs.isLibrary !== true)];
+    // One that names another constraint, `assert b2.ok;`, is about what that one is of.
+    if (from.length === 1 || from.some((g) => g !== el && g.eClass !== 'ConstraintDefinition') || this.model.children(el.id).some((c) => c.eClass === 'ReferenceSubsetting')) return undefined;
+    const texts = from.flatMap((g) => [...(g === el ? [] : [{ says: g, scope: g.id }]), ...this.model.children(g.id).filter((c) => c.attrs.implicit !== true && isUsage(c.eClass)).map((c) => ({ says: c, scope: g.id }))]);
+    return texts.flatMap(({ says, scope }) => {
+      const nested = !from.includes(says) && this.model.children(says.id).some((c) => isUsage(c.eClass));
+      const given = [says.attrs.value, says.attrs.expression].filter((x) => x !== undefined && x !== null);
+      return nested ? [{ node: undefined, scope }] : given.map((x) => ({ node: parsed(String(x)), scope }));
+    });
   }
   /**
    * Does the text of `row` go by the feature `id`, `q` of `t.q.v`? A name that is not followed down to one value, and what is called
@@ -147,7 +164,7 @@ export class Named {
         const steps = namesOf(n);
         for (const step of steps) names.add(step);
         const at = this.follow(steps, scope);
-        if (at?.eClass !== 'AttributeUsage' || isStructuredByType(this.model, at)) isFollowed = false;
+        if (at === undefined || !statesValue(this.model, at) || hasStructuredType(this.model, at)) isFollowed = false;
       }
     }
     const out = { names, isFollowed };
@@ -263,20 +280,28 @@ const isSaidIn = (model: Model, row: Obligation, id: ElementId): boolean => {
 /** Is it the value of a reference, which says which thing it is and nothing of it, or one that the reading leaves unread where the text gives none ({@link heldBack})? */
 const isNothingSaid = (model: Model, row: Obligation): boolean => {
   const f = model.get(featureOfValue(row) ?? '');
-  return f !== undefined && (STEP_KINDS.has(f.eClass) || (heldBack(f) !== undefined && f.attrs.writtenValue === undefined));
+  return f !== undefined && (isThing(f) || (heldBack(f) !== undefined && f.attrs.writtenValue === undefined));
 };
 
+/** May its value be a thing? `ref r : Pump = p;` is one as `ref part r : Pump = p;` is. */
+const isThing = (f: ElementRecord): boolean => STEP_KINDS.has(f.eClass) || f.attrs.isRef === true;
+
+/** Is it in one of these things, or in what they are kinds of? */
+const isOfThese = (named: Named, { roots, kinds }: Said) => (el: ElementRecord): boolean => { const top = named.above(el)?.id ?? ''; return roots.has(top) || kinds.has(top); };
+
 /** The references of others that may be given one of these. */
-function referencesTo(model: Model, named: Named, { roots, kinds, all }: Said): SecondName[] {
+function referencesTo(model: Model, named: Named, said: Said): SecondName[] {
+  const { roots, kinds, all } = said;
+  const isTheirs = isOfThese(named, said);
   return model.all().flatMap((f) => {
     const { value } = f.attrs;
-    if (f.attrs.isLibrary === true || !STEP_KINDS.has(f.eClass) || typeof value !== 'string' || isPlainName(value)) return [];
+    if (f.attrs.isLibrary === true || !isThing(f) || typeof value !== 'string' || isPlainName(value)) return [];
     if ([f, ...model.ancestors(f.id)].some((a) => roots.has(a.id))) return [];
     let calls = false;
     const node = parsed(value);
     const of = node === undefined ? [] : refsIn(node, () => { calls = true; }).map((n) => named.start(namesOf(n), f.ownerId));
     const isKind = model.typesOf(f.id).some((t) => kinds.has(t.id));
-    const mayBe = of.some((el) => el !== undefined && roots.has(named.above(el)?.id ?? '')) || (isKind && (node === undefined || calls || of.includes(undefined)));
+    const mayBe = of.some((el) => el !== undefined && isTheirs(el)) || (isKind && (node === undefined || calls || of.includes(undefined)));
     // What a type of the thing asserts is said of the thing itself.
     const isOfItsType = (row: Obligation): boolean => row.source === 'assert' && kinds.has(elementOf(model, row)?.ownerId ?? '');
     if (!mayBe || !all.some((row) => !isNothingSaid(model, row) && !isOfItsType(row) && (named.mentions(row, f.id) || isSaidIn(model, row, f.id)))) return [];
@@ -286,27 +311,30 @@ function referencesTo(model: Model, named: Named, { roots, kinds, all }: Said): 
 }
 
 /** The references that are given one of these and, by one they redefine, another. */
-function givenTwo(model: Model, named: Named, { roots }: Said): SecondName[] {
+function givenTwo(model: Model, named: Named, said: Said): SecondName[] {
+  const isTheirs = isOfThese(named, said);
   const thingOf = (f: ElementRecord): ElementRecord | undefined => (typeof f.attrs.value === 'string' && isPlainName(f.attrs.value) ? named.follow(namesIn(f.attrs.value), f.ownerId) : undefined);
   return model.all().flatMap((f) => {
-    if (f.attrs.isLibrary === true || !STEP_KINDS.has(f.eClass) || typeof f.attrs.value !== 'string') return [];
+    if (f.attrs.isLibrary === true || !isThing(f) || typeof f.attrs.value !== 'string') return [];
     const thing = thingOf(f);
     // The o of slow is the o of any Boat, as slow has it: by the same name it is no other.
     const own = new Set(thing === undefined ? [] : redefinedLine(model, thing.id));
     const other = redefinedLine(model, f.id).slice(1).map((id) => model.require(id)).filter((g) => g.attrs.defaultValue !== true).map(thingOf).find((x) => x !== undefined && !own.has(x.id));
-    if (thing === undefined || other === undefined || ![thing, other].some((x) => roots.has(named.above(x)?.id ?? ''))) return [];
+    if (thing === undefined || other === undefined || ![thing, other].some(isTheirs)) return [];
     const name = effectiveQualifiedName(model, f.id);
     return [{ symbol: name, feature: f, name, why: `\`${effectiveNameOf(model, f) ?? ''}\` is given both \`${effectiveNameOf(model, thing) ?? ''}\` and \`${effectiveNameOf(model, other) ?? ''}\`, which are one then, and what is said of each is not read of the other` }];
   });
 }
 
 /** The references, anywhere, that are given one of these and say more of it: in their body, or by a type it is not written with. */
-function kindsBy(model: Model, named: Named, { roots, all, subjects }: Said): SecondName[] {
+function kindsBy(model: Model, named: Named, said: Said): SecondName[] {
+  const { all, subjects } = said;
+  const isTheirs = isOfThese(named, said);
   return model.all().flatMap((f) => {
     const { value } = f.attrs;
-    if (f.attrs.isLibrary === true || !STEP_KINDS.has(f.eClass) || typeof value !== 'string' || !isPlainName(value)) return [];
+    if (f.attrs.isLibrary === true || !isThing(f) || typeof value !== 'string' || !isPlainName(value)) return [];
     const thing = named.follow(namesIn(value), f.ownerId);
-    if (thing === undefined || !roots.has(named.above(thing)?.id ?? '')) return [];
+    if (thing === undefined || !isTheirs(thing)) return [];
     const has = new Set(generalizationsOf(model, thing.id).map((g) => g.id));
     const more = [f, ...generalizationsOf(model, f.id)].filter((t) => t.attrs.isLibrary !== true && !has.has(t.id));
     const says = more.find((t) => subjects.has(t.id) || all.some((row) => !isNothingSaid(model, row) && isSaidIn(model, row, t.id)));
@@ -327,7 +355,7 @@ function subsets(model: Model, named: Named, { roots, definitions, measure, at: 
   for (const id of roots) {
     const values = definitions.denote(id);
     for (const [path, d] of values) {
-      const isAttribute = d.feature.eClass === 'AttributeUsage';
+      const isAttribute = statesValue(model, d.feature);
       if (!isAttribute && !STEP_KINDS.has(d.feature.eClass)) continue;
       for (const above of redefinedLine(model, d.feature.id).flatMap((g) => model.relationshipsFrom(g)).filter((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting').flatMap((r) => r.target ?? [])) {
         const of = model.get(above);

@@ -898,6 +898,15 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
       // relation is the joining equality rather than the expression alone.
       filed.source === 'calculation' && el.declaredName ? el.declaredName : undefined,
     );
+    // What the body of a `satisfy` requires or assumes is asked of what it names, as a clause of its requirement ({@link wholeRequirementRows}).
+    const satisfy = filed.role === 'axiom' ? undefined : model.get(el.ownerId ?? '');
+    const asks = satisfy?.eClass !== 'Satisfy' ? undefined : sharedDefinitions(model).satisfaction(satisfy.id);
+    if (asks !== undefined || (satisfy?.eClass === 'Satisfy' && satisfy.attrs.isInPlaces === true)) {
+      const contract = asks && byId.get(asks.requirement.id);
+      if (contract) withClause.add(contract.id);
+      read.set(el.id, { el, raw, filed, ...(contract ? { contract } : {}) });
+      continue;
+    }
     const contract = owningContract(model, el, byId);
     if (contract) withClause.add(contract.id);
     // A relation OWNED by a usage U (R17c/R17): its own row is U's generic
@@ -2287,14 +2296,21 @@ function wholeRequirementRows(
   };
   const symbols = (vars: readonly ContractVariable[]): string => vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
   const seen = new Set<string>();
+  const unread = new Set<string>();
   for (const context of model.all()) {
     if ((context.eClass !== 'Satisfy' && context.eClass !== 'RequirementUsage') || !isUserModelElement(model, context) || !inScope(context)) continue;
     const subject = definitions.subjectInstance(context.id);
     if (subject === undefined) continue;
     // Asked of that one by who asks about it: all of it has a row there, whatever tells it apart.
     const isAsked = context.attrs.asked === true;
-    const said = definitions.clausesAt(context.id).filter((c) => c.said.through.length > 0 || c.el.ownerId !== context.id);
-    const members = said.map(relationOf).filter((m): m is FiledRelation => m !== undefined && m.clause!.said.within === m.el.ownerId);
+    const saysClauses = definitions.clausesAt(context.id).some((c) => definitions.addsItself(context.id, c));
+    const said = definitions.clausesAt(context.id).filter((c) => c.said.through.length > 0 || c.el.ownerId !== context.id || definitions.addsItself(context.id, c));
+    const contract = contracts.get(definitions.askedAt(context.id));
+    const all = said.map(relationOf).filter((m): m is FiledRelation => m !== undefined && m.clause!.said.within === m.el.ownerId)
+      .map((m) => (contract !== undefined && definitions.addsItself(context.id, m.clause!) ? { ...m, contract } : m));
+    // Read there already for a value that differs, all but what its own body adds.
+    const isFiled = (m: FiledRelation): boolean => places.has(place(m.clause!.id, context.id));
+    const members = all.some(isFiled) ? all.filter((m) => !isFiled(m) && definitions.addsItself(context.id, m.clause!)) : all;
     // What it asserts of its subject is a fact of each that it is asked of, and no clause of it.
     if (isAsked) {
       const requirement = definitions.askedAt(context.id);
@@ -2302,11 +2318,11 @@ function wholeRequirementRows(
         for (const el of model.descendants(by.id)) if (isAsserted(el) && read.has(el.id)) out.push(...rowsOfRelation(model, read.get(el.id)!, memo, [context]));
       }
     }
-    // None, or read there already for a value that differs.
-    if (members.length === 0 || members.some((m) => places.has(place(m.clause!.id, context.id)))) continue;
+    if (members.length === 0) continue;
     const type = definitions.subjectTypeOf(definitions.askedAt(context.id));
     const kinds = new Set([type?.id, ...(type ? generalizationsOf(model, type.id).map((g) => g.id) : [])]);
     const distinguished =
+      saysClauses ||
       definitions.saysOwn(subject.bound) ||
       generalizationsOf(model, subject.bound.id).some((g) => g.attrs.isLibrary !== true && !kinds.has(g.id)) ||
       subject.enclosing.some((e) => !/Package$/.test(model.get(e.reader)?.eClass ?? 'Package')) ||
@@ -2321,18 +2337,21 @@ function wholeRequirementRows(
     if (!isAsked && !members.some((m, i) => generic(m) !== there[i])) continue;
     const under = members.flatMap((m, i) => (goals(m.clause!) ? [] : [`${m.clause!.id}=${there[i]}`])).join('\n');
     members.forEach((m, i) => {
-      // One part may satisfy two requirements of one definition: what that says is asked of it once.
-      const asked = `${m.clause!.id}=${there[i]}\n${under}`;
-      if (!isAsked && seen.has(asked)) return;
+      // One part may satisfy two requirements of one definition: what that says is asked of it once. A body is asked of each of its parts.
+      const asked = `${m.clause!.id}=${there[i]}\n${under}${definitions.addsItself(context.id, m.clause!) ? `\n${subject.instance}` : ''}`;
+      // Where nothing of it is read, what two parts have in common is not told: each has a row that says so.
+      if (!isAsked && seen.has(asked) && (!unread.has(asked) || unread.has(`${asked} ${subject.instance}`))) return;
       if (!isAsked) seen.add(asked);
       // Read through the features another part has its row by: what is worked out there is worked out here.
       const alike = m.clause!.said.through.length > 0 ? undefined : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && symbols(r.vars) === there[i]);
       const rows = rowsOfRelation(model, m, memo, [context]);
+      if (!isAsked && rows.some((r) => r.encodable !== true)) unread.add(asked).add(`${asked} ${subject.instance}`);
       // The check has one row for all places that read every name alike: where it is written, or the first of them. It is the word here too.
       const how = m.clause!.said.through.length === 0 ? definitions.readingsApart(m.el.ownerId!, m.clause!.names) : undefined;
       const as = how?.get(context.id);
       const like = how === undefined ? undefined : as === undefined ? own.get(m.el.id) : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && how.get(r.instance.contextId) === as);
-      const sameAs = (alike ?? like)?.element.id;
+      // What the body of a `satisfy` says is checked as it is written there.
+      const sameAs = m.el.ownerId === context.id ? m.el.id : (alike ?? like)?.element.id;
       add(sameAs === undefined ? rows : rows.map((r) => ({ ...r, instance: { ...r.instance!, sameAs } })), m.clause);
     });
   }
@@ -2440,6 +2459,8 @@ function placesOfTheAccount(model: Model, rows: readonly Obligation[], budget: {
   for (const { goal, unasked } of accountOf(model, rows).asked) {
     const context = unasked === undefined ? undefined : model.get(unasked.context);
     if (unasked === undefined || context === undefined) continue;
+    // A `satisfy` that is asked at the places it names has its rows there ({@link ./asked-of}, `satisfiesPutInPlaces`).
+    if (context.attrs.isInPlaces === true) continue;
     const { row, below, says } = unasked;
     // Satisfied by what is not of the type of its subject: who asks says so ({@link ./asked-of}).
     if (below.length === 0 && row.requirement !== null && definitions.clausesAt(context.id).length === 0) continue;

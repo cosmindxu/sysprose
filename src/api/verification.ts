@@ -40,7 +40,7 @@
 import { askedOf, namesBack, placedIn } from '@semantics/reading-names';
 import { falseAtAbstractDefault } from '../semantics/constraint-standing';
 import { checkConstraints } from '../semantics/evaluate-model';
-import { atDefaultSentence, DefaultsRestedOn, valueRowOf, type AtDefault } from '../semantics/at-default';
+import { atDefaultSentence, DefaultsRestedOn, statingOf, valueRowOf, type AtDefault } from '../semantics/at-default';
 import { everyValueReading, pathValuesNested, satisfiedReading, writtenModel } from '@semantics/path-values';
 import { asReported, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -97,7 +97,8 @@ import {
   type AxiomCensus,
   type SmtOutcome,
 } from '../semantics/engines/smt';
-import { sharedDefinitions, WITHHELD_CAUSE_PHRASE } from '../semantics/defining-equation';
+import { hasStatedValue, sharedDefinitions, WITHHELD_CAUSE_PHRASE } from '../semantics/defining-equation';
+import { thingsOf, whyNotKnown } from '../semantics/there-is';
 import {
   answerCounts,
   answered,
@@ -1738,6 +1739,21 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     }
   }
 
+  // A design that the model admits is a thing: all that is said of that one has to be read ({@link ../semantics/there-is}).
+  if (load !== null && !load.absent) {
+    const known = new Map<string, string | undefined>();
+    for (const [i, r] of judged.entries()) {
+      const row = rowOf.get(r.clause.id);
+      if (r.claim !== 'design-admitted' || row === undefined) continue;
+      for (const thing of thingsOf(model, row)) {
+        const key = JSON.stringify(thing);
+        if (!known.has(key)) known.set(key, (await whyNotKnown(model, thing, { free: freed?.qualifiedNames ?? new Set() }, load, timeoutMs)).why);
+        const why = known.get(key);
+        if (why !== undefined) { judged[i] = undecidedBy(r, why); break; }
+      }
+    }
+  }
+
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.
   // A case's verdict stands on obligations that stand on the model's own
   // axioms, so filtering the worklist before judging would decide `--case` under
@@ -2099,9 +2115,13 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
   if (input.engine === 'smt') {
     for (const { without, rows } of asked.values()) {
       // Under the one name first, which needs no reading of its own: what does not stand there stands nowhere.
-      const open = input.rows.filter((r) => (r.role === 'obligation' ? rows.has(r.element.id) : !(r.source === 'feature-value' && without.has(valueRowOf(r)))));
+      const states = (r: Obligation): ElementId | undefined => statingOf(input.model, valueRowOf(r))?.id;
+      const open = input.rows.filter((r) => (r.role === 'obligation' ? rows.has(r.element.id) : !(r.source === 'feature-value' && without.has(states(r) ?? valueRowOf(r)))));
       const standing = new Set((await judge({ ...input, rows: open })).filter((r) => r.claim === 'proved').map((r) => r.clause.id));
       if (standing.size === 0) continue;
+      // What a part is by default, `ref part r : L default = lampA;`, is no number and is not released: a proof given back stands on it still.
+      const { model: unstated } = releasedRows(input.model, input.rows, input.free, { ids: without, worklist: { places: true } });
+      if ([...without].some((id) => unstated.get(id)?.attrs.defaultValue === true && hasStatedValue(unstated, unstated.require(id)))) continue;
       for (const r of await askedWithout(without, standing)) if (r.claim === 'proved') resting.delete(r.clause.id);
     }
   }

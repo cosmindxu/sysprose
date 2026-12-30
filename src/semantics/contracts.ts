@@ -544,9 +544,20 @@ function typeNamesOf(model: Model, id: ElementId): Set<string> {
  * reached below the type's own (`min n = -2` for a `Natural` asserted `n > -3`), and a set was consistent only at
  * a negative Natural.
  */
-function restrictedDomainOf(model: Model, id: ElementId): string | undefined {
+export function restrictedDomainOf(model: Model, id: ElementId): string | undefined {
   const names = typeNamesOf(model, id);
   return ['Positive', 'Natural', 'UnlimitedNatural'].find((n) => names.has(n));
+}
+
+/** The least number the type of the feature `id` has: 0 for a `Natural`, 1 for a `Positive`. */
+export function leastOfItsType(model: Model, id: ElementId): number {
+  const restricted = restrictedDomainOf(model, id);
+  return restricted === undefined ? -Infinity : restricted === 'Positive' ? 1 : 0;
+}
+
+/** Is `value` one that the type of the feature `id` has? */
+export function isOfItsType(model: Model, id: ElementId, value: number): boolean {
+  return value >= leastOfItsType(model, id) && (sortOf(model, id) !== 'Int' || Number.isInteger(value));
 }
 
 /**

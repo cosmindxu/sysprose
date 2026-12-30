@@ -7,7 +7,7 @@
  *
  * NEARER means that one specialises the other, never the order they are written in: with `BC :> B, C` neither B nor C is nearer.
  */
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isRelationship, isTypingSpecialization, unquoteName } from '@core/index';
 import { resolveFullName } from './bind';
 import { partsOf } from './expression-tokens';
@@ -155,4 +155,21 @@ function constraintNamed(model: Model, el: ElementRecord, name: string): Element
     if (imported.length === 1) return imported[0];
     if (at === null) return undefined;
   }
+}
+
+/**
+ * `model` with each plain constraint that redefines or subsets an asserted one asserted as well. What is of an invariant is one of the
+ * things that are true (KerML: an invariant subsets `Performances::trueEvaluations`), whatever word stands before its own name: b2's
+ * `constraint :>> c { load <= 10.0 }` of Boat's `assert constraint c` limits b2's load. Of one that is denied, `assert not`, nothing is
+ * made: no reading of it is positive.
+ */
+export function assertedWithTheirGenerals(model: Model): Model {
+  const isPlain = (e: ElementRecord): boolean => e.eClass === 'ConstraintUsage' && e.attrs.isLibrary !== true;
+  const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
+  for (const e of model.ofKind('ConstraintUsage')) {
+    if (!isPlain(e) || e.attrs.requirementRole !== undefined || e.attrs.negated === true) continue;
+    const above = generalizationsOf(model, e.id).filter((g) => isPlain(g) && g.attrs.requirementRole === 'assert');
+    if (above.length > 0 && above.every((g) => g.attrs.negated !== true)) changes.set(e.id, { requirementRole: 'assert' });
+  }
+  return changes.size === 0 ? model : model.readingWith(changes, new Map());
 }

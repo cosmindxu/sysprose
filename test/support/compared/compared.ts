@@ -9,7 +9,7 @@ import type { ElementId, Model } from '../../../src/core';
 import { loadModelText } from '../../../src/text/load';
 
 /** What is compared, one entry per kind of question. */
-export const AREAS = ['values', 'proofs', 'bounds', 'refinement', 'actions', 'values over a run', 'state machines', 'walk', 'links', 'forms', 'fault trees', 'promises further down', 'coverage', 'nested ports', 'ends of a definition', 'open designs', 'ends of one thing', 'ends said from elsewhere', 'ends of parts in doubt', 'names of one thing', 'families'] as const;
+export const AREAS = ['values', 'proofs', 'bounds', 'refinement', 'actions', 'values over a run', 'state machines', 'walk', 'links', 'forms', 'fault trees', 'promises further down', 'coverage', 'nested ports', 'ends of a definition', 'open designs', 'ends of one thing', 'ends said from elsewhere', 'ends of parts in doubt', 'names of one thing', 'families', 'requirements asked', 'linked parts'] as const;
 export type Area = (typeof AREAS)[number];
 
 /** An answer of the tool that the text does not give. `text` is the model of the seed alone. */

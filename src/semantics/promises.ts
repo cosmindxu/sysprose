@@ -30,7 +30,7 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { firstNameAmbiguous } from './defining-equation';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure, subjectTypeOf, variantGeneral } from './inheritance';
+import { bodyOf, effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure, subjectTypeOf, variantGeneral } from './inheritance';
 import { otherNameOf } from './other-name';
 import { featureNamed, STEP_KINDS } from './path-values';
 
@@ -62,6 +62,8 @@ export interface HeldPromise extends Placement {
   oneOf: readonly (readonly string[])[];
   /** Whether that alone says it of this one. */
   byThat: boolean;
+  /** The others that promise the same of the same part. */
+  also: readonly ElementRecord[];
 }
 
 export interface Holding {
@@ -332,10 +334,12 @@ function read(model: Model): Promises {
       if (type === undefined || [...all].some((el) => el !== root && conforms(model, el.id, type.id))) open.add(s);
       else if (conforms(model, root.id, type.id)) openOfItself.push(s);
     }
-    type Found = { promise: WrittenPromise; way: readonly ElementRecord[]; oneOf: (readonly string[])[]; byThat: boolean };
+    type Found = { promise: WrittenPromise; way: readonly ElementRecord[]; oneOf: (readonly string[])[]; byThat: boolean; also: Set<ElementRecord> };
     const found: { [k in 'held' | 'loose']: Map<string, Found> } = { held: new Map(), loose: new Map() };
     const named = (way: readonly ElementRecord[]): string[] => way.map((f) => effectiveNameOf(model, f)!);
-    const keyOf = (promise: WrittenPromise, way: readonly ElementRecord[]): string => JSON.stringify([promise.satisfy.target, ...named(way)]);
+    // Two of one requirement for one part are one promise, unless one of them says more in its body.
+    const saysOf = ({ satisfy }: WrittenPromise): ElementId | null => (model.children(bodyOf(model, satisfy.id)).length > 0 ? bodyOf(model, satisfy.id) : null);
+    const keyOf = (promise: WrittenPromise, way: readonly ElementRecord[]): string => JSON.stringify([promise.satisfy.target, saysOf(promise), ...named(way)]);
     const walk = (el: ElementRecord, place: readonly ElementRecord[], around: ReadonlySet<ElementId>): void => {
       for (const { promise, path, loose } of promisedOf(el)) {
         const along = partsAlong(model, el, path);
@@ -346,7 +350,9 @@ function read(model: Model): Promises {
         const into = loose ? found.loose : found.held;
         const way = [...place, ...along];
         const key = keyOf(promise, way);
-        if (!into.has(key)) into.set(key, { promise, way, oneOf: [], byThat: false });
+        const there = into.get(key);
+        if (there === undefined) into.set(key, { promise, way, oneOf: [], byThat: false, also: new Set() });
+        else if (there.promise.satisfy !== promise.satisfy) there.also.add(promise.satisfy);
       }
       for (const f of partsOf(el)) {
         // What is promised of a type is promised of the part, by whatever name it goes here.
@@ -362,12 +368,12 @@ function read(model: Model): Promises {
           const one = keyOf(promise, to);
           if (one === key || to.some((f) => effectiveNameOf(model, f) === undefined)) continue;
           const there = into.get(one);
-          if (there === undefined) into.set(one, { promise, way: to, oneOf: [named(way)], byThat: true });
+          if (there === undefined) into.set(one, { promise, way: to, oneOf: [named(way)], byThat: true, also: new Set() });
           else if (!there.oneOf.some((p) => p.join('::') === named(way).join('::'))) there.oneOf.push(named(way));
         }
       }
     }
-    const held = ({ promise, way, oneOf, byThat }: Found): HeldPromise => ({ promise, part: way.at(-1) ?? root, place: named(way), oneOf, byThat });
+    const held = ({ promise, way, oneOf, byThat, also }: Found): HeldPromise => ({ promise, part: way.at(-1) ?? root, place: named(way), oneOf, byThat, also: [...also] });
     const out = { held: [...found.held.values()].map(held), loose: [...found.loose].flatMap(([key, p]) => (found.held.has(key) ? [] : [held(p)])), open: [...open], openOfItself };
     asked.set(root.id, out);
     return out;

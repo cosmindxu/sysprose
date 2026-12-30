@@ -149,7 +149,8 @@ async function compareConsistency(model: Parameters<typeof consistencyReport>[0]
       const seed = seedOf(names[0] ?? '');
       const d = drawn.get(seed);
       if (!d) continue;
-      // What is asked of any one of the type, and of each part all that is asked of it: at the values of the model of every part there is.
+      // What is asked of any one of the type, and of each part all that is asked of it: a requirement that nobody is said to satisfy, of each
+      // of its type (KerML 7.3.2: what holds of a type, of all its instances), with the values released too.
       const asked = readable(() => {
         const world = new World(d.members, withValues ? [] : VARS.map(([n]) => n), packageOf(seed));
         const type = world.ref.all((x) => x.ast.k === 'def' && qname(x) === g.subject?.typeQualifiedName)[0];
@@ -157,7 +158,9 @@ async function compareConsistency(model: Parameters<typeof consistencyReport>[0]
         const of = (node: Node): Reading[] => world.readings({ node, static: true }).filter((x) => names.includes(qname(x.req)));
         const any = of(type).filter((x) => x.label === null);
         const parts = world.partsOf(type).map(({ node }) => ({ name: qname(node), rows: of(node).filter((x) => x.label === null || x.label === qname(node)) }));
-        const sets = [{ name: 'the type', rows: any }, ...parts.filter(({ rows }) => withValues || rows.some((x) => x.label !== null))].filter(({ rows }) => rows.length > 0);
+        const named = new Set(parts.flatMap(({ rows }) => rows.filter((x) => x.label !== null).map((x) => qname(x.req))));
+        const ofEach = parts.map(({ name, rows }) => ({ name, rows: withValues || rows.some((x) => x.label !== null) ? rows : rows.filter((x) => !named.has(qname(x.req))) }));
+        const sets = [{ name: 'the type', rows: any }, ...ofEach].filter(({ rows }) => rows.length > 0);
         return { world, type, sets };
       });
       const facts = (world: World, x: Reading): (boolean | undefined)[] => x.axioms.map((a) => world.holds(a.e, a.lex, x.subject));

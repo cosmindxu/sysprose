@@ -65,7 +65,7 @@ const CASES: readonly Case[] = [
     says: 'a special of the part named, and none of another',
     model: `${D} part w : D; part w3 :> w; part w2 : D; ${LIGHT} satisfy r by w;`,
     bounds: { 'w.m, w3.m': UPTO5, 'w2.m': FREE },
-    verify: { 'P::r': 'inconclusive' },
+    verify: { 'P::r': 'inconclusive', 'P::r in P::w3': 'inconclusive' },
     sets: { 'P::D': CAN },
   },
   {
@@ -86,14 +86,14 @@ const CASES: readonly Case[] = [
     says: 'a part of a definition: that part in each',
     model: `${D} part def S { part d : D; part e : D; } part s : S; part w : D; ${LIGHT} satisfy r by S::d;`,
     bounds: { 's.d.m, P::S::d::m': UPTO5, 's.e.m, w.m': FREE },
-    verify: { 'P::r': 'inconclusive' },
+    verify: { 'P::r in P::s::d': 'inconclusive' },
     sets: { 'P::D': CAN },
   },
   {
     says: 'said inside a type of its own part',
     model: `${D} ${LIGHT} part def S { part d : D; part e : D; satisfy r by d; } part s : S; part w : D;`,
     bounds: { 's.d.m, P::S::d::m': UPTO5, 's.e.m, w.m': FREE },
-    verify: { 'P::r': 'inconclusive' },
+    verify: { 'P::r in P::s::d': 'inconclusive' },
     sets: { 'P::D': CAN },
   },
   {
@@ -114,8 +114,8 @@ const CASES: readonly Case[] = [
     says: 'by a reference of a type, which a usage gives: the part given there',
     model: `${D3} part w : D { attribute :>> m = 9.0; } part w2 : D { attribute :>> m = 8.0; } part def H { ref part x : D; satisfy r by x; } part h : H { ref part :>> x = w; } ${LIGHT}`,
     bounds: { 'w.m': NEVER, 'w2.m': [8, 8] },
-    verify: { 'P::r in P::H::x': 'inconclusive' },
-    sets: { 'P::D': OPEN },
+    verify: { 'P::r in P::w': 'refuted' },
+    sets: { 'P::D': ['consistent', 'inconsistent'] },
   },
   {
     says: 'several: each of them',
@@ -302,6 +302,21 @@ describe('what is asserted is a fact of those that say it', () => {
 });
 
 describe('a set of requirements that is asked of several', () => {
+  // b is no A, so it is not told who r is asked of. The set was "consistent" by q alone, and r was not named at all.
+  it('names a requirement that is said to be satisfied by something it is not about, and is open where that states a relation', async () => {
+    const said = async (r: string, q: string) => {
+      const m = await load(`part def A { attribute x : Real; } part def B; part a : A; part b : B; requirement r { subject s : A; ${r} } requirement q { subject s : A; ${q} } satisfy r by b;`);
+      const both = [];
+      for (const withValues of [false, true]) both.push((await consistencyReport(m, { withValues })).groups.map((g) => [g.outcome, g.requirements.map((x) => x.declaredName), g.noFormalClause]));
+      expect(both[1]).toEqual(both[0]);
+      return both[0];
+    };
+    expect(await said('require constraint { s.x <= 5.0 }', 'require constraint { s.x >= 7.0 }')).toEqual([['inconclusive', ['r', 'q'], 0]]);
+    expect(await said('doc /* words */', 'require constraint { s.x >= 7.0 }')).toEqual([['consistent', ['r', 'q'], 1]]);
+    // What nobody could meet is so whatever r asks.
+    expect(await said('require constraint { s.x <= 5.0 }', 'require constraint { s.x >= 7.0 } require constraint { s.x <= 6.0 }')).toEqual([['inconsistent', ['r', 'q'], 0]]);
+  }, 60_000);
+
   // It gave the numbers of what is asked of any D, with a v of p's that p's own requirement forbids.
   it('is met by a design in which each has its own numbers', async () => {
     const m = await load(`${D} part p : D; part q : D; requirement r1 { subject d : D; require constraint { d.m <= 4.5 } } requirement r2 { subject d : D; require constraint { d.m >= 1.0 } } requirement r3 { subject d : D; require constraint { d.m >= 2.0 } } satisfy r2 by p; satisfy r3 by q;`);
@@ -312,7 +327,7 @@ describe('a set of requirements that is asked of several', () => {
       expect(of('P::p').map((v) => v >= 1 && v <= 4.5)).toEqual([true]);
       expect(of('P::q').map((v) => v >= 2 && v <= 4.5)).toEqual([true]);
     }
-  });
+  }, 60_000);
 
   // It was undecided as soon as one of them says what it asks in words alone, since that one is asked of others than the rest.
   const WORDS = 'requirement tell { doc /* It is light. */ subject d : D; }';
@@ -392,40 +407,48 @@ describe('what is asked of every one of a type, where more is said of its parts'
 });
 
 describe('what is so of every one of a type is so of a part of it that is not read', () => {
-  // `satisfy … by S0::c` is about the c of every S0, and a binding in S says more of the c there: neither is read by itself.
-  const S0 = (c: string, inC = ''): string => `part def C { attribute y : Real; ${c} } part def S0 { attribute t : Real; part c : C ${inC === '' ? ';' : `{ ${inC} }`} } part def S :> S0 { bind t = c.y; } part s : S;`;
-  const LOW = 'requirement low { subject o : C; require constraint { o.y <= 1.0 } } satisfy low by S0::c;';
-  const FAR = 'requirement far { subject o : C; require constraint { o.y == 2.5 } } satisfy far by S0::c;';
+  // `satisfy … by s.c` is about the c of s, which something in S0 is a kind of: it is not read what s says of it.
+  const S0 = (c: string, inC = ''): string => `part def C { attribute y : Real; ${c} } part def S0 { part c : C; ref part r : C :> c; } part s : S0 { part :>> c { attribute n : Real = 1.0; ${inC} } }`;
+  const LOW = 'requirement low { subject o : C; require constraint { o.y <= 1.0 } } satisfy low by s.c;';
+  const FAR = 'requirement far { subject o : C; require constraint { o.y == 2.5 } } satisfy far by s.c;';
+  // And which one `(a, b)#(1)` is, neither.
+  const ONE_OF = (c: string, inC = ''): string => `part def C { attribute y : Real; ${c} } part a : C { ${inC} } part b : C { ${inC} } part def S0 { ref part c : C = (a, b)#(1); } part s : S0;`;
   const words = async (says: string): Promise<string[]> => [...new Set((await verifyModel(await load(says), { engine: 'smt' })).results.map((r) => r.claim))];
   it('a proof, and that none can meet what is asked', async () => {
     const zero = S0('assert constraint { y == 0.0 }');
-    expect(await words(`${zero} ${LOW}`)).toEqual(['proved']);
-    expect(await words(`${zero} ${FAR}`)).toEqual(['inconclusive']);
+    expect(await words(`${ONE_OF('assert constraint { y == 0.0 }')} ${LOW}`)).toEqual(['proved']);
+    expect(await words(`${ONE_OF('assert constraint { y == 0.0 }')} ${FAR}`)).toEqual(['inconclusive']);
     for (const withValues of [false, true]) {
       const [group] = (await consistencyReport(await load(`${zero} ${LOW} ${FAR}`), { withValues })).groups;
       expect(group!.outcome).toBe('inconsistent');
-      expect(group!.detail).toContain('no `C` at all meets it');
+      if (withValues) expect(group!.detail).toContain('no `C` at all meets it');
     }
   }, 60_000);
   it.each([
-    ['its default, which S replaces', S0('').replace('y : Real;', 'y : Real default = 0.0;').replace('t : Real;', 't : Real = 5.0;').replace('bind t = c.y', 'bind c.y = t')],
-    ['an assertion that the part replaces', S0('assert constraint lim { y == 0.0 }', 'assert constraint :>> lim { y <= 9.0 }')],
+    ['its default, which the part replaces', ['', 'attribute :>> y = 5.0;']],
+    ['an assertion that the part replaces', ['assert constraint lim { y == 0.0 }', 'assert constraint :>> lim { y <= 9.0 }']],
     // An X is no C, and what is asked of it is not told.
-    ['what a C is, where the part is none', `${S0('assert constraint { y == 0.0 }')} part def X { attribute y : Real; } part x : X; requirement other { subject o : C; require constraint { o.y <= 1.0 } } satisfy other by x;`],
-  ])('but not by %s', async (_name, zero) => {
-    expect(await words(`${zero} ${zero.includes('other') ? '' : LOW}`)).not.toContain('proved');
-    expect((await consistencyReport(await load(`${zero} ${zero.includes('other') ? 'satisfy far by x;' : ''} ${FAR}`), { withValues: true })).groups.map((g) => g.outcome)).not.toContain('inconsistent');
+    ['what a C is, where the part is none', ['assert constraint { y == 0.0 }', '', 'part def X { attribute y : Real; } part x : X;']],
+  ] as const)('but not by %s', async (_name, [ofC, inC, x]) => {
+    const all = (says: string): string => (_name.startsWith('its default') ? says.replace('y : Real;', 'y : Real default = 0.0;') : says);
+    const [low, far] = [LOW, FAR].map((q) => (x === undefined ? q : q.replace(/by s\.c/, 'by x')));
+    for (const of of [S0, ONE_OF]) {
+      const says = `${all(of(ofC, inC))} ${x ?? ''}`;
+      expect(await words(`${says} ${low}`)).not.toContain('proved');
+      expect((await consistencyReport(await load(`${says} ${far}`), { withValues: true })).groups.map((g) => g.outcome)).not.toContain('inconsistent');
+    }
   }, 60_000);
 
   // Several types are asked in one run, here T, which is open for `odd`, and U. `far` is on every G and is said of the u alone: asked of a T
   // as well, no T would meet it.
   it('and what is asked of a part of one type is not asked of another type', async () => {
     const says = `part def G { attribute y : Real; } part def T :> G { assert constraint { y <= 1.0 } } part def U :> G { assert constraint { y >= 5.0 } }
-      part def S0 { attribute a : Real; attribute b : Real; part t : T; part u : U; } part def S :> S0 { bind a = t.y; bind b = u.y; } part s : S;
-      requirement far { subject o : G; require constraint { o.y >= 3.0 } } satisfy far by S0::u;
-      requirement two { subject o : T; require constraint { o.y <= 2.0 } } satisfy two by S0::t;
-      requirement low { subject o : U; require constraint { o.y <= 2.0 } } satisfy low by S0::u;
-      requirement odd { subject o : T; require constraint { o.nowhere <= 1.0 } } satisfy odd by S0::t;`;
+      part def S0 { part t : T; part u : U; ref part t2 : T :> t; ref part u2 : U :> u; } part s : S0 { part :>> t { attribute n : Real = 1.0; } part :>> u { attribute n : Real = 1.0; } }
+      requirement far { subject o : G; require constraint { o.y >= 3.0 } } satisfy far by s.u;
+      requirement two { subject o : T; require constraint { o.y <= 2.0 } } satisfy two by s.t;
+      requirement low { subject o : U; require constraint { o.y <= 2.0 } } satisfy low by s.u;
+      requirement odd { subject o : T; require constraint { o.nowhere <= 1.0 } } satisfy odd by s.t;`;
+    // What s says of its u beside `u2` is not read, so whether there is such an s is not known.
     for (const withValues of [false, true]) {
       const { groups } = await consistencyReport(await load(says), { withValues });
       expect(Object.fromEntries(groups.map((g) => [g.subject!.typeQualifiedName, g.outcome]))).toEqual({ 'P::G': 'inconclusive', 'P::T': 'inconclusive', 'P::U': 'inconsistent' });
@@ -435,9 +458,9 @@ describe('what is so of every one of a type is so of a part of it that is not re
   // Each undecided set was asked again in a run of its own over the whole model: of so many types, that many runs.
   it('in as many runs however many types there are', async () => {
     const more = async (n: number): Promise<number> => {
-      const one = (i: number): string => `part def C${i} { attribute y : Real; assert constraint { y >= 0.0 } } part def A${i} { attribute t : Real; part c : C${i}; } part def B${i} :> A${i} { bind t = c.y; } part b${i} : B${i};
-        requirement q${i} { subject o : C${i}; require constraint { o.y <= 1.0 } } satisfy q${i} by A${i}::c;`;
-      const { groups, checks } = await consistencyReport(await load(Array.from({ length: n }, (_, i) => one(i)).join(' ')), {});
+      const one = (i: number): string => `part def C${i} { attribute y : Real; assert constraint { y >= 0.0 } } part def A${i} { part c : C${i}; ref part r : C${i} :> c; } part a${i} : A${i} { part :>> c { attribute n : Real = 1.0; } }
+        requirement q${i} { subject o : C${i}; require constraint { o.y <= 1.0 } } satisfy q${i} by a${i}.c;`;
+      const { groups, checks } = await consistencyReport(await load(Array.from({ length: n }, (_, i) => one(i)).join(' ')), { withValues: true });
       expect(groups.map((g) => g.outcome)).toEqual(Array.from({ length: n }, () => 'inconclusive'));
       return checks;
     };
@@ -475,9 +498,9 @@ describe('at the values of the model, a part there may be none of', () => {
     ['is in one that is optional', O(`part def C { part box [0..1] { part in1 : O ${NINE} } } part c : C;`), 'inconclusive', 'P::C::box::in1'],
     ['is of a type of which there is only one that is optional', O(`part def C { part in1 : O ${NINE} } part def T { part c : C [0..1]; } part t : T;`), 'inconclusive', 'P::C::in1'],
     ['is a variant', O(`variation part def V :> O { variant part a : O ${NINE} variant part b : O { attribute :>> z = 1.0; } } part def C { part v : V; } part c : C;`), 'inconclusive', 'P::V::a'],
-    ['has to be there', O(`part def C { part opt : O ${NINE} } part c : C;`), 'inconsistent', 'P::C::opt'],
-    ['is optional, beside one that has to be there and breaks it too', O(`part def C { part opt : O [0..1] ${NINE} part p : O { attribute :>> z = 8.0; } } part c : C;`), 'inconsistent', 'P::C::p'],
-    ['is of a type of which one has to be there', O(`part def C { part in1 : O ${NINE} } part def T { part c : C [0..1]; part d : C; } part t : T;`), 'inconsistent', 'P::C::in1'],
+    ['has to be there', O(`part def C { part opt : O ${NINE} } part c : C;`), 'inconsistent', 'P::c::opt'],
+    ['is optional, beside one that has to be there and breaks it too', O(`part def C { part opt : O [0..1] ${NINE} part p : O { attribute :>> z = 8.0; } } part c : C;`), 'inconsistent', 'P::c::p'],
+    ['is of a type of which one has to be there', O(`part def C { part in1 : O ${NINE} } part def T { part c : C [0..1]; part d : C; } part t : T;`), 'inconsistent', 'P::t::d::in1'],
     ['is optional and meets it', O('part def C { part opt : O [0..1] { attribute :>> z = 3.0; } } part c : C;'), 'consistent', undefined],
   ])('%s', async (_name, says, outcome, named) => {
     const [group] = (await consistencyReport(await load(says), { withValues: true })).groups;

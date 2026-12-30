@@ -60,10 +60,10 @@ describe('an end no reader follows is no value', () => {
       constraint def C { in x : F; x.a.dia <= 5.0 }
       part assy { ${N('n', '2.0')} ${N('o', '9.0')} port s : NP; interface i : F connect n to s; interface j : F connect o to s; }
       requirement r : R; satisfy r by assy.i; requirement q : R; satisfy q by assy.j;`);
-    // 1.0 in F, R and C, which their ends have by their type, and by the provers R is asked of i and j alone; 2.0 in i and 9.0 in j. The check names the `satisfy`, the provers what it names.
+    // 1.0 in F, R and C, which their ends have by their type, and by the numeric check and the provers R is asked of i and j alone; 2.0 in i and 9.0 in j. The check names the `satisfy`, the provers what it names.
     expect(Object.fromEntries(rows)).toEqual({
       'F::low': 'TTTT', 'F::low in assy::i': 'TTTT', 'F::low in assy::j': 'FFFF',
-      'R::c': 'TT--', 'R::c in assy::i': '--TT', 'R::c in assy::j': '--FF', 'R::c in «Satisfy»': 'FF--',
+      'R::c': 'T---', 'R::c in assy::i': '--TT', 'R::c in assy::j': '--FF', 'R::c in «Satisfy»': 'FF--',
     });
   });
 });
@@ -82,7 +82,8 @@ describe('an end is the feature it is connected to', () => {
     ['three of them', `${DEF('connection', 'end c : NP; ')} part assy { ${PORTS} connection x : F connect (n, s, t); connection y : F connect (t, n, s); }`, { 'F::low in assy::x': 'F', 'F::low in assy::y': 'T' }],
     ['three of them by name', `${DEF('connection', 'end c : NP; ')} part assy { ${PORTS} connection x : F connect (a ::> n, b ::> s, c ::> t); }`, { 'F::low in assy::x': 'F' }],
     ['of an allocation', `${DEF('allocation')} part assy { ${PORTS} allocation x : F allocate n to s; }`, { 'F::low in assy::x': 'F' }],
-    ['of a flow', `${DEF('flow')} part assy { ${PORTS} flow x : F from n to s; }`, { 'F::low in assy::x': 'F' }],
+    // As an equality the flow gives the dia of s two numbers, 14.0 and 12.0, and nothing is told where that is so.
+    ['of a flow', `${DEF('flow')} part assy { ${PORTS} flow x : F from n to s; }`, { 'F::low in assy::x': '-' }],
     ['of a succession', `${DEF('connection')} part assy { ${PORTS} succession x : F first n then s; }`, { 'F::low in assy::x': 'F' }],
     ['redefined by a special definition', `${F} interface def G :> F { end :>> a; end :>> b; constraint big { a.dia >= 5.0 } } part assy { ${PORTS} interface i : G connect n to s; }`, { 'F::low in assy::i': 'F', 'G::big': 'F', 'G::big in assy::i': 'T' }],
     ['renamed by a special definition', `${F} interface def G :> F { end p :>> a; end q :>> b; constraint big { p.dia >= 5.0 } } part assy { ${PORTS} interface i : G connect n to s; }`, { 'F::low in assy::i': 'F', 'G::big in assy::i': 'T' }],

@@ -464,8 +464,17 @@ class Forms {
     );
   }
 
-  /** An interface definition with a constraint over its ends, and interfaces that connect ports with amounts of their own. */
+  /**
+   * An interface definition with a constraint over its ends, and interfaces that connect ports with amounts of their own. A flow brings
+   * the amount of its first end to the other one, and when it does is not said: an answer may be left open there.
+   */
   ends(n: number): void {
+    const [first, from] = [this.wants.length, this.out.length];
+    this.overEnds(n);
+    if (this.out.slice(from).some((x) => x.startsWith('flow def '))) for (const w of this.wants.slice(first)) w.mayBeOpen ??= 'all';
+  }
+
+  private overEnds(n: number): void {
     const { d } = this;
     const form = d.upTo(20);
     if (form < 11) { this.connected(n); return; }

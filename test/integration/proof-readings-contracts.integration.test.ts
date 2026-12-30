@@ -150,7 +150,8 @@ describe('a subject under another name', () => {
   const RENAMED: [string, string, Record<string, string>][] = [
     ['of a definition', 'requirement def B :> A { subject t : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in B: t.x <= 4.0': 'refuted' }],
     ['under the same name', 'requirement def B :> A { subject s : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in B: s.x <= 4.0': 'refuted' }],
-    ['of a usage', 'requirement b : A { subject t : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in b: t.x <= 4.0': 'refuted' }],
+    // What the definition says is asked through its requirement.
+    ['of a usage', 'requirement b : A { subject t : H2; }', { 'A in b: t.x <= 4.0': 'refuted' }],
     ['further down', 'requirement def B :> A { subject t : H2; } requirement def D :> B { subject u : H2 { attribute :>> x = 1.0; } }', { 'A in B: t.x <= 4.0': 'refuted', 'A in D: u.x <= 4.0': 'proved' }],
     ['of what a part satisfies', 'requirement def B :> A { subject t : H2; } part h : H2 { attribute :>> x = 1.0; } satisfy B by h;', { 'A in h: t.x <= 4.0': 'proved' }],
   ];
@@ -191,7 +192,8 @@ describe('the set of a subject', () => {
   }, 60_000);
 
   const AT_VALUES: [string, string, Record<string, string>][] = [
-    ['a value the special redefines', `part def V { attribute x : Real default 9.0; } part def W :> V { attribute :>> x = 0.0; } requirement def A { subject s : V; require constraint { s.x <= 8.5 } } requirement def B { subject t : W; require constraint { t.x >= 0.0 } }`, { V: 'inconsistent', W: 'consistent' }],
+    // None that has its default does, and W, which has another value, does.
+    ['a value the special redefines', `part def V { attribute x : Real default 9.0; } part def W :> V { attribute :>> x = 0.0; } requirement def A { subject s : V; require constraint { s.x <= 8.5 } } requirement def B { subject t : W; require constraint { t.x >= 0.0 } }`, { V: 'inconclusive', W: 'consistent' }],
     // A is asked by B, of a W; of a V nothing is.
     ['a requirement a special of it asks of a special', `part def V { attribute x : Real default = 3.0; } part def W :> V { attribute :>> x default = 7.0; } requirement def A { subject s : V; require constraint { s.x <= 4.0 } } requirement def B :> A { subject t : W; }`, { W: 'inconsistent' }],
   ];
