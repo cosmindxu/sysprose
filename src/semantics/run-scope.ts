@@ -10,11 +10,11 @@ import { isStringLiteral } from '@core/strings';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
-import { checkedRead, scopeFor, type Scope } from './evaluate-model';
+import { checkedHolds, checkedRead, scopeFor, type Scope } from './evaluate-model';
 import { isMeantElsewhere } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
-import { parseExpr } from './expr';
+import { exprRef, parseExpr } from './expr';
 import { mixedUnitsFault, statedByQualifiedName, storedAs, type Stored } from './relations';
 import { evaluateHeld, rationalValue, statedRational, withinTolerance, type Rational } from './exact';
 import { errOf, exactOf, kept, plainOf, sameHeldValue } from './run-number';
@@ -180,9 +180,11 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     }
     if (r !== undefined && !('refused' in r) && id !== undefined && id === names.get(name)) {
       const check = checkedRead(model, contextId, name);
-      const path = name.includes('.');
-      // A path read just above from the definition it leads into has the value of that, and in this instance it may have another.
-      if (check.refused || (path && !agrees(r, check, from))) r = { refused: 'contradiction' };
+      // One taken just above from where the name is declared has the value it has there, and here it may have another: `bind t = w;`
+      // of a definition carries its own w, and the part of this run is of a special one with another q. The check knows which.
+      if (check.refused) r = { refused: 'contradiction' };
+      else if (from) r = asChecked(model, contextId, name, r, check);
+      else if (name.includes('.') && !agrees(r, check)) r = { refused: 'contradiction' };
     }
     kept.set(name, r);
     return r;
@@ -335,13 +337,48 @@ export function assertsOf(model: Model, id: ElementId): readonly ElementRecord[]
   return (restsOf(model).equations.get(id) ?? []).flatMap((n) => (n.by === undefined ? [] : [n.by]));
 }
 
-/** Does the check read what `r` says; where it reads nothing, may `r` stand (not one taken `from` a definition)? */
-function agrees(r: Reading, check: ReturnType<typeof checkedRead>, from: boolean): boolean {
-  if ('b' in r) return !from || check.holds?.() === r.b;
-  if (!('q' in r)) return true;
-  if (check.si === undefined) return !from;
+/** Does the check read what `r` says? Where it says no number, `r` stands. */
+function agrees(r: Reading, check: Checked): boolean {
+  if (!('q' in r) || check.si === undefined) return true;
   // The check says it in SI or in the unit the feature declares.
   return near(quantityIn(r.q, undefined)?.magnitude, check.si) || near(r.q.magnitude, check.si);
+}
+
+type Checked = ReturnType<typeof checkedRead>;
+
+/**
+ * What the check reads under `name` in the part `at`, where `r` is what the name has where it is declared: `r` if that is the same, else
+ * the number of the check, or none where it does not say in what unit that is.
+ */
+function asChecked(model: Model, at: ElementId, name: string, r: Reading, check: Checked): Reading {
+  const none = { refused: 'contradiction' } as const;
+  if ('b' in r) {
+    const b = check.holds?.();
+    return b === undefined ? none : { b };
+  }
+  if (!('q' in r) || agrees(r, check) && check.si !== undefined) return r;
+  const { read, si } = check;
+  if (read === undefined || si === undefined) {
+    // A path may lead into a part of which the check says nothing. For a name of this one it may only not contradict.
+    return name.includes('.') || deniedByCheck(model, at, name, r.q) ? none : r;
+  }
+  const facets = declaredFacetsOf(model, read.featureId);
+  const plain = r.q.unit === undefined && dimEqual(r.q.dimension, DIMENSIONLESS) && r.q.convertedFrom === undefined && facets.unit === undefined;
+  const unit = read.unit ?? facets.unit;
+  if (!plain && (read.si === true || unit === undefined)) return none;
+  const held = heldReading(si, plain ? NO_FACETS : { ...facets, unit });
+  if (held === undefined || !('q' in held)) return none;
+  const [num, den] = (read.exact ?? '').split('/');
+  if (num && den) held.q.exact = { num: BigInt(num), den: BigInt(den) };
+  else delete held.q.exact;
+  return held;
+}
+
+/** Does the check find `name` in `at` further from `q` than two readings of one number are? */
+function deniedByCheck(model: Model, at: ElementId, name: string, q: Quantity): boolean {
+  const by = Math.max(Math.abs(q.magnitude) * 1e-9, Number.MIN_VALUE);
+  const unit = q.unit === undefined ? '' : ` [${q.unit}]`;
+  return checkedHolds(model, at, `${exprRef(name)} > ${q.magnitude + by}${unit} or ${exprRef(name)} < ${q.magnitude - by}${unit}`);
 }
 
 /**
