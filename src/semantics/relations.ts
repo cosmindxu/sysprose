@@ -544,7 +544,7 @@ export function foreignUnitFault(node: ExprNode, amountOf: (path: string) => Amo
 }
 
 /** A quantity as its bare magnitude is written: its dimension, the factor and origin of the unit, and the name it came by. */
-interface Stored {
+export interface Stored {
   dimension: Dimension;
   factor: number;
   offset: number;
@@ -660,20 +660,50 @@ export function plainReadingFault(node: ExprNode, quantities: ReadonlyMap<string
 }
 
 /**
- * The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. A feature that declares neither unit nor kind
- * and is bound to a quantity (`attribute x; bind x = m;`) holds what m holds, in the unit of m.
+ * The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. A feature that declares no unit and is bound to a
+ * quantity holds what that holds, in the unit of that ({@link comesFrom}): with d at 70 [cm] and `attribute a : LengthValue;
+ * bind a = d;` a bare 50 beside a says as little as beside d. One that declares a unit is read in it, whatever a binding carries.
  */
 export function storedAs(model: Model, id: ElementId | undefined, name: string, memo: DerivationMemo): Stored | undefined {
   if (id === undefined) return undefined;
-  const facets = declaredFacetsOf(model, id);
-  if (facets.unit === undefined && facets.kindDimension === undefined) {
-    for (const partner of boundTo(model, id, memo)) {
-      const s = declaredFacetsOf(model, partner).unit === undefined ? undefined : storageScaleOf(model, partner, memo);
-      if (s !== undefined && isDimensioned(s) && !isCoherent({ ...s, name })) return { ...s, name };
+  const { unit, kindDimension } = declaredFacetsOf(model, id);
+  const own = storageScaleOf(model, id, memo);
+  const isNumber = own !== undefined && !isDimensioned(own);
+  // One computed from quantities is refused for that, which says more ({@link derivedBareLiteral}).
+  const partners =
+    unit !== undefined || derivedOperandOf(model, id, memo) !== undefined ? []
+    : isNumber || (kindDimension === undefined && !statesValue(model, id)) ? boundTo(model, id, memo)
+    : comesFrom(model, id, memo);
+  for (const from of partners) {
+    const s = declaredFacetsOf(model, from).unit === undefined ? undefined : storageScaleOf(model, from, memo);
+    if (s !== undefined && isDimensioned(s) && !isCoherent({ ...s, name })) return { ...s, name };
+  }
+  return own === undefined || isNumber ? undefined : { ...own, name };
+}
+
+const statesValue = (model: Model, id: ElementId): boolean => typeof model.get(id)?.attrs.value === 'string';
+
+/**
+ * The features the value of `id` comes from: what a binding makes one with it, in its own definition or in a part that says more of
+ * it, and what the value of each of those is computed from.
+ */
+function* comesFrom(model: Model, id: ElementId, memo: DerivationMemo): Generator<ElementId> {
+  const seen = new Set<ElementId>([id]);
+  for (const at of seen) {
+    if (at !== id) yield at;
+    const f = model.require(at);
+    const saysOver = model.relationshipsTo(at).filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.source ?? []);
+    const isOfReference = (g: ElementId): boolean => model.get(model.get(g)?.ownerId ?? '')?.attrs.isRef === true;
+    for (const g of [at, ...redefinedClosure(model, f).map((x) => x.id), ...saysOver.filter(isOfReference)]) for (const partner of boundTo(model, g, memo)) seen.add(partner);
+    // What the binding of a definition ends at is, in a part, what that says in its place.
+    if (at !== id) for (const g of saysOver) seen.add(g);
+    if (!statesValue(model, at)) continue;
+    const value = valueBodyOf(model, at, operandDerivation(model, at, memo)?.derivation);
+    for (const n of value === undefined ? [] : namesReadIn(value.node)) {
+      const read = value!.nameToId.get(n);
+      if (read !== undefined && !value!.markers.has(n) && model.has(read)) seen.add(read);
     }
   }
-  const s = storageScaleOf(model, id, memo);
-  return s === undefined || !isDimensioned(s) ? undefined : { ...s, name };
 }
 
 const FOREIGN = new WeakMap<DerivationMemo, Map<ElementId, Amount | string | null>>();
@@ -1571,7 +1601,8 @@ function soleInstance(model: Model, definitions: Definitions, o: ElementId): boo
     if (!isUsage(x.eClass) || x.attrs.isLibrary === true || x.attrs.isRef === true || x.attrs.implicit === true) return false;
     const m = x.attrs.multiplicity;
     if (m !== undefined && m !== null && String(m).trim() !== '' && String(m).trim() !== '1' && String(m).trim() !== '1..1') return false;
-    if (definitions.specialisersOf(x.id).length > 0) return false;
+    // That it is asked of each part of a type is no statement of the model: as it is written, it is read as before ({@link ./asked-of}).
+    if (definitions.specialisersOf(x.id).some((s) => s.attrs.ofEvery !== true)) return false;
   }
   return false;
 }

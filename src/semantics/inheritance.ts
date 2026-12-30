@@ -148,6 +148,19 @@ export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[
   return out;
 }
 
+const WRITTEN_OVER = new WeakMap<Model, { rev: number; of: Map<ElementId, ElementRecord[]> }>();
+/** The features of the file that redefine `id`, without the copies connections make of it: a port may have one on each of its parts. */
+function writtenOver(model: Model, id: ElementId): readonly ElementRecord[] {
+  let known = WRITTEN_OVER.get(model);
+  if (known?.rev !== model.rev) WRITTEN_OVER.set(model, (known = { rev: model.rev, of: new Map() }));
+  let hit = known!.of.get(id);
+  if (hit === undefined) {
+    hit = model.relationshipsTo(id).filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.source ?? []).map((s) => model.get(s)).filter((by) => by !== undefined && by.attrs.implicit !== true && by.ownerId !== null) as ElementRecord[];
+    known!.of.set(id, hit);
+  }
+  return hit;
+}
+
 /**
  * Does `typeId`, or a general of it, have another feature in the place of `f`, a feature of the model that `typeId` would inherit? It
  * does not inherit `f` then (KerML 7.3.4.5), so the name `f` declares is not `f`'s there: the feature in its place has its own.
@@ -159,24 +172,27 @@ export function isReplacedIn(model: Model, typeId: ElementId, f: ElementRecord, 
   const queue = [f.id];
   let line: ReadonlySet<ElementId> | undefined;
   for (let i = 0; i < queue.length; i++) {
-    for (const r of model.relationshipsTo(queue[i]!)) {
-      if (r.eClass !== 'Redefinition') continue;
-      for (const id of r.source ?? []) {
-        const by = model.get(id);
-        if (by === undefined || seen.has(id) || id === asker || by.attrs.implicit === true || by.ownerId === null) continue;
-        line ??= generalIdsOf(model, typeId);
-        if (by.ownerId === typeId || line.has(by.ownerId)) return true;
-        seen.add(id);
-        queue.push(id);
-      }
+    for (const by of writtenOver(model, queue[i]!)) {
+      if (seen.has(by.id) || by.id === asker) continue;
+      line ??= generalIdsOf(model, typeId);
+      if (by.ownerId === typeId || line.has(by.ownerId!)) return true;
+      seen.add(by.id);
+      queue.push(by.id);
     }
   }
   return false;
 }
 
-/** What the subject `f` of a requirement is one of: its type, or that of the subject it redefines, `subject :>> s;`. */
+/**
+ * What the subject `f` of a requirement is one of: its type, or that of the subject it redefines, `subject :>> s;`. The subject of a
+ * requirement redefines that of what the requirement is of, whatever its name and without a word on it (SysML, SubjectMembership):
+ * `requirement r : R { subject = w; }` is about what R is about.
+ */
 export function subjectTypeOf(model: Model, f: ElementRecord): ElementRecord | undefined {
-  return [f, ...redefinedClosure(model, f)].flatMap((g) => model.typesOf(g.id)).find((t) => t.attrs.requirementRole !== 'subject');
+  const typeIn = (of: readonly ElementRecord[]): ElementRecord | undefined => of.flatMap((g) => model.typesOf(g.id)).find((t) => t.attrs.requirementRole !== 'subject');
+  const own = typeIn([f, ...redefinedClosure(model, f)]);
+  if (own !== undefined || f.ownerId === null || f.attrs.requirementRole !== 'subject') return own;
+  return typeIn(generalizationsOf(model, f.ownerId).flatMap((g) => (g.attrs.isLibrary === true ? [] : model.children(g.id).filter((c) => c.attrs.requirementRole === 'subject'))));
 }
 
 /**
@@ -371,7 +387,9 @@ export function effectiveNameOf(model: Model, f: ElementRecord): string | undefi
  * `R::q::«PartUsage»::«AttributeUsage»` — a spelling two unnamed redefinitions
  * of one owner share, so they would read as ONE symbol to the verification
  * lane (`p.a + p.b` as 2·a). Equal to the qualified name for every element
- * whose owners are all named, or unnamed without redefining anything.
+ * whose owners are all named, or unnamed without redefining anything. A
+ * `satisfy` that says something in its body is told from the others beside it
+ * ({@link satisfyNameOf}).
  */
 export function effectiveQualifiedName(model: Model, id: ElementId): string {
   const parts: string[] = [];
@@ -379,10 +397,28 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
   let cur = model.get(id);
   while (cur && !visited.has(cur.id)) {
     visited.add(cur.id);
-    parts.unshift(asSegment(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? `«${cur.eClass}»`));
+    parts.unshift(asSegment(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? satisfyNameOf(model, cur) ?? `«${cur.eClass}»`));
     cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
   return parts.join('::');
+}
+
+/**
+ * What a `satisfy` with features in its body is called, `«satisfy r by p»`, and `«satisfy r by p»#2` for the second that reads the same:
+ * the `lim` of each is a value of its own.
+ */
+export function satisfyNameOf(model: Model, el: ElementRecord): string | undefined {
+  if (el.eClass !== 'Satisfy' || el.ownerId === null || ownFeatures(model, el.id).length === 0) return undefined;
+  const named = (id: ElementId | undefined): string => (id === undefined || !model.has(id) ? '…' : (effectiveNameOf(model, model.require(id)) ?? '…'));
+  const spelled = (s: ElementRecord): string => {
+    const chain = s.attrs.sourceChain ?? s.attrs.sourceRef;
+    const by = typeof chain === 'string' ? chain.trim() : s.source?.[0] === undefined ? '' : named(s.source[0]);
+    return `«satisfy ${named(s.target?.[0])}${by === '' ? '' : ` by ${by.replaceAll('::', '.')}`}»`;
+  };
+  const own = spelled(el);
+  const alike = model.children(el.ownerId).filter((s) => s.eClass === 'Satisfy' && ownFeatures(model, s.id).length > 0 && spelled(s) === own);
+  const at = alike.indexOf(el);
+  return at > 0 ? `${own}#${at + 1}` : own;
 }
 
 /**
@@ -402,11 +438,11 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
  * A copy that would hide one of its name ({@link hidingCopies}) is no feature of the type, whichever general is listed first:
  * Z's `connect x.n to s` gives Z's x an n of its own, and that hid the n of A2 from `part :>> x : A2` in a Z.
  */
-export function effectiveFeatures(model: Model, typeId: ElementId): ElementRecord[] {
+export function effectiveFeatures(model: Model, typeId: ElementId, said: readonly ElementRecord[] = []): ElementRecord[] {
   const result: ElementRecord[] = [];
   const claimedNames = new Set<string>();
   const seenIds = new Set<ElementId>();
-  let candidates = [...ownFeatures(model, typeId)];
+  let candidates = [...said, ...ownFeatures(model, typeId)];
   for (const general of generalizationsOf(model, typeId)) {
     // A variation's variants are its variants, not features its specializations inherit (VariantMembership is no
     // FeatureMembership, §8.4.2.3): a variant reads the variation's features, not its sibling variants.

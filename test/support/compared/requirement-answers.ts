@@ -51,7 +51,8 @@ async function ask(model: Model): Promise<{ said: Said[]; contradicted: string[]
     if (owner === undefined) continue;
     said.push({ reader: 'check', owner, expr: squash(c.expression), place: null, truth: word(c.result), raw: c.result });
     for (const i of c.instances ?? []) {
-      places.set(i.contextId, i.context);
+      // `P::h (sub2)`: h, asked sub2.
+      places.set(i.contextId, i.context.replace(/ \([^()]*\)$/, ''));
       said.push({ reader: 'check', owner, expr: squash(c.expression), place: `~${i.context}`, truth: word(i.result), raw: i.result });
     }
   }
@@ -108,7 +109,7 @@ function judge(seed: number, text: string, readings: readonly Ctx[], said: reado
   // a place where the text makes a clause false, that no row of the proof names, while the rows there are all pass
   const proofs = said.filter((s) => s.reader === 'smt');
   for (const c of readings) {
-    if (c.truth !== 'F' || c.role !== 'require' || c.generic) continue;
+    if (c.truth !== 'F' || c.role !== 'require' || c.generic || c.mayBeLeftOut === true) continue;
     const rows = proofs.filter((s) => s.owner === c.owner && (s.expr === c.expr || s.expr === c.here));
     if (rows.length > 0 && rows.every((s) => s.truth === 'T') && !rows.some((s) => s.place !== null && c.keys.includes(s.place))) {
       wrong('A FALSE READING LEFT OUT', `${c.owner} read in ${c.keys.join(' / ')}: ${c.expr} is false; rows: ${rows.map((s) => `${s.place ?? 'itself'} ${s.raw}`).join(', ')}`);

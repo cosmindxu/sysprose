@@ -42,7 +42,8 @@ import { runScope, scopeOver } from './run-scope';
 import { isNonNormativeStatement } from './statement-kind';
 import { solve } from './solver';
 import { reportedValues } from './run-value';
-import { heldIn } from './run-number';
+import { exactDigits, heldIn } from './run-number';
+import { clockStepOf } from './mc/config';
 import { afterDuration, evalStr, isThing, machineRegion, regionScope } from './mc/config';
 import { ownsMachine } from './mc/explore';
 import { effectiveNameOf } from './inheritance';
@@ -113,6 +114,8 @@ export interface SimSample {
   values: Record<string, SimValue>;
   /** The names in `values` whose number is in words: a string may hold the same words. Absent where there is none. */
   notFinite?: string[];
+  /** The numbers in `values` that are rounded there, for JSON's readers hold no such number: their exact digits, or a fraction. Absent where there is none. */
+  exact?: Record<string, string>;
   /** Transitions that fired DURING this step (delta since the previous sample). */
   fired: SimFire[];
   /** Live constraint/requirement status against this sample's values. */
@@ -165,6 +168,8 @@ export interface SimStep {
 export interface SimTrace {
   behaviorId: ElementId;
   behaviorName: string;
+  /** How long one step of `clock` is, `10 [s]`, where the waits of the machine say a unit; absent where they say none. */
+  clockStep?: string;
   /** The injectable event alphabet discovered from the machine's transitions. */
   triggers: string[];
   samples: SimSample[];
@@ -294,6 +299,7 @@ export class SimulationSession {
     return {
       behaviorId: this.behaviorId,
       behaviorName: this.model.get(this.behaviorId)?.declaredName ?? '',
+      ...((step) => (step === undefined ? {} : { clockStep: step }))(clockStepOf(this.model, this.behaviorId)),
       triggers: this.triggers,
       samples: this.samples.slice(),
       complete: last?.complete ?? false,
@@ -541,9 +547,10 @@ function multisetDelta(prev: SimFire[], next: SimFire[]): SimFire[] {
 }
 
 /** The primitives of a value store, a number that is not finite in words, and the names of those that are. */
-function snapshotValues(store: Map<string, unknown>): { values: Record<string, SimValue>; notFinite?: string[] } {
+function snapshotValues(store: Map<string, unknown>): { values: Record<string, SimValue>; notFinite?: string[]; exact?: Record<string, string> } {
   const plain = [...store].filter(([, v]) => typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string');
-  return reportedValues(plain) as { values: Record<string, SimValue>; notFinite?: string[] };
+  const exact = [...heldIn(store)].flatMap(([k, v]) => ((d) => (d === undefined ? [] : [[k, d] as const]))(exactDigits(v)));
+  return { ...(reportedValues(plain) as { values: Record<string, SimValue>; notFinite?: string[] }), ...(exact.length === 0 ? {} : { exact: Object.fromEntries(exact) }) };
 }
 
 /**

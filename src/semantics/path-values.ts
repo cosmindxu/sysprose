@@ -29,6 +29,7 @@
  * variant gives another value than the variation has is unread at the variation ({@link withholdVariations}). One every
  * variant leaves as it is keeps its value, a variant its own, and what a configuration selects ({@link familyReading}) too.
  */
+import { unescaped } from '@core/strings';
 import type { AttrValue, ElementId, ElementRecord } from '@core/index';
 import { isDefinition, isTypingSpecialization, isUsage, Model } from '@core/index';
 import { callsNotedAs, callsPutIn, noted, putInTexts, unreadText, type Need } from './calculation-calls';
@@ -132,6 +133,21 @@ export function pathValuesNested(model: Model): Model {
   }
   return reading;
 }
+
+/**
+ * {@link pathValuesNested} for the commands that ask a requirement of who is said to satisfy it ({@link ./asked-of}): what a definition is
+ * said to satisfy is asked of each thing that is one, at its own values. What a system is made of is read by its types, and not so.
+ */
+export function satisfiedReading(model: Model): Model {
+  const from = pathValuesNested(model);
+  const hit = satisfieds.get(from);
+  if (hit !== undefined && hit.rev === from.rev) return hit.reading;
+  const reading = readingBeside(from, satisfiesByType(from));
+  satisfieds.set(from, { rev: from.rev, reading });
+  if (reading !== from) satisfieds.set(reading, { rev: reading.rev, reading });
+  return reading;
+}
+const satisfieds = new WeakMap<Model, { rev: number; reading: Model }>();
 
 /** {@link pathValuesNested} for a reader that selects the variants itself: a variation keeps what its type says of it. */
 export function familyReading(model: Model): Model {
@@ -398,6 +414,28 @@ function satisfiesHeld(model: Model): ElementRecord[] {
     .filter((s) => holdsFeatures(s.ownerId === null ? undefined : model.get(s.ownerId)));
 }
 
+/** What each `satisfy r by D;` of a definition D says of each usage of it, as `satisfy r;` in it does. */
+function satisfiesByType(model: Model): ElementRecord[] {
+  const types = model.ofKind('Satisfy').filter((s) => s.attrs.isLibrary !== true && (s.target ?? []).length > 0 && s.source?.length === 1 && !isUsage(model.get(s.source[0]!)?.eClass ?? 'Usage') && holdsFeatures(model.get(s.source[0]!)));
+  if (types.length === 0) return [];
+  const of = new Map<ElementId, ElementRecord[]>(types.map((s) => [s.source![0]!, []]));
+  for (const u of model.all()) {
+    if (!isUsage(u.eClass) || u.attrs.isLibrary === true || u.ownerId === null) continue;
+    const its = generalizationsOf(model, u.id).filter((g) => of.has(g.id));
+    if (its.length > 0 && !isParameterOfBody(model, u)) for (const g of its) of.get(g.id)!.push(u);
+  }
+  const said = new Set<string>();
+  return types.flatMap((s) => {
+    const satisfied = s.target![0]!;
+    const already = new Set(model.relationshipsTo(satisfied).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
+    return of.get(s.source![0]!)!.flatMap((u): ElementRecord[] => {
+      if (already.has(u.id) || said.has(`${satisfied} ${u.id}`)) return [];
+      said.add(`${satisfied} ${u.id}`);
+      return [satisfactionOf(s, u)];
+    });
+  });
+}
+
 const holdsFeatures = (e: ElementRecord | undefined): boolean => e !== undefined && (isUsage(e.eClass) || (isDefinition(e.eClass) && !e.eClass.endsWith('Package')));
 
 /**
@@ -406,15 +444,27 @@ const holdsFeatures = (e: ElementRecord | undefined): boolean => e !== undefined
  * usage of it satisfies r at its own values.
  */
 function satisfyByHolder(m: Model, id: ElementId, holderId: ElementId): void {
-  const { target, attrs } = m.require(id);
   const holder = m.require(holderId);
   if (isUsage(holder.eClass) && holder.ownerId !== null) m.reparent(id, holder.ownerId);
-  const said = new Set(m.relationshipsTo(target![0]!).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
+  satisfyByUsages(m, id, holderId);
+}
+
+/** What the satisfaction `id` says of `holderId`, said of each usage of it, at its own values. */
+function satisfyByUsages(m: Model, id: ElementId, holderId: ElementId): void {
+  const satisfy = m.require(id);
+  const holder = m.require(holderId);
+  const said = new Set(m.relationshipsTo(satisfy.target![0]!).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
   for (const u of [...m.all()]) {
     if (!isUsage(u.eClass) || u.attrs.isLibrary === true || u.ownerId === null || said.has(u.id) || isParameterOfBody(m, u)) continue;
     if (!generalizationsOf(m, u.id).some((g) => g.id === holder.id)) continue;
-    m.create('Satisfy', { id: `${id}::by::${u.id}`, ownerId: u.ownerId, source: [u.id], target: [...target!], attrs: { ...attrs } });
+    const { eClass, ...its } = satisfactionOf(satisfy, u);
+    m.create(eClass, its);
   }
+}
+
+/** What `satisfy` says of what holds it, or of a type, said of the usage `u`. */
+function satisfactionOf({ id, target, attrs: { sourceSpelled: _spelled, sourceChain: _chain, ...attrs } }: ElementRecord, u: ElementRecord): ElementRecord {
+  return { id: `${id}::by::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [...target!], attrs: { ...attrs } } as ElementRecord;
 }
 
 /** A subject, a parameter, or what stands in a requirement, a constraint or a case: no part of the system. */
@@ -437,12 +487,15 @@ function pathValuesOf(model: Model): PathValue[] {
 /**
  * The names from `owner` down to the feature `id` in a part of it, `undefined` where it is in none. A path that ends at a
  * feature the part declares itself (`part e { attribute z; } attribute :>> e.z = 5;`) names one feature of the model, and is
- * kept as a redefinition of that, with no chain.
+ * kept as a redefinition of that, with no chain. A feature the owner inherits is redefined by its name, wherever its type is
+ * declared, in the owner itself too (`part def B :> B::Base { part def Base { attribute m; } attribute :>> m = 9; }`).
  */
 function stepsDown(model: Model, owner: ElementId, id: ElementId | undefined): string[] | undefined {
   const steps: string[] = [];
   let at = id === undefined ? undefined : model.get(id);
+  if (at !== undefined && generalizationsOf(model, owner).some((g) => g.id === at!.ownerId)) return undefined;
   for (; at !== undefined && at.id !== owner; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
+    if (!isUsage(at.eClass)) return undefined;
     const name = effectiveNameOf(model, at);
     if (name === undefined) return undefined;
     steps.unshift(name);
@@ -468,7 +521,7 @@ function movable(model: Model, leaf: ElementRecord, rel: ElementRecord): boolean
 export function segmentsOf(chain: string): string[] | undefined {
   const text = chain.trim();
   if (!/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)(?:\s*\.\s*(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*))+$/.test(text)) return undefined;
-  return (text.match(/'(?:\\.|[^'\\])*'|[A-Za-z_]\w*/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
+  return (text.match(/'(?:\\.|[^'\\])*'|[A-Za-z_]\w*/g) ?? []).map((s) => (s.startsWith("'") ? unescaped(s.slice(1, -1)) : s));
 }
 
 /** That of a feature the variants of `variation` give values of their own. */

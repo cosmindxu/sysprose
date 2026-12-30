@@ -128,7 +128,7 @@ export interface DriveNotice {
 export type DrivePrompt =
   | { kind: 'saveas'; suggested: string; asCopy: boolean }
   | { kind: 'rewrite' }
-  | { kind: 'save-over'; name: string; why: 'other' | 'changed'; stamp: string; suggested: string }
+  | { kind: 'save-over'; name: string; why: SaveOverWhy; stamp: string; suggested: string }
   | { kind: 'guard'; label: string; variant: 'dirty' | 'open' | 'browser'; refused?: boolean };
 
 /**
@@ -587,6 +587,16 @@ export function driveTime(iso: string): string {
     : time.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
+/** Why Save asks before it stores over a copy: another project's, this one's from another tab, or this one's from before a room. */
+export type SaveOverWhy = 'other' | 'changed' | 'room';
+
+/** Where the model is that a room's took the place of, for one that was saved as it stood. */
+function stillKept(name: string, kept: SaveState): string {
+  if (kept === 'browser') return ` Yours is still in this browser as you saved it: leave the room, then Open ▾ → ${name}.`;
+  if (kept === 'drive') return ' Yours is still in Google Drive as you saved it.';
+  return kept === 'versions' ? ' Yours is still in the Versions tab, until this tab closes.' : '';
+}
+
 /**
  * Every sentence the Drive feature says to the user, in one place. None of
  * them is built from a server's answer: a name is the file's own, a status is
@@ -661,12 +671,18 @@ export const DRIVE_MESSAGES = {
     `Exported, but the model is only what could be read of a text with a syntax error at line ${line}. Undo, or apply a text without one, then export again.`,
   readingInDrive: (line: number) =>
     `Saved to Google Drive, but the model is only what could be read of a text with a syntax error at line ${line}. Undo, or apply a text without one, then save again.`,
-  saveOver: (name: string, why: 'other' | 'changed') =>
-    why === 'changed'
+  saveOver: (name: string, why: SaveOverWhy) =>
+    why === 'room'
+      ? `Not saved: this browser holds another version of ${name}, saved outside the room. Saving over it would lose what only that version has.`
+      : why === 'changed'
       ? `Not saved: ${name} was saved from another tab or window since this page opened or saved it. Saving over it would lose that version.`
       : `Not saved: this browser already holds another project named ${name}. Saving over it would lose that project.`,
-  roomModelOpened: (room: string) =>
-    `The room ${room} had a model already, and it is open now. The one you had open was not put into the room.`,
+  roomModelOpened: (room: string, name: string, kept: SaveState) =>
+    `The room ${room} had a model already, and it is open now. The one you had open was not put into the room.${stillKept(name, kept)}`,
+  roomVersionOpened: (room: string, name: string, kept: SaveState) =>
+    `The room ${room} holds another version of ${name}, and it is open now. What only yours has is not in the room.${stillKept(name, kept)}`,
+  roomHasMore: (room: string, name: string, more: number) =>
+    `The room ${room} has ${more === 1 ? 'an element' : `${more} elements`} your ${name} did not have, and all of yours. An element you deleted outside the room is back.`,
   roomNotJoined: (room: string) => `The room ${room} could not be joined. Your model was not shared.`,
   roomLeft: (room: string) =>
     `A change in the room ${room} could not be taken in, so this page left the room. Your model is as it was here, and what you change now stays on this page.`,

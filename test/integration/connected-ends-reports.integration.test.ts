@@ -58,11 +58,11 @@ describe('a value read through an end', () => {
     const body = (n: string): string => `${BESIDE} part one { port n : NP { attribute :>> dia = ${n}; } port s : NP { attribute :>> dia = 12.0; } interface i : F connect n to s; interface j : F connect s to n; }
       requirement def R { subject i : F; require constraint { i.a.dia >= 13.0 } } requirement r1 : R; requirement r2 : R; satisfy r1 by one.i; satisfy r2 by one.j;`;
     const got = await askInstances(body('14.0'), body('15.0'));
-    expect(got.claims.slice(1)).toEqual(['P::R in P::one::i proved', 'P::R in P::one::j refuted']);
-    expect(got.carried.slice(1)).toEqual(['P::r1 in P::one::i', 'P::r2 in P::one::j']);
+    expect(got.claims).toEqual(['P::R in P::one::i proved', 'P::R in P::one::j refuted']);
+    expect(got.carried).toEqual(['P::r1 in P::one::i', 'P::r2 in P::one::j']);
     expect(got.status).toEqual(['P::R fail', 'P::r1 pass', 'P::r2 fail']);
-    expect(got.same).toEqual([false, false, false]);
-    expect(got.after).toEqual([true, true, true]);
+    expect(got.same).toEqual([false, false]);
+    expect(got.after).toEqual([true, true]);
   }, 60_000);
 
   it('a flow and an allocation with ends of a definition join what they join, in the reports on links', async () => {

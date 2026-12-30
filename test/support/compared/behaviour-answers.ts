@@ -18,6 +18,7 @@ import { drawLongRun } from '../independent/long-runs';
 import { emitBeside, everyRun, goesRound, type Beside } from '../independent/beside-runs';
 import { drawRegions, eventsOf } from '../independent/region-models';
 import { TooManyOrders, emitRegions, everyOrder, type RMachine } from '../independent/region-runs';
+import { drawWaits } from '../independent/wait-runs';
 import { drawRunOfValues } from '../independent/run-values';
 import { Tally, loaded, packageOf, seedOf, type Compared, type Seeds } from './compared';
 
@@ -228,6 +229,28 @@ export async function compareLongRuns(seeds: Seeds): Promise<Compared> {
 export const compareRegions = (seeds: Seeds): Promise<Compared> => regionsAgainstRuns(seeds, false);
 
 /** The same with the guard of one transition over a value nobody gives: what is told holds whether it is true or not. */
+/** What `reach` answers of machines that wait: `yes` only where some run in time stands in every state and takes every transition. */
+export async function compareWaits(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('walk');
+  for await (const { model, drawn } of loaded(seeds, 15, drawWaits, tally)) {
+    for (const walked of reachReport(model).machines) {
+      const seed = seedOf(walked.machine.qualifiedName);
+      const { text, states, steps, reached } = drawn.get(seed)!;
+      const missed = [...states, ...steps].filter((n) => !reached.has(n));
+      if (walked.answer === 'undecided') tally.open(missed.length > 0 ? 'not told, and something is never reached' : 'not told, and all is reached');
+      else {
+        tally.definite(`answer: ${walked.answer}`);
+        if ((walked.answer === 'yes') !== (missed.length === 0)) tally.wrong(seed, `ANSWERS ${walked.answer.toUpperCase()}`, `never reached: ${missed.join(' ') || 'nothing'}`, text);
+      }
+      for (const n of [...walked.states.unreachable, ...walked.transitions.dead, ...walked.transitions.enabledNeverFired].map((x) => x.name)) {
+        tally.definite('never reached');
+        if (reached.has(n)) tally.wrong(seed, 'SAID TO BE NEVER REACHED', n, text);
+      }
+    }
+  }
+  return tally.result;
+}
+
 export const compareUnknownGuards = (seeds: Seeds): Promise<Compared> => regionsAgainstRuns(seeds, true);
 
 async function regionsAgainstRuns(seeds: Seeds, unknown: boolean): Promise<Compared> {

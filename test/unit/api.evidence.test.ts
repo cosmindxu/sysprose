@@ -491,20 +491,19 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     // readings instead of never seeing them.
     const model = await parse(PER_INSTANCE);
     const { records } = await verifyModel(model, { engine: 'literal' });
+    // It is asked of the two parts said to satisfy it, and of no other: it has no row of its own beside.
     expect(records.map((r) => [r.schema, r.claim, r.instance])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-default', undefined],
       ['sysprose-evidence/2', 'refuted', { requirement: 'H::LoadReq', reading: 'H::p1' }],
       ['sysprose-evidence/2', 'holds-at-values', { requirement: 'H::LoadReq', reading: 'H::p2' }],
     ]);
 
-    // The requirement's own row BESIDE the two readings: the facet is the
-    // worst of them, and a re-attach writes nothing and keeps it.
+    // The facet is the worst of the readings, and a re-attach writes nothing and keeps it.
     const report = attachEvidence(model, records);
-    expect(report).toMatchObject({ attached: 3, skipped: [], elements: ['H::LoadReq'] });
+    expect(report).toMatchObject({ attached: 2, skipped: [], elements: ['H::LoadReq'] });
     const req = loadReq(model);
     expect(getRequirementAttr(model, req, 'verdict')).toBe('fail');
-    expect(evidenceOf(model, req).map((r) => r.instance?.reading)).toEqual([undefined, 'H::p1', 'H::p2']);
-    expect(attachEvidence(model, records)).toMatchObject({ attached: 0, unchanged: 3 });
+    expect(evidenceOf(model, req).map((r) => r.instance?.reading)).toEqual(['H::p1', 'H::p2']);
+    expect(attachEvidence(model, records)).toMatchObject({ attached: 0, unchanged: 2 });
     expect(getRequirementAttr(model, req, 'verdict')).toBe('fail');
     expect(evidenceStatus(model).rows.find((r) => r.qualifiedName === 'H::LoadReq')?.verdict).toBe('fail');
   }, 60_000);
@@ -519,7 +518,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
       schema: 'sysprose-evidence/1' as const,
     }));
     const report = attachEvidence(model, old);
-    expect(report).toMatchObject({ attached: 3, skipped: [] });
+    expect(report).toMatchObject({ attached: 2, skipped: [] });
     expect(evidenceOf(model, loadReq(model))).toEqual(records);
     expect(getRequirementAttr(model, loadReq(model), 'verdict')).toBe('fail');
   }, 60_000);
@@ -606,13 +605,15 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     // like the own row it replaced that row ("fail → pass").
     const model = await parse(PER_INSTANCE);
     const { records } = await verifyModel(model, { engine: 'literal' });
-    const [own, refuted] = records;
+    const [refuted, met] = records;
+    // The row of what a `satisfy` names, filed as the requirement's own.
+    const { instance: _none, ...own } = { ...met, schema: 'sysprose-evidence/1' as const };
     const empty: EvidenceRecord = {
       ...refuted,
       obligation: { ...refuted.obligation, clause: own.obligation.clause, obligationDigest: own.obligation.obligationDigest },
       instance: { requirement: 'H::LoadReq', reading: '' },
     };
-    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-default', 'refuted']);
+    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-values', 'refuted']);
     expect(summariseEvidence([own, empty])?.verdict).toBe('fail');
   }, 60_000);
 
@@ -622,18 +623,14 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     const readings = modelReadings(model);
     attachEvidence(model, records, readings);
     expect(readings(), 'kept after the attach').toBe(readings());
-    expect(perInstanceReadings(model, records, readings).map((r) => r?.facet.reading)).toEqual([
-      undefined,
-      'H::p1',
-      'H::p2',
-    ]);
+    expect(perInstanceReadings(model, records, readings).map((r) => r?.facet.reading)).toEqual(['H::p1', 'H::p2']);
   }, 60_000);
 
   it('files a refuted reading on the requirement usage a `satisfy` names (EV-4)', async () => {
     // `massR : LoadReq` owns none of `LoadReq`'s clauses, so the row of `LoadReq`
     // read at p1 was filed on the definition and `massR` — the requirement the
     // `satisfy` names and `verify massR by VC` verifies — got nothing, its case
-    // `no-property`. The facet names `massR`; `LoadReq` keeps its own row.
+    // `no-property`. The facet names `massR`; of `LoadReq` by itself nothing is asked.
     const model = await parse(
       PER_INSTANCE.replace(
         '    satisfy LoadReq by p1;\n    satisfy LoadReq by p2;',
@@ -642,7 +639,6 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     );
     const { records } = await verifyModel(model, { engine: 'literal' });
     expect(records.map((r) => [r.schema, r.claim, r.instance, r.obligation.requirement])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-default', undefined, 'H::LoadReq'],
       [
         'sysprose-evidence/2',
         'refuted',
@@ -656,11 +652,11 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
         'H::massR in H::p2',
       ],
     ]);
-    expect(attachEvidence(model, records)).toMatchObject({ attached: 3, skipped: [] });
+    expect(attachEvidence(model, records)).toMatchObject({ attached: 2, skipped: [] });
     const massR = model.all().find((e) => e.declaredName === 'massR')!.id;
     expect(evidenceOf(model, massR).map((r) => r.instance?.reading)).toEqual(['H::p1', 'H::p2']);
     expect(getRequirementAttr(model, massR, 'verdict')).toBe('fail');
-    expect(evidenceOf(model, loadReq(model)).map((r) => r.instance)).toEqual([undefined]);
+    expect(evidenceOf(model, loadReq(model))).toEqual([]);
     // The definition answers for the reading moved off it: `fail`, as before the move.
     expect(getRequirementAttr(model, loadReq(model), 'verdict')).toBe('fail');
     // A record an earlier build filed on the definition is skipped with where it went.
@@ -670,7 +666,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
         '    requirement massR : LoadReq;\n    satisfy massR by p1;\n    satisfy massR by p2;',
       ),
     );
-    const { instance: _moved, ...old } = records[1];
+    const { instance: _moved, ...old } = records[0];
     const legacy = attachEvidence(fresh, [
       { ...old, obligation: { ...old.obligation, requirement: 'H::LoadReq in H::p1' } },
     ]);

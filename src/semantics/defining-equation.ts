@@ -31,6 +31,7 @@
  * ({@link shadowedNamesOf}).
  */
 
+import { isStringLiteral } from '@core/strings';
 import { type AttrValue, type ElementId, type ElementRecord, type Model, TEXTUAL_KEYWORD, isDefinition, isTypingSpecialization, isUsage, splitQualified, unquoteName } from '@core/index';
 import {
   anyHiddenByName,
@@ -49,7 +50,7 @@ import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
 import { isGivenNearer, resolveFullName, unreadScopes, type UnreadScope } from './bind';
 import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, isNote, usagesWithEnds } from './connected-ends';
-import { evaluateDecided } from './exact';
+import { evaluateDecided, lowest } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { callsSomething } from './expression-tokens';
 import { isKindOf } from './metaclasses';
@@ -617,9 +618,9 @@ export class DefiningEquations {
   features(contextId: ElementId): readonly ElementRecord[] {
     let hit = this.effective.get(contextId);
     if (!hit) {
-      // A `satisfy R by x` is a context with R's features ({@link satisfaction}).
+      // A `satisfy R by x` is a context with R's features ({@link satisfaction}), and with what it says of them in its own body.
       const satisfied = this.satisfaction(contextId);
-      hit = effectiveFeatures(this.model, satisfied ? satisfied.requirement.id : contextId);
+      hit = satisfied ? effectiveFeatures(this.model, satisfied.requirement.id, ownFeatures(this.model, contextId)) : effectiveFeatures(this.model, contextId);
       this.effective.set(contextId, hit);
     }
     return hit;
@@ -651,9 +652,10 @@ export class DefiningEquations {
         const satisfier = writtenSatisfier(this.model, rel, recorded) ?? recorded;
         const subject = effectiveFeatures(this.model, requirement.id).find((f) => f.attrs.requirementRole === 'subject');
         const type = subject ? subjectTypeOf(this.model, subject) : undefined;
-        if (!type) continue;
+        // One put there for a question is asked of what the requirement itself names, whatever that is: `subject p = pl;` gives no type.
+        if (!type && rel.attrs.asked !== true) continue;
         const conforms =
-          satisfier.id === type.id || generalizationsOf(this.model, satisfier.id).some((g) => g.id === type.id);
+          type === undefined || satisfier.id === type.id || generalizationsOf(this.model, satisfier.id).some((g) => g.id === type.id);
         if (conforms) out.set(rel.id, { requirement, satisfier });
       }
       this.satisfying = out;
@@ -863,7 +865,14 @@ export class DefiningEquations {
   instanceNameOf(contextId: ElementId): string {
     const satisfied = this.satisfaction(contextId);
     if (!satisfied) return this.qualifiedNameOf(contextId);
-    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::${this.usageNameOf(satisfied.requirement)}`;
+    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::${this.usageNameOf(satisfied.requirement)}${this.usageNumberOf(contextId, satisfied)}`;
+  }
+
+  /** What tells the usage of a requirement that `satisfy r by p { … }` says more of from the others p has of r: `#2`, or nothing where there is one. */
+  private usageNumberOf(satisfyId: ElementId, { requirement, satisfier }: { requirement: ElementRecord; satisfier: ElementRecord }): string {
+    if (ownFeatures(this.model, satisfyId).length === 0) return '';
+    const same = [...this.satisfying!].filter(([, s]) => s.requirement === requirement && s.satisfier === satisfier).map(([id]) => id);
+    return same.length > 1 ? `#${same.indexOf(satisfyId) + 1}` : '';
   }
 
   /**
@@ -1419,9 +1428,10 @@ export class DefiningEquations {
     const written = new Map<string, ElementRecord[]>();
     const out = { admitted, refused, written };
     this.lexical.set(contextId, out);
-    // A `satisfy r by h` is a context with r's features: r's names are answered where r writes them, never by h.
+    // A `satisfy r by h` is a context with r's features: r's names are answered where r writes them, never by h. What it says in its
+    // own body is written there, and names what is around it.
     const satisfied = this.satisfaction(contextId);
-    if (satisfied) {
+    if (satisfied && ownFeatures(this.model, contextId).length === 0) {
       const theirs = this.lexicalNames(satisfied.requirement.id);
       this.lexical.set(contextId, theirs);
       return theirs;
@@ -1431,7 +1441,8 @@ export class DefiningEquations {
     const own = this.byName(contextId);
     // A name two renamed redefinitions share answers nothing here, and no owner's attribute answers it either.
     const shared = this.sharedAliases(contextId);
-    const writers = [context, ...generalizationsOf(this.model, contextId).filter((t) => t.attrs.isLibrary !== true)];
+    const asks = satisfied ? [satisfied.requirement, ...generalizationsOf(this.model, satisfied.requirement.id)] : generalizationsOf(this.model, contextId);
+    const writers = [context, ...asks.filter((t) => t.attrs.isLibrary !== true)];
     for (const w of writers) {
       for (const [n, at] of this.namesWritten(w.id)) if (!own.has(n) && !shared.has(n)) written.set(n, [...(written.get(n) ?? []), ...at]);
     }
@@ -2683,7 +2694,8 @@ export class DefiningEquations {
       const said = names.filter((n) => { const f = this.denote(x.id).get(n)?.feature; return f === undefined || !isNote(this.model, f); });
       return said.length < names.length && !read(said).keys.has(x.id);
     };
-    const all = read(names).listed;
+    // A variant is one of its variation, which offers it beside the others: no variant is a part of another one.
+    const all = read(names).listed.filter((c) => !(c.attrs.isVariant === true && c.ownerId === scope.id));
     const listed = all.length > 0 && subsetted !== undefined && isAtMostOne(this.model, subsetted) ? all.filter((x) => !isNotedAlone(x)) : all;
     if (listed.length > 0) return { instance: listed[0] };
     if (!isUsage(scope.eClass)) return undefined;
@@ -4089,7 +4101,10 @@ export class DefiningEquations {
   contextName(contextId: ElementId): string {
     const satisfied = this.satisfaction(contextId);
     if (!satisfied) return this.qualifiedNameOf(contextId);
-    return this.subjectInstance(contextId)?.instance ?? this.qualifiedNameOf(satisfied.satisfier.id);
+    const by = this.subjectInstance(contextId)?.instance ?? this.qualifiedNameOf(satisfied.satisfier.id);
+    // One that says more in its body asks that of the same part, beside what others ask of it.
+    if (ownFeatures(this.model, contextId).length === 0) return by;
+    return `${by} (${this.qualifiedNameOf(contextId).split('::').at(-1)!.replace(/[«»]/g, '')})`;
   }
 
   /**
@@ -5846,7 +5861,7 @@ export function sharedDefinitions(model: Model): DefiningEquations {
 /** The names a value expression reads, a `[unit]` literal's marker excluded — `[]` for one that does not parse. */
 function namesOfValue(text: string): string[] {
   const s = text.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return [];
+  if (isStringLiteral(s)) return [];
   const body = parseRelationBody(s);
   return body ? refsIn(body.node, body.literals) : [];
 }
@@ -15375,6 +15390,15 @@ export function unfixedDefaultsDifferAt(model: Model, contextId: ElementId, name
 }
 
 /**
+ * Why `symbol` has no value where a binding, whoever holds it, joins it to defaults that differ or are no constants: each gives way,
+ * and which one holds the text does not say. For who asks between which ends it lies ({@link ./bounds}).
+ */
+export function joinedDefaultsOf(model: Model, symbol: string): string | undefined {
+  const source = hasUserBindings(model) ? boundSourceIn(model, symbol) : undefined;
+  return source !== undefined && 'abstain' in source && source.abstain === 'defaults-differ' && source.fixedHead !== true ? source.sentence : undefined;
+}
+
+/**
  * The path among `valued` (the valued members of a binding component read in `root`, {@link classified}) to read
  * their one value from, or `undefined` where they do not state exactly one: a member is a value written with `=`
  * (or a `default` that stands) or an asserted equation of its owner, of a feature it redefines or of the
@@ -18047,18 +18071,25 @@ export interface BindingConflict {
  * that is not `decided`.
  */
 export function contradictedBindingOf(model: Model, f: ElementRecord): BindingConflict | undefined {
-  const v = f.attrs.value;
+  return bindingsBeside(model, f)[0];
+}
+
+/**
+ * Every such binding, the nearest first: one value that redefines two features stands beside each of theirs. `from` is the feature
+ * the value of `f` is written in, where that is one `f` redefines.
+ */
+export function bindingsBeside(model: Model, f: ElementRecord, from = f): BindingConflict[] {
+  const v = from.attrs.value;
   // What a reading says of a value it leaves out (`setNoOne` in ./path-values) is no second value of the file.
-  if (v === undefined || v === null || f.attrs.noOne === true) return undefined;
-  for (const g of overriddenBy(model, f).map(asWritten)) {
+  if (v === undefined || v === null || from.attrs.noOne === true) return [];
+  return overriddenBy(model, f).map(asWritten).flatMap((g): BindingConflict[] => {
     const w = g.attrs.value;
     // The standard library's own values are its modelling, not a design's
     // bindings: a redefinition of one is read as the library means it.
-    if (w === undefined || w === null || g.attrs.defaultValue === true || g.attrs.isLibrary === true) continue;
-    const compared = compareWrittenValues(f.attrs.chosenBy === undefined ? f : asWritten(f), g);
-    if (compared !== 'same') return { binding: g, decided: compared === 'differs' };
-  }
-  return undefined;
+    if (w === undefined || w === null || g.attrs.defaultValue === true || g.attrs.isLibrary === true) return [];
+    const compared = g.id === from.id ? 'same' : compareWrittenValues(from.attrs.chosenBy === undefined ? from : asWritten(from), g);
+    return compared === 'same' ? [] : [{ binding: g, decided: compared === 'differs' }];
+  });
 }
 
 /**
@@ -18150,7 +18181,7 @@ function compareConstants(a: Constant, b: Constant): WrittenComparison {
  * or a value expression that reads no name, over `+ - * /` and `[unit]`
  * literals — or `undefined`.
  */
-function constantOf(f: ElementRecord): Constant | undefined {
+export function constantOf(f: ElementRecord): Constant | undefined {
   const v = f.attrs.value;
   if (typeof v === 'number') {
     const m = magnitudeOf(f);
@@ -18165,6 +18196,14 @@ function constantOf(f: ElementRecord): Constant | undefined {
   const body = parseRelationBody(v.trim());
   if (!body || (body.hadUnit && !body.resolved)) return undefined;
   return exactConstant(body.node, body.literals);
+}
+
+/** The constant the value of `f` is, one text for one value in whatever unit it is written: `1000.0 [g]` is `1.0 [kg]`. */
+export function constantText(f: ElementRecord): string | undefined {
+  const c = constantOf(f);
+  if (c === undefined) return undefined;
+  const { num, den } = lowest(c.si);
+  return `${num}/${den} ${JSON.stringify(c.dimension ?? null)}`;
 }
 
 /**
@@ -18305,9 +18344,7 @@ function equalRationals(a: Rational, b: Rational): boolean {
   return a.num * b.den === b.num * a.den;
 }
 
-function isQuoted(s: string): boolean {
-  return s.length >= 2 && s.startsWith('"') && s.endsWith('"');
-}
+const isQuoted = isStringLiteral;
 
 /**
  * Two parsed bodies the same expression — the same tree, the same names, the

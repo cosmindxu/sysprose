@@ -154,6 +154,12 @@ export class World {
     this.ref = new Ref(this.root);
     this.ref.freed = new Set(this.ref.all((n) => n.ast.k === 'attr' && (n.owner?.name === 'H' || n.owner?.name === 'H2') && freed.includes(n.name)));
   }
+  /** The parts that are of `type`, as each of them is. */
+  partsOf(type: Node): Inst[] {
+    const { ref } = this;
+    const isOf = (n: Node): boolean => n === type || ref.generals(n).some(isOf);
+    return ref.all((n) => n.ast.k === 'part' && isOf(n)).map((node) => ({ node, static: true }));
+  }
   /** `of`: the thing every requirement is read of where no part is named, instead of the type of its own subject. */
   readings(of?: Inst): Reading[] {
     const { ref } = this;
@@ -163,7 +169,9 @@ export class World {
       const clauses = req.children.map((c) => c.ast).filter((c): c is Clause => c.k === 'clause');
       const assumes = clauses.filter((c) => c.role === 'assume').map((c) => c.e);
       for (const goal of clauses.filter((c) => c.role === 'require')) {
-        const apps: (string[] | null)[] = [null, ...sat.filter((s) => s.req === req.name).map((s) => s.by)];
+        // One that a part is said to satisfy is asked of that part, and any other of whatever is of its type.
+        const said = sat.filter((s) => s.req === req.name).map((s) => s.by);
+        const apps: (string[] | null)[] = said.length > 0 ? said : [null];
         for (const by of apps) {
           const part = by ? ref.path(by, this.root, undefined) : of;
           const reqInst: Inst = { node: req, bound: part };

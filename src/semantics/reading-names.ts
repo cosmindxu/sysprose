@@ -8,6 +8,7 @@
  * that says one, and `꞉` (U+A789) in the place of each colon, which parts a qualified name. A report gets both back ({@link namesBack}).
  * The model keeps the author's words.
  */
+import { unescaped } from '@core/strings';
 import { isDefinition, isUsage, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { namesIn } from './asked-names';
 import { pathValuesNested } from './path-values';
@@ -41,7 +42,7 @@ export function namesOfOnePiece(model: Model): Model {
     }
   }
   if (names.size === 0) return model;
-  const inText = (text: string): string => text.replace(QUOTED, (q) => (q.startsWith("'") && names.has(q.slice(1, -1).replace(/\\(.)/g, '$1')) ? withoutDots(q) : q));
+  const inText = (text: string): string => text.replace(QUOTED, (q) => (q.startsWith("'") && names.has(unescaped(q.slice(1, -1))) ? withoutDots(q) : q));
   const inValue = (value: AttrValue): AttrValue =>
     typeof value === 'string' ? inText(value) : Array.isArray(value) ? (value.map((v) => inValue(v as AttrValue)) as AttrValue) : typeof value === 'object' && value !== null ? (Object.fromEntries(Object.entries(value).map(([k, v]) => [k, inValue(v as AttrValue)])) as AttrValue) : value;
   const copy = model.clone();
@@ -107,7 +108,7 @@ export function askedOf<T>(reading: Model, asked: T): T {
   if (known(reading).stand.size === 0) return asked;
   const { stand } = known(reading);
   const itsOwn = (said: string, name: string): string => (stand.has(withoutDots(name)) ? withoutDots(said) : said);
-  const inQuotes = (text: string): string => text.replace(QUOTED, (q) => (q.startsWith("'") ? itsOwn(q, q.slice(1, -1).replace(/\\(.)/g, '$1')) : q));
+  const inQuotes = (text: string): string => text.replace(QUOTED, (q) => (q.startsWith("'") ? itsOwn(q, unescaped(q.slice(1, -1))) : q));
   // The name itself, or a qualified name as a report writes it, `P::pump 1.2`.
   const steps = (text: string): string => (text.includes('::') && !text.includes("'") ? text.split('::').map((name) => itsOwn(name, name)).join('::') : inQuotes(text));
   return inStrings(asked, (text) => (stand.has(withoutDots(text)) ? withoutDots(text) : steps(text)), new Map()) as T;

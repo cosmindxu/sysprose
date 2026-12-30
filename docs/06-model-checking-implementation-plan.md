@@ -9,6 +9,12 @@
 > The sentences below that call a timed transition API-only, a parse error or a census of 0 by construction are a
 > record of the plan as written, not of the tool; the polarity argument and clause (b) of the exactness gate are unchanged.
 
+> **Status note (2026-12-30): the 64 steps, the word `final`, and one event for several regions.** This plan stops every
+> chain of steps without an event after 64 and counts what lies behind it as not reached. The walk now follows a chain to
+> its end; the 64 steps stop only a run that goes round for ever. A state named `final` is a state like another; the end
+> of a machine is `then done`. One event is taken by one of the regions that wait for it, and each possibility is walked.
+> The passages below that say otherwise (§3, §8.12, §8.18) are a record of the plan as written.
+
 ## Summary
 
 You get the behaviour lane's missing half. Today `reach` answers Stanley & Laski's condition (1) — which states are unreachable — and nothing in the tool answers condition (2): once the system enters degraded, failsafe or maintenance, can it get back out? Today the only expressible spelling of "the design shall be *able* to enter `failsafe`" is `absence (state failsafe)`, which exits **1** with `verification/refuted` on the design that satisfies the intent and exits **0** on the design that violates it — both polarities inverted, both measured on `examples/uav-isr.sysml`. This plan closes both, and it does so on top of one ten-line engine change: `exploreMachine` already computes the successor relation and throws it away one line later.

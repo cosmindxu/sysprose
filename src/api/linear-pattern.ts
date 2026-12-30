@@ -19,7 +19,7 @@ type State =
 const MAX_STATES = 5_000;
 
 export interface LinearPattern {
-  /** Is there a match in `text`? `spend` is told of the work and may throw. */
+  /** Is there a match in `text`? `spend` is told of all the work and may throw. */
   test(text: string, spend: (steps: number) => void): boolean;
 }
 
@@ -36,8 +36,15 @@ function letterTest(source: string): (code: number) => boolean {
 
 const isWord = letterTest('\\w');
 
-/** Read `pattern`. Throws a {@link QueryRefused} for one that is no pattern, or that this reader does not follow. */
-export function linearPattern(pattern: string): LinearPattern {
+/** What a letter of a pattern counts: the browser is asked for it, more than once. */
+const LETTER = 100;
+
+/**
+ * Read `pattern`. Throws a {@link QueryRefused} for one that is no pattern, or that this reader does not follow. `spend` is told of the
+ * work of that too. A part is written again for each time it is repeated, so what writes nothing is repeated once: twice is no more.
+ */
+export function linearPattern(pattern: string, spend: (steps: number) => void = () => {}): LinearPattern {
+  spend(pattern.length * LETTER);
   try {
     new RegExp(pattern);
   } catch {
@@ -49,21 +56,33 @@ export function linearPattern(pattern: string): LinearPattern {
     return states.push(s) - 1;
   };
   let at = 0;
+  let unsaid = 0;
+  const count = (steps: number): void => {
+    unsaid += steps;
+    if (unsaid < 1000) return;
+    spend(unsaid);
+    unsaid = 0;
+  };
 
-  // Each part is a function that writes its states before `next` and says where it begins: a repeated part is written again.
+  // Each part is a function that writes its states before `next` and says where it begins: at `next` itself where it writes none.
   type Part = (next: number) => number;
+  // Ways that go on at one place are one way.
+  const split = (ways: number[], next: number): number => {
+    const all = [...new Set(ways)];
+    return all.length === 1 && all[0] === next ? next : add({ kind: 'split', next: all });
+  };
   const alternatives = (): Part => {
     const ways = [sequence()];
     while (pattern[at] === '|') {
       at++;
       ways.push(sequence());
     }
-    return ways.length === 1 ? ways[0]! : (next) => add({ kind: 'split', next: ways.map((w) => w(next)) });
+    return ways.length === 1 ? ways[0]! : (next) => (count(ways.length), split(ways.map((w) => w(next)), next));
   };
   const sequence = (): Part => {
     const parts: Part[] = [];
     while (at < pattern.length && pattern[at] !== '|' && pattern[at] !== ')') parts.push(repeated(one()));
-    return (next) => parts.reduceRight((n, p) => p(n), next);
+    return (next) => (count(parts.length + 1), parts.reduceRight((n, p) => p(n), next));
   };
   const repeated = (part: Part): Part => {
     const m = /^(?:([*+?])|\{(\d+)(?:(,)(\d*))?\})\??/.exec(pattern.slice(at, at + 40));
@@ -78,8 +97,16 @@ export function linearPattern(pattern: string): LinearPattern {
         const loop = add({ kind: 'split', next: [next] });
         (states[loop] as { next: number[] }).next.push(part(loop));
         n = loop;
-      } else for (let i = min; i < max; i++) n = add({ kind: 'split', next: [next, part(n)] });
-      for (let i = 0; i < min; i++) n = part(n);
+      } else for (let i = min; i < max; i++) {
+        const once = part(n);
+        if (once === n) break;
+        n = add({ kind: 'split', next: [next, once] });
+      }
+      for (let i = 0; i < min; i++) {
+        const once = part(n);
+        if (once === n) break;
+        n = once;
+      }
       return n;
     };
   };
@@ -124,20 +151,21 @@ export function linearPattern(pattern: string): LinearPattern {
 
   const whole = alternatives();
   const start = whole(add({ kind: 'end' }));
+  spend(unsaid);
 
   return {
     test(text, spend) {
       const seen = new Int32Array(states.length).fill(-1);
       let now: number[] = [];
-      let work = 0;
+      let work = states.length;
       // The states reached at `pos` without a letter; true where the end is among them.
       const reach = (from: number, pos: number, into: number[]): boolean => {
         const stack = [from];
         while (stack.length > 0) {
           const i = stack.pop()!;
+          work++;
           if (seen[i] === pos) continue;
           seen[i] = pos;
-          work++;
           const s = states[i]!;
           if (s.kind === 'end') return true;
           if (s.kind === 'char') into.push(i);
@@ -149,24 +177,29 @@ export function linearPattern(pattern: string): LinearPattern {
         }
         return false;
       };
-      for (let pos = 0; pos <= text.length; pos++) {
-        // A match may begin anywhere, so the start is among the states at each letter.
-        if (reach(start, pos, now)) return true;
-        if (pos === text.length) return false;
-        const code = text.charCodeAt(pos);
-        const then: number[] = [];
-        for (const i of now) {
-          work++;
-          const s = states[i] as { test: (code: number) => boolean; next: number };
-          if (s.test(code) && reach(s.next, pos + 1, then)) return true;
+      const found = (): boolean => {
+        for (let pos = 0; pos <= text.length; pos++) {
+          // A match may begin anywhere, so the start is among the states at each letter.
+          if (reach(start, pos, now)) return true;
+          if (pos === text.length) return false;
+          const code = text.charCodeAt(pos);
+          const then: number[] = [];
+          for (const i of now) {
+            work++;
+            const s = states[i] as { test: (code: number) => boolean; next: number };
+            if (s.test(code) && reach(s.next, pos + 1, then)) return true;
+          }
+          now = then;
+          if (work > 1000) {
+            spend(work);
+            work = 0;
+          }
         }
-        now = then;
-        if (work > 1000) {
-          spend(work);
-          work = 0;
-        }
-      }
-      return false;
+        return false;
+      };
+      const hit = found();
+      spend(work);
+      return hit;
     },
   };
 }

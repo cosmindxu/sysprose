@@ -6,6 +6,7 @@
  * mean there what it means where it is written, and that holds only where every value in it is of a known kind: a plain number
  * beside a feature is read in the unit that feature declares, and a parameter declares none.
  */
+import { isStringLiteral } from '@core/strings';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { refSegments } from '@core/index';
 import { constraintsAbove } from './constraint-generals';
@@ -107,7 +108,7 @@ function featureKind(model: Model, f: ElementRecord, text: string): ValueKind {
   if (declared !== undefined) return declared.kind;
   // With no type, only a number, a Boolean or a string it is held to says what it is.
   const held = f.attrs.defaultValue !== true && f.attrs.initialValue !== true ? f.attrs.value : undefined;
-  const kind = typeof held === 'number' ? (unit === undefined ? plain(REAL) : inUnit(unit)) : typeof held === 'boolean' ? { is: 'boolean' as const } : typeof held === 'string' && /^\s*"[^"]*"\s*$/.test(held) ? { is: 'string' as const } : undefined;
+  const kind = typeof held === 'number' ? (unit === undefined ? plain(REAL) : inUnit(unit)) : typeof held === 'boolean' ? { is: 'boolean' as const } : typeof held === 'string' && isStringLiteral(held) ? { is: 'string' as const } : undefined;
   if (kind === undefined) throw new NotRead(`the type of \`${text}\` cannot be told`);
   return kind;
 }

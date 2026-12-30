@@ -149,34 +149,41 @@ async function compareConsistency(model: Parameters<typeof consistencyReport>[0]
       const seed = seedOf(names[0] ?? '');
       const d = drawn.get(seed);
       if (!d) continue;
+      // What is asked of any one of the type, and of each part all that is asked of it: at the values of the model of every part there is.
+      const asked = readable(() => {
+        const world = new World(d.members, withValues ? [] : VARS.map(([n]) => n), packageOf(seed));
+        const type = world.ref.all((x) => x.ast.k === 'def' && qname(x) === g.subject?.typeQualifiedName)[0];
+        if (type === undefined) return undefined;
+        const of = (node: Node): Reading[] => world.readings({ node, static: true }).filter((x) => names.includes(qname(x.req)));
+        const any = of(type).filter((x) => x.label === null);
+        const parts = world.partsOf(type).map(({ node }) => ({ name: qname(node), rows: of(node).filter((x) => x.label === null || x.label === qname(node)) }));
+        const sets = [{ name: 'the type', rows: any }, ...parts.filter(({ rows }) => withValues || rows.some((x) => x.label !== null))].filter(({ rows }) => rows.length > 0);
+        return { world, type, sets };
+      });
+      const facts = (world: World, x: Reading): (boolean | undefined)[] => x.axioms.map((a) => world.holds(a.e, a.lex, x.subject));
+      const assumed = (world: World, x: Reading): (boolean | undefined)[] => x.assumes.map((a) => world.holds(a, x.req, x.reqInst));
+      const goal = (world: World, x: Reading): boolean | undefined => world.holds(x.goal, x.req, x.reqInst);
+      const holds = (world: World, x: Reading): boolean => [...facts(world, x), ...assumed(world, x), goal(world, x)].every((v) => v === true);
+      const breaks = (world: World, x: Reading): boolean => facts(world, x).includes(false) || (assumed(world, x).every((v) => v === true) && goal(world, x) === false);
       if (g.outcome !== 'inconsistent') {
         tally.open(`${kind}: ${g.outcome}`);
-        if (g.outcome !== 'consistent') continue;
-        const broken = readable(() => {
-          const world = new World(d.members, withValues ? [] : VARS.map(([n]) => n), packageOf(seed));
-          const type = world.ref.all((x) => x.ast.k === 'def' && qname(x) === g.subject?.typeQualifiedName)[0];
-          return type && brokenBy(world, type, g.witness);
-        });
+        if (g.outcome !== 'consistent' || !asked) continue;
+        const { world, type, sets } = asked;
+        const broken = readable(() => brokenBy(world, type, g.witness));
         if (broken !== undefined) tally.wrong(seed, 'CONSISTENT BY A DESIGN THE FACTS RULE OUT', `${names.join(', ')}: ${broken}`, d.text);
+        world.ref.assign = new Map();
+        const cannot = withValues ? readable(() => sets.find(({ rows }) => rows.every((x) => x.open.length === 0) && rows.some((x) => breaks(world, x)))?.name) : undefined;
+        if (cannot !== undefined) tally.wrong(seed, 'CONSISTENT BUT ONE THAT IS ASKED BREAKS IT', `${names.join(', ')} at the values: ${cannot}`, d.text);
         continue;
       }
-      const rows = readable(() => {
-        const world = new World(d.members, withValues ? [] : VARS.map(([n]) => n), packageOf(seed));
-        // the set is of what one thing of the subject's type owes, what the requirements on its generals ask of it included
-        const type = world.ref.all((x) => x.ast.k === 'def' && qname(x) === g.subject?.typeQualifiedName)[0];
-        return { world, rows: world.readings(type && { node: type, static: true }).filter((x) => names.includes(qname(x.req))) };
-      });
-      const rowsHere = rows?.rows ?? [];
-      if (!rows || new Set(rowsHere.filter((x) => x.label === null).map((x) => qname(x.req))).size !== names.length) { tally.bump(`${kind}: a set the reference does not read`); continue; }
+      if (!asked || new Set(asked.sets.flatMap(({ rows }) => rows.map((x) => qname(x.req)))).size !== names.length) { tally.bump(`${kind}: a set the reference does not read`); continue; }
       tally.definite(`${kind}: inconsistent`);
-      const { world } = rows;
-      const holds = (x: Reading): boolean => x.axioms.every((a) => world.holds(a.e, a.lex, x.subject) === true) && x.assumes.every((a) => world.holds(a, x.req, x.reqInst) === true) && world.holds(x.goal, x.req, x.reqInst) === true;
-      // The set is of what the type owes and of what each part that satisfies one of them owes: a part that cannot is reason enough.
-      const met = readable(() => [...new Set(rowsHere.map((x) => x.label))].map((label) => {
-        const mine = rowsHere.filter((x) => x.label === label);
-        for (const p of world.designs(mine[0]!.subject, mine[0]!.axioms, mine[0]!.open)) {
+      const { world, sets } = asked;
+      // One of them that cannot is reason enough.
+      const met = readable(() => sets.map(({ name, rows }) => {
+        for (const p of world.designs(rows[0]!.subject, rows[0]!.axioms, rows[0]!.open)) {
           world.ref.assign = p;
-          if (mine.every(holds)) return `${label ?? 'the type'}: ${showPoint(p) || 'as it is'}`;
+          if (rows.every((x) => holds(world, x))) return `${name}: ${showPoint(p) || 'as it is'}`;
         }
         return undefined;
       })) ?? [undefined];

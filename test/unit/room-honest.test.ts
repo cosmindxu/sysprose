@@ -14,6 +14,8 @@ const relay = vi.hoisted(() => ({
   room: null as import('yjs').Doc | null,
   doc: null as import('yjs').Doc | null,
   on: {} as Record<string, (arg: never) => void>,
+  /** This browser's own copy of the room: what puts it into the page's document, and says that it is there. */
+  copy: null as ((doc: import('yjs').Doc) => Promise<void>) | null,
 }));
 vi.mock('../../src/collab/provider', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../../src/collab/provider')>();
@@ -25,7 +27,7 @@ vi.mock('../../src/collab/provider', async (importOriginal) => {
       relay.on = {};
       const awareness = new aware.Awareness(doc);
       const on = (event: string, listener: (arg: never) => void): void => void (relay.on[event] = listener);
-      return { provider: { on, off: () => {} }, awareness, persistence: null, disconnect: () => awareness.destroy() };
+      return { provider: { on, off: () => {} }, awareness, persistence: relay.copy && {}, offlineCopyRead: relay.copy?.(doc), disconnect: () => awareness.destroy() };
     },
   };
 });
@@ -33,7 +35,9 @@ vi.mock('../../src/collab/provider', async (importOriginal) => {
 import { Model } from '@core/index';
 import { bindModelToDoc } from '../../src/collab';
 import { readPeers, watchRelay } from '../../src/collab/provider';
-import { flushRecompute, initialDriveState, openText, useAppStore, whenLibrarySettled } from '../../src/ui/store';
+import { createDefaultStore } from '@persistence/index';
+import { commandById } from '../../src/ui/commands';
+import { applyTypedText, flushRecompute, initialDriveState, openText, useAppStore, whenLibrarySettled } from '../../src/ui/store';
 import { RoomStrip } from '../../src/ui/panels/RoomStrip';
 import { createElement } from 'react';
 import { render } from '@testing-library/react';
@@ -299,6 +303,196 @@ describe('a page that joins a room', () => {
     relay.on.status!({ status: 'connected' } as never);
     expect(shown()).toBeNull();
     strip.unmount();
+  });
+});
+
+describe('a page that joins a room again, with the project that was in it', () => {
+  const store = createDefaultStore();
+  const stored = async () => (await store.loadProject('Mine'))?.elements.map((e) => e.declaredName).filter(Boolean);
+  const save = async () => {
+    await commandById('tb-save')!.run();
+    flushRecompute();
+  };
+  const add = (name: string) => {
+    st().createElement('PartDefinition', st().model.all().find((e) => e.declaredName === 'Mine')!.id, name);
+    flushRecompute();
+  };
+  const said = () => st().drive.notice?.message ?? '';
+  const join = (room: Y.Doc) => {
+    st().connectCollab('r');
+    answer(room);
+  };
+  /** What a person does: Join asks where work is unsaved. */
+  const joinAsked = (room: Y.Doc) => st().driveGuard('Join room', 'dirty', () => join(room));
+  let room: Y.Doc;
+
+  beforeEach(async () => {
+    await whenLibrarySettled();
+    localStorage.clear();
+    relay.copy = null;
+    useAppStore.setState({ drive: { ...initialDriveState, configStatus: 'absent' } });
+    await openText('package Mine {\n    part def MinePart;\n}\n', 'sysml');
+    flushRecompute();
+    // The project goes into an empty room, gets a part there, and leaves it.
+    room = new Y.Doc();
+    join(room);
+    add('InRoom');
+    st().disconnectCollab();
+    await save();
+  });
+  afterEach(() => {
+    st().disconnectCollab();
+    relay.copy = null;
+  });
+
+  /** The room's model is on screen, the page says that yours is another, and no Save replaces the stored one unasked. */
+  async function told(kept: string[]): Promise<void> {
+    expect(names()).toEqual(['Mine', 'MinePart', 'InRoom']);
+    expect(said()).toContain('What only yours has is not in the room');
+    expect(said()).toContain('still in this browser');
+    await save();
+    expect(await stored(), 'the saved version is not replaced').toEqual(kept);
+    expect(st().drive.prompt).toMatchObject({ kind: 'save-over', name: 'Mine', why: 'room' });
+    st().disconnectCollab();
+    await st().answerSaveOver('cancel');
+    // Not after leaving the room either; and the way back.
+    await save();
+    expect(await stored()).toEqual(kept);
+    await st().answerSaveOver('rename', 'Mine of the room');
+    await st().loadProject('Mine');
+    expect(names()).toEqual(kept);
+  }
+
+  it('changes saved since are not replaced without a word, and Save asks before it stores the room’s model over them', async () => {
+    add('Alone');
+    await save();
+    joinAsked(room);
+    expect(st().drive.prompt, 'all is saved').toBeNull();
+    await told(['Mine', 'MinePart', 'InRoom', 'Alone']);
+  });
+
+  it('so after a reload, the project opened from this browser; and in a second tab', async () => {
+    add('Alone');
+    await save();
+    st().newProject();
+    flushRecompute();
+    await st().loadProject('Mine');
+    await whenLibrarySettled();
+    flushRecompute();
+    joinAsked(room);
+    await told(['Mine', 'MinePart', 'InRoom', 'Alone']);
+  });
+
+  it('so with a change to an element of the room', async () => {
+    st().updateElement(st().model.all().find((e) => e.declaredName === 'InRoom')!.id, { declaredName: 'Renamed' });
+    flushRecompute();
+    await save();
+    joinAsked(room);
+    expect(names()).toEqual(['Mine', 'MinePart', 'InRoom']);
+    expect(said()).toContain('What only yours has is not in the room');
+    await save();
+    expect(await stored()).toEqual(['Mine', 'MinePart', 'Renamed']);
+    await st().answerSaveOver('replace');
+    expect(await stored()).toEqual(['Mine', 'MinePart', 'InRoom']);
+    await save();
+    expect(st().drive.prompt, 'asked once').toBeNull();
+  });
+
+  it('an element deleted outside the room is back, and that is said; Save loses nothing, and does not ask', async () => {
+    st().deleteElement(st().model.all().find((e) => e.declaredName === 'InRoom')!.id);
+    flushRecompute();
+    await save();
+    joinAsked(room);
+    expect(names()).toEqual(['Mine', 'MinePart', 'InRoom']);
+    expect(said()).toContain('has an element your Mine did not have');
+    await save();
+    expect(st().drive.prompt).toBeNull();
+    expect(await stored()).toEqual(['Mine', 'MinePart', 'InRoom']);
+  });
+
+  it('so with text typed: asked first, saved with it, and then as any other', async () => {
+    st().setTextBuffer(st().textBuffer.replace('part def InRoom;', 'part def InRoom;\n    part def Typed;'));
+    joinAsked(room);
+    expect(st().drive.prompt).toMatchObject({ kind: 'guard', label: 'Join room' });
+    expect(names(), 'nothing is replaced before the answer').toEqual(['Mine', 'MinePart', 'InRoom']);
+    await st().driveRunPending('save');
+    expect(await stored()).toEqual(['Mine', 'MinePart', 'InRoom', 'Typed']);
+    expect(names()).toEqual(['Mine', 'MinePart', 'InRoom']);
+    expect(said()).toContain('still in this browser');
+    await save();
+    expect(await stored(), 'not replaced').toEqual(['Mine', 'MinePart', 'InRoom', 'Typed']);
+    expect(st().drive.prompt).toMatchObject({ kind: 'save-over', name: 'Mine' });
+  });
+
+  it('so with typed text applied, which makes every element anew', async () => {
+    st().setTextBuffer(st().textBuffer.replace('part def InRoom;', 'part def InRoom;\n    part def Typed;'));
+    applyTypedText();
+    flushRecompute();
+    await save();
+    joinAsked(room);
+    expect(said()).toContain('still in this browser');
+    await save();
+    expect(await stored()).toEqual(['Mine', 'MinePart', 'InRoom', 'Typed']);
+    expect(st().drive.prompt).toMatchObject({ kind: 'save-over', name: 'Mine' });
+  });
+
+  it('nothing is said of the same model, and Save does not ask where the room holds all of it and what others added', async () => {
+    joinAsked(room);
+    expect(said()).toBe('');
+    st().disconnectCollab();
+    const peer = new Model();
+    bindModelToDoc(peer, room);
+    peer.create('PartDefinition', { declaredName: 'Theirs', ownerId: peer.roots()[0]!.id });
+    joinAsked(room);
+    expect(names()).toContain('Theirs');
+    expect(said()).toContain('has an element your Mine did not have, and all of yours');
+    await save();
+    expect(st().drive.prompt).toBeNull();
+    expect(await stored()).toContain('Theirs');
+  });
+
+  it('changes made while cut off are in this browser’s copy of the room: they come in, and nothing is said', async () => {
+    // The copy holds what the relay never got.
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room));
+    const cut = new Model();
+    bindModelToDoc(cut, copy);
+    cut.create('PartDefinition', { declaredName: 'CutOff', ownerId: cut.roots()[0]!.id });
+    st().model.create('PartDefinition', cut.all().find((e) => e.declaredName === 'CutOff')!);
+    flushRecompute();
+    await save();
+
+    let read!: () => void;
+    const gate = new Promise<void>((done) => (read = done));
+    relay.copy = (doc) => gate.then(() => Y.applyUpdate(doc, Y.encodeStateAsUpdate(copy), 'copy'));
+    joinAsked(room);
+    expect(st().collab.phase, 'not before the copy is read').toBe('joining');
+    read();
+    await vi.waitFor(() => expect(st().collab.phase).toBe('in'));
+    expect(names()).toEqual(['Mine', 'MinePart', 'InRoom', 'CutOff']);
+    expect(said()).toBe('');
+    const late = new Model();
+    bindModelToDoc(late, room);
+    expect(late.all().map((e) => e.declaredName), 'and go to the others').toContain('CutOff');
+  });
+
+  it('with the relay out of reach the copy opens after a while; with it, the relay is waited for', async () => {
+    add('Alone');
+    await save();
+    const copy = Y.encodeStateAsUpdate(room);
+    relay.copy = async (doc) => void Y.applyUpdate(doc, copy, 'copy');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      st().connectCollab('r');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(st().collab.phase).toBe('joining');
+      expect(names()).toContain('Alone');
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(st().collab.phase).toBe('in');
+    } finally {
+      vi.useRealTimers();
+    }
+    await told(['Mine', 'MinePart', 'InRoom', 'Alone']);
   });
 });
 

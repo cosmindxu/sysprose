@@ -104,6 +104,7 @@
  * `priority` and the free-text keys are this tool's own.
  */
 
+import { storedText } from '@core/strings';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   STATEMENT_KINDS,
@@ -327,17 +328,7 @@ function cellFor(model: Model, carrier: ElementRecord, key: RmAttrKey): ElementR
 function valueText(raw: unknown): string | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== 'string') return String(raw);
-  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed === 'string') return parsed;
-    } catch {
-      // A malformed literal is still text a person wrote; show it unquoted
-      // rather than dropping the value.
-    }
-    return raw.slice(1, -1);
-  }
-  return raw;
+  return storedText(raw);
 }
 
 /** How a value is written into the model: as the literal the notation reads. */

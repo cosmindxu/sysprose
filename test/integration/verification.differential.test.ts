@@ -2567,7 +2567,8 @@ describe('a relation nothing asserted stands a requirement set down, never a wid
     satisfy R by p; }`;
     const run = async (t: string) =>
       boundsReport(await contextModel(t, 'BW'), {
-        measure: 'BW::P::x',
+        // The part that is said to satisfy it.
+        measure: 'BW::p::x',
         sense: 'max',
         freeAll: true,
         withRequirements: true,
@@ -5586,7 +5587,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'CI1::P::c': ['T/T/T/T', 'T'],
       'CI1::P::c in CI1::P2': ['F/F/F/F', 'F'],
-      // Q2's p is a P2 and nothing in Q changes what c reads of one: the row of P2 is its row.
+      // Asked in Q, whose binding gives p's extra the 0.0 of X, and in Q2, where p is a P2: 1.0 + 9.5.
+      'CI1::P::c in CI1::Q::p': ['-/T/-/?', 'T'],
+      'CI1::P::c in CI1::Q2::p': ['-/F/-/F', 'F'],
       'CI1::topF': ['F/F/F/F', 'F'],
     }),
     'CI2-clash-onegroup': probe(`package CI2 {
@@ -6688,8 +6691,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     // known by gives the two rows above (the file keeps `:>> M` on Q's M beside `M2`, which Save writes as `:>> M`).
     // Renamed AWAY from it (`Z`), written by hand, the join is gone and `:>> M` is R's M2 again (vM25 T, vM22 F). The
     // editor keeps the redefinition on Q's M it had, and Save writes that feature by its path: the `-q` rows read as
-    // the page does after the rename (vM25 F, vM22 T), a redefinition of Q's M named in full, which the rule takes as
-    // written. The page and the file agree either way.
+    // the page does after the rename, a redefinition of Q's M named in full. R's M2 redefines that M as well, so in v the
+    // two are one feature, with 5.0 and the default 2.0: verify decides neither. The page and the file agree either way.
     'redef-target-renamed-away': probe(`package RA {
         part def Q { attribute M default = 1.0; }
         part def R :> Q { attribute M2 redefines M default = 2.0; }
@@ -6727,8 +6730,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { v.M2 == 5.0 }
         constraint vM22 { v.M2 == 2.0 }
       }`, {
-      'RAQ::vM22': ['T/T/T/T', 'T'],
-      'RAQ::vM25': ['F/F/F/F', 'F'],
+      'RAQ::vM22': ['T/?/T/?', null],
+      'RAQ::vM25': ['F/?/F/?', null],
       'RAQ::vM5': ['T/T/T/T', 'T'],
       'RAQ::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -6741,8 +6744,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { 5.0 == v.M2 }
         constraint vM22 { 2.0 == v.M2 }
       }`, {
-      'RAQR::vM22': ['T/T/T/T', 'T'],
-      'RAQR::vM25': ['F/F/F/F', 'F'],
+      'RAQR::vM22': ['T/?/T/?', null],
+      'RAQR::vM25': ['F/?/F/?', null],
       'RAQR::vM5': ['T/T/T/T', 'T'],
       'RAQR::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -7691,6 +7694,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'H2P0::P::c': ['T/T/T/T', 'T'],
       'H2P0::P::c in H2P0::Q::p': ['?/?/?/?', 'T'],
+      'H2P0::P::c in H2P0::q::p': ['-/?/-/?', 'F'],
     }),
     h2c0: probe(`package H2C0 {
         part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
@@ -7986,6 +7990,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top { q1.p.x <= 10.0 }
       }`, {
       'S4::P::c': ['?/?/?/?', '?'],
+      'S4::P::c in S4::Q::p': ['-/-/-/T', 'T'],
+      'S4::P::c in S4::q1::p': ['-/-/-/?', 'F'],
       'S4::Q::tie': ['?/-/T/-', null],
       'S4::Q::tie in S4::q1': ['?/-/?/-', null],
       'S4::top': ['?/?/F/?', 'F'],
@@ -8000,6 +8006,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part q1 : Q { attribute :>> L = 50.0; }
       }`, {
       'S5::P::c': ['?/?/?/?', '?'],
+      'S5::P::c in S5::Q::p': ['-/-/-/T', 'T'],
+      'S5::P::c in S5::q1::p': ['-/-/-/?', 'F'],
       'S5::Q::tie': ['?/-/T/-', null],
       'S5::Q::tie in S5::q1': ['?/-/?/-', null],
     }),
@@ -9112,7 +9120,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     }),
     // The pair on the two ends of P's binding met in a usage (contradictory-models S3's c6-use): p's L and K read
     // nothing, and p2's, which only P's equation defines, read it — T, and F with the two exchanged, on the check
-    // (contradicted-pair-meet; they read ? in every instance before) and the literal engine (literal-reach).
+    // (contradicted-pair-meet; they read ? in every instance before). verify decides neither: what it would rest on holds
+    // p's `K` too, by the symbol of every P (rule A3 of the account).
     ...exchanged('cv-bnd-use', (x, y) => `package BU {
         part def P { attribute L : ScalarValues::Real; attribute K : ScalarValues::Real; bind L = K; assert constraint cl { L == ${x} } }
         part p : P { assert constraint ck { K == ${y} } }
@@ -9129,11 +9138,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'BU::p::ck': ['?/-/?/-', null],
       'BU::k50': ['?/?/?/X', null],
       'BU::t50': ['?/?/?/X', null],
-      'BU::u50': ['T/T/?/X', 'T'],
-      'BU::v50': ['T/T/?/X', 'T'],
+      'BU::u50': ['T/?/?/?', 'T'],
+      'BU::v50': ['T/?/?/?', 'T'],
     }, {
-      'BU::u50': ['F/F/?/X', 'F'],
-      'BU::v50': ['F/F/?/X', 'F'],
+      'BU::u50': ['F/?/?/?', 'F'],
+      'BU::v50': ['F/?/?/?', 'F'],
     }),
     // An equation written in a usage (or a specialising definition, or a part nested in another definition) defines
     // a feature of the definition in that context's instances only (265's c6, closing-readings P-pin): a's `L == 50.0`
@@ -9357,6 +9366,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def P { attribute load : ScalarValues::Real; constraint ck { load == 50.0 } }
       }`, {
       'X8::P::ck': ['?/?/t/?', '?'],
+      'X8::P::ck in X8::Q::p': ['-/?/-/?', '?'],
       'X8::P::ck in X8::Q2::p': ['-/T/-/T', 'T'],
       'X8::P::ck in X8::Q2::«PartUsage»': ['T/-/T/-', 'T'],
       'X8::Q2::«PartUsage»::a2': ['T/-/T/-', 'T'],
@@ -9807,6 +9817,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part p2 : P;
       }`, {
       'X3::P::c': ['T/T/T/T', 'T'],
+      'X3::P::c in X3::Q::p': ['-/?/-/T', 'T'],
+      'X3::P::c in X3::p2': ['-/-/-/T', 'T'],
       'X3::Q::a': ['T/-/T/-', 'T'],
     }),
     'stand-x3f': probe(`package X3F {
@@ -10648,7 +10660,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint t2 { q2.p.x <= 3.5 }
       }`, {
       'RBL4::P::c': ['?/?/?/X', null],
-      'RBL4::P::c in RBL4::Q::p': ['F/X/F/X', 'F'],
+      'RBL4::P::c in RBL4::Q::p': ['F/?/F/?', 'F'],
       'RBL4::P::c in RBL4::q1::p': ['-/?/-/X', null],
       'RBL4::P::c in RBL4::q1::«PartUsage»': ['?/-/?/-', null],
       'RBL4::Q::«BindingConnectorAsUsage» in RBL4::q1#bind': ['F/-/F/-', 'F'],
@@ -11518,6 +11530,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'P5G::P::c': ['T/T/T/T', 'T'],
       'P5G::P::c in P5G::Q::p': ['?/?/?/?', '?'],
+      'P5G::P::c in P5G::q1::p': ['-/?/-/?', '?'],
       'P5G::Q::ldef': ['?/-/?/-', null],
       'P5G::Q::ldef in P5G::q1': ['?/-/?/-', null],
     }),
@@ -11781,7 +11794,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'PPR::pT': ['T/T/T/T', 'T'],
       'PPR::rT': ['T/T/T/T', 'T'],
       'PPR::rF': ['F/F/F/F', 'F'],
-      'PPR::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'PPR::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'PPR::RF::«ConstraintUsage» in PPR::«Satisfy»': ['F/-/F/-', 'F'],
       'PPR::RF::«ConstraintUsage» in PPR::top::a': ['-/F/-/F', 'F'],
     }),
@@ -11801,7 +11814,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'RC::rT': ['T/T/T/T', 'T'],
       'RC::rF': ['F/F/F/F', 'F'],
-      'RC::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'RC::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'RC::RF::«ConstraintUsage» in RC::«Satisfy»': ['F/-/F/-', 'F'],
       'RC::RF::«ConstraintUsage» in RC::p1': ['-/F/-/F', 'F'],
     }),
@@ -11815,7 +11828,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         requirement r1 : RF { subject s = pp; }
         requirement def RG { subject s : T0 = pp; require constraint { s.load >= 40.0 } }
       }`, {
-      'PSJ::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'PSJ::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'PSJ::RF::«ConstraintUsage» in PSJ::r1': ['F/F/F/F', 'F'],
       'PSJ::RG::«ConstraintUsage»': ['T/T/T/T', 'T'],
     }),
@@ -12750,7 +12763,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part top : T1; part pp : T0; bind pp = top.a; ref part r : T0 = pp; satisfy RF by r; }
         part w : W { part :>> top { attribute :>> L = 50.0; } }
       }`, {
-      'SD::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SD::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SD::RF::«ConstraintUsage» in SD::W::«Satisfy»': ['?/-/?/-', 'F'],
       'SD::RF::«ConstraintUsage» in SD::W::top::a': ['-/?/-/?', 'F'],
     }),
@@ -12761,7 +12774,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part top : T1; part pp : T0 = top.a; satisfy RF by pp; }
         part w : W { part :>> top { attribute :>> L = 50.0; } }
       }`, {
-      'SD3::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SD3::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SD3::RF::«ConstraintUsage» in SD3::W::«Satisfy»': ['?/-/?/-', 'F'],
       'SD3::RF::«ConstraintUsage» in SD3::W::top::a': ['-/?/-/?', 'F'],
     }),
@@ -12776,7 +12789,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { ref part r : T0; satisfy RF by r; }
         part w : W { ref part :>> r = p50; }
       }`, {
-      'F1::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'F1::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'F1::RF::«ConstraintUsage» in F1::W::«Satisfy»': ['?/-/?/-', 'F'],
       'F1::RF::«ConstraintUsage» in F1::W::r': ['-/?/-/?', 'F'],
     }),
@@ -12787,7 +12800,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { ref part r : T0; requirement rr : RF { subject s = r; } }
         part w : W { ref part :>> r = p50; }
       }`, {
-      'F3::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'F3::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'F3::RF::«ConstraintUsage» in F3::W::rr': ['?/?/?/?', 'F'],
     }),
     // An instance whose part a value this tool does not read through rebinds (`part :>> top = t50`) reads W's
@@ -12966,7 +12979,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part p1 : T0; satisfy RF by p1; }
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
       }`, {
-      'SD0::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SD0::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SD0::RF::«ConstraintUsage» in SD0::W::«Satisfy»': ['?/-/?/-', 'F'],
       'SD0::RF::«ConstraintUsage» in SD0::W::p1': ['-/?/-/?', 'F'],
     }),
@@ -12977,7 +12990,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part top : T1; satisfy RF by top.a; }
         part w : W { part :>> top { attribute :>> L = 50.0; } }
       }`, {
-      'SD1::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SD1::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SD1::RF::«ConstraintUsage» in SD1::W::«Satisfy»': ['?/-/?/-', 'F'],
       'SD1::RF::«ConstraintUsage» in SD1::W::top::a': ['-/?/-/?', 'F'],
     }),
@@ -12990,7 +13003,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part pa : P;
         part pb : P { ref part :>> r1 = p50; }
       }`, {
-      'G8::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'G8::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'G8::RF::«ConstraintUsage» in G8::P::«Satisfy»': ['?/-/?/-', 'F'],
       'G8::RF::«ConstraintUsage» in G8::p1': ['-/?/-/?', 'F'],
     }),
@@ -13002,7 +13015,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { w.q.s.load <= 5.0 }
         constraint k2 { w.p1.load <= 5.0 }
       }`, {
-      'SBJ0::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SBJ0::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SBJ0::RF::«ConstraintUsage» in SBJ0::W::q': ['?/?/?/?', 'F'],
       'SBJ0::k': ['?/?/?/?', 'F'],
       'SBJ0::k2': ['F/F/F/F', 'F'],
@@ -13039,7 +13052,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part p1 : T0; }
         part w : W { part :>> p1 { attribute :>> load = 50.0; } satisfy RF by p1; }
       }`, {
-      'NC2::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'NC2::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'NC2::RF::«ConstraintUsage» in NC2::w::«Satisfy»': ['F/-/F/-', 'F'],
       'NC2::RF::«ConstraintUsage» in NC2::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -13050,7 +13063,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
         satisfy RF by w.p1;
       }`, {
-      'SD0K::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SD0K::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SD0K::RF::«ConstraintUsage» in SD0K::«Satisfy»': ['F/-/F/-', 'F'],
       'SD0K::RF::«ConstraintUsage» in SD0K::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -13060,7 +13073,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part p1 : T0; attribute K : ScalarValues::Real default = 1.0; bind p1.load = K; }
         part sys : W { attribute :>> K = 50.0; satisfy RF by p1; }
       }`, {
-      'NC4::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'NC4::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'NC4::RF::«ConstraintUsage» in NC4::sys::«Satisfy»': ['F/-/F/-', 'F'],
       'NC4::RF::«ConstraintUsage» in NC4::sys::p1': ['-/F/-/F', 'F'],
     }),
@@ -13205,6 +13218,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top2 { q.p.w <= 10.0 }
       }`, {
       'A5::P::c': ['T/T/T/T', 'T'],
+      'A5::P::c in A5::Q::p': ['-/T/-/T', 'T'],
       'A5::P::c in A5::other': ['?/?/?/?', 'T'],
       'A5::P::c in A5::q::p': ['-/?/-/?', 'T'],
       'A5::P::c in A5::q::«PartUsage»': ['?/-/?/-', 'T'],
@@ -13223,6 +13237,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top2 { q.p.x <= 10.0 }
       }`, {
       'J3::P::c': ['T/X/T/X', 'T'],
+      'J3::P::c in J3::Q::p': ['-/X/-/-', null],
       'J3::P::c in J3::other': ['F/F/F/X', 'F'],
       'J3::Q::tie': ['F/-/F/-', null],
       'J3::Q::tie in J3::q': ['F/-/F/-', null],
@@ -13294,7 +13309,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part p1 : T0; satisfy RF by p1; }
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
       }`, {
-          [`${pkg}::RF::«ConstraintUsage»`]: ['T/T/T/T', 'T'],
+          [`${pkg}::RF::«ConstraintUsage»`]: ['T/-/T/-', 'T'],
           [`${pkg}::RF::«ConstraintUsage» in ${pkg}::W::«Satisfy»`]: ['?/-/?/-', 'F'],
           [`${pkg}::RF::«ConstraintUsage» in ${pkg}::W::p1`]: ['-/?/-/?', 'F'],
         }),
@@ -13306,7 +13321,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def W { part p1 : T0; requirement q : RF { subject s = p1; } }
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
       }`, {
-      'SM3::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SM3::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SM3::RF::«ConstraintUsage» in SM3::W::q': ['?/?/?/?', 'F'],
     }),
     // Read from outside through the subject (`w.q.s.load`), the subject reads any feature below p1, not only what
@@ -13465,7 +13480,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { ref part :>> r = p50; }
         satisfy RF by w.r;
       }`, {
-      'SR1::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SR1::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SR1::RF::«ConstraintUsage» in SR1::«Satisfy»': ['F/-/F/-', 'F'],
       'SR1::RF::«ConstraintUsage» in SR1::p50': ['-/F/-/F', 'F'],
     }),
@@ -13786,7 +13801,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   part def W { part p1 : T0; part p2 :> p1; satisfy RF by p2; }
   part w : W { part :>> p1 { attribute :>> load = 50.0; } }
 }`, {
-      'SA3::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SA3::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SA3::RF::«ConstraintUsage» in SA3::W::«Satisfy»': ['?/-/?/-', 'F'],
       'SA3::RF::«ConstraintUsage» in SA3::W::p2': ['-/?/-/?', 'F'],
     }),
@@ -13796,7 +13811,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   part def W { part p1 : T0; part p2 :> p1; satisfy RF by p2; }
   part w : W { part :>> p1 { attribute :>> load = 50.0; } }
 }`, {
-      'SA3::RF::«ConstraintUsage»': ['F/F/F/F', 'F'],
+      'SA3::RF::«ConstraintUsage»': ['F/-/F/-', 'F'],
       'SA3::RF::«ConstraintUsage» in SA3::W::«Satisfy»': ['?/-/?/-', 'T'],
       'SA3::RF::«ConstraintUsage» in SA3::W::p2': ['-/?/-/?', 'T'],
     }),
@@ -13805,7 +13820,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   requirement def RF { subject s : T0; require constraint { s.load <= 5.0 } }
   part def W { part p1 : T0 { attribute :>> load = 50.0; } part p2 :> p1; satisfy RF by p2; }
 }`, {
-      'SA5::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SA5::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SA5::RF::«ConstraintUsage» in SA5::W::«Satisfy»': ['F/-/F/-', 'F'],
       'SA5::RF::«ConstraintUsage» in SA5::W::p2': ['-/F/-/F', 'F'],
     }),
@@ -13814,7 +13829,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   requirement def RF { subject s : T0; require constraint { s.load >= 5.0 } }
   part def W { part p1 : T0 { attribute :>> load = 50.0; } part p2 :> p1; satisfy RF by p2; }
 }`, {
-      'SA5::RF::«ConstraintUsage»': ['F/F/F/F', 'F'],
+      'SA5::RF::«ConstraintUsage»': ['F/-/F/-', 'F'],
       'SA5::RF::«ConstraintUsage» in SA5::W::«Satisfy»': ['T/-/T/-', 'T'],
       'SA5::RF::«ConstraintUsage» in SA5::W::p2': ['-/T/-/T', 'T'],
     }),
@@ -13924,7 +13939,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
         constraint k { w.q.s.load <= 5.0 }
       }`, {
-      'SA3Q::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SA3Q::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SA3Q::RF::«ConstraintUsage» in SA3Q::W::q': ['?/?/?/?', 'F'],
       'SA3Q::k': ['?/?/?/?', 'F'],
     }),
@@ -13934,7 +13949,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part p50 : T0 { attribute :>> load = 50.0; }
         satisfy R by p50;
       }`, {
-      'SA3S::R::«ConstraintUsage»': ['?/?/?/?', 'F'],
+      'SA3S::R::«ConstraintUsage»': ['?/-/?/-', 'F'],
+      'SA3S::R::«ConstraintUsage» in SA3S::p50': ['-/?/-/?', 'F'],
     }),
     // Two such `satisfy`s in a package (RE3): listing the subsetting usages asks each, and the second asks the
     // listing again, which refuses it and lists that `satisfy` (the re-entry guard). R's own row abstains; its ref is
@@ -13947,7 +13963,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         satisfy R by p50;
         satisfy R by p1;
       }`, {
-      'RE3::R::«ConstraintUsage»': ['?/?/?/?', 'F'],
+      'RE3::R::«ConstraintUsage»': ['?/-/?/-', 'F'],
+      'RE3::R::«ConstraintUsage» in RE3::p50': ['-/?/-/?', 'F'],
     }),
     // A `satisfy`, or a subject's value, written in a package and read through p2 (the review of subsetting-pass S1):
     // a package is one instance, so neither was asked. Both filed no row of their own, RF's own row (T) stood for
@@ -13969,7 +13986,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
         satisfy RF by w.p2;
       }`, {
-            'IP::RF::«ConstraintUsage»': [op === '<=' ? 'T/T/T/T' : 'F/F/F/F', op === '<=' ? 'T' : 'F'],
+            'IP::RF::«ConstraintUsage»': [op === '<=' ? 'T/-/T/-' : 'F/-/F/-', op === '<=' ? 'T' : 'F'],
             'IP::RF::«ConstraintUsage» in IP::«Satisfy»': ['?/-/?/-', ref],
             'IP::RF::«ConstraintUsage» in IP::w::p2': ['-/?/-/?', ref],
           }),
@@ -13983,7 +14000,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
         requirement r : RF { subject s = w.p2; }
       }`, {
-            'JS::RF::«ConstraintUsage»': [op === '<=' ? 'T/T/T/T' : 'F/F/F/F', op === '<=' ? 'T' : 'F'],
+            'JS::RF::«ConstraintUsage»': [op === '<=' ? 'T/-/T/-' : 'F/-/F/-', op === '<=' ? 'T' : 'F'],
             'JS::RF::«ConstraintUsage» in JS::r': ['?/?/?/?', ref],
           }),
         ],
@@ -14201,6 +14218,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
             'TC3::T1::tc': [own === 'T' ? 'T/T/T/T' : 'F/F/F/F', own],
             'TC3::T1::tc in TC3::W::p2': ['?/?/?/?', ref],
+            'TC3::T1::tc in TC3::w::p2': ['-/?/-/?', ref],
           }),
         ],
         [
@@ -16138,7 +16156,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         requirement def RF { subject s : T0; require constraint { s.load <= 5.0 } }
         part def T0 { attribute load default = 1.0; }
       }`, {
-      'NQ1::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'NQ1::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'NQ1::RF::«ConstraintUsage» in NQ1::Inner::«Satisfy»': ['F/-/F/-', 'F'],
       'NQ1::RF::«ConstraintUsage» in NQ1::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -16155,7 +16173,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         requirement def RF { subject s : T0; require constraint { s.load <= 5.0 } }
         part def T0 { attribute load default = 1.0; }
       }`, {
-      'NQ2::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'NQ2::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'NQ2::RF::«ConstraintUsage» in NQ2::Inner::«Satisfy»': ['F/-/F/-', 'F'],
       'NQ2::RF::«ConstraintUsage» in NQ2::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -16166,7 +16184,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
         satisfy RF by w.p1;
       }`, {
-      'NQ3::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'NQ3::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'NQ3::RF::«ConstraintUsage» in NQ3::«Satisfy»': ['F/-/F/-', 'F'],
       'NQ3::RF::«ConstraintUsage» in NQ3::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -16177,7 +16195,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
         package Inner { satisfy RF by w.p1; }
       }`, {
-      'NQ5::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'NQ5::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'NQ5::RF::«ConstraintUsage» in NQ5::Inner::«Satisfy»': ['F/-/F/-', 'F'],
       'NQ5::RF::«ConstraintUsage» in NQ5::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -16188,7 +16206,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { part :>> p1 { attribute :>> load = 50.0; } }
         part sys { satisfy RF by w.p1; }
       }`, {
-      'NQ7::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'NQ7::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'NQ7::RF::«ConstraintUsage» in NQ7::sys::«Satisfy»': ['F/-/F/-', 'F'],
       'NQ7::RF::«ConstraintUsage» in NQ7::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -16208,7 +16226,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         package Other { part w : W { part :>> p1 { attribute :>> load = 50.0; } } }
         package Inner { import Other::*; satisfy RF by w.p1; }
       }`, {
-      'SB::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SB::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SB::RF::«ConstraintUsage» in SB::Inner::«Satisfy»': ['F/-/F/-', 'F'],
       'SB::RF::«ConstraintUsage» in SB::Other::w::p1': ['-/F/-/F', 'F'],
     }),
@@ -16220,7 +16238,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def D { satisfy RF by w.p1; }
         part d : D;
       }`, {
-      'SC::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'SC::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       // The package has one w, whose p1 has 50: as in pa3-import, where a package says it (`part :>> p1` is found by its name).
       'SC::RF::«ConstraintUsage» in SC::D::«Satisfy»': ['F/-/F/-', 'F'],
       'SC::RF::«ConstraintUsage» in SC::w::p1': ['-/F/-/F', 'F'],
@@ -16233,7 +16251,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         package L2 { part w : W { part :>> p1 { attribute :>> load = 60.0; } } }
         package In { import L1::*; import L2::*; satisfy RF by w.p1; }
       }`, {
-      'AA::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'AA::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'AA::RF::«ConstraintUsage» in AA::In::«Satisfy»': ['?/-/?/-', '?'],
       'AA::RF::«ConstraintUsage» in AA::L1::w::p1': ['-/?/-/?', '?'],
     }),
@@ -16245,7 +16263,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         package L2 { part w : W { part :>> p1 { attribute :>> load = 60.0; } } }
         package In { import L2::*; import L1::*; satisfy RF by w.p1; }
       }`, {
-      'AB::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'AB::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'AB::RF::«ConstraintUsage» in AB::In::«Satisfy»': ['?/-/?/-', '?'],
       'AB::RF::«ConstraintUsage» in AB::L2::w::p1': ['-/?/-/?', '?'],
     }),
@@ -16256,7 +16274,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         package L1 { part w : W { part :>> p1 { attribute :>> load = 3.0; } } }
         package In { import L1::*; part w : W { part :>> p1 { attribute :>> load = 60.0; } } satisfy RF by w.p1; }
       }`, {
-      'AC::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'AC::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       // In's own w hides the imported one: its p1 has 60.
       'AC::RF::«ConstraintUsage» in AC::In::«Satisfy»': ['F/-/F/-', 'F'],
       'AC::RF::«ConstraintUsage» in AC::In::w::p1': ['-/F/-/F', 'F'],
@@ -16269,7 +16287,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         package L1 { part w : W { part :>> p1 { attribute :>> load = 3.0; } } package Deep { part w : W { part :>> p1 { attribute :>> load = 60.0; } } } }
         package In { import L1::**; satisfy RF by w.p1; }
       }`, {
-      'AD::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'AD::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'AD::RF::«ConstraintUsage» in AD::In::«Satisfy»': ['?/-/?/-', '?'],
       'AD::RF::«ConstraintUsage» in AD::L1::w::p1': ['-/?/-/?', '?'],
     }),
@@ -17392,7 +17410,7 @@ package AT {
   constraint k2 { w.p2.load <= 5.0 }
   satisfy RF by w.p1;
 }`, {
-      'SE::RF::«ConstraintUsage»': ['T/T/T/?', 'T'],
+      'SE::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SE::RF::«ConstraintUsage» in SE::w::p1': ['-/?/-/?', 'F'],
       'SE::RF::«ConstraintUsage» in SE::«Satisfy»': ['?/-/?/-', 'F'],
       'SE::W3::c': ['?/?/?/?', 'F'],
@@ -17409,7 +17427,7 @@ package AT {
   requirement def RF { subject s : T0; require constraint { s.load <= 5.0 } }
   part def T0 { attribute load default = 1.0; }
 }`, {
-      'SE::RF::«ConstraintUsage»': ['T/T/T/?', 'T'],
+      'SE::RF::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'SE::RF::«ConstraintUsage» in SE::w::p1': ['-/?/-/?', 'F'],
       'SE::RF::«ConstraintUsage» in SE::«Satisfy»': ['?/-/?/-', 'F'],
       'SE::W3::c': ['?/?/?/?', 'F'],
@@ -18690,7 +18708,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
 }`, {
       'IMP3::H::ax': ['?/-/?/-', null],
       'IMP3::H::ax in IMP3::h': ['F/-/F/-', 'F'],
-      'IMP3::RQ::«ConstraintUsage»': ['?/?/?/X', null],
+      'IMP3::RQ::«ConstraintUsage»': ['?/-/?/-', null],
       'IMP3::RQ::«ConstraintUsage» in IMP3::h': ['-/X/-/X', null],
       'IMP3::RQ::«ConstraintUsage» in IMP3::«Satisfy»': ['F/-/F/-', 'F'],
     }),
@@ -18766,7 +18784,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   part s0 : S { attribute :>> m = 7.0; }
   assert satisfy R by s0;
 }`, {
-      'NB8::R::«ConstraintUsage»': ['?/?/?/?', null],
+      'NB8::R::«ConstraintUsage»': ['?/-/?/-', null],
       'NB8::R::«ConstraintUsage» in NB8::«Satisfy»': ['F/-/F/-', 'F'],
       'NB8::R::«ConstraintUsage» in NB8::s0': ['-/F/-/F', 'F'],
     }),
@@ -18776,7 +18794,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   part s0 : S { attribute :>> m = 7.0; }
   satisfy R by s0;
 }`, {
-      'NB8::R::«ConstraintUsage»': ['?/?/?/?', null],
+      'NB8::R::«ConstraintUsage»': ['?/-/?/-', null],
       'NB8::R::«ConstraintUsage» in NB8::«Satisfy»': ['F/-/F/-', 'F'],
       'NB8::R::«ConstraintUsage» in NB8::s0': ['-/F/-/F', 'F'],
     }),
@@ -19446,8 +19464,8 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
     // r16, the genericity-audit context order, YIELDS TO HD2 CONDITIONALLY (2026-11-15): the per-instance satisfy row
     // cannot be read on all four surfaces, so the satisfy path is untouched and these are the rows it leaves, pinned as
     // single probes (NOT in STAND_ALIKE: the twins differ by member order, which is exactly what cannot be read).
-    // default twin (`load default = 1.0`), file order: R's row decides in r and abstains on p's; reversed, the deciding
-    // row is filed under «Satisfy» while R in r abstains.
+    // default twin (`load default = 1.0`): R is refuted of p and in r, in either order (10.0 - 50.0); the one the check has no
+    // row of reads what the other does.
     'a5-hd2-r16-dflt': probe(`package R16 {
   part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
   part p : P { attribute :>> load = 50.0; }
@@ -19455,8 +19473,8 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   requirement r : R { subject s = p; }
   satisfy R by p;
 }`, {
-      'R16::R::«ConstraintUsage»': ['T/T/T/T', 'T'],
-      'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/?', '?'],
+      'R16::R::«ConstraintUsage»': ['T/-/T/-', 'T'],
+      'R16::R::«ConstraintUsage» in R16::p': ['-/F/-/F', 'F'],
       'R16::R::«ConstraintUsage» in R16::r': ['F/F/F/F', 'F'],
     }),
     'a5-hd2-r16-dflt-rev': probe(`package R16 {
@@ -19466,10 +19484,10 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   part p : P { attribute :>> load = 50.0; }
   part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
 }`, {
-      'R16::R::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      'R16::R::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'R16::R::«ConstraintUsage» in R16::«Satisfy»': ['F/-/F/-', 'F'],
       'R16::R::«ConstraintUsage» in R16::p': ['-/F/-/F', 'F'],
-      'R16::R::«ConstraintUsage» in R16::r': ['-/?/-/?', null],
+      'R16::R::«ConstraintUsage» in R16::r': ['-/F/-/F', 'F'],
     }),
     // no-default twin (`load = 1.0`): its contradiction and SMT X land on the satisfy's row in one order and on r's in
     // the other, so no ref is pinned on the rows the two orders disagree over.
@@ -19482,7 +19500,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   satisfy R by p;
 }`, {
       'R16::p::«AttributeUsage»#binding': ['F/-/F/-', null],
-      'R16::R::«ConstraintUsage»': ['T/X/T/X', null],
+      'R16::R::«ConstraintUsage»': ['T/-/T/-', null],
       'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/X', null],
       'R16::R::«ConstraintUsage» in R16::r': ['?/?/?/X', null],
     }),
@@ -19494,7 +19512,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   part def P { attribute load : ScalarValues::Real = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
 }`, {
       'R16::p::«AttributeUsage»#binding': ['F/-/F/-', null],
-      'R16::R::«ConstraintUsage»': ['T/X/T/X', null],
+      'R16::R::«ConstraintUsage»': ['T/-/T/-', null],
       'R16::R::«ConstraintUsage» in R16::«Satisfy»': ['?/-/?/-', null],
       'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/X', null],
       'R16::R::«ConstraintUsage» in R16::r': ['-/?/-/X', null],
@@ -20350,18 +20368,6 @@ assert constraint t0 { x - x == 0.0 }
       ],
     ]),
     ['n4 | N4::zl', 'an asserted `x * x == -1.0` admits no model; the numeric surface reads z apart from it (out of scope)'],
-    // a5 HD2's r16 twins (the conditional finding): the no-default twin's model contradicts itself — p's `:>> load =
-    // 50.0` against P's `load = 1.0` — which the check reports on p's `#binding` row, so the requirement definition's
-    // own row reads satisfied on the check, the literal engine and the numeric surface while the SMT engine reads the
-    // contradiction its axioms carry (X). The twins' rows are pinned unchanged, so the contradiction stays beside a
-    // decided row in both member orders; the row itself is one of the letters the coordinator rules on at merge.
-    ...['a5-hd2-r16', 'a5-hd2-r16-rev'].map(
-      (name) =>
-        [
-          `${name} | R16::R::«ConstraintUsage»`,
-          'the no-default twin (P’s `load = 1.0` beside p’s `:>> load = 50.0`) contradicts itself, and the check reports it on p’s `#binding` row (F); the requirement definition’s own row reads `satisfied` on the check, the literal engine and the numeric surface, and the SMT engine reads the contradiction its axioms carry (a5 HD2’s conditional r16 finding, pinned unchanged)',
-        ] as const,
-    ),
     // TODO 249: AND-CLASH, as one conjunction or as two asserts.
     ...['order-and-clash', 'order-and-clash-rev', 'order-and-clash-split', 'order-and-clash-split-rev'].flatMap((name) =>
       ['t1', 't50'].map(
@@ -20454,7 +20460,7 @@ assert constraint t0 { x - x == 0.0 }
           'P’s asserted `x == 3.0` against q’s plain `L = 4.0`, bound to q’s p’s x: the contradiction of decision 1, as RBL2; no surface decides a row over q’s p; P’s own x and q2’s p’s, which nothing binds, are P’s 3, true there on the check and the numeric surface (the literal engine reports the axioms inconsistent on P’s own c too, which stands for q’s p, D1: the binding the check reports violated joins the x they share a symbol with; q2’s top2, read where no axiom carries that contradiction, it reads at P’s 3, literal-reach)',
         ] as const,
     ),
-    ...['RBL4::t2', 'RBL4::P::c in RBL4::Q::p'].map(
+    ...['RBL4::t2'].map(
       (row) =>
         [
           `h5-rbl4 | ${row}`,
@@ -21135,7 +21141,7 @@ assert constraint t0 { x - x == 0.0 }
     ),
     // contradicted-pair-meet: two asserted equations that meet in a usage give its feature two values there alone, so
     // another instance of the type reads the one that holds in it.
-    ...['q5-f1-ab | Q5F1::u50', 'q5-f1-ba | Q5F1::u50', 'q5-def-rows-ab | DR::u50', 'q5-def-rows-ba | DR::u50', 'cv-bnd-use-ab | BU::u50', 'cv-bnd-use-ab | BU::v50', 'cv-bnd-use-ba | BU::u50', 'cv-bnd-use-ba | BU::v50'].map(
+    ...['q5-f1-ab | Q5F1::u50', 'q5-f1-ba | Q5F1::u50', 'q5-def-rows-ab | DR::u50', 'q5-def-rows-ba | DR::u50'].map(
       (key) =>
         [
           key,

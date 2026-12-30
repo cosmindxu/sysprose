@@ -296,7 +296,8 @@ function fromFamily(model: Model, way: readonly Step[], level: number, f: Elemen
   const lines = new Set(lineOf(model, f).map((g) => g.id));
   if ([...lines].some((id) => model.get(id)?.attrs.isEnd === true)) {
     const written = writtenModel(model);
-    const usage = written.get(at.id);
+    // One that the reading alone writes again, in what inherits it, connects what it connects where it is written.
+    const usage = [at, ...redefinedClosure(model, at)].map((g) => written.get(g.id)).find((g) => g !== undefined);
     if (usage === undefined) throw new NotPlaced(`the end \`${own}\` is not read: it stands for one of a general`, true);
     // What the one it redefines connects to it still holds: one that says nothing of its ends connects just that.
     let to: string[] | undefined;

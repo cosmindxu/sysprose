@@ -61,11 +61,12 @@ describe('a default that another place gives another value', () => {
   }, 60_000);
 
   it('a requirement holds at the default of its subject\'s type, unless a `satisfy` names a part that has it', async () => {
-    expect(await both(`${ASKED} ${SLOW}`)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not slow=10.0?`]);
-    expect(await both(`${ASKED} ${SLOW} satisfy lit by slow;`)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not slow=10.0`, 'lit in slow proved']);
+    // With no `satisfy` it is asked of every Boat, so of the one with another value as well; what a `satisfy` names is asked alone.
+    expect(await both(`${ASKED} ${SLOW}`)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not slow=10.0`, 'lit in slow proved']);
+    expect(await both(`${ASKED} ${SLOW} satisfy lit by slow;`)).toEqual(['lit in slow proved']);
     expect(await both(`${ASKED} ${SLOW} part fast : Boat; satisfy lit by fast;`)).toEqual(['lit proved']);
     expect(await both(`${ASKED} ${SLOW} part fast : Boat; satisfy lit by fast; satisfy lit by slow;`)).toEqual(['lit proved', 'lit in slow proved']);
-    expect(await both(`${ASKED} ${SLOW} satisfy lit by Boat;`)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not slow=10.0?`]);
+    expect(await both(`${ASKED} ${SLOW} satisfy lit by Boat;`)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not slow=10.0`, 'lit in slow proved']);
     // One that reads a certain part, by its subject or by name, is about that part.
     expect(await both(`${ASKED.replace('b : Boat', 'b = fast')} ${SLOW} part fast : Boat;`)).toEqual(['lit proved']);
     expect(await both(`${ASKED.replace('b.v', 'fast.v')} ${SLOW} part fast : Boat;`)).toEqual(['lit proved']);
@@ -91,8 +92,9 @@ describe('a default that another place gives another value', () => {
     }
     const AT = `r ${DEFAULT} Ba::v=12.0 not left=10.0`;
     for (const what of ['b.b1.v >= 9.0', 'b.b1.w >= 9.0', 'b.sum >= 9.0', 'b.b2.v + b.b1.v >= 9.0']) {
-      expect(await both(asks(what)), what).toEqual([`${AT}?`]);
-      expect(await both(`${asks(what)} satisfy r by left;`), what).toEqual([AT, 'r in left proved']);
+      // Asked of every Boat it is asked of left too, and of left alone where that is said to satisfy it.
+      expect(await both(asks(what)), what).toEqual([AT, 'r in left proved']);
+      expect(await both(`${asks(what)} satisfy r by left;`), what).toEqual(['r in left proved']);
     }
     const bound = `${two.replace('part left : Boat { part :>> b1 { attribute :>> v = 10.0; } }', 'part left : Boat; part src { attribute w : Real = 10.0; } bind left.b1.v = src.w;')}`;
     expect((await both(`${bound} requirement r { subject b : Boat; require constraint { b.b1.v >= 9.0 } }`))[0]).toContain(DEFAULT);
@@ -122,7 +124,7 @@ describe('a default that another place gives another value', () => {
   }, 60_000);
 
   it('the place that breaks it says so in its own row, and the exit code is 1', async () => {
-    const model = await load(`${ASKED.replace('9.0', '11.0')} ${SLOW} satisfy lit by slow;`);
+    const model = await load(`${ASKED.replace('9.0', '11.0')} ${SLOW}`);
     for (const engine of ['smt', 'literal'] as const) {
       const r = await verifyModel(model, { engine });
       expect(told(r)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not slow=10.0`, 'lit in slow refuted']);
@@ -130,9 +132,11 @@ describe('a default that another place gives another value', () => {
       expect(r.results.map((x) => [x.answer, x.by])).toEqual([['yes', 'default'], ['no', engine === 'smt' ? 'proof' : 'calculation']]);
       expect(r.results[0]!.detail).toContain('holds at the default P::Boat::v = 12.0, where P::slow has 10.0; ');
     }
-    // Named by no `satisfy`, it is said not to have been asked.
-    const alone = await verifyModel(await load(`${ASKED.replace('9.0', '11.0')} ${SLOW}`), { engine: 'smt' });
-    expect(alone.results[0]!.detail).toContain('it is not asked of P::slow here');
+    expect((await verifyModel(model, { engine: 'smt' })).results[0]!.detail).not.toContain('not asked');
+    // The definition is no part, and has no row: it is said not to have been asked.
+    const alone = await verifyModel(await load(`${ASKED.replace('9.0', '11.0')} part def Slow :> Boat { attribute :>> v = 10.0; }`), { engine: 'smt' });
+    expect(told(alone)).toEqual([`lit ${DEFAULT} Boat::v=12.0 not Slow=10.0?`]);
+    expect(alone.results[0]!.detail).toContain('it is not asked of P::Slow here');
   }, 60_000);
 
   it('a constraint that is false only at the default of an abstract definition is false of nothing, as `check` says', async () => {
@@ -153,9 +157,9 @@ describe('a default that another place gives another value', () => {
     const report = await verifyModel(model, { engine: 'smt' });
     expect(report.cases.cases.map((c) => [c.verdict, c.answer, c.by])).toEqual([['pass', 'yes', 'default']]);
     const [record] = report.records;
-    expect(record).toMatchObject({ claim: DEFAULT, verdict: 'inconclusive', atDefault: [{ feature: 'P::Boat::v', value: '12.0', otherwise: [{ place: 'P::slow', value: '10.0', asked: false }] }] });
+    expect(record).toMatchObject({ claim: DEFAULT, verdict: 'inconclusive', atDefault: [{ feature: 'P::Boat::v', value: '12.0', otherwise: [{ place: 'P::slow', value: '10.0', asked: true }] }] });
     const { attached, skipped } = attachEvidence(model, report.records);
-    expect([attached, skipped]).toEqual([1, []]);
+    expect([attached, skipped]).toEqual([2, []]);
     expect(evidenceStatus(model).rows.map((r) => [r.qualifiedName, r.status, r.claim, r.answer, r.by])).toEqual([['P::lit', 'current', DEFAULT, 'yes', 'record']]);
   }, 60_000);
 });

@@ -117,10 +117,7 @@ describe('evaluateQuery — cursor pagination', () => {
     expect(r.nextCursor).toBeUndefined();
   });
 
-  it('an unknown cursor yields an empty page', () => {
-    const m = model();
-    const r = evaluateQuery(m, { page: { size: 5, after: 'no-such-id' } });
-    expect(r.elements).toHaveLength(0);
-    expect(r.total).toBe(m.size);
+  it('an unknown cursor is refused, for an empty page would say that nothing is left', () => {
+    expect(() => evaluateQuery(model(), { page: { size: 5, after: 'no-such-id' } })).toThrow(/no-such-id/);
   });
 });

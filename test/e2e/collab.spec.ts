@@ -550,3 +550,38 @@ test('a page that joins opens the room\'s model alone, reads round a malformed e
     for (const ctx of ctxs) await ctx.close();
   }
 });
+
+test('a page that joins its room again: the same model without a word; with changes saved since, they stay in this browser', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = captureErrors(page);
+  await gotoRoom(page, `e2e-again-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+  await openCollabConnected(page);
+  const strip = page.getByTestId('drive-strip');
+  const add = (id: string) =>
+    page.evaluate((name) => {
+      const api = (window as unknown as { sysml: SysmlSdk }).sysml;
+      api.create('PartDefinition', { id: name, declaredName: name, ownerId: api.elementsOfType('Package').find((p) => p.declaredName === 'VehicleModel')!.id });
+    }, id);
+  const has = (id: string) => page.evaluate((name) => (window as unknown as { sysml: SysmlSdk }).sysml.elementsOfType('PartDefinition').some((e) => e.id === name), id);
+  const leaveSaveAndJoin = async (change?: string): Promise<void> => {
+    await page.getByTestId('collab-disconnect').click();
+    if (change !== undefined) await add(change);
+    await page.getByTestId('tb-save').click();
+    await expect(page.getByTestId('save-state')).toHaveText('Saved in this browser');
+    if (!(await page.getByTestId('collab-connect').isVisible())) await page.getByTestId('tb-collab').click();
+    await page.getByTestId('collab-connect').click();
+    await expect(page.getByTestId('collab-status')).toHaveAttribute('data-connected', 'true', { timeout: SYNC });
+  };
+  await add('InRoom');
+  await leaveSaveAndJoin();
+  expect(await has('InRoom')).toBe(true);
+  await expect(strip.getByText('The room')).toHaveCount(0);
+
+  await leaveSaveAndJoin('Alone');
+  expect(await has('Alone'), 'the room’s model is open').toBe(false);
+  await expect(strip).toContainText('What only yours has is not in the room. Yours is still in this browser');
+  await page.getByTestId('tb-save').click();
+  await expect(strip).toContainText('this browser holds another version of VehicleModel, saved outside the room');
+  await page.getByTestId('save-over-cancel').click();
+  expect(errors, errors.join('\n')).toEqual([]);
+});

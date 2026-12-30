@@ -8,6 +8,7 @@ import { linkBudgetReport } from '../../src/semantics/link-budgets';
 import { variabilityReport } from '../../src/semantics/variability';
 import { serializeUserModelSignals } from '../../src/text/health';
 import { loadModelText } from '../../src/text/load';
+import { parseModel } from '../../src/text';
 import { validate } from '../../src/validation';
 import { held } from '../support/held';
 
@@ -36,8 +37,9 @@ const PAST = `  assert constraint e_T { 1e400 > 1e399 } assert constraint f_T { 
   attribute l : Real = 1e300; assert constraint d_F { l * l == l * l * 2.0 } assert constraint e2_F { l * l / l == 1.0 }`;
 
 describe('a number the storage does not hold', () => {
+  // The requirement `r` is asked of `a`, which a proof has a row for.
   it('is itself and no other, in a value, a relation, a list of parts and a requirement', async () => {
-    for (const [body, rows] of [[LONG, 15], [LONG_ELSEWHERE, 12]] as const) expect(await held(body)).toEqual({ wrong: [], undecided: [], rows });
+    for (const [body, rows] of [[LONG, 15], [LONG_ELSEWHERE, 13]] as const) expect(await held(body)).toEqual({ wrong: [], undecided: [], rows });
   }, 60_000);
 
   it('decides nothing where it is too large or too small, and so with a result', async () => {
@@ -53,6 +55,10 @@ describe('a number the storage does not hold', () => {
     expect(said.map((d) => [d.ruleId, d.severity])).toEqual([['number-not-kept', 'info']]);
     expect(said[0]!.message).toContain('1e400');
     expect(serializeUserModelSignals(model!).text).toMatch(/= 1e400;[^]*= 9007199254740993;/);
+  });
+
+  it('is said to be too small with the number, where the model keeps no text of it', () => {
+    expect(validate(parseModel('package P { attribute t = 1e-320; }').model).map((d) => d.message)[0]).toContain('The number 1e-320 of P::t is too small');
   });
 
   it('is written as numbers it does hold, whose sum it is', () => {

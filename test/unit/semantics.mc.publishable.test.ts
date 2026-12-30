@@ -1088,7 +1088,7 @@ describe('the registers are data, and every column is asserted', () => {
 
 /* ═══════════ the exactness gate, and the regression it must not cause ═══════════ */
 
-/** `failsafe ⇄ failsafeHold` on dwells, with an escape nothing takes. */
+/** `failsafe ⇄ failsafeHold` on dwells, with an escape (`after(60)`) that the shorter dwell always comes before. */
 function twoDwellMachine(): { model: Model; machineId: ElementId } {
   const m = new Model();
   const f = new ModelFactory(m);
@@ -1108,6 +1108,8 @@ function twoDwellMachine(): { model: Model; machineId: ElementId } {
 
 describe('a timed machine keeps its decreasing claims and loses its increasing ones', () => {
   const { model, machineId } = twoDwellMachine();
+  /** The states the transitions leave that are never taken. */
+  const DEAD_FROM = ['failsafe', 'orphan'];
 
   it('is built through the factory because no `.sysml` file can carry it', () => {
     // `accept after(n)` is a parse error and the escaped spelling is a different
@@ -1130,9 +1132,9 @@ describe('a timed machine keeps its decreasing claims and loses its increasing o
     // THE ASSERTION THAT GOES RED THE MOMENT ANYONE POINTS THE DECREASING SIDE
     // AT THE EXACTNESS GATE. Both lists are sound here — an over-approximating
     // walk can only SHRINK them — and a single `ok` would empty both.
-    expect(row.states.unreachable.map((s) => s.name)).toEqual(['orphan']);
-    expect(row.transitions.dead).toHaveLength(1);
-    expect(row.transitions.dead[0].from!.name).toBe('orphan');
+    // `standby` is entered only after 60, and the wait of 5 out of the same state has no guard.
+    expect(row.states.unreachable.map((s) => s.name)).toEqual(['standby', 'orphan']);
+    expect(row.transitions.dead.map((t) => t.from!.name)).toEqual(DEAD_FROM);
     expect(row.qualification).toContain('exhaustive under {maxConfigs 10000');
   });
 
@@ -1148,8 +1150,8 @@ describe('a timed machine keeps its decreasing claims and loses its increasing o
     expect(row.exactness.timedTransitions).toBe(4);
     expect(row.exactness.alphabet).toBe(2);
     // Unmoved, beside a gate that reads false on the same object.
-    expect(row.states.unreachable.map((s) => s.name)).toEqual(['orphan']);
-    expect(row.transitions.dead).toHaveLength(1);
+    expect(row.states.unreachable.map((s) => s.name)).toEqual(['standby', 'orphan']);
+    expect(row.transitions.dead.map((t) => t.from!.name)).toEqual(DEAD_FROM);
     expect(row.suppressed).toBe(false);
     // And the census field that IS gated: a walk this inexact decides nothing
     // about cycles, even though its relation plainly has one.

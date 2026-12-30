@@ -13,6 +13,7 @@
  * connection that a usage or a special of that definition has otherwise ({@link endsReadOtherwise}). Ends no text reads get
  * none, so most models are their own reading.
  */
+import { unescaped } from '@core/strings';
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage, refSegments } from '@core/index';
 import { isGivenNearer, resolveFullName } from './bind';
@@ -320,7 +321,7 @@ export const quote = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) ? na
 type FollowEnd = (usage: ElementId, end: ElementRecord) => ElementRecord | undefined;
 
 /** The names of a path, one or more. */
-export const namesOf = (path: string): string[] | undefined => segmentsOf(path) ?? (/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)$/.test(path) ? [path.replace(/^'|'$/g, '').replace(/\\(.)/g, '$1')] : undefined);
+export const namesOf = (path: string): string[] | undefined => segmentsOf(path) ?? (/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)$/.test(path) ? [unescaped(path.replace(/^'|'$/g, ''))] : undefined);
 
 /**
  * The features on the way from where `u` is written to what the path names, the last of them that; `undefined` where it leads
@@ -743,7 +744,7 @@ function namesRead(model: Model): Set<string> {
     if (e.eClass === BINDING) for (const id of [e.source?.[0], e.target?.[0]]) for (const f of id === undefined ? [] : usagesDownTo(model, id)) out.add(effectiveNameOf(model, f) ?? '');
     for (const [key, v] of Object.entries(e.attrs)) {
       if (typeof v !== 'string' || NOT_READ.has(key)) continue;
-      for (const word of v.match(/'(?:\\.|[^'\\])*'|[\p{L}_][\p{L}\p{N}_]*/gu) ?? []) out.add(word.startsWith("'") ? word.slice(1, -1).replace(/\\(.)/g, '$1') : word);
+      for (const word of v.match(/'(?:\\.|[^'\\])*'|[\p{L}_][\p{L}\p{N}_]*/gu) ?? []) out.add(word.startsWith("'") ? unescaped(word.slice(1, -1)) : word);
     }
   }
   return out;

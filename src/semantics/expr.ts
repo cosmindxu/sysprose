@@ -21,6 +21,7 @@
  * rather than throwing).
  */
 
+import { unescaped } from '@core/strings';
 import { unquoteName } from '@core/index';
 import type { FactorTerm } from './units';
 
@@ -254,18 +255,9 @@ function tokenize(src: string): Tok[] {
     if (c === '"') {
       const quote = c;
       let j = i + 1;
-      let out = '';
-      while (j < n && src[j] !== quote) {
-        if (src[j] === '\\' && j + 1 < n) {
-          out += src[j + 1];
-          j += 2;
-        } else {
-          out += src[j];
-          j++;
-        }
-      }
+      while (j < n && src[j] !== quote) j += src[j] === '\\' ? 2 : 1;
       if (j >= n) throw new SyntaxError(`Unterminated string literal at ${i}`);
-      toks.push({ t: 'str', v: out });
+      toks.push({ t: 'str', v: unescaped(src.slice(i + 1, j)) });
       i = j + 1;
       continue;
     }

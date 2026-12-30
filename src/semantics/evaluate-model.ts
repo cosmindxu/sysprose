@@ -13,6 +13,7 @@
  *    measure through the features that specialise it, once per context.
  */
 
+import { stringValue } from '@core/strings';
 import { valuesInDispute } from './disputed-values';
 import { propagatedValue } from './connectors';
 import { heldBack, isPackage, usagesDownTo } from './connected-ends';
@@ -122,7 +123,7 @@ import {
   type NameClash,
   readsContradictedDefinition,
 } from './defining-equation';
-import { anyHiddenByName, effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { anyHiddenByName, effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, satisfyNameOf } from './inheritance';
 import { compareRationals, evaluateDecided, identicallyEqual, provenNonzero, statedRational, tieSentence, withinTolerance, type ExactScope, type Rational } from './exact';
 import { evaluate, exprRef, exprRefusal, parseExpr, refText, type EvalResult, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
@@ -1030,9 +1031,8 @@ function valueOfFeature(
   if (typeof raw === 'boolean') return { value: raw, depth: 0 };
   if (typeof raw !== 'string') return NO_ANSWER;
   const s = raw.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return { value: s.slice(1, -1), depth: 0 };
-  }
+  const string = stringValue(s);
+  if (string !== undefined) return { value: string, depth: 0 };
   const key = valueKey(id, inst, at);
   if (pass.inFlight.has(key)) return cameBackTo(returnTo(pass.inFlight, key));
   const hit = pass.answers.get(key);
@@ -6231,7 +6231,7 @@ function shortName(model: Model, f: ElementRecord | undefined, measure?: string)
   if (!f) return '?';
   const own = f.declaredName ?? f.declaredShortName ?? measure ?? effectiveNameOf(model, f) ?? nameOf(f);
   const owner = f.ownerId != null ? model.get(f.ownerId) : undefined;
-  return owner ? `${effectiveNameOf(model, owner) ?? nameOf(owner)}::${own}` : own;
+  return owner ? `${effectiveNameOf(model, owner) ?? satisfyNameOf(model, owner) ?? nameOf(owner)}::${own}` : own;
 }
 
 function nameOf(el: ElementRecord | undefined): string {

@@ -29,10 +29,10 @@
 import { Model, type ChangeEvent, type ElementRecord } from '@core/index';
 import { DIRECT_SUPERTYPES } from '@semantics/metaclasses';
 import { followRedefinitionRemovals, settleRedefinitionsAfter } from '@text/serializer';
-import { validateRequestBody, type RequestBodyKind } from './request-schemas';
+import { nestedTooDeep, validateRequestBody, type RequestBodyKind } from './request-schemas';
 import { QueryRefused } from './linear-pattern';
 import { ModelApi, type OmgElementJSON } from './sdk';
-import { evaluateQuery, modelCommitId, type Query } from './query';
+import { afterMark, evaluateQuery, modelCommitId, type Query } from './query';
 import { modelMetrics, constraintReport, executionReport, unitReport, analysisReport } from './analytics';
 import {
   ProjectRepository,
@@ -117,6 +117,11 @@ export class SysmlApiServer {
    * (`?offset=&limit=`). Returns `{ status, body }`.
    */
   apiFetch(method: string, path: string, body?: unknown): ApiResponse {
+    if (nestedTooDeep(body)) return refused('the request body is nested too deep');
+    return refusable(() => this.route(method, path, body));
+  }
+
+  private route(method: string, path: string, body: unknown): ApiResponse {
     const verb = method.toUpperCase();
     const [rawPath, rawQuery] = path.split('?');
     const seg = rawPath.split('/').filter(Boolean);
@@ -446,7 +451,7 @@ export class SysmlApiServer {
     if (csub === 'elements') {
       if (seg.length === 5) {
         if (verb !== 'GET') return methodNotAllowed();
-        return refusable(() => ok(this.listElementsAtCommit(commitId, params, body)));
+        return ok(this.listElementsAtCommit(commitId, params, body));
       }
       if (seg.length === 6) {
         if (verb !== 'GET') return methodNotAllowed();
@@ -709,7 +714,7 @@ export class SysmlApiServer {
   }
 
   private runQuery(model: Model, body: unknown): ApiResponse {
-    return refusable(() => ok(evaluateQuery(model, (body ?? {}) as Query)));
+    return ok(evaluateQuery(model, (body ?? {}) as Query));
   }
 
   /* ───────────────────────────────── Internal ───────────────────────────── */
@@ -733,10 +738,10 @@ interface CommitChange {
   element?: {
     '@type'?: string;
     identifier?: string;
-    declaredName?: string;
-    declaredShortName?: string;
+    declaredName?: string | null;
+    declaredShortName?: string | null;
     ownerId?: string | null;
-    owner?: { '@id': string };
+    owner?: { '@id': string } | null;
     attrs?: Record<string, string | number | boolean>;
     source?: Array<string | { '@id': string }>;
     target?: Array<string | { '@id': string }>;
@@ -797,8 +802,8 @@ class CommitChanges {
       this.keepOut(ownerId, 'write into');
       const made = this.model.create(type, {
         id: el.identifier ?? change.identifier,
-        declaredName: el.declaredName,
-        declaredShortName: el.declaredShortName,
+        declaredName: el.declaredName ?? undefined,
+        declaredShortName: el.declaredShortName ?? undefined,
         ownerId,
         attrs: el.attrs,
         source: refIds(el.source),
@@ -815,12 +820,14 @@ class CommitChanges {
     const now = this.model.get(id);
     if (!now) throw new Error(`No such element: ${id}`);
     this.keepOut(id, 'change');
-    const owner = el.ownerId !== undefined ? el.ownerId : el.owner?.['@id'];
+    const owner = el.ownerId !== undefined ? el.ownerId : el.owner === null ? null : el.owner?.['@id'];
     if (owner !== undefined && owner !== now.ownerId) throw new ChangeRefused(`an update does not move an element (${id}): delete it and create it where it belongs`);
     if (el['@type'] !== undefined && el['@type'] !== now.eClass) throw new ChangeRefused(`an update does not make another kind of element of ${id}: delete it and create it`);
+    if (el.declaredName === null) this.model.clearName(id);
+    if (el.declaredShortName === null) this.model.setShortName(id, undefined);
     this.model.update(id, {
-      declaredName: el.declaredName,
-      declaredShortName: el.declaredShortName,
+      declaredName: el.declaredName ?? undefined,
+      declaredShortName: el.declaredShortName ?? undefined,
       attrs: el.attrs,
       source: refIds(el.source),
       target: refIds(el.target),
@@ -872,20 +879,16 @@ function paginate<T extends { id: string }>(
   const size = cursorSize(params);
   const after = cursorAfter(params);
   if (size !== undefined || after !== undefined) {
-    let start = 0;
-    if (after !== undefined) {
-      const idx = all.findIndex((el) => el.id === after);
-      start = idx >= 0 ? idx + 1 : all.length;
-    }
-    const pageSize = size != null ? clampInt(size, total) : total;
+    const start = after === undefined ? 0 : afterMark(all.findIndex((el) => el.id === after), after);
+    const pageSize = whole(size, 'the page size') ?? total;
     const window = all.slice(start, start + pageSize);
     const meta: Record<string, unknown> = { size: pageSize };
     const last = window[window.length - 1];
     if (last && all.indexOf(last) < total - 1) meta.nextCursor = last.id;
     return { window, total, meta };
   }
-  const offset = clampInt(params.offset, 0);
-  const limit = params.limit != null ? clampInt(params.limit, 0) : null;
+  const offset = whole(params.offset, '`offset`') ?? 0;
+  const limit = whole(params.limit, '`limit`') ?? null;
   const window = limit != null ? all.slice(offset, offset + limit) : all.slice(offset);
   return { window, total, meta: { offset, limit } };
 }
@@ -921,16 +924,11 @@ function windowResources<T extends ResourceJSON>(list: T[], params: Record<strin
   const size = cursorSize(params);
   const after = cursorAfter(params);
   if (size !== undefined || after !== undefined) {
-    let start = 0;
-    if (after !== undefined) {
-      const idx = list.findIndex((r) => r['@id'] === after);
-      start = idx >= 0 ? idx + 1 : list.length;
-    }
-    const pageSize = size != null ? clampInt(size, list.length) : list.length;
-    return list.slice(start, start + pageSize);
+    const start = after === undefined ? 0 : afterMark(list.findIndex((r) => r['@id'] === after), after);
+    return list.slice(start, start + (whole(size, 'the page size') ?? list.length));
   }
-  const offset = clampInt(params.offset, 0);
-  const limit = params.limit != null ? clampInt(params.limit, 0) : null;
+  const offset = whole(params.offset, '`offset`') ?? 0;
+  const limit = whole(params.limit, '`limit`') ?? null;
   return limit != null ? list.slice(offset, offset + limit) : list.slice(offset);
 }
 
@@ -1030,8 +1028,9 @@ function parseQuery(raw: string | undefined): Record<string, string> {
   return out;
 }
 
-function clampInt(value: string | undefined, fallback: number): number {
-  if (value == null) return fallback;
-  const n = Number.parseInt(value, 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
+/** The number a parameter gives, if it is there. One that gives none is refused: read as another number, it would answer another question. */
+function whole(value: string | undefined, what: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d{1,15}$/.test(value)) throw new QueryRefused(`${what} is ${JSON.stringify(value.slice(0, 40))}, which is no whole number from 0 on`);
+  return Number(value);
 }

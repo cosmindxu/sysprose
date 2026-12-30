@@ -28,8 +28,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 90 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(90);
+  it('exposes all 91 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(91);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -2878,6 +2878,13 @@ describe('findings that were false on models written elsewhere, each beside the 
     const D = 'package D { enum def Col { enum red; enum blue; } }';
     expect(await say(`${D} part def Deer { public import D::Col; attribute nose : Col; } part d : Deer { attribute :>> nose = Col::red; }`, 'value-name-unresolved')).toEqual([]);
     expect(await say(`${D} part def Deer { private import D::Col; attribute nose : Col; } part d : Deer { attribute :>> nose = Col::red; }`, 'value-name-unresolved')).toHaveLength(1);
+  });
+
+  it('value-name-unresolved: says what a feature is called now, where a redefinition gave it another name', async () => {
+    const T = (c: string) => `part def A { ${c} } part def S :> A { attribute cc :>> A::c = 7.0; attribute e : ScalarValues::Real = c + 1.0; }`;
+    const [said] = await say(T('attribute c : ScalarValues::Real default = 1.0;'), 'value-name-unresolved');
+    expect(JSON.stringify(said)).toContain('calls `cc` here');
+    expect(JSON.stringify(said)).not.toContain('not determined');
   });
 
   it('unresolved-type-ref: a name a semantic keyword gives is the feature that redefines it here', async () => {
