@@ -246,6 +246,14 @@ describe('what is asked of every one of a type is asked of each part that has a 
     expect(results.map((r) => [r.clause.qualifiedName.replace('::«ConstraintUsage»', ''), r.claim])).toEqual([['P::r in P::p', 'refuted'], ['P::t in P::p', engine === 'auto' ? 'proved' : 'holds-at-values']]);
     expect(exitCode).toBe(1);
   }, 60_000);
+
+  it('and by what holds of the requirement, where that has a limit of its own and the part is read by a binding around it', async () => {
+    // Any Car has 1000; at most 990 are allowed. The binding gives n its number, and the car none.
+    const fleet = 'part def Car { attribute dry : Real default 900.0; attribute total : Real = dry + 100.0; } part def Fleet { attribute n : Real; part lead : Car; bind n = lead.total; } part fleet : Fleet;';
+    const light = 'requirement def Light { subject c : Car; attribute top : Real default 1000.0; require constraint { c.total <= top } } requirement r : Light { attribute :>> top = 990.0; }';
+    expect(await asked(`${fleet} ${light} satisfy r by Fleet::lead;`)).toEqual({ 'Light in Fleet::lead': 'refuted' });
+    expect(await asked(`${fleet} ${light.replace('990.0', '1010.0')} satisfy r by Fleet::lead;`)).toEqual({ 'Light in Fleet::lead': 'proved' });
+  }, 60_000);
 });
 
 describe('a relation that reads a statement another one takes the place of is undecided, and names both', () => {

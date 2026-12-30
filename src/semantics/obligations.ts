@@ -315,7 +315,7 @@ export interface Obligation {
    * its `element.id` ends with that way: one definition may be asked twice.
    *
    * `sameAs` is the row whose reading this one is, on a row that stands under more assumptions than that one, or that the check has
-   * no row of its own for: where every name is read as it is written, it is `baseId`. `readAs` is
+   * no row of its own for, since every name is read here as it is there. `readAs` is
    * one that reads the same names, by values of its own.
    */
   instance?: {
@@ -2318,9 +2318,11 @@ function wholeRequirementRows(
       // Read through the features another part has its row by: what is worked out there is worked out here.
       const alike = m.clause!.said.through.length > 0 ? undefined : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && symbols(r.vars) === there[i]);
       const rows = rowsOfRelation(model, m, memo, [context]);
-      // Where every name is read as it is written, the check has no row but that one, and it is the word here too.
-      const isAsWritten = m.clause!.said.through.length === 0 && own.has(m.el.id) && !definitions.readingsApart(m.el.ownerId!, m.clause!.names).has(context.id);
-      const sameAs = alike?.element.id ?? (isAsWritten ? m.el.id : undefined);
+      // The check has one row for all places that read every name alike: where it is written, or the first of them. It is the word here too.
+      const how = m.clause!.said.through.length === 0 ? definitions.readingsApart(m.el.ownerId!, m.clause!.names) : undefined;
+      const as = how?.get(context.id);
+      const like = how === undefined ? undefined : as === undefined ? own.get(m.el.id) : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && how.get(r.instance.contextId) === as);
+      const sameAs = (alike ?? like)?.element.id;
       add(sameAs === undefined ? rows : rows.map((r) => ({ ...r, instance: { ...r.instance!, sameAs } })), m.clause);
     });
   }
