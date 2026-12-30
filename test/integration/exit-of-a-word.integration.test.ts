@@ -134,6 +134,21 @@ describe('a value that nobody reads limits nothing, and one that may be read doe
   ]);
 });
 
+/** `consistency` asks of all the types at once, each of one more of it: what is said of the one of M is nothing the one of S needs. */
+describe('two types are asked about that read one number of the package', () => {
+  const M = 'attribute g : Real = 3.0; part def M { attribute y : Real; assert constraint { y == g } } requirement mr { subject x : M; require constraint { x.y >= 2.0 } }';
+  each([
+    ['one in the other, with a requirement of its own', `${M} part def S { part m : M; attribute z : Real; } requirement sr { subject x : S; require constraint { x.z >= 2.0 } }`,
+      ['check: satisfied M', 'check: satisfied mr', 'smt: proved mr', 'smt: proved mr in S::m', 'literal: holds-at-values mr', 'literal: holds-at-values mr in S::m',
+        'consistency: consistent M', 'consistency: consistent S', 'at values: consistent M', 'at values: consistent S']],
+    ['one that has the other in it', `${M} part def S { part m : M; } satisfy mr by M;`,
+      ['check: satisfied M', 'check: satisfied mr', 'smt: proved mr in M', 'smt: proved mr in S::m', 'literal: holds-at-values mr in M', 'literal: holds-at-values mr in S::m', 'consistency: consistent M', 'at values: consistent M']],
+    ['and each limits it', `${M} part def S { attribute z : Real; assert constraint { z == g * 2.0 } } requirement sr { subject x : S; require constraint { x.z >= 7.0 } }`,
+      ['check: satisfied M', 'check: satisfied mr', 'check: satisfied S', 'check: violated sr', 'smt: proved mr', 'smt: refuted sr', 'literal: holds-at-values mr', 'literal: refuted sr',
+        'consistency: consistent M', 'consistency: inconsistent S', 'at values: consistent M', 'at values: inconsistent S']],
+  ]);
+});
+
 /** K says what it reads by what its parameters are given, and by its own body. The A of the question is any A, so b too. */
 describe('an assertion whose body is that of its definition is about what is given to it, and what the definition reads', () => {
   const W = 'private import NumericalFunctions::sum; part def W { attribute m : Real; } constraint def K { in u : Real; in v : Real; u >= v } part def A { attribute y : Real; }';

@@ -812,7 +812,9 @@ export function prepareEach(model: Model, all: readonly PrepareOptions[]): Prepa
       const { opts, place } = q;
       const asked: AskedReading = { ...(place === undefined ? { roots: [], read: new Set(), asked: new Map(), askedOf: new Set(), onEvery: new Set(), open: [], isPlaced: () => false } : placed.shift()!), model: reading };
       const read = { ...asked, rows: readByType(asked, rows), free: run?.free ?? names, releasedOf: new Set(literals) };
-      const prepared = gather(model, stated, read, place, contracts, opts, released);
+      const found = gather(model, stated, read, place, contracts, opts, released);
+      // The one more of a type that another question has put there is none of this one's.
+      const prepared = { ...found, more: found.more.filter((id) => model.has(id)), read: found.read.filter((id) => model.has(id)) };
       // Nothing is asked for twice: without a place nothing is taken in, and what is asked for stays asked for.
       const isNew = (id: ElementId): boolean => !q.others.includes(id) && !q.read.includes(id);
       if (prepared.more.some((id) => !q.others.includes(id)) || prepared.read.some(isNew)) {
