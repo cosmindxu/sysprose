@@ -1647,7 +1647,9 @@ function readAt(model: Model, id: ElementId, rows: readonly EncodedRow[], contex
     if (filed.length === 0 && !isAsked(context)) return [];
     const read = new Set(filed.map(clauseOf));
     const readings = [...new Set(filed.map((e) => e.row.requirement!.id))];
-    return [...filed, ...[...clauses].filter(([clause]) => !read.has(clause)).flatMap(([, e]) => {
+    // What the body of another `satisfy` adds is asked by that one, and not here.
+    const isOfOther = (clause: ElementId): boolean => { const by = model.get(model.get(clause)?.ownerId ?? ''); return by?.eClass === 'Satisfy' && by.id !== context && by.id !== model.get(context)?.attrs.bodyOf; };
+    return [...filed, ...[...clauses].filter(([clause]) => !read.has(clause) && !isOfOther(clause)).flatMap(([, e]) => {
       const refusal: Refusal = e.refusal ?? { reason: 'unread-definition', detail: `it is not read of \`${effectiveQualifiedName(model, model.get(context)?.source?.[0] ?? '')}\`` };
       // What is assumed is assumed of all that the requirement asks there.
       const of = e.row.role === 'premise' && readings.length > 0 ? readings : [`${e.row.requirement?.id ?? id}@${context}`];
