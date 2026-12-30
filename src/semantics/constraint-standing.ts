@@ -14,11 +14,12 @@
  */
 import { isUsage, type ElementId, type Model } from '@core/index';
 import { answerCounts, answerOfConstraint, type AnswerCounts, type Answered } from './answer';
+import { askedChecks, askedRows } from './asked-of';
 import { sharedDefinitions } from './defining-equation';
 import { readPremise } from './engines/literal';
 import { checkConstraints, checkRowId, checksByRow, type ConstraintCheck, type SpecialisationInstance } from './evaluate-model';
 import { generalizationsOf } from './inheritance';
-import { checksOfRows, obligationsOf, premisesOf } from './obligations';
+import { checksOfRows, obligationsOf, premisesOf, type Obligation } from './obligations';
 
 const roleOf = (model: Model, check: Pick<ConstraintCheck, 'id'>): unknown => model.get(check.id)?.attrs.requirementRole;
 
@@ -43,7 +44,8 @@ export function falseAtAbstractDefault(model: Model, check: ConstraintCheck): st
 }
 
 /** The checks, with each relation that is false and not asked for `unknown`, and why ({@link ConstraintCheck.notAsked}). */
-export function asAsked(model: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
+export function asAsked(model: Model, made: ConstraintCheck[]): ConstraintCheck[] {
+  const checks = askedChecks(model, made);
   const violated = (c: ConstraintCheck): boolean => c.result === 'violated' || (c.instances ?? []).some((i) => i.result === 'violated');
   if (!checks.some(violated)) return checks;
   // The assumptions a clause stands under are those of the worklist `verify` judges; it is built only where there are some.
@@ -51,18 +53,22 @@ export function asAsked(model: Model, checks: ConstraintCheck[]): ConstraintChec
   let read: { why: (rowId: string) => string | undefined } | undefined;
   const premises = (): NonNullable<typeof read> => {
     if (read !== undefined) return read;
-    const rows = obligationsOf(model);
+    const rows = askedRows(model, obligationsOf(model));
     const byRow = checksOfRows(checksByRow(checks), rows);
-    const at = new Map(rows.filter((r) => r.role === 'obligation').map((r) => [r.element.id, r]));
+    // One check may be the word on several rows, one for each part it is asked of that reads it alike.
+    const at = new Map<string, Obligation[]>();
+    for (const r of rows) if (r.role === 'obligation') for (const id of new Set([r.element.id, r.instance?.sameAs ?? r.element.id])) at.set(id, [...(at.get(id) ?? []), r]);
+    const whyOf = (row: Obligation): string | undefined => {
+      const readings = premisesOf(row, rows).map((p) => readPremise(p, byRow));
+      const failed = readings.find((p) => p.holds === 'fails');
+      if (failed !== undefined) return `it is false here and not asked for: the assumption \`${failed.expression}\` does not hold`;
+      const open = readings.find((p) => p.holds === 'unknown');
+      return open === undefined ? undefined : `it is false here, and it is not known whether it is asked for: the assumption \`${open.expression}\` could not be evaluated`;
+    };
     read = {
       why: (rowId) => {
-        const row = at.get(rowId);
-        if (row === undefined) return undefined;
-        const readings = premisesOf(row, rows).map((p) => readPremise(p, byRow));
-        const failed = readings.find((p) => p.holds === 'fails');
-        if (failed !== undefined) return `it is false here and not asked for: the assumption \`${failed.expression}\` does not hold`;
-        const open = readings.find((p) => p.holds === 'unknown');
-        return open === undefined ? undefined : `it is false here, and it is not known whether it is asked for: the assumption \`${open.expression}\` could not be evaluated`;
+        const whys = (at.get(rowId) ?? []).map(whyOf);
+        return whys.some((why) => why === undefined) ? undefined : whys[0];
       },
     };
     return read;

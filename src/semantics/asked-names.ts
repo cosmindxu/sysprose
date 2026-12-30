@@ -8,11 +8,12 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { heldBack } from './connected-ends';
-import { isAsserted, isStructuredByType, type Denotation, type sharedDefinitions } from './defining-equation';
+import { isAsserted, hasStructuredType, type Denotation, type sharedDefinitions } from './defining-equation';
 import { exprRef, keySegment, parseExpr, refText, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, namedByVariant, variantGeneral } from './inheritance';
 import { featureOfValue, redefinedLine, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
+import { statesValue } from './states-value';
 import type { Statement } from './asked-thing';
 
 export const isPackage = (el: ElementRecord | undefined): boolean => el === undefined || el.eClass.endsWith('Package');
@@ -147,7 +148,7 @@ export class Named {
         const steps = namesOf(n);
         for (const step of steps) names.add(step);
         const at = this.follow(steps, scope);
-        if (at?.eClass !== 'AttributeUsage' || isStructuredByType(this.model, at)) isFollowed = false;
+        if (at === undefined || !statesValue(this.model, at) || hasStructuredType(this.model, at)) isFollowed = false;
       }
     }
     const out = { names, isFollowed };
@@ -327,7 +328,7 @@ function subsets(model: Model, named: Named, { roots, definitions, measure, at: 
   for (const id of roots) {
     const values = definitions.denote(id);
     for (const [path, d] of values) {
-      const isAttribute = d.feature.eClass === 'AttributeUsage';
+      const isAttribute = statesValue(model, d.feature);
       if (!isAttribute && !STEP_KINDS.has(d.feature.eClass)) continue;
       for (const above of redefinedLine(model, d.feature.id).flatMap((g) => model.relationshipsFrom(g)).filter((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting').flatMap((r) => r.target ?? [])) {
         const of = model.get(above);

@@ -1678,7 +1678,7 @@ function quantityScopeFor(
       // gives the name another reading ({@link DefiningEquations.lexicalRefusal}).
       const viaPackage = (): QEval | undefined => {
         if (!name.includes('.') || definitions.lexicalRefusal(contextId, name) !== undefined) return undefined;
-        const pkg = lexicalPackageOf(model, contextId, name);
+        const pkg = lexicalPackageOf(model, contextId, name, inst);
         if (pkg === undefined || pkg === contextId) return undefined;
         // In the package's own instance where the reading is one of an instance: a binding there may join the feature to
         // another value (`bind pp.w = z` beside `part pp { :>> w = 3; }`), and then it has neither.

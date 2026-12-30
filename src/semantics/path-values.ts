@@ -40,7 +40,8 @@ import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, ta
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
-import { AGAIN, plainNamesPutIn, readAsOneThing } from './one-thing';
+import { satisfiesPutInPlaces } from './asked-of';
+import { AGAIN, plainNamesPutIn, readAsOneThing, referencesPutIn } from './one-thing';
 import { askedOf, inStrings, namesBack, namesOfOnePiece } from './reading-names';
 import { fileRead } from './file-read';
 import { namesPutIn } from './names-put-in';
@@ -137,13 +138,14 @@ export function pathValuesNested(model: Model): Model {
 
 /**
  * {@link pathValuesNested} for the commands that ask a requirement of who is said to satisfy it ({@link ./asked-of}): what a definition is
- * said to satisfy is asked of each thing that is one, at its own values. What a system is made of is read by its types, and not so.
+ * said to satisfy is asked of each thing that is one, at its own values, and what is said of a part of each such thing, of each such part
+ * ({@link satisfiesPutInPlaces}). What a system is made of is read by its types, and not so.
  */
 export function satisfiedReading(model: Model): Model {
   const from = pathValuesNested(model);
   const hit = satisfieds.get(from);
   if (hit !== undefined && hit.rev === from.rev) return hit.reading;
-  const reading = readingBeside(from, satisfiesByType(from));
+  const reading = satisfiesPutInPlaces(readingBeside(from, satisfiesByType(from)));
   satisfieds.set(from, { rev: from.rev, reading });
   if (reading !== from) satisfieds.set(reading, { rev: reading.rev, reading });
   return reading;
@@ -158,7 +160,7 @@ export function familyReading(model: Model): Model {
   // First what means what it means where it is written, for a text may be put in elsewhere: the file, a unit the model declares, a
   // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
   // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
-  const named = namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model)))));
+  const named = referencesPutIn(namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model))))));
   const ends = assertedWithTheirGenerals(connectedEndsPutIn(plainNamesPutIn(read(named))));
   if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = readAsOneThing(endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends)));
@@ -299,10 +301,10 @@ export function readOf(model: Model, sets: readonly { requirements: readonly Ele
   return places.map((p) => p?.reading ?? model);
 }
 
-/** The reading `model` with the elements `more` beside its own, for a question about something the text does not write. */
-export function readingBeside(model: Model, more: readonly ElementRecord[]): Model {
+/** The reading `model` with the elements `more` beside its own, for a question about something the text does not write, and what they take the place of changed. */
+export function readingBeside(model: Model, more: readonly ElementRecord[], changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>> = new Map(), targets: ReadonlyMap<ElementId, readonly ElementId[]> = new Map()): Model {
   if (more.length === 0) return model;
-  const reading = model.readingWith(new Map(), new Map(), more);
+  const reading = model.readingWith(changes, targets, more);
   written.set(reading, writtenModel(model));
   callsNotedAs(model, reading);
   return reading;
