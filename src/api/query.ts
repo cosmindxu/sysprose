@@ -141,7 +141,7 @@ export function modelCommitId(model: Model, counter = 0): string {
  * mistaken for a composite.
  */
 function asComposite(c: Constraint): { op: 'and' | 'or' | 'not'; operands: Constraint[] } | null {
-  const anyC = c as CompositeConstraint;
+  const anyC = (c ?? {}) as CompositeConstraint;
   const op = anyC.kind ?? anyC.operator;
   if (op === 'and' || op === 'or' || op === 'not') {
     const operands = anyC.operands ?? anyC.constraint;
@@ -268,7 +268,7 @@ function matchesPattern(pattern: string, input: string): boolean {
   let read = patternCache.get(pattern);
   if (read === undefined) {
     if (pattern.length > 1000) throw new QueryRefused('the pattern is too large');
-    read = linearPattern(pattern);
+    read = linearPattern(pattern, spend);
     if (patternCache.size >= 200) patternCache.clear();
     patternCache.set(pattern, read);
   }
@@ -276,7 +276,8 @@ function matchesPattern(pattern: string, input: string): boolean {
 }
 
 function evalPrimitive(model: Model, el: ElementRecord, c: PrimitiveConstraint): boolean {
-  spend(COMPARISON);
+  // The path is walked, and a list is gone through.
+  spend(COMPARISON + (typeof c.property === 'string' ? c.property.length : 0) + (Array.isArray(c.value) ? c.value.length : 0));
   const actual = getProperty(model, el, c.property);
   switch (c.operator) {
     case 'exists': {
@@ -313,22 +314,26 @@ function evalPrimitive(model: Model, el: ElementRecord, c: PrimitiveConstraint):
  * Refuse a constraint this evaluation does not understand, before any element is asked: answered with "no match", one under a
  * `not` would match everything.
  */
-function understood(c: Constraint): void {
+function understood(c: Constraint, depth = 0): void {
+  if (depth > MAX_NESTING) throw new QueryRefused('the conditions of the query are nested too deep');
   const comp = asComposite(c);
   if (comp) {
-    for (const o of comp.operands) understood(o);
+    for (const o of comp.operands) understood(o, depth + 1);
     return;
   }
   const { operator, value } = (c ?? {}) as PrimitiveConstraint;
   if (!OPERATORS.has(operator)) throw new QueryRefused(`the query has a condition with the operator ${JSON.stringify(operator) ?? 'missing'}, which is none of ${[...OPERATORS].join(' ')}, nor \`and\`, \`or\`, \`not\` with a list`);
   if (operator === 'matches') matchesPattern(String(value), '');
 }
+/** How deep the conditions of a query may be nested. */
+const MAX_NESTING = 200;
 const OPERATORS: ReadonlySet<unknown> = new Set(['=', '!=', '<', '>', '<=', '>=', 'in', 'contains', 'matches', 'exists']);
 
 /** Evaluate a constraint (leaf or composite) against a single element. */
 export function matchesConstraint(model: Model, el: ElementRecord, c: Constraint): boolean {
   const comp = asComposite(c);
   if (comp) {
+    spend(1);
     switch (comp.op) {
       case 'and':
         return comp.operands.every((o) => matchesConstraint(model, el, o));
@@ -346,8 +351,28 @@ export function matchesConstraint(model: Model, el: ElementRecord, c: Constraint
 
 /* ─────────────────────────────── Evaluation ─────────────────────────────── */
 
+/** Refuse what is no page, order, selection or scope: read as if it had not been asked, it would answer another question. */
+function wellFormed(query: Query, page: QueryPage): void {
+  for (const k of ['offset', 'limit', 'size'] as const) {
+    const n: unknown = page[k];
+    if (n !== undefined && n !== null && !(Number.isSafeInteger(n) && (n as number) >= 0)) throw new QueryRefused(`page.${k} is ${shown(n)}, which is no whole number from 0 on`);
+  }
+  const { scopeOwnerId, select, orderBy } = query as Record<string, unknown>;
+  if (scopeOwnerId != null && typeof scopeOwnerId !== 'string') throw new QueryRefused(`the scope is ${shown(scopeOwnerId)}, which is no id of an element`);
+  if (select != null && !(Array.isArray(select) && select.every((p) => typeof p === 'string'))) throw new QueryRefused('`select` is no list of property names');
+  if (orderBy != null && !(Array.isArray(orderBy) && orderBy.every((o) => typeof (o as OrderBy | null)?.property === 'string'))) throw new QueryRefused('`orderBy` is no list of entries with a `property`');
+}
+const shown = (v: unknown): string => String(JSON.stringify(v)).slice(0, 40);
+
+/** Where a page begins that goes on after the element `mark`, found at `at` of the whole list. */
+export function afterMark(at: number, mark: unknown): number {
+  if (at < 0) throw new QueryRefused(`there is nothing marked ${shown(mark)} here to go on after: the mark is the \`nextCursor\` of the page before`);
+  return at + 1;
+}
+
 /** Project an element down to the selected property paths (OMG `select`). */
 function project(model: Model, el: ElementRecord, select: string[]): ProjectedRow {
+  spend(select.reduce((n, p) => n + COMPARISON + p.length, 0));
   const row: ProjectedRow = {};
   for (const p of select) row[p] = getProperty(model, el, p);
   return row;
@@ -358,10 +383,13 @@ function project(model: Model, el: ElementRecord, select: string[]): ProjectedRo
  * projected) with the total match count (before pagination) and the commit id.
  */
 export function evaluateQuery(model: Model, query: Query = {}): QueryResult {
+  const page = query.page ?? {};
+  wellFormed(query, page);
   let pool: ElementRecord[];
   if (query.scopeOwnerId) {
     const scope = model.get(query.scopeOwnerId);
-    pool = scope ? [scope, ...model.descendants(query.scopeOwnerId)] : [];
+    if (scope === undefined) throw new QueryRefused(`the scope ${JSON.stringify(query.scopeOwnerId)} is no element of this model`);
+    pool = [scope, ...model.descendants(query.scopeOwnerId)];
   } else {
     pool = model.all();
   }
@@ -380,23 +408,18 @@ export function evaluateQuery(model: Model, query: Query = {}): QueryResult {
   const total = sorted.length;
 
   // Pagination — cursor mode when `size`/`after` present, else offset mode.
-  const page = query.page ?? {};
   let windowed: ElementRecord[];
   let windowStart: number;
   if (page.size !== undefined || page.after !== undefined) {
-    windowStart = 0;
-    if (page.after !== undefined) {
-      const idx = sorted.findIndex((el) => el.id === page.after);
-      windowStart = idx >= 0 ? idx + 1 : sorted.length;
-    }
-    const size = page.size != null ? Math.max(0, page.size) : sorted.length;
+    windowStart = page.after === undefined ? 0 : afterMark(sorted.findIndex((el) => el.id === page.after), page.after);
+    const size = page.size ?? sorted.length;
     windowed = sorted.slice(windowStart, windowStart + size);
   } else {
-    windowStart = Math.max(0, page.offset ?? 0);
+    windowStart = page.offset ?? 0;
     const limit = page.limit;
     windowed =
       limit != null
-        ? sorted.slice(windowStart, windowStart + Math.max(0, limit))
+        ? sorted.slice(windowStart, windowStart + limit)
         : sorted.slice(windowStart);
   }
 
@@ -437,6 +460,7 @@ function stableSort(model: Model, els: ElementRecord[], criteria: OrderBy[]): El
     .map((el, i) => ({ el, i }))
     .sort((a, b) => {
       for (const o of criteria) {
+        spend(1);
         let c = compareValues(getProperty(model, a.el, o.property), getProperty(model, b.el, o.property));
         if (o.direction === 'desc') c = -c;
         if (c !== 0) return c;

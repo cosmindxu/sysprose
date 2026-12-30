@@ -5763,6 +5763,7 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
   /** What one edit did to one record, in the six conjuncts and the finding count. */
   interface Reading {
     requirement: string;
+    matched?: boolean;
     wholeModelMoved: boolean;
     footprintContentMoved: boolean;
     footprintMembershipMoved: boolean;
@@ -5779,6 +5780,7 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
       findings: RULES_BY_ID.get('stale-evidence')!.run(model).length,
       readings: census.map((c) => ({
         requirement: c.requirement,
+        matched: c.matched,
         wholeModelMoved: c.wholeModelMoved,
         footprintContentMoved: c.footprintContentMoved,
         footprintMembershipMoved: c.footprintMembershipMoved,
@@ -5790,9 +5792,13 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
     };
   }
 
-  /** `.` for unmoved, the letter for moved — the table below is readable this way. */
+  /**
+   * `.` for unmoved, the letter for moved — the table below is readable this way. `w?????`: a record of any one of the type, where
+   * the edit has the part it is satisfied by say something of its own. It is asked of that part since, so no row is what the record
+   * is about, and the whole model is compared: it is stale.
+   */
   const flags = (r: Reading): string =>
-    [
+    r.matched === false ? `${r.wholeModelMoved ? 'w' : '.'}?????` : [
       r.wholeModelMoved ? 'w' : '.',
       r.footprintContentMoved ? 'c' : '.',
       r.footprintMembershipMoved ? 'm' : '.',
@@ -6016,13 +6022,13 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
         name: 'packFloor — a new axiom that ENTERS the endurance footprint',
         from: 'satisfy EnduranceRequirement by uav;',
         to: 'assert constraint packFloor { uav.battery.capacity >= 100.0 [Wh] }\n\n    satisfy EnduranceRequirement by uav;',
-        expect: { EnduranceRequirement: 'w.ma..', MassRequirement: 'w..a..' },
+        expect: { EnduranceRequirement: 'w?????', MassRequirement: 'w..a..' },
       },
       {
         name: 'powerCap — a new axiom the mass footprint never touches, which voids it through STEP 0',
         from: 'satisfy EnduranceRequirement by uav;',
         to: 'assert constraint powerCap { uav.cruisePower <= 100.0 [W] }\n\n    satisfy EnduranceRequirement by uav;',
-        expect: { EnduranceRequirement: 'w.ma..', MassRequirement: 'w..a..' },
+        expect: { EnduranceRequirement: 'w?????', MassRequirement: 'w..a..' },
       },
       {
         name: 'the mass clause itself',
@@ -6131,10 +6137,10 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
         to: 'outputVoltage : ISQ::ElectricPotentialValue = 23.0 [V]',
         expect: {
           PowerBudget: ['w..a..'],
-          BatterySupply: ['wc.a..', 'w..a..'],
-          ComputerDraw: ['wc.a..'],
-          PropulsionDraw: ['wc.a..'],
-          RadioDraw: ['w..a..'],
+          BatterySupply: ['w?????', 'w?????'],
+          ComputerDraw: ['w?????'],
+          PropulsionDraw: ['w?????'],
+          RadioDraw: ['w?????'],
         },
       },
       {

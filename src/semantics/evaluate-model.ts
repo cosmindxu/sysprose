@@ -123,7 +123,7 @@ import {
   type NameClash,
   readsContradictedDefinition,
 } from './defining-equation';
-import { anyHiddenByName, effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { anyHiddenByName, effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, satisfyNameOf } from './inheritance';
 import { compareRationals, evaluateDecided, identicallyEqual, provenNonzero, statedRational, tieSentence, withinTolerance, type ExactScope, type Rational } from './exact';
 import { evaluate, exprRef, exprRefusal, parseExpr, refText, type EvalResult, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
@@ -6231,7 +6231,7 @@ function shortName(model: Model, f: ElementRecord | undefined, measure?: string)
   if (!f) return '?';
   const own = f.declaredName ?? f.declaredShortName ?? measure ?? effectiveNameOf(model, f) ?? nameOf(f);
   const owner = f.ownerId != null ? model.get(f.ownerId) : undefined;
-  return owner ? `${effectiveNameOf(model, owner) ?? nameOf(owner)}::${own}` : own;
+  return owner ? `${effectiveNameOf(model, owner) ?? satisfyNameOf(model, owner) ?? nameOf(owner)}::${own}` : own;
 }
 
 function nameOf(el: ElementRecord | undefined): string {

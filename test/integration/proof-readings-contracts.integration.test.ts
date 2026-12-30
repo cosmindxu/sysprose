@@ -20,11 +20,11 @@ describe('a satisfy without `by`', () => {
     ['in a part of a part', `part w { part h : H { attribute :>> x = 7.0; satisfy r; } }`, `part w { part h : H { attribute :>> x = 7.0; } satisfy r by h; }`],
     ['beside a part of its own name', `part h : H { attribute :>> x = 7.0; satisfy r; part h : H; }`, `part h : H { attribute :>> x = 7.0; part h : H; } satisfy r by h;`],
     ['of a requirement declared there', `part h : H { attribute :>> x = 7.0; satisfy requirement q : D; }`, `part h : H { attribute :>> x = 7.0; satisfy requirement q : D by h; }`],
-    ['in a definition, by each of its parts', `part def K :> H { satisfy r; } part a : K; part b : K { attribute :>> x = 9.0; }`, `part def K :> H; part a : K; part b : K { attribute :>> x = 9.0; } satisfy r by a; satisfy r by b;`],
-    ['in a definition and in its part', `part def K :> H { satisfy r; } part b : K { attribute :>> x = 9.0; satisfy r; }`, `part def K :> H; part b : K { attribute :>> x = 9.0; } satisfy r by b;`],
+    ['in a definition, by each of its parts', `part def K :> H { satisfy r; } part a : K; part b : K { attribute :>> x = 9.0; }`, `part def K :> H; part a : K; part b : K { attribute :>> x = 9.0; } satisfy r by K;`],
+    ['in a definition and in its part', `part def K :> H { satisfy r; } part b : K { attribute :>> x = 9.0; satisfy r; }`, `part def K :> H; part b : K { attribute :>> x = 9.0; } satisfy r by b; satisfy r by K;`],
     ['in a part one subsets', `part h : H { satisfy r; } part h2 :> h { attribute :>> x = 9.0; }`, `part h : H; part h2 :> h { attribute :>> x = 9.0; } satisfy r by h; satisfy r by h2;`],
     ['in a part one subsets, which has its value', `part h : H { attribute :>> x = 9.0; satisfy r; } part h2 :> h;`, `part h : H { attribute :>> x = 9.0; } part h2 :> h; satisfy r by h; satisfy r by h2;`],
-    ['in a part that is none the requirement is of', `part def Z { part h : H; satisfy r; }`, `part def Z { part h : H; } `],
+    ['in a part that is none the requirement is of', `part def Z { part h : H; satisfy r; }`, `part def Z { part h : H; } satisfy r by Z;`],
     ['in a package', `satisfy r; part h : H { attribute :>> x = 7.0; }`, `part h : H { attribute :>> x = 7.0; }`],
   ];
   const beside = `${H} ${R} requirement def D { subject s : H; require constraint { s.x <= 4.0 } }`;
@@ -45,8 +45,8 @@ describe('a satisfy without `by`', () => {
 
   it('is no proof at the type’s own value', async () => {
     const got = await askInstances(`${H} ${R} part h : H { attribute :>> x = 7.0; satisfy r; }`, `${H} ${R} part h : H { attribute :>> x = 2.0; satisfy r; }`);
-    expect(got.claims).toEqual(['P::r holds-at-default', 'P::r in P::h refuted']);
-    expect(got.after[1], 'an edit of the part leaves no evidence of it standing').toBe(true);
+    expect(got.claims).toEqual(['P::r in P::h refuted']);
+    expect(got.after[0], 'an edit of the part leaves no evidence of it standing').toBe(true);
   }, 60_000);
 });
 
@@ -88,7 +88,7 @@ describe('an assumption a requirement inherits', () => {
     [
       'and one it adds, for what it inherits',
       `${H3} requirement def A { subject s : H; require constraint { s.x > 8.0 } } requirement def B :> A { assume constraint { s.x > 6.5 } } part low : H { attribute :>> x = 6.0; } part mid : H7; satisfy B by low; satisfy B by mid;`,
-      { 'A: s.x > 8.0': both('refuted'), 'A in low: s.x > 8.0': both('vacuous'), 'A in mid: s.x > 8.0': both('refuted') },
+      { 'A in low: s.x > 8.0': both('vacuous'), 'A in mid: s.x > 8.0': both('refuted') },
     ],
   ];
   const claims = claiming(INHERITED.map(([, body]) => body));
@@ -152,7 +152,7 @@ describe('a subject under another name', () => {
     ['under the same name', 'requirement def B :> A { subject s : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in B: s.x <= 4.0': 'refuted' }],
     ['of a usage', 'requirement b : A { subject t : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in b: t.x <= 4.0': 'refuted' }],
     ['further down', 'requirement def B :> A { subject t : H2; } requirement def D :> B { subject u : H2 { attribute :>> x = 1.0; } }', { 'A in B: t.x <= 4.0': 'refuted', 'A in D: u.x <= 4.0': 'proved' }],
-    ['of what a part satisfies', 'requirement def B :> A { subject t : H2; } part h : H2 { attribute :>> x = 1.0; } satisfy B by h;', { 'A in B: t.x <= 4.0': 'refuted', 'A in h: t.x <= 4.0': 'proved' }],
+    ['of what a part satisfies', 'requirement def B :> A { subject t : H2; } part h : H2 { attribute :>> x = 1.0; } satisfy B by h;', { 'A in h: t.x <= 4.0': 'proved' }],
   ];
   const claims = claiming(RENAMED.map(([, body]) => `${defs} ${body}`));
   it.each(RENAMED)('is asked what the general asks: %s', async (_, body, want) => {

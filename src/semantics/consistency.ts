@@ -77,7 +77,8 @@
  * discharged by an antecedent nothing satisfies, and §2's rule for this lane
  * that vacuity is inconclusive always and no flag launders it. The witness is
  * still published, because the set IS satisfiable; what is undecided is whether
- * the requirements mean anything at that point.
+ * the requirements mean anything at that point. Where the set is asked of several
+ * parts, a requirement applies nowhere if it applies to none of them.
  *
  * Mutually exclusive modes PASS this check — each is engaged at its own point,
  * which is the whole discrimination the implication reading buys — while two
@@ -99,12 +100,15 @@ import {
   type Refusal,
   type RefusalReason,
 } from './contracts';
+import { askedOfAny, askedOfEach, askedOfSpare, askedRows, askedSets, requiredIn, type AskedTogether } from './asked-of';
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
-import { generalizationsOf, subjectTypeOf } from './inheritance';
+import { effectiveQualifiedName, generalizationsOf, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
+import { listedNumberRows } from './listed-numbers';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
@@ -131,6 +135,7 @@ import {
 import { rereadPoint, type CheckOutcome, type WitnessValue, type Z3Backend } from './smt/z3-bridge';
 import {
   attachClasses,
+  classesOf,
   classifyRow,
   ClassRollup,
   pinnedSymbolsOf,
@@ -709,21 +714,24 @@ export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (raw === undefined || raw === null) return false;
   if (typeof raw === 'number' || typeof raw === 'boolean') return true;
   if (typeof raw !== 'string' || raw.trim() === '') return false;
-  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName)) return false;
+  // `= Size::big`, one of an enumeration, says which number it is as `= 2.0` does.
+  const isLiteral = (f: ElementId): boolean => model.get(f)?.eClass === 'EnumerationUsage';
+  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName || isLiteral(v.featureId))) return false;
   const id = row.instance?.baseId ?? row.element.id;
   const about = aboutOf(model, id);
-  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id);
+  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id || isLiteral(f));
 }
 
 /**
- * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states and a constant of a
- * package are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
+ * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states, a constant of a
+ * package and a number of an enumeration are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
  * released was "consistent" whatever it demands. `consistency` and `bounds --free all` release by this one rule.
  */
 export function isDesignValueAxiom(model: Model, row: Obligation): boolean {
   if (!isLiteralValueAxiom(model, row)) return false;
   const el = model.get(row.instance?.baseId ?? row.element.id);
-  return el === undefined || !standsOutright(model, el);
+  // One of an enumeration is the number it is: `enum big = 2.0;`.
+  return el === undefined || (el.eClass !== 'EnumerationUsage' && !standsOutright(model, el));
 }
 
 const heldReadings = new WeakMap<Model, { rev: number; reading: Model }>();
@@ -840,7 +848,9 @@ function prepare(model: Model, withValues: boolean): Prepared {
     ? []
     : [...new Set(literalRows.map((r) => r.element.qualifiedName))].sort();
   // Each instance's value is its own once released, and what a special or a part asserts of it is of no other ({@link releasedRows}).
-  const { model: reading, rows, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
+  const { model: reading, rows: filed, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
+  const asked = askedRows(reading, filed);
+  const rows = [...asked, ...listedNumberRows(reading, asked)];
   const releasedIds = new Set(withValues ? [] : literalRows.map((r) => r.element.id));
 
   const encoded = new Map<Obligation, EncodedRow>();
@@ -1004,16 +1014,17 @@ function censusOf(
  * exit 2 by {@link ConsistencyResult} carrying no `consistent` group at all.
  */
 export function consistencyCensus(
-  model: Model,
+  stated: Model,
   opts: { subjectId?: ElementId; withValues?: boolean; minimize?: boolean; maxCore?: number },
   undecided: { code: string; detail: string },
 ): ConsistencyResult {
   const withValues = opts.withValues === true;
+  const model = withValues ? askedOfEach(stated) : stated;
   const prepared = prepare(model, withValues);
   const groups = groupBySubject(model, prepared.contracts, opts.subjectId);
   const out: ConsistencyGroup[] = [];
-  for (const { group, asked, own } of askedOf(model, groups, prepared, withValues)) {
-    const census = censusOf(group.contracts, clausesIn(asked, group, own.clausesOf));
+  for (const { group, sets } of askedOf(model, groups, prepared, withValues)) {
+    const census = censusOf(group.contracts, new Map([...new Set(sets.flatMap((set) => [...clausesIn(set).keys()]))].map((id) => [id, sets.flatMap((set) => clausesIn(set).get(id) ?? [])])));
     out.push({
       subject: group.subject,
       requirements: census.requirements,
@@ -1080,15 +1091,20 @@ function distinctProseOnly(groups: readonly ConsistencyGroup[]): number {
 }
 
 export async function checkConsistency(
-  model: Model,
+  stated: Model,
   opts: ConsistencyOptions,
+  /** `needed`: of the parts of a type, those only are asked of which there has to be one. `among`: these requirements alone are asked, of any one of their type alone. */
+  { needed = false, among }: { needed?: boolean; among?: ReadonlySet<ElementId> } = {},
 ): Promise<ConsistencyResult> {
   const withValues = opts.withValues === true;
+  // At the values of the model a requirement on every one of a type is asked of each at its own.
+  const model = withValues && among === undefined ? askedOfEach(stated, needed) : stated;
   const minimize = opts.minimize === true;
   const maxCore = opts.maxCore ?? DEFAULT_MAX_CORE;
   const timeoutMs = opts.timeoutMs;
   const prepared = prepare(model, withValues);
-  const { released, axiomUnits, axiomsRefused, axiomsRefusedReach, contracts } = prepared;
+  const { released, axiomUnits, axiomsRefused, axiomsRefusedReach } = prepared;
+  const contracts = among === undefined ? prepared.contracts : prepared.contracts.filter((c) => among.has(c.id));
   const groups = groupBySubject(model, contracts, opts.subjectId);
 
   // STEP 0, once per run: is the model's own axiom set satisfiable at all? A
@@ -1136,30 +1152,120 @@ export async function checkConsistency(
   };
   const atValues = new Map<Model, ReturnType<typeof readAtValues>>();
 
+  const undecided = (g: ConsistencyGroup, why: string): ConsistencyGroup => {
+    const open: ConsistencyGroup = { ...g, outcome: 'inconclusive', code: 'verification/not-evaluable', core: [], minimized: false, coreLabel: coreLabelOf(false), witnessConfirmed: false, detail: `${why}. ${refusedSentence(g.refused)}` };
+    const classes = classesOf(g);
+    return classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
+  };
   const out: ConsistencyGroup[] = [];
-  for (const { group, asked, own } of askedOf(model, groups, prepared, withValues)) {
-    if (!atValues.has(asked)) atValues.set(asked, readAtValues(asked, own.rows));
-    const judged = await judgeGroup({
-      subject: group.subject,
-      contracts: group.contracts,
-      clausesOf: clausesIn(asked, group, own.clausesOf),
-      axiomUnits: own.axiomUnits,
-      axiomsRefused: own.axiomsRefused,
-      axiomsRefusedReach: own.axiomsRefusedReach,
-      axiomOutcome,
-      axiomCore,
-      model: asked,
-      backend: opts.backend,
-      timeoutMs,
-      withValues,
-      ...atValues.get(asked)!,
-      released: own.free,
-      minimize,
-      maxCore,
-      rollup: run,
-    });
+  /** The groups at `at` that are undecided for a clause not read in a part, and the sets asked there. */
+  const unread: { at: number; type: ElementId; sets: ReadonlySet<ElementId>[] }[] = [];
+  for (const { group, sets, joint, same, untold } of askedOf(model, groups, prepared, withValues)) {
+    const inputOf = (set: AskedSet): JudgeInput => {
+      const { contracts, asked, own, at } = set;
+      if (!atValues.has(asked)) atValues.set(asked, readAtValues(asked, own.rows));
+      return {
+        subject: group.subject,
+        contracts,
+        ...(at === undefined ? {} : { at: at.names }),
+        clausesOf: clausesIn(set),
+        axiomUnits: own.axiomUnits,
+        axiomsRefused: own.axiomsRefused,
+        axiomsRefusedReach: own.axiomsRefusedReach,
+        axiomOutcome,
+        axiomCore,
+        model: asked,
+        backend: opts.backend,
+        timeoutMs,
+        withValues,
+        ...atValues.get(asked)!,
+        released: own.free,
+        minimize,
+        maxCore,
+        rollup: run,
+      };
+    };
+    const judged = await judgeGroup(run, group.contracts, untold, sets.map(inputOf), joint && inputOf(joint));
     checks += judged.checks;
     out.push(judged);
+    const type = group.subject?.typeId;
+    const mine = same ? sets : sets.filter((s) => s.at !== undefined);
+    if (among !== undefined || judged.outcome !== 'inconclusive' || judged.refused.length === 0 || type == null || mine.length === 0) continue;
+    unread.push({
+      at: out.length - 1, type,
+      sets: mine.map((set) => new Set(set.contracts.flatMap((c) => [c.id, ...(model.has(c.id) ? generalizationsOf(model, c.id).map((g) => g.id) : [])]))),
+    });
+  }
+
+  // What is asked of a part is not read where something else says more of it. Where none of the type meets it, by what the type says, that
+  // part does not. A run asks one set of each of several types, if nothing in the one would be asked of the type of the other as well.
+  const adds = (from: ReadonlySet<ElementId>, to: ReadonlySet<ElementId>, type: ElementId): boolean =>
+    prepared.contracts.some((c) => from.has(c.id) && !to.has(c.id) && c.subject?.typeId != null && conforms(model, type, c.subject.typeId));
+  for (let left = unread; left.length > 0; left = left.filter((u) => u.sets.length > 0)) {
+    const together: typeof unread = [];
+    for (const u of left) if (!together.some((x) => adds(x.sets[0]!, u.sets[0]!, u.type) || adds(u.sets[0]!, x.sets[0]!, x.type))) together.push(u);
+    const round = together.map((u) => ({ u, ids: u.sets.shift()! }));
+    const any = askedOfAny(model, round.map((x) => x.ids));
+    if (any === undefined) continue;
+    const again = await checkConsistency(any.reading, opts, { needed: true, among: new Set(any.of.flatMap((ids) => [...ids])) });
+    checks += again.checks;
+    for (const { u } of round.filter((x) => any.of.includes(x.ids))) {
+      const none = again.groups.find((g) => g.subject?.typeId === u.type);
+      if (none?.outcome !== 'inconsistent' || none.core.some((c) => model.get(c.id.split('@')[0]!)?.attrs.defaultValue === true)) continue;
+      out[u.at] = { ...none, requirements: out[u.at]!.requirements, detail: `no \`${out[u.at]!.subject?.typeRef ?? ''}\` at all meets it: ${none.detail}` };
+      u.sets.length = 0;
+    }
+  }
+
+  const keyOf = (g: ConsistencyGroup): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
+  // A set that holds, or does not, only while a flow has carried nothing: the same is asked with it as an equality.
+  const equal = out.some((g) => g.outcome !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
+  if (equal !== undefined) {
+    const others = await checkConsistency(equal, opts, { needed: true, among });
+    checks += others.checks;
+    const outcomes = new Map(others.groups.map((g) => [keyOf(g), g.outcome]));
+    let all: readonly Obligation[] | undefined;
+    const askedOf = (g: ConsistencyGroup): FlowsAsked => {
+      all ??= obligationsOf(equal);
+      const its = new Set(g.requirements.map((r) => r.id));
+      return { all, rows: all.filter((r) => its.has(r.instance?.requirementId ?? r.requirement?.id ?? '')) };
+    };
+    const changed = out.filter((g) => g.outcome !== 'inconclusive' && outcomes.get(keyOf(g)) !== g.outcome);
+    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
+      const again = await checkConsistency(reading, opts, { needed: true, among });
+      checks += again.checks;
+      const its = new Map(again.groups.map((g) => [keyOf(g), g.outcome]));
+      return (g) => its.get(keyOf(g)) === g.outcome;
+    }, (g) => withValues && g.outcome === 'inconsistent'));
+    for (const [i, g] of out.entries()) {
+      if (!other.has(g)) continue;
+      out[i] = undecided(g, flowSentence(model, askedOf(g)));
+    }
+  }
+
+  // A part there may be none of, or a variant that may not be the one chosen, can break what is asked of each while the design without it
+  // does not: the set is asked again of those only that have to be there.
+  if (withValues && !needed) {
+    const spareIn = (g: ConsistencyGroup): string[] => [...new Set(g.core.flatMap((c) => askedOfSpare(model, c.id) ?? []))].map((part) => `\`${effectiveQualifiedName(model, part.id)}\``);
+    const broken = out.flatMap((g, i) => (g.outcome === 'inconsistent' && spareIn(g).length > 0 ? [i] : []));
+    const again = broken.length === 0 ? undefined : await checkConsistency(stated, opts, { needed: true, among });
+    checks += again?.checks ?? 0;
+    for (const i of broken) {
+      const g = out[i]!;
+      const its = again!.groups.find((x) => keyOf(x) === keyOf(g));
+      out[i] = its?.outcome === 'inconsistent' ? its : undecided(g, `${spareIn(g).join(', ')} does not meet what is asked of it, and there need not be one: whether the design has it is not said`);
+    }
+  }
+
+  // At the values of the model a set is asked of what it is about. One that another requirement requires of something else, `require g {
+  // subject t = p.spare; }`, is not read there, and that it holds of any one says nothing of the values of that.
+  if (withValues) {
+    const elsewhere = new Map(requiredIn(model).flatMap((r) => (r.subject === undefined ? [] : [[r.requirement, r] as const])));
+    for (const [i, g] of out.entries()) {
+      const r = g.outcome === 'consistent' ? g.requirements.map((x) => elsewhere.get(x.id)).find((x) => x !== undefined) : undefined;
+      if (r === undefined) continue;
+      out[i] = undecided(g, `\`${effectiveQualifiedName(model, r.by.id)}\` requires \`${effectiveQualifiedName(model, r.requirement)}\` of \`${r.subject}\`, and it is not read at the values that has`);
+    }
   }
 
   const refused = [...axiomsRefused];
@@ -1276,32 +1382,85 @@ function groupBySubject(
   return out;
 }
 
+/** What is asked together in a group ({@link askedSets}), and the reading it is asked in. */
+interface AskedSet {
+  contracts: readonly Contract[];
+  asked: Model;
+  own: Prepared;
+  /** The parts it is asked of, and the contexts that say so; for what is asked of any one of the type, none. */
+  at?: NonNullable<AskedTogether['at']>;
+}
+
 /**
  * `model` as the set of `group` reads it: every requirement of it of the group's own subject. A W has one y, the one it has from
  * V, and what V's requirement asks of `s.y` is asked of that one, at the value a W has it at. Read each of its own type, `V::y`
  * and `W::y` were two unknowns, and `y >= 9.5` of every V beside `y <= 2.5` of a W was "consistent".
+ *
+ * What a `satisfy` names a part for is asked of that part, with what is asked of any one of its type, and read there ({@link askedSets}).
  */
-function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepared, withValues: boolean): { group: SubjectGroup; asked: Model; own: Prepared }[] {
+function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepared, withValues: boolean): { group: SubjectGroup; sets: AskedSet[]; joint?: AskedSet; same: boolean; untold: ReadonlyMap<ElementId, string> }[] {
   const readings = readOf(model, groups.map((g) => ({ requirements: g.contracts.map((c) => c.id), of: g.subject?.typeId })));
   const made = new Map<Model, Prepared>([[model, prepared]]);
-  return groups.map((group, i) => {
-    const asked = readings[i]!;
+  const preparedOf = (asked: Model): Prepared => {
     if (!made.has(asked)) made.set(asked, prepare(asked, withValues));
-    return { group, asked, own: made.get(asked)! };
+    return made.get(asked)!;
+  };
+  const split = askedSets(model, groups.map((g) => ({ typeId: g.subject?.typeId, contracts: g.contracts })));
+  const known = new Map(prepared.contracts.map((c) => [c.id, c]));
+  return groups.map((group, i) => {
+    const sets = split.of[i];
+    const asWritten = (contracts: readonly Contract[]): AskedSet => ({ contracts, asked: readings[i]!, own: preparedOf(readings[i]!) });
+    if (sets === undefined) return { group, sets: [asWritten(group.contracts)], same: split.same[i] === true, untold: split.untold };
+    // What a definition says is asked by the requirements of it: it is there with them.
+    const listed = (ids: ReadonlySet<ElementId>): Contract[] => [...known.values()].filter((c) => ids.has(c.id) || (!ids.has(c.id) && [...ids].some((id) => model.has(id) && isOnlyAskedBy(model, id, c.id))));
+    const asked = ({ requirements, at }: AskedTogether): AskedSet => (at === undefined ? asWritten(group.contracts.filter((c) => requirements.has(c.id))) : { contracts: listed(requirements), asked: split.model, own: preparedOf(split.model), at });
+    const joint = split.joint[i];
+    return { group, same: false, untold: split.untold, sets: sets.map(asked), ...(joint === undefined ? {} : { joint: asked(joint) }) };
   });
 }
+
+/** Is `general` a requirement that `id` is of, and names what it is about, and so asks what that says? */
+const isOnlyAskedBy = (model: Model, id: ElementId, general: ElementId): boolean => aboutOneNamed(model, id) && generalizationsOf(model, id).some((g) => g.id === general);
 
 /**
  * The clauses the set of `group` answers for. One read for the subject of a requirement that specialises its own (`A in B`, of
  * an H2 where A is of any H) is asked where that requirement is: no H that is no H2 has to meet it.
  */
-function clausesIn(model: Model, group: SubjectGroup, clausesOf: ReadonlyMap<ElementId, EncodedRow[]>): ReadonlyMap<ElementId, EncodedRow[]> {
-  const members = new Set(group.contracts.map((c) => c.id));
+function clausesIn({ contracts, asked: model, own: { clausesOf }, at }: AskedSet): ReadonlyMap<ElementId, EncodedRow[]> {
+  if (at !== undefined) return new Map([...clausesOf].map(([id, rows]) => [id, readAt(model, id, rows, at.contexts)]));
+  const members = new Set(contracts.map((c) => c.id));
   const asked = (id: ElementId, row: Obligation): boolean => {
     const heir = model.get(row.instance?.contextId ?? '')?.eClass === 'Satisfy' ? undefined : requirementReadIn(model, row)?.id;
     return heir === undefined || heir === id || members.has(heir) || (model.has(id) && generalizationsOf(model, id).some((g) => g.id === heir));
   };
-  return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row))]));
+  return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row) && model.get(e.row.instance?.contextId ?? '')?.attrs.asked !== true)]));
+}
+
+/**
+ * What the requirement `id` says at the parts `contexts` name. Each clause of it is read there, or is listed as one that is not: a row
+ * that could not be read is filed where it is written, and left out here it made a set "consistent" by a design that breaks it; and a
+ * demand whose assumption was left out was made of a part the text does not make it of, and "inconsistent" with the others.
+ */
+function readAt(model: Model, id: ElementId, rows: readonly EncodedRow[], contexts: ReadonlySet<ElementId>): EncodedRow[] {
+  const clauseOf = ({ row }: EncodedRow): ElementId => row.instance?.baseId ?? row.element.id;
+  const clauses = new Map<ElementId, EncodedRow>();
+  for (const e of rows) if (e.row.instance === undefined || !clauses.has(clauseOf(e))) clauses.set(clauseOf(e), e);
+  const isAsked = (context: ElementId): boolean => {
+    const asked = model.get(context)?.target?.[0];
+    return asked !== undefined && (asked === id || generalizationsOf(model, asked).some((g) => g.id === id));
+  };
+  return [...contexts].flatMap((context) => {
+    const filed = rows.filter((e) => e.row.instance?.contextId === context);
+    if (filed.length === 0 && !isAsked(context)) return [];
+    const read = new Set(filed.map(clauseOf));
+    const readings = [...new Set(filed.map((e) => e.row.requirement!.id))];
+    return [...filed, ...[...clauses].filter(([clause]) => !read.has(clause)).flatMap(([, e]) => {
+      const refusal: Refusal = e.refusal ?? { reason: 'unread-definition', detail: `it is not read of \`${effectiveQualifiedName(model, model.get(context)?.source?.[0] ?? '')}\`` };
+      // What is assumed is assumed of all that the requirement asks there.
+      const of = e.row.role === 'premise' && readings.length > 0 ? readings : [`${e.row.requirement?.id ?? id}@${context}`];
+      return of.map((reading): EncodedRow => ({ row: { ...e.row, requirement: { ...e.row.requirement!, id: reading } }, vars: e.vars, refusal }));
+    })];
+  });
 }
 
 /**
@@ -1326,6 +1485,12 @@ function typeNamed(model: Model, subjectId: ElementId): ElementId {
 interface JudgeInput {
   subject: ConsistencySubject | null;
   contracts: readonly Contract[];
+  /** The parts these are asked of, where that is not any one of the subject's type. */
+  at?: readonly string[];
+  /** The parts that are asked by themselves: their numbers are no part of this design. */
+  others?: readonly string[];
+  /** The requirements that apply to another of those the set is asked of: that they never do here leaves none without a use. */
+  appliesElsewhere?: ReadonlySet<ElementId>;
   clausesOf: ReadonlyMap<ElementId, EncodedRow[]>;
   axiomUnits: readonly Unit[];
   axiomsRefused: readonly RefusedRelation[];
@@ -1429,18 +1594,79 @@ function refusedSentence(refused: readonly RefusedRelation[]): string {
  * The judgement is {@link judgeGroupInner}'s, byte for byte; the group's statement is read from what its scripts
  * were over, and kept beside the group ({@link attachClasses}), so no report carries it before a step prints it.
  */
-async function judgeGroup(input: JudgeInput): Promise<ConsistencyGroup> {
-  const rollup = new ClassRollup('consistency', input.rollup);
-  const group = await judgeGroupInner({ ...input, rollup });
+async function judgeGroup(run: ClassRollup, members: readonly Contract[], untold: ReadonlyMap<ElementId, string>, sets: readonly JudgeInput[], joint?: JudgeInput): Promise<ConsistencyGroup> {
+  const rollup = new ClassRollup('consistency', run);
+  const judged: { input: JudgeInput; group: ConsistencyGroup }[] = [];
+  const named = sets.flatMap((x) => x.at ?? []);
+  for (const input of sets) judged.push({ input, group: await judgeGroupInner({ ...input, rollup, others: named.filter((name) => input.at?.includes(name) !== true) }) });
+  // A requirement applies nowhere where it applies to none of those it is asked of. Such a set is asked once more and not only told
+  // otherwise: what else is in doubt of it, a clause that is not read, is looked at after that.
+  const isVacuous = (g: ConsistencyGroup): boolean => g.code === 'verification/vacuous';
+  const appliedIn = (its: typeof judged): Set<ElementId> => new Set(its.filter(({ group: g }) => g.outcome === 'consistent' || isVacuous(g)).flatMap(({ group: g }) => g.requirements.filter((r) => r.asserted > 0 && !g.unengageable.some((u) => u.id === r.id)).map((r) => r.id)));
+  const applied = appliedIn(judged);
+  const idle: string[] = [];
+  for (const x of judged) {
+    const { unengageable, checks } = x.group;
+    if (!isVacuous(x.group) || !unengageable.every((u) => applied.has(u.id))) continue;
+    const again = await judgeGroupInner({ ...x.input, rollup, others: named.filter((name) => x.input.at?.includes(name) !== true), appliesElsewhere: applied });
+    x.group = { ...again, checks: again.checks + checks };
+    idle.push(` ${unengageable.map((u) => `${u.shortId || u.qualifiedName} (assume ${u.assumptions.map((a) => `\`${a}\``).join(' and ')})`).join(', ')} never appl${unengageable.length === 1 ? 'ies' : 'y'} to ${whom(x.input)}, and to another it is asked of it does.`);
+  }
+  // What is asked in words alone, of others than the rest is asked of, is no part of the question, as it is none within one set.
+  const asking = judged.filter((x) => x.group.noFormalClause < x.group.requirements.length);
+  const asked = asking.length > 0 ? asking : judged;
+  // Each part can meet what is asked of it, and a relation may join two of them: all of it is asked of one design as well.
+  const whole = joint === undefined || asked.some((x) => x.group.outcome !== 'consistent') ? undefined : { input: joint, group: await judgeGroupInner({ ...joint, rollup, appliesElsewhere: appliedIn(judged.filter((x) => x.input.at === undefined)) }) };
+  const joined = sets.length === 1 && sets[0]!.at === undefined ? judged[0]!.group : together(asked, judged.filter((x) => !asked.includes(x)), members, untold, whole);
+  const group = joined.outcome === 'consistent' && idle.length > 0 ? { ...joined, detail: `${joined.detail}.${idle.join('')}` } : joined;
   return attachClasses(
     group,
     rollup.statement({
       scope: 'group',
       basis: group.outcome === 'consistent' || group.outcome === 'inconsistent' ? 'solver' : 'none',
-      z3: input.backend.version,
+      z3: sets[0]!.backend.version,
     }),
   );
 }
+
+const whom = ({ at }: JudgeInput): string => (at === undefined ? 'any other' : listed(at.map((name) => `\`${name}\``)));
+
+/**
+ * One answer for the sets of a group, each asked of its own parts: that of the first that cannot be met, else of the first that is open.
+ * `whole`: where each can be met, all that is asked of the named parts, in one design. `inWords`: the sets that state no relation, which are
+ * named and counted alone.
+ */
+function together(judged: readonly { input: JudgeInput; group: ConsistencyGroup }[], inWords: readonly { group: ConsistencyGroup }[], members: readonly Contract[], untold: ReadonlyMap<ElementId, string>, whole?: { input: JudgeInput; group: ConsistencyGroup }): ConsistencyGroup {
+  const answers = whole === undefined ? judged : [...judged.filter((x) => x.input.at === undefined), whole];
+  const by = ['inconsistent', 'inconclusive', 'consistent'].map((outcome) => answers.find(({ group }) => group.outcome === outcome)).find((x) => x !== undefined)!;
+  const all = [...judged, ...inWords].map(({ group }) => group);
+  const requirements = new Map<ElementId, ConsistencyRequirement>();
+  for (const r of all.flatMap((g) => g.requirements)) if ((requirements.get(r.id)?.asserted ?? -1) + (requirements.get(r.id)?.refused ?? 0) < r.asserted + r.refused) requirements.set(r.id, r);
+  const place = (id: ElementId): number => { const i = members.findIndex((c) => c.id === id); return i < 0 ? members.length : i; };
+  const shared = {
+    requirements: [...requirements.values()].sort((a, b) => place(a.id) - place(b.id)),
+    // One relation that is refused is one, however many it is asked of.
+    refused: [...new Map(distinctRefusals(all.flatMap((g) => g.refused)).map((r) => [`${r.id.split('@')[0]} ${r.reason}`, r] as const).reverse()).values()].reverse(),
+    noFormalClause: [...requirements.values()].filter((r) => r.asserted + r.refused === 0).length,
+    unengageable: [...new Map(all.flatMap((g) => g.unengageable).map((u) => [u.id, u])).values()],
+    checks: all.reduce((n, g) => n + g.checks, whole?.group.checks ?? 0),
+  };
+  const open = [...requirements.values()].flatMap((r) => untold.get(r.id) ?? []);
+  // The design is all of these: what any other has, and each part that is asked by itself.
+  const rest = by.group.outcome !== 'consistent' ? [] : answers.filter((x) => x !== by).map(({ input, group }) => ({ who: whom(input), own: group.witness.filter((w) => input.at?.some((name) => w.symbol.startsWith(`${name}::`)) === true) }));
+  const known = new Set(by.group.witness.map((w) => w.symbol));
+  const group = { ...by.group, ...shared, witness: [...by.group.witness, ...rest.flatMap(({ own }) => own.filter((w) => !known.has(w.symbol)))] };
+  if (group.outcome !== 'consistent' || open.length === 0) {
+    const who = group.outcome === 'consistent' ? `each asked of whom it is asked of (${judged.map(({ input, group: g }) => `${whom(input)}: ${g.requirements.map((r) => r.qualifiedName).join(', ')}`).join('; ')})` : `asked of ${whom(by.input)}${by === whole ? ' together' : ''}`;
+    const told = new Set(judged.flatMap((x) => x.group.requirements.map((r) => r.id)));
+    const alone = new Set(inWords.flatMap((x) => x.group.requirements.map((r) => r.id)).filter((id) => !told.has(id))).size;
+    const words = group.outcome !== 'consistent' || alone === 0 ? '' : `. ${alone}${by.group.noFormalClause > 0 ? ' more' : ''} requirement(s) state no relation at all and were not part of the question`;
+    return { ...group, detail: `${who}: ${group.detail}${rest.map(({ who: name, own }) => `. Of ${name}: witness ${witnessSentence(own)}`).join('')}${words}` };
+  }
+  return { ...group, outcome: 'inconclusive', code: 'verification/not-evaluable', witnessConfirmed: false, detail: `${[...new Set(open)].join('; ')}, so the set has not been shown consistent. ${refusedSentence(shared.refused)}` };
+}
+
+const listed = (names: readonly string[]): string => (names.length <= 4 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`);
 
 async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
   const {
@@ -1671,20 +1897,21 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
   // the reason the two commands cannot disagree here. The set IS satisfiable
   // and the witness says so; what is undecided is whether the requirements mean
   // anything at that point.
-  if (engagement.unengageable.length > 0) {
+  const nowhere = engagement.unengageable.filter((u) => input.appliesElsewhere?.has(u.id) !== true);
+  if (nowhere.length > 0) {
     return {
       ...shape,
       outcome: 'inconclusive',
       checks,
       code: 'verification/vacuous',
-      unengageable: engagement.unengageable,
+      unengageable: nowhere,
       witness: outcome.witness,
       witnessConfirmed: true,
       detail:
         `these ${requirements.length} requirement(s) are satisfiable ${mode(input.withValues)} — ` +
         `witness ${witnessSentence(outcome.witness)} (stored magnitudes), re-read in process — but ` +
-        `${engagement.unengageable.length} of them appl${engagement.unengageable.length === 1 ? 'ies' : 'y'} ` +
-        `at NO point this set admits: ${engagement.unengageable
+        `${nowhere.length} of them appl${nowhere.length === 1 ? 'ies' : 'y'} ` +
+        `at NO point this set admits: ${nowhere
           .map((u) => `${u.shortId || u.qualifiedName} (assume ${u.assumptions.map((a) => `\`${a}\``).join(' and ')})`)
           .join(', ')}. A set that holds only because a requirement in it never applies has not been ` +
         `shown consistent, so nothing is claimed. ${refusedSentence(refused)}`,
@@ -1739,7 +1966,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
       outcome: 'inconclusive',
       checks,
       code: forgivable ? 'verification/unsupported-construct' : 'verification/not-evaluable',
-      unengageable: engagement.unengageable,
+      unengageable: nowhere,
       witness: outcome.witness,
       detail:
         `these ${requirements.length} requirement(s) are satisfiable ${mode(input.withValues)} — but only ` +
@@ -1759,15 +1986,16 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
     };
   }
 
+  const witness = outcome.witness.filter((w) => input.others?.some((name) => w.symbol.startsWith(`${name}::`)) !== true);
   // One about a thing it names is asked of that one, and the others of any: the point found has two of them, each with its own numbers.
-  const named = requirements.filter((r) => r.asserted > 0 && aboutOneNamed(input.model, r.id));
+  const named = input.at !== undefined ? [] : requirements.filter((r) => r.asserted > 0 && aboutOneNamed(input.model, r.id));
   if (named.length > 0 && requirements.some((r) => r.asserted > 0 && !named.includes(r)))
     return {
       ...shape,
       outcome: 'inconclusive',
       checks,
       code: 'verification/not-evaluable',
-      unengageable: engagement.unengageable,
+      unengageable: nowhere,
       witness: outcome.witness,
       detail:
         `these ${requirements.length} requirement(s) are satisfiable ${mode(input.withValues)} — but ${named.map((r) => r.qualifiedName).join(', ')} ` +
@@ -1780,12 +2008,12 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
     outcome: 'consistent',
     checks,
     code: null,
-    unengageable: engagement.unengageable,
-    witness: outcome.witness,
+    unengageable: nowhere,
+    witness,
     witnessConfirmed: true,
     detail:
       `${requirements.length} requirement(s) can hold together ${mode(input.withValues)}: ` +
-      `${fragmentWord(script.fragment)}, witness ${witnessSentence(outcome.witness)} (stored magnitudes), ` +
+      `${fragmentWord(script.fragment)}, witness ${witnessSentence(witness)} (stored magnitudes), ` +
       `re-read in process. ${refusedSentence(refused)}` +
       // The prose-only count travels with the word "consistent" for the same
       // reason the refused count does: it is how many of the N above this run
@@ -1867,23 +2095,37 @@ async function checkEngagement(
   const engagedUnits: Unit[] = [];
   let unanswered: { contract: Contract; outcome: CheckOutcome } | undefined;
   let checks = 0;
-  for (const { contract, premises } of conditional) {
-    // The antecedent, asserted on its own as a fact of this trial: `A ∧ ⋀(A⇒G)`.
-    const engaged = premises.map((p) => unitOf(p, 'guarantee', contract, []));
-    const trial = scriptOf([...axioms, ...requirementUnits, ...engaged]);
-    sentOver(input.rollup, input.model, [...axioms, ...requirementUnits, ...engaged], trial);
-    const outcome = await input.backend.check(trial.text, { timeoutMs: input.timeoutMs });
-    checks += 1;
-    if (outcome.status !== 'unsat') {
-      if (outcome.status !== 'sat') unanswered ??= { contract, outcome };
+  // Of each it is asked of by itself: it applies if it applies to one, and of two parts there may be no point where it does to both.
+  const of = new Map<ElementId, { contract: Contract; premises: EncodedRow[] }[]>();
+  for (const c of conditional) of.set(c.contract.id, [...(of.get(c.contract.id) ?? []), c]);
+  for (const places of of.values()) {
+    const { contract } = places[0]!;
+    const tried: Unit[] = [];
+    let open: CheckOutcome | undefined;
+    let applies = false;
+    for (const { premises } of places) {
+      // The antecedent, asserted on its own as a fact of this trial: `A ∧ ⋀(A⇒G)`.
+      const engaged = premises.map((p) => unitOf(p, 'guarantee', contract, []));
+      const trial = scriptOf([...axioms, ...requirementUnits, ...engaged]);
+      sentOver(input.rollup, input.model, [...axioms, ...requirementUnits, ...engaged], trial);
+      const outcome = await input.backend.check(trial.text, { timeoutMs: input.timeoutMs });
+      checks += 1;
+      applies = outcome.status === 'sat';
+      if (applies) break;
+      if (outcome.status !== 'unsat') open ??= outcome;
+      tried.push(...engaged);
+    }
+    if (applies) continue;
+    if (open !== undefined) {
+      unanswered ??= { contract, outcome: open };
       continue;
     }
-    engagedUnits.push(...engaged);
+    engagedUnits.push(...tried);
     unengageable.push({
       id: contract.id,
       qualifiedName: contract.qualifiedName,
       shortId: contract.shortId,
-      assumptions: premises.map((p) => p.row.expression),
+      assumptions: [...new Set(places.flatMap(({ premises }) => premises.map((p) => p.row.expression)))],
     });
   }
   return { unengageable, engaged: engagedUnits, checks, ...(unanswered && { unanswered }) };

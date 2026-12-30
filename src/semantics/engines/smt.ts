@@ -2310,6 +2310,7 @@ function confirm(
   // another point confirms nothing about this relation. Where a value was
   // released it is another point by design, and so is all that reads it.
   const checkReads = anyFreed ? undefined : input.checks.get(row.row.element.id)?.reads;
+  const isReadElsewhere = row.row.instance?.sameAs !== undefined;
   if (checkReads && checkReads.length > 0) {
     for (const v of row.row.vars) {
       if (!v.instance) continue;
@@ -2317,7 +2318,8 @@ function confirm(
       if (!read) {
         return { ok: false, why: `the check reads no value at \`${v.path}\`` };
       }
-      if (read.symbol !== v.qualifiedName) {
+      // A row the check has in another place that reads the same has the symbols of that one: the value tells.
+      if (read.symbol !== v.qualifiedName && !(isReadElsewhere && read.exact !== undefined)) {
         return {
           ok: false,
           why: `the witness is not the model's point at \`${v.path}\` (${v.qualifiedName} vs ${read.symbol})`,

@@ -55,3 +55,51 @@ describe('the FMI description', () => {
     expect(names('C')).toEqual(['own parameter']);
   }, 60_000);
 });
+
+describe('the FMI description says of a variable what the model says of the feature', () => {
+  const variables = async (body: string, name = 'B') => {
+    const md = await described(body, name);
+    return { notes: md.notes, by: Object.fromEntries(md.variables.map((v) => [v.name, `${v.causality} ${v.type} ${v.start}${v.startDefaulted ? ' by default' : ''}`])) };
+  };
+
+  it.each<[string, string, string, Record<string, string>]>([
+    ['its own', 'B', 'part def B { attribute k : Integer = 9007199254740993; attribute n : Integer = -9007199254740993; }', { k: 'parameter Int64 9007199254740993', n: 'parameter Int64 -9007199254740993' }],
+    ['inherited', 'B', 'part def A { attribute k : Integer = 9007199254740993; } part def B :> A;', { k: 'parameter Int64 9007199254740993' }],
+    ['of a redefinition without a keyword', 'B', 'part def A { attribute k : Integer default = 1; } part def B :> A { :>> k = 9007199254740993; }', { k: 'parameter Int64 9007199254740993' }],
+    ['of one part', 'b', 'part def A { attribute k : Integer; } part b : A { attribute :>> k = 9223372036854775807; }', { k: 'parameter Int64 9223372036854775807' }],
+    ['bound', 'B', 'part def B { attribute k : Integer = 9007199254740993; attribute m : Integer; bind m = k; }', { k: 'parameter Int64 9007199254740993', m: 'calculatedParameter Int64 9007199254740993' }],
+    // 9007199254740993 is no number of this program, so it cannot tell what this is.
+    ['worked out', 'B', 'part def B { attribute k : Integer = 9007199254740991; attribute m : Integer = k + 2; }', { k: 'parameter Int64 9007199254740991', m: 'calculatedParameter Int64 undefined' }],
+    ['past 64 bits', 'B', 'part def B { attribute k : Integer = 9223372036854775808; }', { k: 'parameter Int64 0 by default' }],
+  ])('a whole number past 2^53, %s: its digits, or none', async (_, name, body, by) => {
+    expect((await variables(body, name)).by).toEqual(by);
+  }, 60_000);
+
+  it('a private feature under the name it has in the model', async () => {
+    const two = await variables('part def A { private attribute k : Real = 1.0; } part def B :> A { attribute k : Real = 7.0; attribute m : Real = k; }');
+    expect(two.by).toEqual({ k: 'parameter Float64 7', m: 'calculatedParameter Float64 7', k_2: 'parameter Float64 1' });
+    expect(two.notes).toEqual(['The variable k_2 is the k of A: no two variables may have one name.']);
+    const port = await variables('port def Q { attribute f; } part def A { private port k : Q; } part def B :> A { attribute k : Real = 7.0; }');
+    expect(port.notes.join()).toContain('the ports k carry');
+  }, 60_000);
+
+  const A = 'part def A { attribute k : Real default = 3.0; attribute j : Real default = k * 2.0; in attribute u : Real; attribute s : Real = u * 2.0; }';
+  it.each<[string, string, string, Record<string, string>]>([
+    ['through a redefinition', 'B', `${A} part def B :> A { attribute :>> k = 5.0; attribute z :>> j; }`, { k: 'parameter Float64 5', z: 'calculatedParameter Float64 10' }],
+    ['through two', 'C', `${A} part def B :> A { attribute z :>> j; } part def C :> B { attribute y :>> z; }`, { y: 'calculatedParameter Float64 6' }],
+    ['through one of a part', 'b', `${A} part b : A { attribute z :>> j; }`, { z: 'calculatedParameter Float64 6' }],
+    ['from an input', 'B', `${A} part def B :> A { attribute z :>> s; }`, { z: 'local Float64 undefined' }],
+    ['through a binding', 'B', 'part def B { attribute k : Real = 3.0; attribute z : Real; bind z = k; }', { k: 'parameter Float64 3', z: 'calculatedParameter Float64 3' }],
+    ['through an asserted equation', 'B', 'part def B { attribute k : Real = 3.0; attribute z : Real; assert constraint { z == k * 2.0 } }', { k: 'parameter Float64 3', z: 'calculatedParameter Float64 6' }],
+  ])('a value worked out from others is none to set: %s', async (_, name, body, by) => {
+    expect((await variables(body, name)).by).toMatchObject(by);
+  }, 60_000);
+
+  it('a value of its own, or of something outside the block, is one to set', async () => {
+    expect((await variables(`${A} part def B :> A { attribute :>> j = 5.0; }`)).by.j).toBe('parameter Float64 5');
+    expect((await variables('part def E { attribute p : Real = 9.0; } part def B { part e : E; attribute z : Real; bind z = e.p; }')).by).toEqual({ z: 'parameter Float64 9' });
+    // Neither has a value: each may be given one.
+    expect((await variables('part def B { attribute k : Real; attribute z : Real; bind z = k; }')).by).toEqual({ k: 'parameter Float64 0 by default', z: 'parameter Float64 0 by default' });
+    expect((await variables(`${A} part def B :> A { attribute :>> u; }`)).by.u).toBe('input Float64 0 by default');
+  }, 60_000);
+});

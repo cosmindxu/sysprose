@@ -4457,7 +4457,7 @@ describe('google drive — the boot, and opening a file’s text', () => {
     });
 
     it('gives the text and the results a task each once its task has run 10 ms, though under 40', () => {
-      vi.mocked(performance.now).mockImplementation(() => (clock += 0.5)); // the rules take about half a millisecond each: 25 ms in all, past 10 and under 40, however many rules there are
+      vi.mocked(performance.now).mockImplementation(() => (clock += 0.3)); // the rules take about a third of a millisecond each: some 28 ms in all with 91 of them, past 10 and under 40
       const write = textApi.serializeUserModelSignals;
       vi.spyOn(textApi, 'serializeUserModelSignals').mockImplementation((...args) => {
         clock += 20; // the text: 20 ms
@@ -4706,6 +4706,9 @@ describe('google drive — the boot, and opening a file’s text', () => {
       );
 
       it('a second click changes nothing, and another command takes the place of the one under way', () => {
+        // The first one makes the reading of the model, which is kept for the next.
+        CLICK.check();
+        runOut();
         CLICK.check();
         const whole = runOut();
         CLICK.check();

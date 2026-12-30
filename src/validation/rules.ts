@@ -15,6 +15,7 @@ import { isStringLiteral as isString } from '@core/strings';
 import { ownUnitsPutIn, ownUnitWritten } from '@semantics/own-units';
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { said, withWritten } from '@semantics/written-text';
+import { withheldChecksSteps } from '@semantics/withheld';
 import { drain, isStatementLabel, type Steps } from '@core/index';
 import { takenForAnother } from '@semantics/requirement-clauses';
 import {
@@ -121,6 +122,7 @@ import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from 
 // erased at build time, so this edge exists in one direction at runtime.
 import {
   EVIDENCE_SLICE_DEPTH,
+  askedWorklist,
   evidenceHolders,
   liveEvidence,
   modelVersionOf,
@@ -130,7 +132,8 @@ import {
   type ScopedStaleness,
 } from '../api/evidence';
 import { collapsedText } from '../text/visible-text';
-import { obligationsOf, type Obligation } from '../semantics/obligations';
+import { askedReadingSteps, satisfiedByStrangers } from '../semantics/asked-of';
+import type { Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { answerOfConstraint } from '../semantics/answer';
 import { answerOfCheck, answerOfSelection, asAsked, countKinds, kindOfCheck, NOTHING_SAID, type ConstraintsSaid } from '../semantics/constraint-standing';
@@ -1611,6 +1614,17 @@ const valueTypeMismatch: ValidationRule = {
   },
 };
 
+/** `satisfy r by pump;` where r is about a tank: the subject is bound to what is named (SysML, SatisfyRequirementUsage), so that has to be of its type. Told where the requirement asks something by a constraint: that is left undecided. */
+const satisfySubjectType: ValidationRule = {
+  id: 'satisfy-subject-type',
+  description: 'A `satisfy` names something that is not declared as what the requirement is about, so what it asks is left undecided.',
+  severity: 'warning',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    return satisfiedByStrangers(model).map(({ satisfy, why }) => mk(`${why}.`, satisfy.id));
+  },
+};
+
 /**
  * (14) A Redefinition whose redefining feature's declared type does NOT conform
  * to (specialize) the redefined feature's declared type — the KerML rule that a
@@ -1809,7 +1823,7 @@ const constraintViolation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = yield* askedReadingSteps(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1874,7 +1888,7 @@ const targetBySpecialisation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = yield* askedReadingSteps(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1947,7 +1961,7 @@ const constraintByInstance: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = yield* askedReadingSteps(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const check of yield* takeSweep(model)) {
@@ -1995,7 +2009,7 @@ function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
 function* sweepConstraints(model: Model): Steps<Sweep> {
   const { rev } = model;
-  const checks = withWritten(model, asAsked(model, yield* checkConstraintsSteps(model)));
+  const checks = withWritten(model, asAsked(model, yield* withheldChecksSteps(model, yield* checkConstraintsSteps(model))));
   // Of the revision it began at, not the one it ends at: a model that moved meanwhile is not given this sweep as its own.
   lastSweep.set(model, { rev, checks, left: 2 });
   return checks;
@@ -2007,7 +2021,7 @@ function* takeSweep(model: Model): Steps<Sweep> {
     if (hit.left <= 0) lastSweep.delete(model);
     return hit.checks;
   }
-  return withWritten(model, asAsked(model, yield* checkConstraintsSteps(model)));
+  return withWritten(model, asAsked(model, yield* withheldChecksSteps(model, yield* checkConstraintsSteps(model))));
 }
 
 /**
@@ -2360,7 +2374,7 @@ const staleEvidence: ValidationRule = {
     // `--engine literal`, or by a build older than the scope field, never pays
     // for it — and neither does a file with no evidence, which returned above.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
+    const worklist = (): readonly Obligation[] => (rows ??= askedWorklist(model));
     const out: Diagnostic[] = [];
     for (const holder of holders) {
       // ONE RECORD PER OBLIGATION, and only the live one. A requirement may
@@ -2452,7 +2466,7 @@ const requirementReworded: ValidationRule = {
     const diag = diagBuilder(this.id, this.severity);
     // Built once, and only where the words of some record have changed.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
+    const worklist = (): readonly Obligation[] => (rows ??= askedWorklist(model));
     return evidenceHolders(model).flatMap((holder) => {
       const records = reworded(model, holder, worklist);
       if (records.length === 0) return [];
@@ -2826,6 +2840,7 @@ export const RULES: ValidationRule[] = [
   referentialFeatures,
   requirementReworded,
   nameLooksAlike,
+  satisfySubjectType,
   numberNotKept,
   oneSubject,
   satisfiesNoRequirement,

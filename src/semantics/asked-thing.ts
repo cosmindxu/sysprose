@@ -19,7 +19,7 @@
  *    requirement asks it of k.
  *    A value worked out elsewhere from one of it (`c = p.b + 1`), by a package, a requirement or another part, says nothing of p by
  *    itself. Once something limits c, that is said of p, though p.b is a number: it is what the relation over `p.b + 1` would say.
- *    What is said in a type is said by each thing that is one or has one, and by nobody where there is none.
+ *    What is said in a type is said by each thing that is one or has one, and by nobody where there is none ({@link assertedBy}).
  *  - A REFERENCE THAT IS GIVEN A THING, and a connected end, are names of what is elsewhere: what is said through one is said of that
  *    thing. Where it is not found which one that is, what it refers to may say anything, and no end is given ({@link Facts.silent}).
  *  - A SECOND NAME of something it has, by which more is said of it than is read (`ref part r : Low = p`, `attribute g :> f`), leaves its
@@ -34,8 +34,8 @@
  *    that number counts: what g, its types and what is asked of it say of it, with the values it is worked out from or limited with
  *    there; what anybody says of it and of numbers alone; and all that is one value with it, `bind g.w = z` or `g.w == z`, z being
  *    5.0. So on through each of these: a number that cannot be is none that h may read, and one of which something is not read leaves
- *    h open. The rest of g, though it cannot be, is no matter of h ({@link factsOf}, the second round), and neither is who else reads
- *    that number.
+ *    h open. The rest of g gives h no end and no contradiction ({@link factsOf}, the second round), and neither does who else reads that
+ *    number. But a g there can be none of has no number to read: h is open then, and where that is not known ({@link Facts.lenders}).
  *  - A CONSTANT, a number of a package itself or of a requirement, is no thing's. What is said of constants alone, read or not, is said
  *    of all who read one of them; so is that it is one value with another, `bind c = g.w`, and what a package says it is, `c == g.w *
  *    2.0`. Nothing else said of it is.
@@ -58,8 +58,11 @@ import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, subjectType
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
 import { defaultsBound, elementOf, endByType, isPackage, isPlainName, isType, Named, namesIn, pathOf, secondNames, spelled, stepsOf, subjectOf, variantsOfOne } from './asked-names';
+import { namesReadIn } from './relations';
 import { OF_WHICH } from './released-values';
-import { aboutOneNamed, askedByOthers } from './requirement-readings';
+import type { AskedByName } from './asked-of';
+import { aboutOneNamed, askedByOthers, satisfyNaming } from './requirement-readings';
+import { noValueOf } from './values-of-none';
 import { featureAt, mayBeAbsent } from './whole-system';
 
 /** Where the value asked for is: in `root`, by `path` from it; at `root` itself where that is empty. */
@@ -88,10 +91,9 @@ export function placeNamed(model: Model, spelling: string, within = 8): Place | 
   const of = place === undefined || place.path === '' ? undefined : (definitions.equatedPart(place.root, place.root.ownerId!)?.path ?? place.root.attrs.value);
   if (place === undefined || typeof of !== 'string' || !isUsage(place.root.eClass) || !isPlainName(of)) return place;
   const steps = namesIn(of);
-  const first = new Named(model).start(steps, place.root.ownerId);
-  const from = first === undefined ? -1 : steps.indexOf(effectiveNameOf(model, first) ?? '');
-  if (within === 0 || from < 0 || !isPackage(first!.ownerId === null ? undefined : model.get(first!.ownerId))) return undefined;
-  return placeNamed(model, [effectiveQualifiedName(model, first!.id), ...steps.slice(from + 1).map(spelled)].join('::') + `.${place.path}`, within - 1);
+  const from = new Named(model).begin(steps, place.root.ownerId);
+  if (within === 0 || from === undefined || !isPackage(from.el.ownerId === null ? undefined : model.get(from.el.ownerId))) return undefined;
+  return placeNamed(model, [effectiveQualifiedName(model, from.el.id), ...from.rest.map(spelled)].join('::') + `.${place.path}`, within - 1);
 }
 
 /** The value a name is of by the types on the way, where what it is there is not read ({@link placeNamed} gives none). */
@@ -120,16 +122,22 @@ function placeBy(model: Model, spelling: string, featureOf: (root: ElementRecord
       if (feature !== undefined) return { root, path: pathOf(inside), feature };
     }
   }
-  return undefined;
+  // `Q::lamp.w`, where Q has the lamp of another package by a public import, or by an alias.
+  const { el: root, rest } = new Named(model).begin(steps, null) ?? { el: undefined, rest: [] };
+  if (root === undefined || !isWritten(root) || !(isType(root) || (isUsage(root.eClass) && isPackage(root.ownerId === null ? undefined : model.get(root.ownerId))))) return undefined;
+  const feature = rest.length === 0 ? (isType(root) ? undefined : root) : featureOf(root, rest);
+  return feature && { root, path: pathOf(rest), feature };
 }
 
 /** The thing of a package, and the path in it, that `text` names where it is said in `scope`: `sys.r` is w where that r is given as w. */
-function whereNamed(model: Model, text: string, scope: ElementId | null, within = 8): { top: ElementRecord; path: string } | 'in a type' | undefined {
+export function whereNamed(model: Model, written: string, scope: ElementId | null, within = 8): { top: ElementRecord; path: string } | 'in a type' | undefined {
+  // `(w)` is w: of one, a list is that one.
+  const text = /^\s*\((.*)\)\s*$/s.exec(written)?.[1]!.trim() ?? written;
   if (within === 0 || !isPlainName(text)) return undefined;
   const definitions = sharedDefinitions(model);
   const names = new Named(model);
   const steps = namesIn(text);
-  const first = names.start(steps, scope);
+  const { el: first, rest } = names.begin(steps, scope) ?? { el: undefined, rest: [] };
   const top = first && names.above(first);
   if (first === undefined || top === undefined) return undefined;
   // A part of a type is that of each of it, and of no other thing; what a reference of it is may be given anywhere.
@@ -137,7 +145,7 @@ function whereNamed(model: Model, text: string, scope: ElementId | null, within 
   const line = [first, ...model.ancestors(first.id)];
   const to = line.slice(0, line.indexOf(top)).reverse().map((el) => effectiveNameOf(model, el));
   if (to.includes(undefined)) return undefined;
-  const path = [...(to as string[]), ...steps.slice(steps.indexOf(effectiveNameOf(model, first) ?? '') + 1)];
+  const path = [...(to as string[]), ...rest];
   const values = definitions.denote(top.id);
   for (let i = 0; i <= path.length; i++) {
     const here = i === 0 ? top : values.get(pathOf(path.slice(0, i)))?.feature;
@@ -169,6 +177,10 @@ export interface AskedReading {
   askedOf: ReadonlySet<ElementId>;
   /** The requirements that are: what one of them says of every one of a type is said there of these. */
   onEvery: ReadonlySet<ElementId>;
+  /** What may be asked by name of a part of one of them, by the name of that part, or of any the subject may be, and is not told: why. */
+  open: readonly { requirement: ElementId; name?: string; why: string }[];
+  /** Is it found what a requirement names as its subject? It is asked of that by name then, wherever the subject itself is read. */
+  isPlaced: (requirement: ElementId) => boolean;
   /** The name of the value asked for, where it is in the first of them. */
   at?: string;
   /** The type, by the name of the one more that is put there for it. */
@@ -178,12 +190,12 @@ export interface AskedReading {
 /**
  * The reading `model` for a question about `root` and `others`, which it is found to have to do with, and `read`, of which it reads a
  * number: with one more of a type, and with each of `requirements` asked of every one of these things and of every part in them that
- * its subject may be.
+ * its subject may be, and what is asked by name asked where it is (`named`, {@link ./asked-of}).
  */
-export function askedReading(model: Model, root: ElementRecord, others: readonly ElementId[], read: readonly ElementId[], requirements: readonly Contract[], bound: readonly Contract[] = []): AskedReading {
+export function askedReading(model: Model, root: ElementRecord, others: readonly ElementId[], read: readonly ElementId[], requirements: readonly Contract[], named?: Pick<AskedByName, 'of' | 'isPlaced'>): AskedReading {
   const more: ElementRecord[] = [];
   let first: { id: ElementId; name: string; ownerId: ElementId | null; from: ElementId; kinds: readonly ElementId[] } = { id: root.id, name: effectiveNameOf(model, root) ?? '', ownerId: root.ownerId, from: root.id, kinds: [root.id] };
-  let named: AskedReading['named'];
+  let one: AskedReading['named'];
   const eClass = USAGE_OF[root.eClass];
   if (eClass !== undefined) {
     const ownerId = model.ancestors(root.id).find((a) => isPackage(a))?.id ?? null;
@@ -195,20 +207,14 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
     more.push({ id: `${id}::type`, eClass: 'FeatureTyping', ownerId: id, source: [id], target: [root.id], attrs: { asked: true } } as ElementRecord);
     first = { ...first, id, name, ownerId };
     const at = ownerId === null ? '' : `${effectiveQualifiedName(model, ownerId)}::`;
-    named = { one: `${at}${name}`, type: effectiveQualifiedName(model, root.id) };
+    one = { one: `${at}${name}`, type: effectiveQualifiedName(model, root.id) };
   }
   const things = [first, ...[...others, ...read].map((id) => { const el = model.require(id); return { id, name: effectiveNameOf(model, el) ?? '', ownerId: el.ownerId, from: id, kinds: [id] }; })];
   const asked = new Map<ElementId, ElementId>();
   const askedOf = new Set<ElementId>();
-  if (requirements.length + bound.length > 0) {
+  const open: { requirement: ElementId; name?: string; why: string }[] = [];
+  if (requirements.length > 0 || named !== undefined) {
     const definitions = sharedDefinitions(model);
-    // `requirement a : R { subject q = w; }` asks w for what R says, as `satisfy a by w` does.
-    const boundTo = bound.flatMap((r) => {
-      const subject = subjectOf(model, r.id);
-      const at = typeof subject?.attrs.value === 'string' ? whereNamed(model, subject.attrs.value, r.id) : undefined;
-      if (at === undefined) askedOf.add(r.id);
-      return at === undefined || at === 'in a type' ? [] : [{ r, top: at.top.id, path: at.path }];
-    });
     for (const thing of things) {
       // A type of a kind that is not made by itself is read as it is written, and so is what is asked of it.
       if (thing.id === thing.from && isType(model.require(thing.from))) continue;
@@ -216,11 +222,18 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
       const within = definitions.instanceNameOf(thing.from);
       const values = definitions.denote(thing.from);
       for (const [path, d] of values) if (isPart(d) && !isGivenElsewhere(model, values, path) && [within, ...stepsOf(path)].join('::') === `${d.instance}::${definitions.nameOf(d.feature)}`) parts.set(path, d.feature.id);
-      for (const b of boundTo) if (b.top === thing.from) askedOf.add(b.r.id);
-      const here = boundTo.filter((b) => b.top === thing.from && parts.has(b.path));
-      for (const { r, at } of [...requirements.map((r) => ({ r, at: undefined })), ...here.map((b) => ({ r: b.r, at: b.path }))]) {
+      const byName = named?.of(model.require(thing.from)) ?? { at: [], open: [] };
+      const nameAt = (place: readonly string[]): string => [thing.id === thing.from ? within : one!.one, ...place].join('::');
+      for (const { requirement, place, why } of byName.open) open.push({ requirement, why, ...(place === undefined ? {} : { name: nameAt(place) }) });
+      const there = byName.at.flatMap(({ requirement, place }) => {
+        if (aboutOneNamed(model, requirement)) askedOf.add(requirement);
+        if (parts.has(pathOf(place))) return [{ r: { id: requirement }, at: pathOf(place) }];
+        open.push({ requirement, name: nameAt(place), why: `what \`${effectiveNameOf(model, model.require(requirement)) ?? 'a requirement'}\` asks of it is not read` });
+        return [];
+      });
+      for (const { r, at, type } of [...requirements.map((r) => ({ r, at: undefined, type: r.subject!.typeId! })), ...there.map((x) => ({ ...x, type: undefined }))]) {
         for (const [path, of] of parts) {
-          if (at === undefined ? !conforms(model, of, r.subject!.typeId!) : at !== path) continue;
+          if (type === undefined ? at !== path : !conforms(model, of, type)) continue;
           const id = `asked::${r.id}::${thing.id}::${path}`;
           const attrs: Record<string, AttrValue> = { asked: true, ...(path === '' ? {} : { sourceChain: [thing.name, ...stepsOf(path)].map(spelled).join('.') }) };
           more.push({ id, eClass: 'Satisfy', ownerId: thing.ownerId, source: [path === '' ? thing.id : of], target: [r.id], attrs } as ElementRecord);
@@ -229,11 +242,11 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
       }
     }
   }
-  return { model: readingBeside(model, more), roots: things.map((t) => t.id), read: new Set(read), asked, askedOf, onEvery: new Set(requirements.map((r) => r.id)), ...(named === undefined ? {} : { named }) };
+  return { model: readingBeside(model, more), roots: things.map((t) => t.id), read: new Set(read), asked, askedOf, onEvery: new Set(requirements.map((r) => r.id)), open, isPlaced: named?.isPlaced ?? (() => false), ...(one === undefined ? {} : { named: one }) };
 }
 
 /** Is it a part, or one of which nothing is said but its type? */
-const isPart = ({ feature }: Denotation): boolean => isUsage(feature.eClass) && !/^(Attribute|Constraint|Requirement|Calculation|Enumeration)/.test(feature.eClass) && feature.attrs.requirementRole === undefined;
+const isPart = ({ feature }: Pick<Denotation, 'feature'>): boolean => isUsage(feature.eClass) && !/^(Attribute|Constraint|Requirement|Calculation|Enumeration)/.test(feature.eClass) && feature.attrs.requirementRole === undefined;
 
 /** How many of a part there are by a name, `[n]`: its number, or `undefined` where the model gives it none. Without a name, `null`. */
 function countByName(model: Model, part: ElementRecord): number | undefined | null {
@@ -245,22 +258,21 @@ function countByName(model: Model, part: ElementRecord): number | undefined | nu
 }
 
 
-/** The requirements that say what every one of a type has to meet: those with a subject that no value binds, neither there nor in each that is of them, and that no other asks for them. */
+/**
+ * The requirements that say what every one of a type has to meet: those with a subject that no value binds, neither there nor in each
+ * that is of them, that nothing is said to satisfy ({@link ./asked-of}), and that no other asks for them.
+ */
 export function onTypes(model: Model, contracts: readonly Contract[]): Contract[] {
   const byOthers = askedByOthers(model, contracts);
-  const satisfied = new Set(model.all().flatMap((e) => (e.eClass === 'Satisfy' ? (e.target ?? []) : [])));
+  const satisfied = satisfyNaming(model);
   const usages = contracts.filter((c) => isUsage(model.get(c.id)?.eClass ?? '')).map((c) => ({ names: aboutOneNamed(model, c.id), of: new Set(generalizationsOf(model, c.id).map((g) => g.id)) }));
   /** A definition says what its requirements ask; where each of these names what it asks it of, it is asked of no other. */
   const isOfNamed = (id: ElementId): boolean => {
     const of = isType(model.require(id)) && !satisfied.has(id) ? usages.filter((u) => u.of.has(id)) : [];
     return of.length > 0 && of.every((u) => u.names);
   };
-  return contracts.filter((c) => !byOthers.has(c.id) && !(model.has(c.id) && isOfNamed(c.id)) && c.subject?.typeId != null && subjectOf(model, c.id)?.attrs.value === undefined);
+  return contracts.filter((c) => !satisfied.has(c.id) && !byOthers.has(c.id) && !(model.has(c.id) && isOfNamed(c.id)) && c.subject?.typeId != null && subjectOf(model, c.id)?.attrs.value === undefined);
 }
-
-/** The requirements that name what they are about, `subject q = w`, and have what they ask of it from another: a definition, or one they specialise. */
-export const onNamed = (model: Model, contracts: readonly Contract[]): Contract[] =>
-  contracts.filter((c) => isUsage(model.get(c.id)?.eClass ?? '') && aboutOneNamed(model, c.id) && generalizationsOf(model, c.id).some((g) => g.attrs.isLibrary !== true));
 
 /** Does the requirement `id`, or one it is of, assert something of its subject? */
 export const assertsOfSubject = (model: Model, id: ElementId): boolean =>
@@ -296,8 +308,8 @@ export interface Facts<S extends Statement> {
   concerns: (statement: S, reach: RefusalReach) => boolean;
   /** The parts these need not have (`part e : D[0..1]`, or one of several variants), and the one asked for is not in, that `statement` is about. */
   absent: (statement: S) => string[];
-  /** Is it one of these, or in one? */
-  isIn: (name: string) => boolean;
+  /** Those of these parts that `name` is one of, or in. */
+  absentAt: (name: string) => string[];
   /** Those of these parts that a relation of what they are in, or of anyone else, reads: what these have is one thing with it and another without. */
   readAbsent: ReadonlySet<string>;
   /** Things of a type that a relation held here names, `bind D::u = p.x`, of which it does not say whether it holds of them too. */
@@ -321,6 +333,8 @@ export interface Silent {
   why: string;
   /** It leaves open the ends of what is worked out from it or limited with it, and not whether there is such a thing. */
   isOwn?: true;
+  /** Nothing can be as it says, so there is no such thing. */
+  isNone?: boolean;
 }
 
 /** Is it a thing, and not a statement about some? */
@@ -348,6 +362,53 @@ class Tops {
   }
 }
 
+/** The things a model has of its types: which they are, and which of them have to be there. */
+function thingsOf(model: Model, tops = new Tops(model)) {
+  const definitions = sharedDefinitions(model);
+  const holdersOf = (type: ElementRecord): ElementRecord[] =>
+    tops.all().filter((el) => isThing(el) && el.attrs.asked !== true && (conforms(model, el.id, type.id) || [...definitions.denote(el.id).values()].some((d) => conforms(model, d.reader, type.id) || conforms(model, d.feature.id, type.id))));
+  /** Need it be there: no variant, and not `[0..1]`? */
+  const isNeededPart = (f: ElementRecord): boolean => f.attrs.isVariant !== true && !mayBeAbsent(model, f);
+  /** Has each part on the way to `path` to be there? */
+  const isThere = (id: ElementId, path: string, isWhole = false): boolean => {
+    const values = definitions.denote(id);
+    const all = stepsOf(path);
+    // A name alone may stand for that of a part in it: `s.b` for `s.p.b`.
+    if (values.get(pathOf(all.slice(0, 1)))?.instance !== definitions.instanceNameOf(id)) return false;
+    const steps = all.slice(0, isWhole ? undefined : -1);
+    return steps.every((_, i) => { const by = values.get(pathOf(steps.slice(0, i + 1))); return by !== undefined && isNeededPart(by.feature); });
+  };
+  /** Is `el` one of `type`, or has it one, that has to be there? */
+  const hasOne = (el: ElementRecord, type: ElementRecord): boolean => {
+    if (!isNeededPart(el)) return false;
+    if (conforms(model, el.id, type.id)) return true;
+    return [...definitions.denote(el.id)].some(([path, d]) => {
+      const isIt = conforms(model, d.feature.id, type.id);
+      return (isIt || conforms(model, d.reader, type.id)) && isThere(el.id, path, isIt);
+    });
+  };
+  return { tops, holdersOf, isThere, hasOne };
+}
+
+/**
+ * Who says `r`, where a type asserts it of numbers that are none of its own: `part def Unused { assert constraint { m <= 5.0 } }` says
+ * nothing of the m beside it where the model has nothing of the type, and where each need not be there that is not told.
+ */
+export function assertedBy(model: Model): (r: Obligation) => { type: ElementRecord; is: 'none' | 'perhaps one' } | undefined {
+  const { tops, holdersOf, hasOne } = thingsOf(model);
+  const known = new Map<ElementId, 'one' | 'none' | 'perhaps one'>();
+  return (r) => {
+    const type = r.role === 'axiom' && r.source === 'assert' && r.instance === undefined && r.vars.length > 0 ? tops.of(placeOf(model, r)) : undefined;
+    if (type === undefined || !isType(type) || /^(?:Requirement|Constraint|Calculation|Concern|View|Metadata)|Case/.test(type.eClass)) return undefined;
+    if (r.vars.some((v) => { const of = tops.of(v.qualifiedName); return of !== undefined && isType(of); })) return undefined;
+    let is = known.get(type.id);
+    if (is === undefined) {
+      const holders = holdersOf(type);
+      known.set(type.id, (is = holders.length === 0 ? 'none' : holders.some((el) => hasOne(el, type)) ? 'one' : 'perhaps one'));
+    }
+    return is === 'one' ? undefined : { type, is };
+  };
+}
 
 /** Where the statement `row` is made: the name of the instance it is read for, or of what holds it. */
 function placeOf(model: Model, row: Obligation): string {
@@ -409,11 +470,42 @@ function limitedAmong(model: Model, statements: readonly Statement[], unread: re
 }
 
 /**
+ * `rows` without what is not read of a requirement at the one it names as its subject, `subject x : D = w;`, where the requirement itself
+ * reads the same of the same: it is asked of w once, however often it is said.
+ */
+function readOnce(model: Model, rows: readonly Obligation[]): readonly Obligation[] {
+  const definitions = sharedDefinitions(model);
+  /** What the subject is where the requirement itself reads the clause: the thing all it reads of it is of. */
+  const own = new Map<string, string>();
+  for (const r of rows) {
+    const id = r.role !== 'axiom' && r.encodable === true && r.instance?.path === undefined ? (r.instance?.contextId ?? r.requirement?.id) : undefined;
+    const subject = id === undefined || !aboutOneNamed(model, id) ? undefined : subjectOf(model, id);
+    const name = subject && effectiveNameOf(model, subject);
+    const of = new Set(r.vars.filter((v) => namesIn(v.path)[0] === name).map((v) => namesIn(v.qualifiedName).slice(0, 1 - namesIn(v.path).length || undefined).join('::')));
+    if (name !== undefined && of.size === 1) own.set(`${r.instance?.baseId ?? r.element.id} ${id!}`, [...of][0]!);
+  }
+  return own.size === 0 ? rows : rows.filter(({ encodable, instance }) => {
+    const at = encodable === true || instance === undefined ? undefined : model.get(instance.contextId);
+    const requirement = at?.eClass === 'Satisfy' ? at.target?.[0] : at?.id;
+    const of = requirement === undefined ? undefined : own.get(`${instance!.baseId} ${requirement}`);
+    return of === undefined || (at!.id !== requirement && of !== definitions.subjectInstance(at!.id)?.instance);
+  });
+}
+
+/** What is asserted in one sentence, `a <= b and c < d`, as what each half says: it is of what that half reads, and of nothing else. */
+function eachSaid(row: Obligation): Obligation[] {
+  const { node } = row;
+  if (row.role !== 'axiom' || row.source !== 'assert' || row.encodable !== true || node?.kind !== 'binary' || node.op !== 'and') return [row];
+  return [node.left, node.right].flatMap((half) => { const names = new Set(namesReadIn(half)); return eachSaid({ ...row, node: half, vars: row.vars.filter((v) => names.has(v.path)) }); });
+}
+
+/**
  * `rows` with the values they name by a type, `bind Bus::v = Pack::v;` in a rack, read as those of what the model has of it: of the
  * one Bus, or of the one more that is asked about. Where there are several, each with a value of its own, such a relation does not say
  * of which it holds, and is not read ({@link ./released-values} has the same rule for a value that is released).
  */
-export function readByType(r: AskedReading, rows: readonly Obligation[]): readonly Obligation[] {
+export function readByType(r: AskedReading, filed: readonly Obligation[]): readonly Obligation[] {
+  const rows = readOnce(r.model, filed).flatMap(eachSaid);
   const { model } = r;
   const definitions = sharedDefinitions(model);
   let tops: readonly ElementRecord[] | undefined;
@@ -525,6 +617,8 @@ interface Found<S extends Statement> extends Facts<S> {
   symbols: ReadonlySet<string>;
   /** Does it read a number of another thing, or a constant that is one value with another? */
   readsNumbers: boolean;
+  /** Is it said in one of these? */
+  says(statement: S): boolean;
 }
 
 /**
@@ -550,8 +644,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     if (type === undefined || !isType(type) || !isMade) return join(name, true);
     return holdersOf(type).map((el) => join(effectiveQualifiedName(model, el.id))).some(Boolean);
   };
-  const holdersOf = (type: ElementRecord): ElementRecord[] =>
-    tops.all().filter((el) => isThing(el) && el.attrs.asked !== true && (conforms(model, el.id, type.id) || [...definitions.denote(el.id).values()].some((d) => conforms(model, d.reader, type.id))));
+  const { holdersOf, isThere, hasOne } = thingsOf(model, tops);
   /** Is it one more of `type` that is asked about? */
   const isAskedOf = (type: ElementRecord): boolean => model.require(r.roots[0]!).attrs.asked === true && conforms(model, r.roots[0]!, type.id);
   const alongside = new Set<ElementId>();
@@ -658,12 +751,23 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     return isOneValue(row) || (row.source === 'assert' && isOfNone(row) && node?.kind === 'binary' && node.op === '==' && (isIt(node.left) || isIt(node.right)));
   };
   const isOfType = (name: string): boolean => { const top = tops.of(name); return top !== undefined && isType(top); };
+  /**
+   * Has what the path of `v` names the value `v` is? The relation of an interface is read by the names of what holds that, `o.v`, and from
+   * where the interface is defined `o` may be a part of the package, or a unit.
+   */
+  const isValueOfNamed = (row: Obligation, v: Obligation['vars'][number]): boolean => {
+    const steps = namesIn(v.path);
+    const at = steps.length === 1 ? undefined : whereNamed(model, steps.slice(0, -1).map(spelled).join('.'), elementOf(model, row)?.ownerId ?? null);
+    if (typeof at !== 'object') return true;
+    const value = definitions.denote(at.top.id).get(pathOf([...stepsOf(at.path), steps.at(-1)!]));
+    return value !== undefined && definitions.symbolOf(value) === v.qualifiedName;
+  };
   /** Whose value `v` is: of a thing, or of any one of a type. A symbol a type's things share is that of the one named, or of where it is said. */
   const holderOf = (row: Obligation, v: Obligation['vars'][number]): ElementRecord | undefined => {
     const top = tops.of(v.qualifiedName);
     if (top === undefined || !isType(top)) return top;
     const by = named.topOf(row, v);
-    return by !== undefined && isThing(by) ? by : namesIn(v.path).length === 1 ? (tops.of(placeOf(model, row)) ?? top) : top;
+    return by !== undefined && isThing(by) && isValueOfNamed(row, v) ? by : namesIn(v.path).length === 1 ? (tops.of(placeOf(model, row)) ?? top) : top;
   };
   /** Is it said, in another or of one a requirement asks it of, of what that one has: `x <= g.w`, with a number alone of these? */
   const isOfAnother = (st: Statement): boolean => (st.contract !== undefined || !isOfNone(st.rows[0]!)) && !(symbolsIn(st.rows).some(isOfType) && namesThrough(st)) && st.rows.every((row) => {
@@ -675,8 +779,40 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       return holder !== undefined && ((isThing(holder) && holder.eClass !== 'AttributeUsage') || isType(holder)) && !roots.has(holder.id) && !kinds.has(holder.id);
     });
   });
+  /**
+   * Who says what is said in a type none of these is of: what the model has of it. Where it has none nobody does, and where each need not
+   * be there, `part u : Used [0..1]`, that is not told. What these read by the name of the type is of one there is, `bind v = Supply::v;`.
+   */
+  const usedBy = new Map<ElementId, 'one' | 'none' | 'perhaps one'>();
+  const saidBy = (st: Statement): 'one' | 'none' | 'perhaps one' => {
+    // So is a requirement in a type that names its subject; as it is asked by name of one of these it is said.
+    const at = st.contract === undefined ? placeOf(model, st.rows[0]!) : aboutOneNamed(model, st.contract.id) && st.rows.every((row) => !isAsked(row.instance?.contextId)) ? st.contract.qualifiedName : undefined;
+    const top = at !== undefined && isMade ? tops.of(at) : undefined;
+    if (top === undefined || !isType(top) || top.id === st.contract?.id || roots.has(top.id) || kinds.has(top.id) || isAskedOf(top) || [...symbols].some((s) => tops.of(s)?.id === top.id)) return 'one';
+    let hit = usedBy.get(top.id);
+    if (hit === undefined) {
+      const holders = holdersOf(top);
+      usedBy.set(top.id, (hit = holders.length === 0 ? 'none' : holders.some((el) => hasOne(el, top)) ? 'one' : 'perhaps one'));
+    }
+    return hit;
+  };
+  /** What a type says that perhaps nobody is of. */
+  const perhaps = new Set<Statement>();
+  /** Is it the symbol of a value these have, by the type they are of, and have to have? */
+  const theirs = new Map<ElementId, ReadonlySet<string>>();
+  const isOfThese = (symbol: string): boolean => [...roots].some((id) => {
+    let hit = theirs.get(id);
+    if (hit === undefined) theirs.set(id, (hit = new Set([...definitions.denote(id)].filter(([path]) => isThere(id, path)).map(([, d]) => definitions.symbolOf(d)))));
+    return hit.has(symbol);
+  });
+  const isLimitedByType = (row: Obligation, of: string): boolean => row.vars.some((v) => v.qualifiedName === of && (v.floor !== undefined || row.sortPerVar[v.path] === 'Int'));
   /** Is it said where these are, or by its names of what they have? */
   const isFact = (st: Statement): boolean => {
+    const by = saidBy(st);
+    if (by !== 'one') { if (by === 'perhaps one' && isSaidOfThese(st)) perhaps.add(st); return false; }
+    return isSaidOfThese(st);
+  };
+  const isSaidOfThese = (st: Statement): boolean => {
     const { rows, contract } = st;
     const context = rows.find((row) => row.instance !== undefined && row.instance.path === undefined)?.instance?.contextId;
     const place = placeOf(model, rows[0]!);
@@ -687,8 +823,9 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       // What is asked of every one of a type is asked of these by name.
       if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
     } else if (isOfThing(place) || isAsked(context)) return true;
-    // A value counts as what limits it would, said of what it is worked out from.
+    // A value counts as what limits it would, said of what it is worked out from. So does what its type says of one these have, a Natural.
     const of = definedBy(rows[0]!);
+    if (contract === undefined && of !== undefined && isOfThese(of) && isLimitedByType(rows[0]!, of)) return true;
     if (of !== undefined && (symbols.has(of) || isTwoNumbers(rows[0]!) || !isLimited(rows[0]!))) return symbols.has(of) || isTwoNumbers(rows[0]!);
     const from = reads.filter((s) => s !== of);
     if (isOfAnother(st)) return false;
@@ -756,11 +893,19 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
         tiedFeatures.add(v.featureId);
         // One by an equation has a symbol of the type, which names nobody by itself.
         if (one.has(s) || isOfType(s)) joined = join(effectiveQualifiedName(model, holder.id)) || joined;
-        if (one.has(s) && isThing(holder) && st.contract === undefined && row.source === 'assert' && isOfNone(row)) lenders.add(holder.id);
+        if (one.has(s) && isThing(holder)) lenders.add(holder.id);
       }
     }
     return joined;
   };
+  /** The numbers of other things that `st`, which is not read, names: `g.w` of `max(g.w, 1.0)`. */
+  const numbersNamed = ({ rows }: Statement): { top: ElementRecord; value: Denotation }[] => rows.flatMap((row) => named.names(row).flatMap((name) => {
+    const steps = namesIn(name);
+    const at = steps.length === 1 ? undefined : whereNamed(model, steps.slice(0, -1).map(spelled).join('.'), elementOf(model, row)?.ownerId ?? null);
+    if (typeof at !== 'object' || !isThing(at.top)) return [];
+    const value = definitions.denote(at.top.id).get(pathOf([...stepsOf(at.path), steps.at(-1)!]));
+    return value !== undefined && isReadAsNumber(model, value.feature.id) ? [{ top: at.top, value }] : [];
+  }));
   const isTied = (st: Statement, reach?: RefusalReach): boolean => {
     const of = definedBy(st.rows[0]!);
     const reads = symbolsIn(st.rows);
@@ -770,6 +915,16 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   };
   let isJoined = false;
   if (near !== undefined) for (const st of held) isJoined = tie(st) || isJoined;
+  // One that is not read, `y = max(g.w, 1.0)`, reads the numbers it names all the same.
+  if (near !== undefined) {
+    for (const { top, value } of unread.filter(({ s, reach }) => near.concerns(s, reach) || near.says(s)).flatMap(({ s }) => numbersNamed(s))) {
+      if (near.roots.has(top.id)) continue;
+      tied.add(definitions.symbolOf(value));
+      tiedFeatures.add(value.feature.id);
+      lenders.add(top.id);
+      isJoined = join(definitions.instanceNameOf(top.id)) || isJoined;
+    }
+  }
   if (isJoined) kinds = kindsNow();
   for (let grew = true; grew; ) {
     grew = false;
@@ -841,7 +996,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   const isAbout = (st: S, reach: RefusalReach): boolean => {
     const row = st.rows[0]!;
     const place = placeOf(model, row);
-    if (isOfOthers(st) || given.some((name) => place === name || place.startsWith(`${name}::`))) return false;
+    if (saidBy(st) === 'none' || isOfOthers(st) || given.some((name) => place === name || place.startsWith(`${name}::`))) return false;
     if (reachesAnything(reach) || isFact(st) || named.types(st).some((t) => kinds.has(t.id))) return true;
     // It reads what a held value of no thing is worked out for: the v a requirement gives a value of this one, in the definition it is of.
     if ([...reach.features, ...(reach.extraDeps ?? [])].some((f) => outside.has(f))) return true;
@@ -870,6 +1025,16 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     if (clash === undefined || (clash.contradiction ? clash.decided : !symbols.has(symbol)) || !isOfTied(symbol)) return [];
     return [{ symbol, feature: d.feature, name: `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`, why: clashSentence(model, d.reader, clash) }];
   });
+  for (const st of perhaps) {
+    const [row] = st.rows;
+    const v = row!.vars.find((x) => symbols.has(x.qualifiedName) || isOfThing(x.qualifiedName)) ?? row!.vars[0];
+    if (v !== undefined && (near === undefined || isTied(st))) silent.push({ symbol: v.qualifiedName, feature: model.require(v.featureId), name: v.qualifiedName, why: `\`${row!.expression}\` is said in \`${placeOf(model, row!)}\`, and whether there is one of it is not told` });
+  }
+  // A value its type forbids, or a second one, that no relation tells of ({@link noValueOf}).
+  for (const { name, feature } of [...roots].flatMap((id) => [{ name: definitions.instanceNameOf(id), feature: model.require(id) }, ...[...definitions.denote(id).values()].map((d) => ({ name: `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`, feature: d.feature }))])) {
+    const none = isOfTied(name) ? noValueOf(model, feature) : undefined;
+    if (none !== undefined) silent.push({ symbol: name, feature, name, ...none });
+  }
   for (const [name, feature] of lists) if ((r.at ?? measure).startsWith(`${name}::`) || [...held].some((st) => st.rows.some((row) => featureOfValue(row) !== feature.id && named.mentions(row, feature.id)))) unfollowed.set(name, feature);
   for (const [name, feature] of unfollowed) if (isOfTied(name)) silent.push({ symbol: name, feature, name, why: `this tool does not read which thing \`${String(feature.attrs.value)}\` is, and what holds of that one holds here` });
   // A requirement that says which thing it is about where that is not read, or about another than the one that is said to satisfy it.
@@ -886,7 +1051,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   for (const { s: st } of unread) {
     const subject = featureOfValue(st.rows[0]!) === undefined ? undefined : elementOf(model, st.rows[0]!);
     const requirement = subject?.attrs.requirementRole === 'subject' ? subject.ownerId : undefined;
-    if (subject === undefined || requirement == null || !isAskedHere(requirement)) continue;
+    if (subject === undefined || requirement == null || !isAskedHere(requirement) || r.isPlaced(requirement)) continue;
     // It is read where it is a thing the model has, and not where it is found in a type: `pl` there is that of no yard.
     const names = namesIn(String(subject.attrs.value));
     const about = named.start(names, requirement);
@@ -901,16 +1066,20 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     sayOpen(parts.filter((x) => type === undefined || conforms(model, x.kind, type.id)), `\`${effectiveNameOf(model, model.require(requirement)) ?? 'a requirement'}\` says it is about \`${String(subject.attrs.value)}\`, which is not read there, and may be about this one`);
   }
   // One that names one of these is asked of it whole; where nothing of it was read there, it is not known what it says.
-  const isReadThere = (id: ElementId, { rows }: Statement): boolean => rows.some((row) => {
+  const isReadThere = (id: ElementId, { rows, contract }: Statement): boolean => rows.some((row) => {
     const at = row.instance?.contextId;
     // It is read as asked of the thing, or in the requirement itself, by the name of the thing.
-    return at?.startsWith(`asked::${id}::`) === true || (at === id && row.vars.some((v) => [...roots].some((root) => v.qualifiedName.startsWith(`${definitions.instanceNameOf(root)}::`))));
+    return at?.startsWith(`asked::${id}::`) === true || ((at ?? contract?.id) === id && row.vars.some((v) => isOfThing(v.qualifiedName) || isOfThing(definitions.denote(id).get(v.path)?.instance ?? '')));
   });
   for (const id of r.askedOf) {
     if (statements.some((st) => isReadThere(id, st))) continue;
     const subject = subjectOf(model, id);
     const type = subject && typeOfSubject(subject, id);
     if (isAskedHere(id)) sayOpen(parts.filter((x) => type === undefined || conforms(model, x.kind, type.id)), `what \`${effectiveNameOf(model, model.require(id)) ?? 'a requirement'}\` asks of what it is about is not read, and may be about this one`);
+  }
+  for (const { requirement, name, why } of r.open) {
+    const type = name === undefined ? subjectOf(model, requirement) && typeOfSubject(subjectOf(model, requirement)!, requirement) : undefined;
+    if (isAskedHere(requirement)) sayOpen(parts.filter((x) => (name === undefined ? type === undefined || conforms(model, x.kind, type.id) : x.name === name)), why);
   }
   for (const e of model.all()) {
     const requirement = e.eClass !== 'Satisfy' || e.attrs.asked === true ? undefined : e.target?.[0];
@@ -952,7 +1121,8 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     const reads = all.filter(({ v, name }) => !one.has(v.qualifiedName) || name === undefined || isOfThing(name)).map(({ name }) => name);
     return { reads, of: contract === undefined ? [placeOf(model, rows[0]!)] : all.map(({ v, name }) => name?.split('::').slice(0, 1 - namesIn(v.path).length || undefined).join('::')) };
   };
-  const absent = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(d) && mayBeAbsent(model, d.feature) && !(countByName(model, d.feature)! > 0)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`));
+  const absent = new Set([...roots].filter((id) => id !== r.roots[0] && isPart({ feature: model.require(id) }) && mayBeAbsent(model, model.require(id))).map((id) => definitions.instanceNameOf(id)));
+  for (const name of [...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(d) && mayBeAbsent(model, d.feature) && !(countByName(model, d.feature)! > 0)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`)) absent.add(name);
   for (const { name, feature, each, saysMore, says, chosen } of variations) {
     for (const v of each) absent.add(v);
     const isOfIt = (x: string): boolean => isIn(x, name) && !each.some((v) => isIn(x, v));
@@ -960,8 +1130,11 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     if (saysMore && chosen === undefined && isOfTied(name)) silent.push({ symbol: name, feature, name, why: `\`${definitions.nameOf(feature) ?? ''}\` is a variation, and what its variants ${says} say of their own is not read` });
   }
   for (const within of absent) if (r.at !== undefined && isIn(r.at, within)) absent.delete(within);
+  /** Those of which there may be some, and have to be then: how many is not read. */
+  const uncounted = new Set<string>();
   for (const d of [...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((x) => isPart(x) && countByName(model, x.feature) === undefined)) {
     const name = `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`;
+    uncounted.add(name);
     if (isOfTied(name) && [...held, ...unread.map(({ s }) => s)].some(({ rows: [row] }) => `${placeOf(model, row!)}::`.startsWith(`${name}::`))) silent.push({ symbol: name, feature: d.feature, name, why: `how many there are of \`${definitions.nameOf(d.feature) ?? ''}\` is not read, and none may be` });
   }
   const absentOf = (st: Statement): string[] => {
@@ -987,7 +1160,10 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       // What a package works out from a number of this one is nothing this one needs.
       const of = definedBy(st.rows[0]!);
       if (of !== undefined && isOfNone(st.rows[0]!) && !readByIt.has(of)) continue;
-      if (!reads.some(isOwn) && !needed.has((tops.of(place) ?? tops.of(`${place}::_`))?.id ?? '') && !reads.some((x) => readByIt.has(x) && (definedBy(st.rows[0]!) === x || isGiven(st.rows[0]!, x)))) continue;
+      // `c == a + 7.5` said in l is of l's c, though one symbol stands for the c of each of the type.
+      const sayer = tops.of(place);
+      const isOfSayer = (x: string): boolean => isOfType(x) && sayer !== undefined && isThing(sayer) && sayer.id !== r.roots[0];
+      if (!reads.some(isOwn) && !needed.has((tops.of(place) ?? tops.of(`${place}::_`))?.id ?? '') && !reads.some((x) => readByIt.has(x) && !isOfSayer(x) && (definedBy(st.rows[0]!) === x || isGiven(st.rows[0]!, x)))) continue;
       for (const row of st.rows) for (const v of row.vars) {
         readByIt.add(v.qualifiedName);
         // A value a type's things share is that of the one named: `x <= g.w`, where g has the default of its type.
@@ -998,7 +1174,9 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   }
   const isNeeded = (name: string): boolean => needed.has(tops.of(name)?.id ?? '');
   const others = symbolsIn(rows).filter((s) => one.has(s) && !isOfThing(s));
-  const readsNumbers = near === undefined && others.some((s) => !isConstant(s) || [...statements, ...unread.map((u) => u.s)].some((st) => isGiven(st.rows[0]!, s)));
+  /** Is it said in one of these, or in what they are of? What gives a value nothing limits, `y = max(g.w, 1.0)`, is no fact of these, and needs the g it reads. */
+  const says = (st: Statement): boolean => { const top = st.contract === undefined ? tops.of(placeOf(model, st.rows[0]!)) : undefined; return top !== undefined && (roots.has(top.id) || kinds.has(top.id)); };
+  const readsNumbers = near === undefined && (unread.some(({ s, reach }) => (concerns(s, reach) || says(s)) && numbersNamed(s).some(({ top }) => !roots.has(top.id))) || others.some((s) => !isConstant(s) || [...statements, ...unread.map((u) => u.s)].some((st) => isGiven(st.rows[0]!, s))));
   if (near !== undefined) for (const t of near.silent) if (!silent.some((x) => x.symbol === t.symbol && x.why === t.why)) silent.push(t);
-  return { ...(near === undefined ? { more, read: [] } : { more: [], read: more }), held, roots, symbols, readsNumbers, isOfThing, isOfOther, isOfNobody, isNeeded, isRead: (name) => readByIt.has(name), concerns, absent: absentOf, isIn: (name) => [...absent].some((within) => isIn(name, within)), readAbsent, alongside: [...alongside, ...(near?.alongside ?? [])], lenders: [...lenders], limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
+  return { ...(near === undefined ? { more, read: [] } : { more: [], read: more }), held, roots, symbols, readsNumbers, says, isOfThing, isOfOther, isOfNobody, isNeeded, isRead: (name) => readByIt.has(name), concerns, absent: absentOf, absentAt: (name) => [...absent].filter((within) => !uncounted.has(within) && isIn(name, within)), readAbsent, alongside: [...alongside, ...(near?.alongside ?? [])], lenders: [...lenders], limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
 }

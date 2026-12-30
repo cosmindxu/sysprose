@@ -13,6 +13,8 @@ export interface Read {
   /** By the constraint and the usage it is read in, `F::low in assy::i`: what each reader says, `check numeric smt literal`. */
   rows: Map<string, string>;
   why: Map<string, string>;
+  /** The rows the check has. A proof may have one for a part of which the check says nothing else than of the type. */
+  checked: Set<string>;
 }
 
 export async function read(body: string): Promise<Read> {
@@ -21,11 +23,13 @@ export async function read(body: string): Promise<Read> {
   if (!model) throw new Error('no model');
   const said = new Map<string, Truth[]>();
   const why = new Map<string, string>();
+  const checked = new Set<string>();
   const put = (row: string, reader: number, word: string, reason?: string): void => {
     const key = row.replace(/\bM::/g, '');
     const at = said.get(key) ?? ['-', '-', '-', '-'];
     at[reader] = truthOf(word);
     said.set(key, at);
+    if (reader === 0) checked.add(key);
     if (truthOf(word) === '-' && reason !== undefined) why.set(key, `${why.get(key) ?? ''}${reason}\n`);
   };
   for (const [reader, engine] of [[2, 'smt'], [3, 'literal']] as const) {
@@ -39,7 +43,7 @@ export async function read(body: string): Promise<Read> {
     const [of, at] = c.id.split('@');
     put(`${model.qualifiedName(of!)}${at === undefined ? '' : ` in ${model.qualifiedName(at)}`}`, 1, c.result);
   }
-  return { rows: new Map([...said].map(([k, v]) => [k, v.join('')])), why };
+  return { rows: new Map([...said].map(([k, v]) => [k, v.join('')])), why, checked };
 }
 
 /** Every reader of {@link read} says the same. */

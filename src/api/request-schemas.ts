@@ -14,7 +14,7 @@ import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
 
 let _ajv: Ajv | undefined;
 function ajv(): Ajv {
-  return _ajv ?? (_ajv = new Ajv({ allErrors: true }));
+  return _ajv ?? (_ajv = new Ajv({ allErrors: true, allowUnionTypes: true }));
 }
 
 /** `{ name?: string }` — project create / rename. */
@@ -59,6 +59,48 @@ const mergeBody = {
   additionalProperties: false,
 } as const;
 
+/** What the reader of the notation writes on an element as text; an attribute not named here is taken as it comes. */
+export const TEXT_ATTRIBUTES = [
+  'actionEnd', 'actionKind', 'actionTarget', 'aliasFor', 'body', 'chain', 'collection', 'condition', 'crossForm', 'declares', 'definedBy', 'direction', 'effect',
+  'endCrossMult', 'expression', 'featureRole', 'firstVisibility', 'guard', 'ifBranch', 'importedName', 'keptStatement', 'language', 'locale', 'loopKind', 'loopVar',
+  'loopVarType', 'multiplicity', 'ofPayload', 'payload', 'payloadMult', 'payloadName', 'payloadValue', 'referent', 'reqId', 'requirementRole', 'sourceByEnd',
+  'sourceChain', 'sourceCrossMult', 'sourceEndName', 'sourceRef', 'stateBareName', 'stateSubaction', 'succession', 'targetByEnd', 'targetChain', 'targetCrossMult',
+  'targetEndName', 'targetRef', 'text', 'timeTrigger', 'trigger', 'type', 'typeRef', 'unit', 'unparsedText', 'until', 'valueText', 'via', 'viewRendering', 'visibility',
+  'waitsFor',
+] as const;
+
+/** What it writes as a list of texts. */
+export const TEXT_LIST_ATTRIBUTES = ['about', 'alsoOf', 'alsoTyped', 'clients', 'filters', 'loneFirsts', 'metadata', 'modifiers', 'redefines', 'references', 'specializes', 'suppliers'] as const;
+
+const text = { type: 'string' } as const;
+/** `null` is how JSON says "none". */
+const textOrNone = { type: ['string', 'null'] } as const;
+const endpoints = { type: 'array', items: { type: ['string', 'object'], required: ['@id'], properties: { '@id': text } } } as const;
+
+/** An element of a commit: what is text in the model is text here, for what reads the model takes it for one. */
+const elementBody = {
+  type: 'object',
+  properties: {
+    '@type': text,
+    identifier: text,
+    declaredName: textOrNone,
+    declaredShortName: textOrNone,
+    ownerId: textOrNone,
+    owner: { type: ['object', 'null'], required: ['@id'], properties: { '@id': text } },
+    // A scalar here would crash `refIds` (finding H1).
+    source: endpoints,
+    target: endpoints,
+    attrs: {
+      type: 'object',
+      properties: {
+        ...Object.fromEntries(TEXT_ATTRIBUTES.map((k) => [k, textOrNone])),
+        ...Object.fromEntries(TEXT_LIST_ATTRIBUTES.map((k) => [k, { type: ['array', 'null'], items: text }])),
+        value: { type: ['string', 'number', 'boolean', 'null'] },
+      },
+    },
+  },
+};
+
 /**
  * Commit request: `{ branch?, baseCommit?, description?, changes? }`. `changes`
  * is the load-bearing part — each entry must be an object carrying an
@@ -80,23 +122,14 @@ const commitBody = {
         properties: {
           operation: { type: 'string', enum: ['create', 'update', 'delete'] },
           identifier: { type: 'string' },
-          // Endpoint arrays must be arrays if present — a scalar here would
-          // crash applyChange's `refs.map` (finding H1).
-          element: {
-            type: 'object',
-            properties: {
-              source: { type: 'array' },
-              target: { type: 'array' },
-              attrs: { type: 'object' },
-            },
-          },
+          element: elementBody,
         },
         required: ['operation'],
       },
     },
   },
   additionalProperties: true,
-} as const;
+};
 
 /**
  * Stored-query body: `{ name?, query?, … }`. The query itself has a rich,
@@ -151,4 +184,19 @@ export function validateRequestBody(kind: RequestBodyKind, body: unknown): strin
   const validate = validators()[kind];
   if (validate(body)) return null;
   return (validate.errors ?? []).map(fmtError);
+}
+
+/** How deep a body may be nested: far more than any request needs, and far less than what walks one can follow. */
+const MAX_NESTING = 500;
+
+/** Whether `body` is nested deeper than that. It is walked level by level, so its depth is no matter here. */
+export function nestedTooDeep(body: unknown): boolean {
+  let level = [body];
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > MAX_NESTING) return true;
+    const below: unknown[] = [];
+    for (const v of level) if (typeof v === 'object' && v !== null) for (const w of Object.values(v)) if (typeof w === 'object' && w !== null) below.push(w);
+    level = below;
+  }
+  return false;
 }
