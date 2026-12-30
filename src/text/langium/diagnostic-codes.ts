@@ -912,6 +912,13 @@ const CODES = [
     hint: 'Make the literal match the declared type, e.g. a number for `Real`, `true`/`false` for `Boolean`.',
   },
   {
+    code: 'validation/satisfy-subject-type',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A `satisfy r by x;` names an x that is not declared as what the subject of `r` is typed by, nor as a specialization of it. What `r` asks of x is then left undecided.',
+    hint: 'Name a part of the type the requirement is about, or give the subject of the requirement the type of the part.',
+  },
+  {
     code: 'validation/redefinition-conformance',
     source: 'validation',
     severity: 'warning',

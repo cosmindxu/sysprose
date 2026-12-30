@@ -1601,7 +1601,8 @@ function soleInstance(model: Model, definitions: Definitions, o: ElementId): boo
     if (!isUsage(x.eClass) || x.attrs.isLibrary === true || x.attrs.isRef === true || x.attrs.implicit === true) return false;
     const m = x.attrs.multiplicity;
     if (m !== undefined && m !== null && String(m).trim() !== '' && String(m).trim() !== '1' && String(m).trim() !== '1..1') return false;
-    if (definitions.specialisersOf(x.id).length > 0) return false;
+    // That it is asked of each part of a type is no statement of the model: as it is written, it is read as before ({@link ./asked-of}).
+    if (definitions.specialisersOf(x.id).some((s) => s.attrs.ofEvery !== true)) return false;
   }
   return false;
 }

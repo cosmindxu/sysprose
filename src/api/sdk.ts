@@ -9,7 +9,8 @@
  * `globalThis.sysml` for console scripting.
  */
 
-import { pathValuesNested } from '@semantics/path-values';
+import { askedReading } from '@semantics/asked-of';
+import { withheldChecks } from '@semantics/withheld';
 import { asReported } from '@semantics/written-text';
 import { withTypedValue } from '../text/value-text';
 import {
@@ -302,8 +303,8 @@ export class ModelApi {
    * expression, classifying each as satisfied / violated / unknown.
    */
   checkConstraints(): ConstraintCheck[] {
-    const reading = pathValuesNested(this.model);
-    return asReported(reading, semCheckConstraints(reading));
+    const reading = askedReading(this.model);
+    return asReported(reading, withheldChecks(reading, semCheckConstraints(reading)));
   }
 
   /**

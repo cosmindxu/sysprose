@@ -37,7 +37,8 @@
 
 import { storedText } from '@core/strings';
 import type { AtDefault } from '../semantics/at-default';
-import { pathValuesNested, writtenModel } from '@semantics/path-values';
+import { writtenModel } from '@semantics/path-values';
+import { askedReading, askedRows, withinBudget } from '@semantics/asked-of';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { PRODUCT_SLUG, PRODUCT_VERSION } from '../branding';
 import { FULL_LIBRARY_MANIFEST_COUNT } from '../library/full-library';
@@ -728,7 +729,7 @@ function askedByOf(model: Model, row: Obligation): string[] | undefined {
   const written = writtenModel(model);
   const at = row.instance?.contextId;
   // Read at a `satisfy`, or in a part: the requirement is the one that is satisfied there, or the one the clause is written in.
-  const there = at === undefined ? undefined : sharedDefinitions(pathValuesNested(written)).satisfaction(at);
+  const there = at === undefined ? undefined : sharedDefinitions(askedReading(written)).satisfaction(at);
   const place = there?.satisfier.id ?? at;
   const isOfThis = (l: { by: ElementId; statement: ElementId }): boolean =>
     at === undefined || l.statement === at || l.by === place || (written.has(place!) && generalizationsOf(written, place!).some((g) => g.id === l.by));
@@ -822,7 +823,7 @@ export function proofScopeOf(
   obligation: Obligation,
   opts: { rows?: readonly Obligation[]; free?: ReadonlySet<string>; asked?: ReadonlySet<string>; pass?: ProofScopePass } = {},
 ): ProofScope {
-  const rows = opts.rows ?? obligationsOf(pathValuesNested(model));
+  const rows = opts.rows ?? askedWorklist(model);
   const free = opts.free ?? new Set<string>();
   const pass = opts.pass;
   const digest = (row: Obligation): ScopeAxiom => {
@@ -1070,7 +1071,7 @@ export function scopedStaleness(
       sentence: '',
     };
   }
-  const rows = opts.rows ?? obligationsOf(pathValuesNested(model));
+  const rows = opts.rows ?? askedWorklist(model);
   // The RESOLVED set the scope was computed under, off the scope itself — see
   // {@link ProofScope.free} for why `flags.free` is the wrong source.
   const free = new Set<string>(recorded.free);
@@ -1116,7 +1117,7 @@ export function scopedStaleness(
     };
   }
   // Over the values it released, as the run that wrote it read them.
-  const run = releasedRows(pathValuesNested(model), rows, free);
+  const run = releasedRows(askedReading(model), rows, free, { worklist: { places: true } });
   const now = proofScopeOf(model, run.rows.find((r) => r.element.id === obligation.element.id) ?? obligation, { rows: run.rows, free: run.free, asked: free });
   // THE FOOTPRINT IS COMPARED AS A MULTISET OF (name, digest) PAIRS, not through
   // a map keyed by name. Two axiom rows can share one qualified name — an
@@ -1260,7 +1261,7 @@ export function evidenceScopeCensus(model: Model): EvidenceScopeCensusRow[] {
   const out: EvidenceScopeCensusRow[] = [];
   for (const holder of holders) {
     for (const record of liveEvidence(holder.records)) {
-      if (record.proofScope !== undefined && rows === undefined) rows = obligationsOf(pathValuesNested(model));
+      if (record.proofScope !== undefined && rows === undefined) rows = askedWorklist(model);
       const s = scopedStaleness(record, model, { graph, ...(rows ? { rows } : {}) });
       out.push({
         requirement: holder.qualifiedName,
@@ -1552,7 +1553,7 @@ export function instanceReadingOf(
   const reading = row.requirement.qualifiedName.slice(prefix.length);
   if (reading === '') return undefined;
   // The context is one of the reading: `satisfy r;` in a part has its satisfier there only.
-  const named = sharedDefinitions(pathValuesNested(model)).satisfaction(row.instance!.contextId)?.requirement;
+  const named = sharedDefinitions(askedReading(model)).satisfaction(row.instance!.contextId)?.requirement;
   if (
     named !== undefined &&
     named.id !== requirementId &&
@@ -1864,7 +1865,7 @@ const VERDICT_RANK: Record<EvidenceVerdict, number> = { fail: 2, inconclusive: 1
 function movedReadings(
   model: Model,
   holders: readonly { id: ElementId; records: readonly EvidenceRecord[] }[],
-  rows: () => readonly Obligation[] = () => obligationsOf(pathValuesNested(model)),
+  rows: () => readonly Obligation[] = () => askedWorklist(model),
 ): Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }> {
   const out = new Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }>();
   for (const holder of holders) {
@@ -2329,6 +2330,12 @@ export interface ModelReadings {
   rows(): readonly Obligation[];
 }
 
+/** The worklist as `verify` asks it, each requirement of who it is asked of. */
+export function askedWorklist(model: Model): readonly Obligation[] {
+  const reading = askedReading(model);
+  return withinBudget(reading, askedRows(reading, obligationsOf(reading, { places: true })));
+}
+
 /**
  * Every reading this model reads each requirement in, by requirement id — the
  * facets `verify --record` would write ({@link instanceReadingOf}) — computed on
@@ -2340,7 +2347,7 @@ export interface ModelReadings {
 export function modelReadings(model: Model): ModelReadings {
   let byRequirement: Map<ElementId, Set<string>> | undefined;
   let worklist: readonly Obligation[] | undefined;
-  const rows = (): readonly Obligation[] => (worklist ??= obligationsOf(pathValuesNested(model)));
+  const rows = (): readonly Obligation[] => (worklist ??= askedWorklist(model));
   const read = (): ReadonlyMap<ElementId, ReadonlySet<string>> => {
     if (byRequirement === undefined) {
       byRequirement = new Map();

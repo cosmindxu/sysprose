@@ -41,7 +41,7 @@ import { askedOf, namesBack, placedIn } from '@semantics/reading-names';
 import { falseAtAbstractDefault } from '../semantics/constraint-standing';
 import { checkConstraints } from '../semantics/evaluate-model';
 import { atDefaultSentence, DefaultsRestedOn, valueRowOf, type AtDefault } from '../semantics/at-default';
-import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
+import { everyValueReading, pathValuesNested, satisfiedReading, writtenModel } from '@semantics/path-values';
 import { asReported, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -58,6 +58,7 @@ import {
   type Refusal,
 } from '../semantics/contracts';
 import { releasedRows } from '../semantics/released-values';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from '../semantics/value-flows';
 import { requirementStatement } from '../semantics/requirements';
 import {
   foreignKeyword,
@@ -165,7 +166,9 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
+import { askedOfAny, askedReading, askedRows, withinBudget } from '../semantics/asked-of';
 import { placeNamed, valueNamed } from '../semantics/asked-thing';
+import { satisfyNaming } from '../semantics/requirement-readings';
 import {
   METHOD_NOT_PERFORMED_CODE,
   VERDICT_CHANGED_CODE,
@@ -598,17 +601,18 @@ export interface ObligationReport {
  * their model is out of reach.
  */
 export function obligationsReport(model: Model, opts: ObligationOptions = {}): ObligationReport {
-  const reading = pathValuesNested(model);
+  const reading = askedReading(model);
   return asReported(reading, obligationsRead(reading, askedOf(reading, opts)));
 }
 
-function obligationsRead(model: Model, opts: ObligationOptions = {}): ObligationReport {
+function obligationsRead(model: Model, given: ObligationOptions = {}): ObligationReport {
+  const opts = { places: true, ...given };
   const scoped = inScope(model, opts.scopeId);
-  const obligations = sayingTheTag(model, obligationsOf(model, opts));
+  const obligations = sayingTheTag(model, worklistOf(model, opts));
   // The histogram is over the WHOLE worklist in scope, never over the narrowed
   // listing: a `--missing` run that reported "2 of 2 missing" would be true of
   // its own filter and false of the model.
-  const all = opts.missing ? obligationsOf(model, { ...opts, missing: false }) : obligations;
+  const all = opts.missing ? worklistOf(model, { ...opts, missing: false }) : obligations;
   const byStatus: Record<ObligationStatus, number> = {
     open: 0,
     discharged: 0,
@@ -688,6 +692,27 @@ export function underTagSentence(t: ClausesUnderTag): string {
   return t.onClause
     ? `${has}${n === 1 ? 'it is' : 'they are'} tagged \`#${t.kind}\``
     : `${has}${t.tagged.qualifiedName} around it is tagged \`#${t.kind}\``;
+}
+
+/** The worklist of `model`, each requirement asked of who it is asked of ({@link askedRows}). */
+function worklistOf(model: Model, opts: ObligationOptions): Obligation[] {
+  return [...withinBudget(model, askedIn(model, opts), opts.maxInstanceGoals)];
+}
+function askedIn(model: Model, opts: ObligationOptions): readonly Obligation[] {
+  const rows = obligationsOf(model, opts);
+  if (opts.scopeId === undefined && opts.missing !== true) return askedRows(model, rows);
+  // Who is asked is told by the whole of it: what satisfies a requirement may be written elsewhere.
+  const all = obligationsOf(model, { ...opts, scopeId: undefined, missing: false });
+  const asked = askedRows(model, all);
+  if (asked === all) return rows;
+  const has = new Set(asked);
+  const listed = new Set(rows.map((r) => r.element.id));
+  const filed = new Set(all.map((r) => r.element.id));
+  const gone = new Set(all.filter((r) => !has.has(r) && listed.has(r.element.id)).map((r) => r.element.id));
+  const scoped = inScope(model, opts.scopeId);
+  // One that is asked elsewhere alone is listed as it is asked there, and so is one that is not told.
+  const isInstead = ({ instance, element }: Obligation): boolean => instance !== undefined && (gone.has(instance.baseId) || (!filed.has(element.id) && scoped(instance.baseId)));
+  return asked.filter((r) => listed.has(r.element.id) || (isInstead(r) && (opts.missing !== true || r.encodable !== true)));
 }
 
 /**
@@ -1517,8 +1542,57 @@ function freeableSentence(rows: readonly Obligation[]): string {
  * loaded, and that is a dynamic import. Everything after that answer is pure.
  */
 export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
-  const reading = pathValuesNested(model);
+  const reading = askedReading(model);
   return asReported(reading, await verifyReading(reading, askedOf(reading, opts)));
+}
+
+/** `r` with no word, for the reason `why`. */
+function undecidedBy(r: ObligationVerdict, why: string): ObligationVerdict {
+  return { ...r, claim: 'inconclusive', verdict: 'inconclusive', discharged: false, tautology: false, code: 'verification/not-evaluable', core: [], detail: `${why}. This is a limit of this tool, not a defect in the relation` };
+}
+
+const isDecided = (r: ObligationVerdict): boolean => r.claim !== 'inconclusive';
+
+/**
+ * `results` with one line for all the places a relation is asked in for what they say of their own ({@link Obligation.ofPlace}), or
+ * for being of the type a requirement is about ({@link askedReading}), and is undecided in. Where it is decided nowhere and has an
+ * undecided line, that one says of how many places it is so as well.
+ */
+function inOneLine(model: Model, rows: readonly Obligation[], results: readonly ObligationVerdict[]): ObligationVerdict[] {
+  const every = new Set(model.ofKind('Satisfy').filter((s) => s.attrs.ofEvery === true).map((s) => s.id));
+  const named = new Set([...every].map((id) => sharedDefinitions(model).instanceNameOf(id)));
+  const isOfEvery = ({ instance }: Obligation): boolean => instance !== undefined && (every.has(instance.contextId) || named.has(instance.path ?? ''));
+  const places = new Set(rows.filter((r) => r.ofPlace === true || isOfEvery(r)).map((r) => r.element.id));
+  if (places.size === 0) return [...results];
+  const relations = new Map(rows.map((r) => [r.element.id, r.instance?.baseId ?? r.element.id]));
+  const relationOf = (r: ObligationVerdict): ElementId => relations.get(r.clause.id) ?? r.clause.id;
+  const isOpen = (r: ObligationVerdict): boolean => places.has(r.clause.id) && !isDecided(r);
+  const placeOf = (r: ObligationVerdict): string => r.clause.qualifiedName.slice(r.clause.qualifiedName.lastIndexOf(' in ') + 4).replace(/::«satisfy [^»]*»$/, '');
+  const open = new Map<ElementId, Map<string, ObligationVerdict>>();
+  for (const r of results) {
+    if (!isOpen(r)) continue;
+    const them = open.get(relationOf(r)) ?? new Map<string, ObligationVerdict>();
+    open.set(relationOf(r), them);
+    if (!them.has(placeOf(r))) them.set(placeOf(r), r);
+  }
+  const decided = new Set(results.filter(isDecided).map(relationOf));
+  const lined = new Set(results.filter((r) => !isDecided(r) && !isOpen(r)).map(relationOf));
+  const placesSaid = (names: readonly string[], more = ''): string =>
+    `${names.length}${more} place${names.length > 1 ? 's' : ''} where something may be given otherwise: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''}`;
+  const said = new Set<ElementId>();
+  return results.flatMap((r) => {
+    const relation = relationOf(r);
+    const them = open.get(relation);
+    if (them === undefined) return [r];
+    const names = [...them.keys()];
+    if (isOpen(r)) {
+      if ((!decided.has(relation) && lined.has(relation)) || them.get(names[0]!) !== r) return [];
+      return [names.length === 1 ? r : { ...r, detail: `${r.detail}. It is undecided in ${placesSaid(names.slice(1), ' more')}` }];
+    }
+    if (decided.has(relation) || said.has(relation)) return [r];
+    said.add(relation);
+    return [{ ...r, detail: `${r.detail}. It is undecided too in ${placesSaid(names)}` }];
+  });
 }
 
 async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
@@ -1536,8 +1610,8 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     );
   }
 
-  const scope = opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {};
-  const stated = sayingTheTag(model, obligationsOf(model, scope));
+  const scope = { places: true, ...(opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {}) };
+  const stated = sayingTheTag(model, worklistOf(model, scope));
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const strictVacuity = opts.strictVacuity === true;
@@ -1590,7 +1664,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // What is asked over the values released, over the names each instance has then ({@link releasedRows}); a clause keeps the
   // digest it has as the file states it, which is what a record of it is found by.
   const run = releasedRows(model, stated, freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
-  const rows = run.rows === stated ? stated : sayingTheTag(model, [...run.rows]);
+  const rows = run.rows === stated ? stated : sayingTheTag(model, [...withinBudget(run.model, askedRows(run.model, run.rows))]);
   const asStated = new Map(stated.map((r) => [r.element.id, r] as const));
 
   const judged: ObligationVerdict[] = (
@@ -1606,6 +1680,46 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
       requireClauses: opts.requireClauses === true,
     })
   ).map((r) => (rows === stated || !asStated.has(r.clause.id) ? r : { ...r, obligationDigest: obligationDigest(asStated.get(r.clause.id)!) }));
+
+  const over = async (reading: Model, how = judge): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']>; words: readonly ObligationVerdict[] }> => {
+    const { model: released, rows: filed, free } = releasedRows(reading, worklistOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+    const its = released === reading ? filed : withinBudget(released, askedRows(released, filed));
+    const words = await how({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
+    return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])), words };
+  };
+  // What is asked of a part is not read where something else says more of it. What is proved of any one of the part's type, by what that
+  // says, is proved of it.
+  const rowOf = new Map(rows.map((r) => [r.element.id, r] as const));
+  const satisfied = satisfyNaming(model);
+  const unread = engine !== 'smt' ? [] : judged.flatMap((r, i) => {
+    const row = rowOf.get(r.clause.id);
+    return r.claim === 'inconclusive' && row !== undefined && row.encodable !== true && row.instance?.requirementId !== undefined && satisfied.has(row.instance.requirementId)
+      ? [{ i, base: row.instance.baseId, requirement: row.instance.requirementId }] : [];
+  });
+  const ofAny = unread.length === 0 ? undefined : askedOfAny(model, [new Set(unread.map((x) => x.requirement))])?.reading;
+  if (ofAny !== undefined) {
+    // A default is what a part may have otherwise: without one.
+    const isFixed = (r: Obligation): boolean => r.source !== 'feature-value' || model.get(valueRowOf(r))?.attrs.defaultValue !== true;
+    const any = new Map((await over(ofAny, (input) => judge({ ...input, rows: input.rows.filter(isFixed) }))).words.map((r) => [r.clause.id, r] as const));
+    for (const { i, base } of unread) {
+      const [r, its] = [judged[i]!, any.get(base)];
+      if (its?.claim !== 'proved' || !its.discharged || its.tautology) continue;
+      judged[i] = { ...its, requirement: r.requirement, shortId: r.shortId, clause: r.clause, obligationDigest: r.obligationDigest, detail: `it holds of any one of the type, and so of this part: ${its.detail}` };
+    }
+  }
+
+  // A word that is another one with a flow between two values as an equality is none ({@link flowsAsEqualities}).
+  const equal = judged.some((r) => r.claim !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
+  if (equal !== undefined) {
+    const { rows: all, claims } = await over(equal);
+    const askedOf = (r: ObligationVerdict): FlowsAsked => ({ all, rows: all.filter((x) => x.element.id === r.clause.id) });
+    const changed = judged.filter((r) => r.claim !== 'inconclusive' && claims.get(r.clause.id) !== r.claim);
+    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
+      const again = (await over(reading)).claims;
+      return (r) => again.get(r.clause.id) === r.claim;
+    }, (r) => r.claim !== 'refuted'));
+    for (const [i, r] of judged.entries()) if (other.has(r)) judged[i] = undecidedBy(r, flowSentence(model, askedOf(r)));
+  }
 
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.
   // A case's verdict stands on obligations that stand on the model's own
@@ -1646,7 +1760,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     ...(opts.caseId !== undefined ? { caseId: opts.caseId } : {}),
     toolAbsent,
   });
-  const results =
+  const results = inOneLine(model, rows,
     opts.caseId === undefined
       ? judged
       : (() => {
@@ -1654,7 +1768,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
             cases.cases.flatMap((c) => c.obligations.map((o) => o.clause.id)),
           );
           return judged.filter((r) => kept.has(r.clause.id));
-        })();
+        })());
 
   const tautologies = results.filter((r) => r.tautology).length;
   const discharged = results.filter((r) => r.discharged && !r.tautology).length;
@@ -2380,7 +2494,7 @@ export interface ConsistencyReport {
  * cannot disagree about whether a solver exists.
  */
 export async function consistencyReport(model: Model, opts: ConsistencyReportOptions = {}): Promise<ConsistencyReport> {
-  const reading = pathValuesNested(model);
+  const reading = satisfiedReading(model);
   return asReported(reading, await consistencyRead(reading, askedOf(reading, opts)));
 }
 
@@ -3053,7 +3167,7 @@ export interface BoundsReport {
  * exists.
  */
 export async function boundsReport(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
-  const reading = pathValuesNested(model);
+  const reading = satisfiedReading(model);
   const asked = askedOf(reading, opts);
   const placed = { ...asked, measure: placedIn(reading, asked.measure), ...(asked.free === undefined ? {} : { free: [...asked.free].map((name) => placedIn(reading, name)) }) };
   try {

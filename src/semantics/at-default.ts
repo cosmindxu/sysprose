@@ -17,7 +17,8 @@ import { isDefinition, type ElementId, type ElementRecord, type Model } from '@c
 import { compareWrittenValues, defaultGivesWayIn, defaultGivesWaySomewhere, hasStatedValue, sharedDefinitions } from './defining-equation';
 import { footprintOf, type Obligation } from './obligations';
 import { effectiveNameOf } from './inheritance';
-import { unreadHere } from './path-values';
+import { unreadHere, writtenModel } from './path-values';
+import { isRequirementElement } from './requirement-clauses';
 import { linksToRequirement } from './requirement-links';
 
 /** One place that has another value than the default: the value it states, or `null` where a binding, an `assert` or a path gives it. */
@@ -126,15 +127,26 @@ export class DefaultsRestedOn {
     const defs = sharedDefinitions(this.model);
     const about = (id: ElementId, own: boolean): ElementRecord[] =>
       [...(own ? [this.model.get(id)] : []), ...this.model.ancestors(id)].filter((a): a is ElementRecord => a !== undefined && a.attrs.isLibrary !== true && defs.specialisersOf(a.id).length > 0);
-    // Read in a place: in that one, which may be a definition too, or in one.
-    if (row.instance) return about(defs.satisfaction(row.instance.contextId)?.satisfier.id ?? row.instance.contextId, true);
-    // What it is written in: the part definition, or the requirement with a number of its own that another says anew.
-    const types = this.model.get(row.element.id) ? about(row.element.id, false) : [];
+    // Read in a place: in that one, which may be a definition too, or in one. Else what it is written in: the part definition, or the
+    // requirement with a number of its own that another says anew.
+    const satisfier = row.instance && defs.satisfaction(row.instance.contextId)?.satisfier.id;
+    const types = row.instance ? about(satisfier ?? row.instance.contextId, true) : this.model.get(row.element.id) ? about(row.element.id, false) : [];
     // And the type of its subject, where nothing says which one of that type it is about.
-    const id = row.requirement?.id;
+    const id = satisfier === undefined ? this.withSubject(row) : undefined;
     const type = id === undefined ? undefined : defs.subjectTypeOf(id);
-    if (type && defs.subjectInstance(id!) === undefined && this.readsItsSubject(row) && !linksToRequirement(this.model, id!, SATISFY).some((l) => this.readsAsWritten(type, l))) types.push(type);
+    if (type && defs.subjectInstance(id!) === undefined && this.readsItsSubject(row) && !linksToRequirement(this.model, id!, SATISFY).some((l) => writtenModel(this.model).has(l.statement) && this.readsAsWritten(type, l))) types.push(type);
     return types;
+  }
+
+  /**
+   * The requirement that says what this row is about: the one it is asked in, `r` for a clause of `Cap` in `requirement r : Cap`, or
+   * where that names no subject the one around it.
+   */
+  private withSubject(row: Obligation): ElementId | undefined {
+    const id = row.instance === undefined ? row.requirement?.id : row.instance.contextId;
+    const has = (x: ElementRecord): boolean => sharedDefinitions(this.model).features(x.id).some((f) => f.attrs.requirementRole === 'subject');
+    const own = id === undefined ? undefined : this.model.get(id);
+    return own === undefined || !isRequirementElement(own) ? undefined : [own, ...this.model.ancestors(own.id)].find((a) => isRequirementElement(a) && has(a))?.id;
   }
 
   /** Does the requirement of this row name its subject at all? One that reads a certain part by name is about that part. */
@@ -144,13 +156,13 @@ export class DefaultsRestedOn {
   }
 
   private subjectNameOf(row: Obligation): string | undefined {
-    const subject = sharedDefinitions(this.model).features(row.requirement!.id).find((f) => f.attrs.requirementRole === 'subject');
+    const subject = sharedDefinitions(this.model).features(this.withSubject(row) ?? row.requirement!.id).find((f) => f.attrs.requirementRole === 'subject');
     return subject === undefined ? undefined : effectiveNameOf(this.model, subject);
   }
 
   /** The row, and the other relations of its requirement. */
   private saidBeside(row: Obligation): Obligation[] {
-    const id = row.requirement!.id;
+    const id = this.withSubject(row) ?? row.requirement!.id;
     return this.rows.filter((r) => r.element.id === row.element.id || r.requirement?.id === id || this.model.ancestors(r.element.id).some((a) => a.id === id));
   }
 

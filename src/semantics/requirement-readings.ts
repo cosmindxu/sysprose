@@ -17,6 +17,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Contract } from './contracts';
 import type { Obligation } from './obligations';
 import { clausesSaidBy, isRequirementElement, type Said } from './requirement-clauses';
+import { sharedDefinitions } from './defining-equation';
 import { generalizationsOf } from './inheritance';
 import type { DerivationMemo } from './units-eval';
 import { wholeContract } from './whole-contract';
@@ -39,6 +40,24 @@ export function requirementReadIn(model: Model, row: Obligation): ElementRecord 
 /** Does the requirement `id` say which thing it is about, by a value of its subject? */
 export function aboutOneNamed(model: Model, id: ElementId): boolean {
   return model.children(id).some((c) => c.attrs.requirementRole === 'subject' && c.attrs.value !== undefined);
+}
+
+const saidBySatisfy = new WeakMap<Model, { rev: number; of: ReadonlyMap<ElementId, readonly ElementRecord[]> }>();
+
+/**
+ * Each requirement that a `satisfy` names something for, with those: it is asked of what they name, and of nothing else ({@link
+ * ./asked-of}). `satisfy r;` in a package names nothing.
+ */
+export function satisfyNaming(model: Model): ReadonlyMap<ElementId, readonly ElementRecord[]> {
+  const hit = saidBySatisfy.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.of;
+  const of = new Map<ElementId, ElementRecord[]>();
+  for (const s of model.ofKind('Satisfy')) {
+    if (s.attrs.isLibrary === true || s.attrs.asked === true || s.attrs.ofEvery === true || ((s.source ?? []).length === 0 && s.attrs.sourceRef === undefined && s.attrs.sourceChain === undefined)) continue;
+    for (const r of s.target ?? []) of.set(r, [...(of.get(r) ?? []), s]);
+  }
+  saidBySatisfy.set(model, { rev: model.rev, of });
+  return of;
 }
 
 /** The requirements that are asked by those that specialise them, or by none. */
@@ -140,12 +159,19 @@ export function requirementReadings(model: Model, contracts: readonly Contract[]
 
   // What the worklist does not read in the requirement around, for it reads there as where it is written, or is not read.
   const memo: DerivationMemo = new Map();
+  const satisfies = satisfyNaming(model);
+  const definitions = sharedDefinitions(model);
+  /** Is `id` asked of parts that are named alone, and has the clause a row at each of these ({@link ./asked-of})? */
+  const isReadAtEach = (id: ElementId, clause: ElementId): boolean => {
+    const at = new Set((rowsOf.get(id) ?? []).flatMap((r) => (r.instance?.baseId === clause && model.get(r.instance.contextId)?.eClass === 'Satisfy' ? [definitions.subjectInstance(r.instance.contextId)?.instance] : [])));
+    return satisfies.get(id)?.every((x) => at.has(definitions.subjectInstance(x.id)?.instance)) === true;
+  };
   for (const [id, said] of inside) {
     if (general.has(id)) continue;
     const heir = (r: Obligation): boolean => r.instance === undefined || [id, ...generalizationsOf(model, id).map((g) => g.id)].includes(requirementReadIn(model, r)?.id ?? '');
     const has = (s: Said): boolean =>
       (rowsOf.get(id) ?? []).some((r) => (r.instance?.baseId ?? r.element.id) === s.clause.id && (s.refused !== undefined || (heir(r) && model.get(r.instance?.contextId ?? '')?.eClass !== 'Satisfy')) && (r.instance?.through ?? []).join(' ') === s.through.map((q) => q.id).join(' '));
-    const missing = said.filter((s) => !has(s));
+    const missing = said.filter((s) => !has(s) && !isReadAtEach(id, s.clause.id));
     if (missing.length === 0) continue;
     const whole = wholeContract(model, byId.get(id)!, memo, missing);
     for (const r of whole?.rows ?? []) add(id, r);

@@ -70,7 +70,7 @@ describe('the same model with the formulas written by hand', () => {
       requirement def R { subject v : Vehicle; require constraint { v.total <= v.engine.cap } } requirement r : R; satisfy r by car; satisfy R by van;`;
     const [called, byHand] = await Promise.all(['Plus(engine.mass)', 'engine.mass + (1 [kg])'].map((s) => askInstances(body(s, '100 [kg]', '300000 [g]'), body(s, '101 [kg]', '300000 [g]'))));
     expect(called).toEqual(byHand);
-    expect(called!.claims).toEqual(['P::R inconclusive', 'P::R in P::car proved', 'P::R in P::van refuted']);
+    expect(called!.claims).toEqual(['P::R in P::car proved', 'P::R in P::van refuted']);
   }, 60_000);
 
   it('judges the constraints of a definition whose instances give the values', async () => {

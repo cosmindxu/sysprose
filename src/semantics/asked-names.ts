@@ -129,6 +129,11 @@ export class Named {
     const { names } = this.stepsOf(row);
     return redefinedLine(this.model, id).some((g) => this.model.has(g) && names.has(effectiveNameOf(this.model, this.model.require(g)) ?? ''));
   }
+  /** The names a relation reads, as they are written, whether it is read or not. */
+  names(row: Obligation): string[] {
+    const node = row.node ?? parsed(row.expression);
+    return node === undefined ? [] : refsIn(node).map((n) => namesOf(n).map(spelled).join('.'));
+  }
   private stepsOf(row: Obligation): { names: ReadonlySet<string>; isFollowed: boolean } {
     const hit = this.steps.get(row);
     if (hit !== undefined) return hit;
@@ -151,10 +156,9 @@ export class Named {
   }
   /** What the whole of a name is of: the b of `k.b`. */
   follow(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
-    let at = this.start(steps, scope);
-    const from = at === undefined ? -1 : steps.indexOf(effectiveNameOf(this.model, at) ?? '');
-    if (from < 0) return undefined;
-    for (const step of steps.slice(from + 1)) at = at && effectiveFeatures(this.model, at.id).find((f) => effectiveNameOf(this.model, f) === step);
+    const from = this.begin(steps, scope);
+    let at = from?.el;
+    for (const step of from?.rest ?? []) at = at && effectiveFeatures(this.model, at.id).find((f) => effectiveNameOf(this.model, f) === step);
     return at;
   }
   private top(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
@@ -172,13 +176,17 @@ export class Named {
     return out;
   }
   start(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
+    return this.begin(steps, scope)?.el;
+  }
+  /** What a name begins with, by any name it has there, and the steps of the name from it on. */
+  begin(steps: readonly string[], scope: ElementId | null): { el: ElementRecord; rest: readonly string[] } | undefined {
     for (let i = 1; i <= steps.length; i++) {
       const name = steps.slice(0, i).map(spelled).join('::');
       const key = `${scope} ${name}`;
       if (!this.known.has(key)) this.known.set(key, resolveFullName(this.model, name, scope));
       const el = this.known.get(key);
       if (el === undefined) return undefined;
-      if (!isPackage(el)) return el;
+      if (!isPackage(el)) return { el, rest: steps.slice(i) };
     }
     return undefined;
   }

@@ -207,11 +207,11 @@ describe('a set with a requirement about one named thing', () => {
   const HI = 'part tank : E; requirement hi { subject e : E; require constraint { e.m >= 6.0 } }';
   const G = 'requirement def G { subject e : E; attribute top : Real default = 4.0; require constraint { e.m <= top } }';
   it.each([
-    ['of a definition, with a limit that conflicts', `${G} requirement g : G { subject e = tank; attribute :>> top = 5.0; }`],
-    ['of a definition, with one that does not', `${G} requirement g : G { subject e = tank; attribute :>> top = 10.0; }`],
-    ['of none', 'requirement g { subject e : E = tank; require constraint { e.m <= 4.0 } }'],
-  ])('is not told consistent, nor inconsistent: %s', async (_, g) => {
-    expect((await onE(`${HI} ${g}`)).outcome).toBe('inconclusive');
+    ['of a definition, with a limit that conflicts', `${G} requirement g : G { subject e = tank; attribute :>> top = 5.0; }`, 'inconsistent'],
+    ['of a definition, with one that does not', `${G} requirement g : G { subject e = tank; attribute :>> top = 10.0; }`, 'consistent'],
+    ['of none', 'requirement g { subject e : E = tank; require constraint { e.m <= 4.0 } }', 'inconsistent'],
+  ])('is asked of that one with what is asked of all: %s', async (_, g, outcome) => {
+    expect((await onE(`${HI} ${g}`)).outcome).toBe(outcome);
   });
 });
 

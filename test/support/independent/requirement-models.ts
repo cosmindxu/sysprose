@@ -189,6 +189,8 @@ export interface Ctx {
   keys: string[];
   /** Read of the requirement it is written in, on its own. */
   generic: boolean;
+  /** Asked there by a definition, which its requirements ask for. */
+  mayBeLeftOut?: boolean;
   truth: Truth;
   /** Where that, or an assumption, cannot be told: what it comes to over the values tried for the features that have none. */
   everywhere?: ReadonlySet<Truth>;
@@ -225,6 +227,18 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
     // A part that is one of those a `satisfy` is written in has it too.
     if (a.by.length === 0) for (const part of [s.owner!, ...ref.all((n) => n !== s.owner && n.ast.k === 'part' && s.owner!.ast.k === 'part' && ref.isA(n, s.owner!))].filter(fits)) apps.push({ req, part: { node: part, static: true }, keys: [qname(part)] });
     else { const part = ref.path(a.by, s.owner!, undefined); if (fits(part.node)) apps.push({ req, part, keys: [qname(part.node), `${pkg}::${a.by.join('::')}`] }); }
+  }
+  // A requirement says what each one of a type has to meet, unless something names whom it is about: with no `satisfy`, no value for
+  // its subject and no requirement around it, it is asked of each part of the model that is one, at the values that part has. What a
+  // definition says is asked by the requirements of it, where there are any: that it is asked of others as well is right, and need not be.
+  const each: { req: Node; part: Inst; keys: string[]; must: boolean }[] = [];
+  for (const req of reqs) {
+    const subject = ref.subjectOf(req);
+    if (subject === undefined || req.owner?.ast.k === 'req' || apps.some((a) => a.req === req)) continue;
+    const generals = ref.generals(subject);
+    if ([subject, ...generals].some((x) => x.ast.k === 'subject' && x.ast.bound !== undefined)) continue;
+    const must = !reqs.some((o) => o !== req && ref.isA(o, req));
+    for (const part of ref.all((n) => n.ast.k === 'part' && generals.every((t) => t.ast.k === 'subject' || ref.isA(n, t)))) each.push({ req, part: { node: part, static: true }, keys: [qname(part)], must });
   }
   const out: Ctx[] = [];
   const truthOf = (c: Clause, owner: Node, inst: Inst, assumes: { c: Clause; owner: Node; inst: Inst }[]): Told => {
@@ -301,12 +315,18 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
             // one it declares itself, with no value, is bound to nothing.
             if (!o.children.some((x) => x.ast.k === 'subject')) push({ node: o, parent: { node: r, bound: a.part }, bound: a.part }, a.keys, false, o, r);
           }
+          // Where the one around it is asked of each part, so is this: of the subject of that one.
+          if (!o.children.some((x) => x.ast.k === 'subject')) for (const a of each.filter((x) => x.req === r)) {
+            push({ node: o, parent: { node: r, bound: a.part }, bound: a.part }, a.keys, false, o, r);
+            if (!a.must) out.at(-1)!.mayBeLeftOut = true;
+          }
         }
         continue;
       }
       for (const r of readers) {
         push({ node: r }, r === o ? [] : [qname(r)], r === o, r);
         for (const a of apps.filter((x) => x.req === r)) push({ node: r, bound: a.part }, [...a.keys, qname(r)], false, r);
+        for (const a of each.filter((x) => x.req === r)) { push({ node: r, bound: a.part }, a.keys, false, r); if (!a.must) out.at(-1)!.mayBeLeftOut = true; }
       }
     }
   }

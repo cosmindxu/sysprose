@@ -911,7 +911,9 @@ function writeAgain(m: Model, { root, way }: Place): void {
     const f = featureNamed(m, at, effectiveNameOf(m, step) ?? '');
     if (f === undefined) return;
     const isLast = i === way.length - 1;
-    const said: Record<string, AttrValue> = isLast ? { value: statedBy(m, step)!.attrs.value!, isRef: true } : {};
+    // The end of a connection stays one: what it is connected to is no relation of its own.
+    const end: Record<string, AttrValue> = isLast && isConnectedEnd(step) ? { isEnd: true, defaultValue: true, connectedEnd: step.attrs.connectedEnd! } : {};
+    const said: Record<string, AttrValue> = isLast ? { value: statedBy(m, step)!.attrs.value!, isRef: true, ...end } : {};
     if (f.ownerId === at) {
       if (isLast && f.attrs.value === undefined) m.setAttrs(f.id, said);
       at = f.id;
