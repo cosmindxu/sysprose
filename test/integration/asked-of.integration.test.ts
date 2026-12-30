@@ -342,6 +342,33 @@ describe('what is asked of two parts that a relation joins', () => {
   }, 60_000);
 });
 
+describe('what is so of every one of a type is so of a part of it that is not read', () => {
+  // `satisfy … by S0::c` is about the c of every S0, and a binding in S says more of the c there: neither is read by itself.
+  const S0 = (c: string, inC = ''): string => `part def C { attribute y : Real; ${c} } part def S0 { attribute t : Real; part c : C ${inC === '' ? ';' : `{ ${inC} }`} } part def S :> S0 { bind t = c.y; } part s : S;`;
+  const LOW = 'requirement low { subject o : C; require constraint { o.y <= 1.0 } } satisfy low by S0::c;';
+  const FAR = 'requirement far { subject o : C; require constraint { o.y == 2.5 } } satisfy far by S0::c;';
+  const words = async (says: string): Promise<string[]> => [...new Set((await verifyModel(await load(says), { engine: 'smt' })).results.map((r) => r.claim))];
+  it('a proof, and that none can meet what is asked', async () => {
+    const zero = S0('assert constraint { y == 0.0 }');
+    expect(await words(`${zero} ${LOW}`)).toEqual(['proved']);
+    expect(await words(`${zero} ${FAR}`)).toEqual(['inconclusive']);
+    for (const withValues of [false, true]) {
+      const [group] = (await consistencyReport(await load(`${zero} ${LOW} ${FAR}`), { withValues })).groups;
+      expect(group!.outcome).toBe('inconsistent');
+      expect(group!.detail).toContain('no `C` at all meets it');
+    }
+  }, 60_000);
+  it.each([
+    ['its default, which S replaces', S0('').replace('y : Real;', 'y : Real default = 0.0;').replace('t : Real;', 't : Real = 5.0;').replace('bind t = c.y', 'bind c.y = t')],
+    ['an assertion that the part replaces', S0('assert constraint lim { y == 0.0 }', 'assert constraint :>> lim { y <= 9.0 }')],
+    // An X is no C, and what is asked of it is not told.
+    ['what a C is, where the part is none', `${S0('assert constraint { y == 0.0 }')} part def X { attribute y : Real; } part x : X; requirement other { subject o : C; require constraint { o.y <= 1.0 } } satisfy other by x;`],
+  ])('but not by %s', async (_name, zero) => {
+    expect(await words(`${zero} ${zero.includes('other') ? '' : LOW}`)).not.toContain('proved');
+    expect((await consistencyReport(await load(`${zero} ${zero.includes('other') ? 'satisfy far by x;' : ''} ${FAR}`), { withValues: true })).groups.map((g) => g.outcome)).not.toContain('inconsistent');
+  }, 60_000);
+});
+
 describe('what is not read of a requirement is not left out where it is asked of a part', () => {
   const F = 'part def F { attribute a : Real; attribute b : Real; } part p : F; part q : F;';
   const UNREAD = 'constraint { e.a.foo(3) == e.b }';

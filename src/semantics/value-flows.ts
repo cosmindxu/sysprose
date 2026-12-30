@@ -4,9 +4,10 @@
  * as an equality. Where the word is the same it is right either way; where it is not, it hangs on when it is asked, and the answer is
  * undecided and names the flow.
  */
-import type { Model } from '@core/index';
+import type { ElementRecord, Model } from '@core/index';
 import { itemFlowsOf, type ItemFlowInfo } from './connectors';
-import { effectiveQualifiedName, redefinedClosure } from './inheritance';
+import { isPackage, isType, spelled as spelledName } from './asked-names';
+import { effectiveNameOf, effectiveQualifiedName, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
 import { readingFrom } from './path-values';
 
@@ -26,19 +27,65 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
   if (memo === undefined || memo.rev !== model.rev) equalities.set(model, (memo = { rev: model.rev, readings: new Map() }));
   const key = only === undefined ? 'all' : only.map((f) => f.id).join(' ');
   if (memo.readings.has(key)) return memo.readings.get(key);
-  const flows = only ?? valueFlowsOf(model);
+  const every = only ?? valueFlowsOf(model);
+  // Asked of again, the flows of such a reading are said already.
+  const flows = every.some((f) => model.has(`${f.id}::equality`)) ? [] : every;
   const reading = flows.length === 0 ? undefined : readingFrom(model, (m) => {
     for (const f of flows) {
       const e = m.require(f.id);
       // As `bind b.u = a.y;` is held: what is given stands first, each end with what is said of it.
       const turned = Object.fromEntries(Object.entries(e.attrs).map(([k, v]) => [k.replace(/^(?:source|target)(?=[A-Z])/, (end) => (end === 'source' ? 'target' : 'source')), v]));
       m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: turned });
+      withoutDefault(m, e.ownerId, f.target);
     }
   });
   memo.readings.set(key, reading);
-  // Asked of again, the flows of the reading are said already.
-  if (reading !== undefined) equalities.set(reading, { rev: reading.rev, readings: new Map([['all', undefined]]) });
   return reading;
+}
+
+/**
+ * The reading `model` with each of `flows` as `assert constraint { b.u == a.y }` where it is written: read wherever that is, where a
+ * binding of what a type hands on is not. For the engines that prove alone, as it gives `u` no value. `overDefault`: some `u` has a
+ * `default`, which a binding replaces and an assertion contradicts: a design found is one all the same, and that there is none says
+ * nothing.
+ */
+function flowsAsserted(model: Model, flows: readonly ValueFlow[]): { reading: Model; overDefault: boolean } | undefined {
+  const said: { f: ValueFlow; expression: string }[] = [];
+  for (const f of flows) {
+    const { ownerId, attrs } = model.require(f.id);
+    const [from, to] = [pathTo(model, ownerId, f.source, attrs.sourceChain), pathTo(model, ownerId, f.target, attrs.targetChain)];
+    if (from === undefined || to === undefined) return undefined;
+    said.push({ f, expression: `${to} == ${from}` });
+  }
+  const reading = readingFrom(model, (m) => {
+    for (const { f, expression } of said) m.create('ConstraintUsage', { id: `${f.id}::equality`, ownerId: m.require(f.id).ownerId, attrs: { requirementRole: 'assert', declares: 'constraint', expression } });
+    for (const { f } of said) withoutDefault(m, m.require(f.id).ownerId, f.target);
+  });
+  // One that redefines what is given is given it too, and may say a default of its own.
+  const given = new Set(flows.flatMap((f) => [f.target, ...redefinedClosure(model, model.require(f.target)).map((g) => g.id)]));
+  const isGiven = (x: ElementRecord): boolean => given.has(x.id) || redefinedClosure(reading, x).some((g) => given.has(g.id));
+  return { reading, overDefault: reading.all().some((x) => x.attrs.defaultValue === true && x.attrs.isLibrary !== true && isGiven(x)) };
+}
+
+/** The path the feature `id` has from `ownerId`, as it is written there or by its names; `undefined` where one has none. */
+function pathTo(model: Model, ownerId: string | null, id: string, chain: unknown): string | undefined {
+  if (typeof chain === 'string') return chain;
+  const steps: string[] = [];
+  for (let at = model.get(id); at !== undefined && at.id !== ownerId; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
+    const name = effectiveNameOf(model, at);
+    if (name === undefined || isType(at)) return undefined;
+    steps.unshift(spelledName(name));
+    if (at.ownerId === ownerId) return steps.join('.');
+    // What a package holds is found by its name from anywhere in it.
+    if (at.ownerId !== null && isPackage(model.get(at.ownerId))) return [effectiveQualifiedName(model, at.ownerId), ...steps.slice(0, 1)].join('::') + steps.slice(1).map((x) => `.${x}`).join('');
+  }
+  return undefined;
+}
+
+/** What a flow of its own type is to is given in each of that type: its `default` is that of none, once the flow has carried. */
+function withoutDefault(m: Model, ownerId: string | null, target: string): void {
+  const { attrs, ownerId: holder } = m.require(target);
+  if (attrs.defaultValue === true && holder === ownerId) m.setAttrs(target, { value: undefined, defaultValue: undefined });
 }
 
 /** How many flows a composition took as equalities, for the line that counts them. */
@@ -70,9 +117,10 @@ const MAX_FLOW_SETS = 16;
 /**
  * Of the words that are other ones with every flow as an equality, those that are other ones with the flows alone that may have to do
  * with them. Two values that are stated and are not the same, joined by a flow somewhere else, leave no design at all as an equality,
- * and say nothing of what is asked here. `again`: whether a word is the same over a reading.
+ * and say nothing of what is asked here. `again`: whether a word is the same over a reading. `isOfNone`: does the word say that there is
+ * no design of some kind, by the values as they are stated?
  */
-export async function changedByFlows<T>(model: Model, changed: readonly T[], askedOf: (t: T) => FlowsAsked, again: (reading: Model) => Promise<(t: T) => boolean>): Promise<T[]> {
+export async function changedByFlows<T>(model: Model, changed: readonly T[], askedOf: (t: T) => FlowsAsked, again: (reading: Model) => Promise<(t: T) => boolean>, isOfNone: (t: T) => boolean): Promise<T[]> {
   const every = valueFlowsOf(model);
   const sets = new Map<string, { flows: ValueFlow[]; of: T[] }>();
   for (const t of changed) {
@@ -88,10 +136,14 @@ export async function changedByFlows<T>(model: Model, changed: readonly T[], ask
   let run = 0;
   for (const { flows, of } of sets.values()) {
     if (flows.length === 0) continue;
-    const reading = flows.length === every.length || ++run > MAX_FLOW_SETS ? undefined : flowsAsEqualities(model, flows);
-    if (reading === undefined) { out.push(...of); continue; }
-    const same = await again(reading);
-    out.push(...of.filter((t) => !same(t)));
+    if (++run > MAX_FLOW_SETS) { out.push(...of); continue; }
+    // With all of them as bindings it has been asked.
+    const bound = flows.length === every.length ? undefined : flowsAsEqualities(model, flows);
+    const same = bound === undefined ? () => false : await again(bound);
+    const open = of.filter((t) => !same(t));
+    const asserted = open.length === 0 ? undefined : flowsAsserted(model, flows);
+    const holds = asserted === undefined ? () => false : await again(asserted.reading);
+    out.push(...open.filter((t) => !holds(t) || (asserted!.overDefault && isOfNone(t))));
   }
   return out;
 }

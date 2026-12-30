@@ -166,8 +166,9 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
-import { askedReading, askedRows, withinBudget } from '../semantics/asked-of';
+import { askedOfAny, askedReading, askedRows, withinBudget } from '../semantics/asked-of';
 import { placeNamed, valueNamed } from '../semantics/asked-thing';
+import { satisfyNaming } from '../semantics/requirement-readings';
 import {
   METHOD_NOT_PERFORMED_CODE,
   VERDICT_CHANGED_CODE,
@@ -1680,22 +1681,43 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     })
   ).map((r) => (rows === stated || !asStated.has(r.clause.id) ? r : { ...r, obligationDigest: obligationDigest(asStated.get(r.clause.id)!) }));
 
+  const over = async (reading: Model, how = judge): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']>; words: readonly ObligationVerdict[] }> => {
+    const { model: released, rows: filed, free } = releasedRows(reading, worklistOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+    const its = released === reading ? filed : withinBudget(released, askedRows(released, filed));
+    const words = await how({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
+    return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])), words };
+  };
+  // What is asked of a part is not read where something else says more of it. What is proved of any one of the part's type, by what that
+  // says, is proved of it.
+  const rowOf = new Map(rows.map((r) => [r.element.id, r] as const));
+  const satisfied = satisfyNaming(model);
+  const unread = engine !== 'smt' ? [] : judged.flatMap((r, i) => {
+    const row = rowOf.get(r.clause.id);
+    return r.claim === 'inconclusive' && row !== undefined && row.encodable !== true && row.instance?.requirementId !== undefined && satisfied.has(row.instance.requirementId)
+      ? [{ i, base: row.instance.baseId, requirement: row.instance.requirementId }] : [];
+  });
+  const ofAny = unread.length === 0 ? undefined : askedOfAny(model, new Set(unread.map((x) => x.requirement)));
+  if (ofAny !== undefined) {
+    // A default is what a part may have otherwise: without one.
+    const isFixed = (r: Obligation): boolean => r.source !== 'feature-value' || model.get(valueRowOf(r))?.attrs.defaultValue !== true;
+    const any = new Map((await over(ofAny, (input) => judge({ ...input, rows: input.rows.filter(isFixed) }))).words.map((r) => [r.clause.id, r] as const));
+    for (const { i, base } of unread) {
+      const [r, its] = [judged[i]!, any.get(base)];
+      if (its?.claim !== 'proved' || !its.discharged || its.tautology) continue;
+      judged[i] = { ...its, requirement: r.requirement, shortId: r.shortId, clause: r.clause, obligationDigest: r.obligationDigest, detail: `it holds of any one of the type, and so of this part: ${its.detail}` };
+    }
+  }
+
   // A word that is another one with a flow between two values as an equality is none ({@link flowsAsEqualities}).
   const equal = judged.some((r) => r.claim !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
   if (equal !== undefined) {
-    const over = async (reading: Model): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']> }> => {
-      const { model: released, rows: filed, free } = releasedRows(reading, worklistOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
-      const its = released === reading ? filed : withinBudget(released, askedRows(released, filed));
-      const words = await judge({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
-      return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])) };
-    };
     const { rows: all, claims } = await over(equal);
     const askedOf = (r: ObligationVerdict): FlowsAsked => ({ all, rows: all.filter((x) => x.element.id === r.clause.id) });
     const changed = judged.filter((r) => r.claim !== 'inconclusive' && claims.get(r.clause.id) !== r.claim);
     const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
       const again = (await over(reading)).claims;
       return (r) => again.get(r.clause.id) === r.claim;
-    }));
+    }, (r) => r.claim !== 'refuted'));
     for (const [i, r] of judged.entries()) if (other.has(r)) judged[i] = undecidedBy(r, flowSentence(model, askedOf(r)));
   }
 

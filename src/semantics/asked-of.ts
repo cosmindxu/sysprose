@@ -25,7 +25,7 @@ import { MAX_INSTANCE_GOALS, sharedDefinitions } from './defining-equation';
 import { exprRef } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import type { Obligation } from './obligations';
-import { readingBeside, satisfiedReading } from './path-values';
+import { readingBeside, readingFrom, satisfiedReading } from './path-values';
 import { isOfKind, pathNames, promisesIn, type Promises, type WrittenPromise } from './promises';
 import { aboutOneNamed, satisfyNaming } from './requirement-readings';
 import { clausesSaidBy } from './requirement-clauses';
@@ -397,6 +397,8 @@ export interface AskedSets {
   of: readonly (readonly AskedTogether[] | undefined)[];
   /** By group, where it is asked as several: all that is asked of a named part, in one. A relation may join two of these parts. */
   joint: readonly (AskedTogether | undefined)[];
+  /** By group: is all of it asked of the same named parts, and so as it is written? */
+  same: readonly boolean[];
   /** Requirements of which it is not told who they are asked of: why. */
   untold: ReadonlyMap<ElementId, string>;
 }
@@ -408,7 +410,7 @@ export interface AskedSets {
 export function askedSets(model: Model, groups: readonly { typeId: ElementId | null | undefined; contracts: readonly Contract[] }[]): AskedSets {
   const byName = askedByName(model, true);
   const satisfies = satisfyNaming(model);
-  const none = { model, of: groups.map(() => undefined), joint: [], untold: new Map<ElementId, string>() };
+  const none = { model, of: groups.map(() => undefined), joint: [], same: [], untold: new Map<ElementId, string>() };
   const places = new Map(byName.places().map((p) => [JSON.stringify([p.holder.id, ...p.place]), p]));
   if (places.size === 0) return none;
   const contracts = contractsOf(model);
@@ -438,6 +440,7 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
     return id;
   };
   const joint: (AskedTogether | undefined)[] = groups.map(() => undefined);
+  const same = groups.map(() => false);
   const of = groups.map(({ typeId, contracts: members }, group): AskedTogether[] | undefined => {
     const ids = new Set(members.map((c) => c.id));
     const named = members.filter((c) => isNamed(c.id));
@@ -448,7 +451,7 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
     const asked = near.length > 0 || ofAny.length > 0 ? near : mine;
     // One set, asked as it is written: of the same parts, all of it, and of nobody else.
     if (asked.length === 0 && ofAny.length === 0) return undefined;
-    if (ofAny.length === 0 && asked.length === mine.length && asked.every((s) => named.every((c) => s.asked.includes(c.id)) && s.asked.every((id) => ids.has(id)))) return undefined;
+    if (ofAny.length === 0 && asked.length === mine.length && asked.every((s) => named.every((c) => s.asked.includes(c.id)) && s.asked.every((id) => ids.has(id)))) { same[group] = true; return undefined; }
     const sets = new Map<string, { requirements: Set<ElementId>; names: string[]; contexts: Set<ElementId> }>();
     for (const s of asked) {
       const requirements = [...new Set(asked === near ? s.asked : s.asked.filter((id) => ids.has(id)))].sort();
@@ -469,7 +472,25 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
     }
     return [...(ofAny.length === 0 ? [] : [{ requirements: new Set(ofAny.map((c) => c.id)) }]), ...[...sets.values()].map(({ requirements, names, contexts }) => ({ requirements, at: { names, contexts } }))];
   });
-  return { model: readingBeside(model, [...more.values()]), of, joint, untold };
+  return { model: readingBeside(model, [...more.values()]), of, joint, same, untold };
+}
+
+/**
+ * The reading `model` with the requirements `ids` asked of any one of their subject's type, as if no `satisfy` named a part for them. What
+ * can be met by none of a type, or is proved of each, is so of each part of it: a part adds to what its type says. `undefined` where an
+ * assertion is written that takes the place of another one, for then the part may say less; where one of them is said to be satisfied by
+ * something that is not of that type; and where none is said to be satisfied, or one names its subject itself.
+ */
+export function askedOfAny(model: Model, ids: ReadonlySet<ElementId>): Model | undefined {
+  const isAsserted = (e: ElementRecord | undefined): boolean => e !== undefined && e.attrs.isLibrary !== true && /^(?:Assert)?ConstraintUsage$/.test(e.eClass);
+  if (model.ofKind('Redefinition').some((r) => isAsserted(model.get(r.source?.[0] ?? r.ownerId ?? '')))) return undefined;
+  const named = model.ofKind('Satisfy').filter((s) => s.attrs.isLibrary !== true && (s.target ?? []).some((id) => ids.has(id)));
+  const isOfType = (s: ElementRecord): boolean => (s.target ?? []).every((id) => {
+    const [part, type] = [model.get(s.source?.[0] ?? ''), typeOfSubject(model, id)];
+    return !ids.has(id) || (part !== undefined && type !== undefined && conforms(model, part.id, type.id));
+  });
+  if (named.length === 0 || !named.every(isOfType) || [...ids].some((id) => model.get(id)?.eClass === 'RequirementUsage' && aboutOneNamed(model, id))) return undefined;
+  return readingFrom(model, (m) => { for (const s of named) m.remove(s.id); });
 }
 
 /**

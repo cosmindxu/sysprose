@@ -379,6 +379,28 @@ describe('a flow between two values', () => {
     expect(await consistent(`${FLOW} ${REST}`)).toEqual(['consistent']);
   }, 60_000);
 
+  it('one written in a type is an equality in each part of the type', async () => {
+    // y is what is asked, and x what it is given to: with x = y the same is met and the same is not. It was undecided: a binding of what a
+    // type hands on is not read in its parts.
+    const C = 'part def C { attribute y : Real; attribute x : Real; flow from y to x; } part def S { part c : C; part d : C; assert constraint { c.y == d.y } }';
+    const top = 'requirement top { subject s : S; require constraint { s.c.y >= 3.0 } } satisfy top by S;';
+    const both = 'requirement p1 { subject c : C; require constraint { c.y > 2.0 } } requirement p2 { subject c : C; require constraint { c.y <= 2.0 } } satisfy p1 by S::c; satisfy p2 by S::d;';
+    for (const atValues of [false, true]) {
+      expect(await consistent(`${C} ${top}`, atValues)).toEqual(['consistent']);
+      expect(await consistent(`${C} ${both}`, atValues)).toEqual(['inconsistent']);
+    }
+  }, 60_000);
+
+  it('a `default` it is given to is replaced, and contradicts nothing', async () => {
+    // At the default no x is 2 or more; once y has come it may be. Released there is one before and after.
+    const C = 'part def C { attribute y : Real; attribute x : Real default = 1.0; flow from y to x; } part c : C;';
+    const high = 'requirement high { subject o : C; require constraint { o.x >= 2.0 } }';
+    const low = 'requirement low { subject o : C; require constraint { o.x <= 2.0 } }';
+    expect(await consistent(`${C} ${high}`, true)).toEqual(['inconclusive']);
+    expect(await consistent(`${C} ${high}`)).toEqual(['consistent']);
+    expect((await asked(`${C} ${low}`)).low).toBe('inconclusive');
+  }, 60_000);
+
   it('`refine` says that it takes one as an equality', async () => {
     const parts = 'part def Src { out attribute v : Real; } part def Load { in attribute v : Real; } part def Sys { part s : Src; part l : Load; flow from s.v to l.v; }';
     const said = 'requirement top { subject y : Sys; require constraint { y.l.v <= 5.0 } } requirement src { subject x : Src; require constraint { x.v <= 4.0 } } satisfy top by Sys; satisfy src by Sys::s;';

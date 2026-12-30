@@ -100,7 +100,7 @@ import {
   type Refusal,
   type RefusalReason,
 } from './contracts';
-import { askedOfEach, askedOfSpare, askedRows, askedSets, requiredIn, type AskedTogether } from './asked-of';
+import { askedOfAny, askedOfEach, askedOfSpare, askedRows, askedSets, requiredIn, type AskedTogether } from './asked-of';
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
@@ -1093,17 +1093,18 @@ function distinctProseOnly(groups: readonly ConsistencyGroup[]): number {
 export async function checkConsistency(
   stated: Model,
   opts: ConsistencyOptions,
-  /** Of the parts of a type, are those only asked of which there has to be one? */
-  needed = false,
+  /** `needed`: of the parts of a type, those only are asked of which there has to be one. `among`: these requirements alone are asked, of any one of their type alone. */
+  { needed = false, among }: { needed?: boolean; among?: ReadonlySet<ElementId> } = {},
 ): Promise<ConsistencyResult> {
   const withValues = opts.withValues === true;
   // At the values of the model a requirement on every one of a type is asked of each at its own.
-  const model = withValues ? askedOfEach(stated, needed) : stated;
+  const model = withValues && among === undefined ? askedOfEach(stated, needed) : stated;
   const minimize = opts.minimize === true;
   const maxCore = opts.maxCore ?? DEFAULT_MAX_CORE;
   const timeoutMs = opts.timeoutMs;
   const prepared = prepare(model, withValues);
-  const { released, axiomUnits, axiomsRefused, axiomsRefusedReach, contracts } = prepared;
+  const { released, axiomUnits, axiomsRefused, axiomsRefusedReach } = prepared;
+  const contracts = among === undefined ? prepared.contracts : prepared.contracts.filter((c) => among.has(c.id));
   const groups = groupBySubject(model, contracts, opts.subjectId);
 
   // STEP 0, once per run: is the model's own axiom set satisfiable at all? A
@@ -1157,7 +1158,7 @@ export async function checkConsistency(
     return classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
   };
   const out: ConsistencyGroup[] = [];
-  for (const { group, sets, joint, untold } of askedOf(model, groups, prepared, withValues)) {
+  for (const { group, sets, joint, same, untold } of askedOf(model, groups, prepared, withValues)) {
     const inputOf = (set: AskedSet): JudgeInput => {
       const { contracts, asked, own, at } = set;
       if (!atValues.has(asked)) atValues.set(asked, readAtValues(asked, own.rows));
@@ -1185,13 +1186,26 @@ export async function checkConsistency(
     const judged = await judgeGroup(run, group.contracts, untold, sets.map(inputOf), joint && inputOf(joint));
     checks += judged.checks;
     out.push(judged);
+    // What is asked of a part is not read where something else says more of it. Where none of the type meets it, by what the type says,
+    // that part does not.
+    if (among !== undefined || judged.outcome !== 'inconclusive' || judged.refused.length === 0) continue;
+    for (const set of same ? sets : sets.filter((s) => s.at !== undefined)) {
+      const ids = new Set(set.contracts.flatMap((c) => [c.id, ...(model.has(c.id) ? generalizationsOf(model, c.id).map((g) => g.id) : [])]));
+      const any = askedOfAny(model, ids);
+      const again = any && await checkConsistency(any, opts, { needed: true, among: ids });
+      checks += again?.checks ?? 0;
+      const none = again?.groups.find((g) => g.subject?.typeId === group.subject?.typeId);
+      if (none?.outcome !== 'inconsistent' || none.core.some((c) => model.get(c.id.split('@')[0]!)?.attrs.defaultValue === true)) continue;
+      out[out.length - 1] = { ...none, requirements: judged.requirements, detail: `no \`${group.subject?.typeRef ?? ''}\` at all meets it: ${none.detail}` };
+      break;
+    }
   }
 
   const keyOf = (g: ConsistencyGroup): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
   // A set that holds, or does not, only while a flow has carried nothing: the same is asked with it as an equality.
   const equal = out.some((g) => g.outcome !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
   if (equal !== undefined) {
-    const others = await checkConsistency(equal, opts, true);
+    const others = await checkConsistency(equal, opts, { needed: true, among });
     checks += others.checks;
     const outcomes = new Map(others.groups.map((g) => [keyOf(g), g.outcome]));
     let all: readonly Obligation[] | undefined;
@@ -1202,11 +1216,11 @@ export async function checkConsistency(
     };
     const changed = out.filter((g) => g.outcome !== 'inconclusive' && outcomes.get(keyOf(g)) !== g.outcome);
     const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
-      const again = await checkConsistency(reading, opts, true);
+      const again = await checkConsistency(reading, opts, { needed: true, among });
       checks += again.checks;
       const its = new Map(again.groups.map((g) => [keyOf(g), g.outcome]));
       return (g) => its.get(keyOf(g)) === g.outcome;
-    }));
+    }, (g) => withValues && g.outcome === 'inconsistent'));
     for (const [i, g] of out.entries()) {
       if (!other.has(g)) continue;
       out[i] = undecided(g, flowSentence(model, askedOf(g)));
@@ -1218,7 +1232,7 @@ export async function checkConsistency(
   if (withValues && !needed) {
     const spareIn = (g: ConsistencyGroup): string[] => [...new Set(g.core.flatMap((c) => askedOfSpare(model, c.id) ?? []))].map((part) => `\`${effectiveQualifiedName(model, part.id)}\``);
     const broken = out.flatMap((g, i) => (g.outcome === 'inconsistent' && spareIn(g).length > 0 ? [i] : []));
-    const again = broken.length === 0 ? undefined : await checkConsistency(stated, opts, true);
+    const again = broken.length === 0 ? undefined : await checkConsistency(stated, opts, { needed: true, among });
     checks += again?.checks ?? 0;
     for (const i of broken) {
       const g = out[i]!;
@@ -1368,7 +1382,7 @@ interface AskedSet {
  *
  * What a `satisfy` names a part for is asked of that part, with what is asked of any one of its type, and read there ({@link askedSets}).
  */
-function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepared, withValues: boolean): { group: SubjectGroup; sets: AskedSet[]; joint?: AskedSet; untold: ReadonlyMap<ElementId, string> }[] {
+function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepared, withValues: boolean): { group: SubjectGroup; sets: AskedSet[]; joint?: AskedSet; same: boolean; untold: ReadonlyMap<ElementId, string> }[] {
   const readings = readOf(model, groups.map((g) => ({ requirements: g.contracts.map((c) => c.id), of: g.subject?.typeId })));
   const made = new Map<Model, Prepared>([[model, prepared]]);
   const preparedOf = (asked: Model): Prepared => {
@@ -1380,12 +1394,12 @@ function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepar
   return groups.map((group, i) => {
     const sets = split.of[i];
     const asWritten = (contracts: readonly Contract[]): AskedSet => ({ contracts, asked: readings[i]!, own: preparedOf(readings[i]!) });
-    if (sets === undefined) return { group, sets: [asWritten(group.contracts)], untold: split.untold };
+    if (sets === undefined) return { group, sets: [asWritten(group.contracts)], same: split.same[i] === true, untold: split.untold };
     // What a definition says is asked by the requirements of it: it is there with them.
     const listed = (ids: ReadonlySet<ElementId>): Contract[] => [...known.values()].filter((c) => ids.has(c.id) || (!ids.has(c.id) && [...ids].some((id) => model.has(id) && isOnlyAskedBy(model, id, c.id))));
     const asked = ({ requirements, at }: AskedTogether): AskedSet => (at === undefined ? asWritten(group.contracts.filter((c) => requirements.has(c.id))) : { contracts: listed(requirements), asked: split.model, own: preparedOf(split.model), at });
     const joint = split.joint[i];
-    return { group, untold: split.untold, sets: sets.map(asked), ...(joint === undefined ? {} : { joint: asked(joint) }) };
+    return { group, same: false, untold: split.untold, sets: sets.map(asked), ...(joint === undefined ? {} : { joint: asked(joint) }) };
   });
 }
 
