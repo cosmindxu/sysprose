@@ -369,18 +369,20 @@ type SentEffect = { sendPayload?: Expression; sendName?: string; sendVia?: strin
 /** The clause of a transition's effect that is an action written out. */
 type WrittenEffect = { effect?: string; effectType?: string; effectBody?: Body; isEffectAction?: boolean };
 
-/** The segments of a path the grammar gives apart, joined as written: `perform b2.act;` is b2's, `perform B::act;` B's. */
-function writtenPath(node: AstNode, segments: readonly string[]): string {
-  const text = node.$cstNode?.text ?? '';
-  let at = 0;
-  let out = '';
-  for (const [i, seg] of segments.entries()) {
-    const from = text.indexOf(seg, at);
-    if (i > 0) out += from >= 0 && text.slice(at, from).trim() === '.' ? '.' : '::';
-    out += seg;
-    at = (from >= 0 ? from : at) + seg.length;
-  }
-  return out;
+/**
+ * The path a statement is written with, whose first segment the grammar gives as its `name` and the others as its `chain`, joined
+ * as written: `perform b2.act;` is b2's, `perform B::act;` B's. What stands between two of them is taken from their places in the
+ * text: `s` is also in the word `assign`.
+ */
+function writtenPath(node: AstNode & { name?: string; chain: readonly string[] }): string {
+  const places = [GrammarUtils.findNodeForProperty(node.$cstNode, 'name'), ...GrammarUtils.findNodesForProperty(node.$cstNode, 'chain')];
+  const source = node.$cstNode?.root.fullText ?? '';
+  const joined = (i: number): string => {
+    const [before, here] = [places[i], places[i + 1]];
+    const between = before === undefined || here === undefined ? '' : source.slice(before.end, here.offset).replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, '');
+    return between.trim() === '.' ? '.' : '::';
+  };
+  return node.name! + node.chain.map((seg, i) => joined(i) + seg).join('');
 }
 
 /** A satisfier written as a feature chain: two or more segments, each a plain name or a single-quoted unrestricted name. */
@@ -3567,16 +3569,16 @@ class Mapper {
     const made = node.kind === 'send' && node.sendPayload?.$type === 'ConstructorExpr' ? node.sendPayload : undefined;
     // `assign counter.count := 0;` (§7.17.9) and `terminate a.b;` (§7.17.10): the same, the path kept as the name.
     const sentPath = (node.kind === 'send' || node.kind === 'assign' || node.kind === 'terminate') && node.name !== undefined && node.chain.length > 0
-      ? writtenPath(node, [node.name, ...node.chain]) : undefined;
+      ? writtenPath(node) : undefined;
     // `exhibit A::B :> C;` (SysML v2 §7.18.4): an exhibit state usage with no name; the qualified name after `exhibit` is its
     // exhibited state, read as the reference subsetting `::> A::B` (as `exhibit state x references A::B;`), then the written ones.
-    const exhibitedChain = node.kind === 'exhibit' && node.chain && node.chain.length > 0 ? writtenPath(node, [node.name!, ...node.chain]) : undefined;
+    const exhibitedChain = node.kind === 'exhibit' && node.chain && node.chain.length > 0 ? writtenPath(node) : undefined;
     // `perform x;` / `perform a.b;` (SysML v2 §7.17.6): no `action` keyword and no short name, so the written name is the
     // PERFORMED action, related to the usage by a reference subsetting (§7.17.6: "the performed action is related to the perform
     // action usage by a reference subsetting"); the usage itself carries no name, as `exhibit A::B;` above.
     // `include a.uc1;` (§7.25) names the use case it includes the same way, where the name is a path.
     const performedRef = (node.kind === 'perform' && !node.isAction || node.kind === 'include' && node.chain.length > 0) && node.shortName === undefined && node.name !== undefined
-      ? writtenPath(node, [node.name, ...node.chain]) : undefined;
+      ? writtenPath(node) : undefined;
     const eClass = BEHAVIOR_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { actionKind: node.kind };
     if (made !== undefined) attrs.payloadNew = made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true;
@@ -4262,7 +4264,7 @@ class Mapper {
       const rel = this.mapRequirementRelation(
         'Verify',
         // `verify spec.massRequirement;` (§7.24.2) names it by a path.
-        node.chain.length > 0 ? writtenPath(node, [node.name!, ...node.chain]) : node.name,
+        node.chain.length > 0 ? writtenPath(node) : node.name,
         undefined,
         node,
         ownerId,
@@ -4271,7 +4273,7 @@ class Mapper {
       // The reference reading is provisional until the name is resolved: only a
       // REQUIREMENT can be verified, and the clause reading is kept for anything
       // else (see `mayBindVerifyTarget`).
-      this.bareVerifyClauses.set(rel.id, node.chain.length > 0 ? writtenPath(node, [node.name!, ...node.chain]) : unquoteName(node.name) ?? '');
+      this.bareVerifyClauses.set(rel.id, node.chain.length > 0 ? writtenPath(node) : unquoteName(node.name) ?? '');
       return;
     }
     // `assert not constraint c { B }` states that B does NOT hold (`require not` and `assume not` are no published form,
@@ -4359,7 +4361,7 @@ class Mapper {
       this.mapRequirementClauseTail(node, el);
       return;
     }
-    const clausePath = node.chain.length > 0 && node.name !== undefined ? writtenPath(node, [node.name, ...node.chain]) : undefined;
+    const clausePath = node.chain.length > 0 && node.name !== undefined ? writtenPath(node) : undefined;
     // require / assume / assert constraint, actor, stakeholder, objective, frame
     const el = this.create('ConstraintUsage', {
       ownerId: ownerId ?? undefined,

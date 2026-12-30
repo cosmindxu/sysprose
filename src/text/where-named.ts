@@ -10,8 +10,7 @@ import { resolveDeclaredTypeName } from '@library/resolve';
 import { resolveFullName } from '@semantics/bind';
 import { NAME, partsOf, tokensOf } from '@semantics/expression-tokens';
 import { effectiveFeatures, effectiveNameOf } from '@semantics/inheritance';
-import { namesOf, namesSaid, saidIn, textsAt, written, type Held, type Said } from './names-said';
-import { headText, pathTo } from './serializer';
+import { endsNamed, hasEnds, namesOf, saidAtEnd, saidIn, textsAt, written, type Held, type Said } from './names-said';
 
 /** What a text is, by the attribute that holds it; of a relationship it is the relationship, of any other an `Expression`. */
 const KIND: Readonly<Record<string, string>> = {
@@ -62,17 +61,6 @@ const NAMES = new RegExp(NAME, 'g');
 const INDEX = new WeakMap<Model, Index>();
 const isWritten = (e: ElementRecord): boolean => e.attrs.isLibrary !== true && e.attrs.implicit !== true;
 
-const hasEnds = (e: ElementRecord): boolean => isRelationship(e.eClass) || e.source !== undefined || e.target !== undefined;
-
-/** The ends of the relationship `e` that are written as names: not what it stands on, nor what it holds. */
-function endsNamed(model: Model, e: ElementRecord): { end: 'source' | 'target'; id: ElementId }[] {
-  if (/^(?:Owning|Feature|Variant|Parameter|ResultExpression|ReturnParameter)Membership$/.test(e.eClass)) return [];
-  return (['source', 'target'] as const).flatMap((end) =>
-    e.attrs[`${end}Chain`] !== undefined || e.attrs[`${end}ByEnd`] !== undefined || (end === 'target' && e.attrs.chain !== undefined)
-      ? []
-      : (e[end] ?? []).filter((id) => id !== e.ownerId && model.get(id) !== undefined && model.get(id)!.ownerId !== e.id).map((id) => ({ end, id })));
-}
-
 function indexOf(model: Model): Index {
   const hit = INDEX.get(model);
   if (hit?.rev === model.rev) return hit;
@@ -94,8 +82,7 @@ function indexOf(model: Model): Index {
     if (el.attrs.isLibrary === true) continue;
     if (el.attrs.implicit === true) copies.push(el);
     if (el.attrs.implicit === true || (hasEnds(el) && el.ownerId !== null && !isWritten(model.require(el.ownerId)))) continue;
-    for (const held of textsAt(model, el, undefined, true)) {
-      if (held.field === 'source' || held.field === 'target') continue;
+    for (const held of textsAt(model, el, true)) {
       const place: Place = { holder: el, held };
       for (const m of held.text.match(NAMES) ?? []) file(m.startsWith("'") ? (unquoteName(m) ?? m) : m, place);
     }
@@ -126,19 +113,10 @@ function saidAt(model: Model, place: Place): Said[] {
     return (place.said = said);
   }
   const end = written(model, model.get(id!))?.id;
-  // In the head of a declaration a name is looked up from what the declaration stands in.
-  const declared = holder.ownerId !== null && [...(holder.source ?? []), ...(holder.target ?? [])].includes(holder.ownerId) ? model.get(holder.ownerId) : undefined;
-  const at = declared ?? holder;
-  let said: Said[] = [];
-  try {
-    const path = declared === undefined ? pathTo(model, id!, at.ownerId, at.id) : headText(model, holder, declared, id!);
-    if (!path.includes('«')) said = namesSaid(model, { scope: at.ownerId, self: at.id }, path);
-  } catch {
-    // No path reaches it, and Save says so; what it joins is known all the same.
-  }
-  if (said.length !== 1) said = [{ at: 0, parts: [effectiveNameOf(model, model.require(id!)) ?? ''], means: [end] }];
-  else said[0]!.means[said[0]!.means.length - 1] = end;
-  return (place.said = said);
+  const said = saidAtEnd(model, holder, id!) ?? { at: 0, parts: [effectiveNameOf(model, model.require(id!)) ?? ''], means: [end] };
+  // What it joins is known, whatever the path says.
+  said.means[said.means.length - 1] = end;
+  return (place.said = [said]);
 }
 
 /** What a reader knows `el` by, and beside it the requirement a condition of it is stated in. */
