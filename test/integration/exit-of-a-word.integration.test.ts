@@ -100,6 +100,40 @@ describe('an assertion that nothing gives a body limits nothing', () => {
   ]);
 });
 
+/** What else D has, beside the m that is asked about, may be such that there is no D. */
+describe('a value that nobody reads limits nothing, and one that may be read does', () => {
+  const asks = { bounds: ['P::d.m'] };
+  const asked = (more: string, before = ''): string => `private import ShapeItems::*; private import SI::*; ${before} part def D { attribute m : Real; ${more} } part d : D; requirement r { subject s : D; require constraint { s.m <= 5.0 } } satisfy r by d;`;
+  const FREE = ['consistency: consistent D', 'at values: consistent D', 'bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: optimum max 5'];
+  const BOX = 'item b : Box { :>> length = 5.0 [mm]; }';
+  const E = 'part def E { attribute w : Real; } part e1 : E { :>> w = 5.0; }';
+  const SMALL = `${E} part def Small :> E { assert constraint { w <= 1.0 } }`;
+  each([
+    ['of a feature of the library', asked(BOX), FREE, asks],
+    ['one that another such one reads', asked('item b : Box { :>> length = 5.0 [mm]; :>> width = length * 2.0; }'), FREE, asks],
+    ['in the metadata of the part', asked('metadata Risk { p = 0.3; }', 'metadata def Risk { attribute p : Real; }'), FREE, asks],
+    ['a text that another text is', asked('attribute n : String = "a"; attribute k : String = n;'), FREE, asks],
+    ['but where an assertion reads it', asked(`${BOX} assert constraint { b.length <= 3.0 [mm] }`), [], asks],
+    ['or a value that an assertion reads', asked(`${BOX} attribute l : ISQ::LengthValue = b.length; assert constraint { l <= 3.0 [mm] }`), [], asks],
+    ['or a binding gives it another', asked(`${BOX} attribute q : ISQ::LengthValue = 3.0 [mm]; bind q = b.length;`), [], asks],
+    ['or a requirement asks for it', asked(BOX).replace('require', 'require constraint { s.b.length <= 3.0 [mm] } require'), [], asks],
+    ['where the library has no such feature', asked('item b : Box { :>> lenght = 5.0 [mm]; }'), [], asks],
+    ['where the type is not there', asked('item b : Crate { :>> length = 5.0 [mm]; }'), [], asks],
+    ['where its name is not there', asked('item b : Box { :>> length = nowhere; }'), [], asks],
+    ['where it is no length', asked('item b : Box { :>> length = 5.0 [kg]; }'), [], asks],
+    ['where a flow gives it another', asked(`${BOX} out attribute q : ISQ::LengthValue = 3.0 [mm]; flow q to b.length;`), [], asks],
+    ['where it may have none', asked('attribute z : Real; item b : Box { :>> length = 5.0 [mm] / z; }'), [], asks],
+  ]);
+  each([
+    ['a part that is another', asked('ref part e : E = e1;', E), FREE, asks],
+    ['and is of a narrower type then', asked('ref part e : Small = e1;', SMALL), [], asks],
+    ['said without the word `part`', asked('ref e : Small = e1;', SMALL), [], asks],
+    ['of one that is in the same part', asked('part e2 : E { :>> w = 5.0; } ref part e : Small = e2;', SMALL), [], asks],
+    ['and without the word `part`', asked('part e2 : E { :>> w = 5.0; } ref e : Small = e2;', SMALL), [], asks],
+    ['one of no narrower type', asked('ref e : E = e1;', SMALL), FREE, asks],
+  ]);
+});
+
 /** K says what it reads by what its parameters are given, and by its own body. The A of the question is any A, so b too. */
 describe('an assertion whose body is that of its definition is about what is given to it, and what the definition reads', () => {
   const W = 'private import NumericalFunctions::sum; part def W { attribute m : Real; } constraint def K { in u : Real; in v : Real; u >= v } part def A { attribute y : Real; }';

@@ -28,6 +28,7 @@ import { constantText, sharedDefinitions } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Apart } from './asked-back';
+import { hasNoBody, idleValues, isInMetadata } from './limits-nothing';
 import type { Obligation } from './obligations';
 import { AGAIN, referencesFollowed } from './one-thing';
 import { writtenContext, writtenModel } from './path-values';
@@ -1371,36 +1372,30 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
     for (const x of notReached(bears, read, new Set(), new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
       const statement = model.get(x);
       // What a step assigns is no value of the design, which is asked at the values it starts with.
-      if (statement === undefined || out.has(x) || statement.eClass === 'AssignmentActionUsage' || limitsNothing(model, statement)) continue;
+      if (statement === undefined || out.has(x) || statement.eClass === 'AssignmentActionUsage' || hasNoBody(model, statement) || isInMetadata(model, statement)) continue;
       // The same number said of it twice is read once.
       if ([...bears.said.values()].some((said) => said.some((s) => s.id === x && s.value !== undefined && said.some((o) => o.value !== undefined && o.to[0] === s.to[0] && read.has(o.id) && sameNumber(o.value, s.value!))))) continue;
       const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
       out.set(x, { statement, of: [...new Set(ends.map(lineOfKey))], isRefused: named.has(x), why: `${model.qualifiedName(x) || x} ${filed.has(x) ? 'is not read there' : 'has no row'}` });
     }
+    const dropped = new Set<ElementId>();
+    const drop = (x: ElementId): void => { dropped.add(x); out.delete(x); };
     // Nor does a text, `mode : String = "auto"`, that nothing else gives a value to: what reads it is told of by itself.
     const gives = [...bears.said.values()].flat().filter((s) => s.value !== undefined || (model.has(s.id) && (isBindingEdge(model.require(s.id)) || LINKS.test(model.require(s.id).eClass))));
-    for (const [x, { statement }] of out) if (isText(statement) && !gives.some((s) => s.id !== x && s.to.some((to) => lineOfKey(to) === things.lineOf(x)))) out.delete(x);
+    for (const [x, { statement }] of out) if (isText(statement) && !gives.some((s) => s.id !== x && s.to.some((to) => lineOfKey(to) === things.lineOf(x)))) drop(x);
     // A value that is worked out, or a default, and that nothing else reads limits nothing: `attribute ok : Boolean = levelOk;` with no word on `ok`.
     const readers = new Map<string, ElementId[]>();
     for (const said of bears.said.values()) for (const s of said) if (s.id !== '') for (const to of s.value === undefined ? s.to : s.to.slice(1)) push(readers, lineOfKey(to), s.id);
-    for (const [x, { statement }] of out) if ((isWorkedOut(model, statement) || statement.attrs.defaultValue === true) && (readers.get(things.lineOf(x)) ?? []).length === 0) out.delete(x);
+    for (const [x, { statement }] of out) if ((isWorkedOut(model, statement) || statement.attrs.defaultValue === true) && (readers.get(things.lineOf(x)) ?? []).length === 0) drop(x);
+    // And a value whose type takes any, where all who read it are such ones again. What a requirement reads is no fact, and reads it.
+    for (const r of rows) for (const v of r.vars) push(readers, things.lineOf(written(v.featureId)), written(baseOf(r)));
+    const line = (f: ElementRecord): string => things.lineOf(f.id);
+    for (const x of idleValues(model, [...out.values()].map((u) => u.statement), {
+      of: (f) => readers.get(line(f)) ?? [],
+      isGivenElse: (f) => gives.some((s) => s.id !== f.id && (s.value === undefined ? s.to : s.to.slice(0, 1)).some((to) => lineOfKey(to) === line(f))),
+    }, dropped)) out.delete(x);
   }
   return [...out.values()];
-}
-
-/**
- * Is `c` an assertion that has no body, nor has anything it is one of: `assert constraint k : Rule { in cap = m; }` of a
- * `constraint def Rule { in cap : Real; }`? Then nothing says when it holds, and it limits nothing. What it says in words does not either.
- * One in another language, `rep language "ocl"`, is a body that is not read.
- */
-function limitsNothing(model: Model, c: ElementRecord): boolean {
-  if (c.eClass !== 'ConstraintUsage' || c.attrs.refers === true) return false;
-  const all = [c, ...generalizationsOf(model, c.id)];
-  const isOpen = (p: ElementRecord): boolean => p.attrs.direction === 'in' && p.attrs.multiplicity === undefined && restrictedDomainOf(model, p.id) === undefined && sortOf(model, p.id) !== 'Int';
-  const saysNothing = (k: ElementRecord, of: ElementRecord): boolean => k.eClass === 'Documentation' || k.eClass === 'Comment' || k.eClass === 'FeatureTyping' || k.eClass === 'Subclassification' || (isOpen(k) && (of === c || !isValue(k)));
-  // A type or a general that is not there is in its attributes, by its name.
-  const isPlain = (x: ElementRecord): boolean => Object.keys(x.attrs).every((k) => k === 'requirementRole' || k === 'declares' || k === 'lineComments');
-  return all.every((x) => SAYS.test(x.eClass) && isPlain(x) && model.children(x.id).every((k) => saysNothing(k, x)));
 }
 
 /** Is it given a text? */
