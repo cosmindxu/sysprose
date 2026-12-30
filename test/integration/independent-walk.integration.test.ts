@@ -1,6 +1,6 @@
 /** What the walk of a random state machine calls unreachable or dead, against every run of the machine. */
 import { it } from 'vitest';
-import { compareBeside, compareGivenAnew, compareRegions, compareUnknownGuards, compareWaits, compareWalk } from '../support/compared/behaviour-answers';
+import { compareBeside, compareGivenAnew, compareRegions, compareUnknownGuards, compareWaitRuns, compareWaits, compareWalk } from '../support/compared/behaviour-answers';
 import { holdTo } from '../support/compared/held-to';
 
 it('no run stands in a state called unreachable or takes a transition called dead', async () => {
@@ -35,4 +35,8 @@ it('and what a row says where other parts give its values anew holds for all of 
 
 it('and it says yes of a machine that waits only where some run in time comes to every state and takes every transition', async () => {
   await holdTo('walk', 300, compareWaits, { comparisons: 900, definite: 880 });
+}, 180_000);
+
+it('and every run shows each step at the time the text gives it, and says when it goes on', async () => {
+  await holdTo('walk', 300, compareWaitRuns, { comparisons: 900, definite: 900 });
 }, 180_000);

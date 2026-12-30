@@ -11,7 +11,10 @@ import { Draw } from './draw';
 
 interface State { name: string; kids: State[]; parent?: State }
 interface Step { name: string; from: State; to: State; after?: number; on?: string; iff?: number; set?: number }
-export interface WaitMachine { text: string; states: string[]; steps: string[]; /** Those some run stands in, or takes. */ reached: Set<string> }
+export interface WaitMachine { text: string; states: string[]; steps: string[]; /** Those some run stands in, or takes. */ reached: Set<string>; follow: (seen: readonly Seen[], next: number | undefined) => string | undefined }
+
+/** What a run shows at one time: the innermost state, `q`, and what was taken there, in order. */
+export interface Seen { clock: number; event: string | null; state: string; q: number; taken: string[] }
 
 export function drawWaits(seed: number): WaitMachine {
   const d = new Draw(seed * 6301 + 7);
@@ -78,5 +81,40 @@ export function drawWaits(seed: number): WaitMachine {
     // A wait whose guard is false in its last second is over with nothing taken.
     if (!due.some(holds)) open.push({ q: n.q, at: n.at.map((a) => ({ s: a.s, age: Math.min(a.age + 1, 8) })) });
   }
-  return { text, states: all.map((s) => s.name), steps: steps.map((t) => t.name), reached };
+  /**
+   * Is `seen` a run of the machine, each step at its time, and is `next` when the first wait still open is over? What it does otherwise,
+   * else `undefined`. Of the orders the text leaves open every one is followed.
+   */
+  const follow = (seen: readonly Seen[], next: number | undefined): string | undefined => {
+    const wait = (n: Now): number => Math.min(...n.at.flatMap((a) => steps.filter((t) => t.from === a.s && t.after !== undefined && t.after > a.age).map((t) => t.after! - a.age)));
+    let now: Now[] = [{ at: enter(top[0]!).map((s) => ({ s, age: 0 })), q: 0 }];
+    let clock = 0;
+    for (const [i, s] of seen.entries()) {
+      const passed = s.clock - clock;
+      if (i > 0 && s.event === null && passed <= 0) return `step ${i}: no time passes`;
+      if (now.every((n) => wait(n) < passed)) return `step ${i}: the clock goes to ${s.clock}, past a wait that is over at ${clock + Math.min(...now.map(wait))}`;
+      let some: { n: Now; taken: string[] }[] = now.filter((n) => wait(n) >= passed).map((n) => ({ n: { q: n.q, at: n.at.map((a) => ({ s: a.s, age: a.age + passed })) }, taken: [] }));
+      if (s.event !== null)
+        some = some.flatMap(({ n }) => {
+          const by = [...n.at].reverse().map((a) => steps.filter((t) => t.from === a.s && t.on === s.event && (t.iff === undefined || t.iff === n.q))).find((ts) => ts.length > 0);
+          return by === undefined ? [{ n, taken: [] }] : by.map((t) => ({ n: take(n, t), taken: [t.name] }));
+        });
+      else if (i > 0) {
+        const rest: typeof some = [];
+        for (let one = some.pop(); one !== undefined; one = some.pop()) {
+          const due = one.n.at.flatMap((a) => steps.filter((t) => t.from === a.s && t.after === a.age && (t.iff === undefined || t.iff === one!.n.q)));
+          if (due.length === 0) rest.push(one);
+          for (const t of due) some.push({ n: take(one.n, t), taken: [...one.taken, t.name] });
+        }
+        some = rest;
+      }
+      const like = some.filter(({ n, taken }) => n.at.at(-1)!.s.name === s.state && n.q === s.q && taken.join() === s.taken.join());
+      if (like.length === 0) return `step ${i} at ${s.clock}: ${s.state} q=${s.q} by [${s.taken.join()}]; the text gives ${some.map(({ n, taken }) => `${n.at.at(-1)!.s.name} q=${n.q} by [${taken.join()}]`).join(' or ')}`;
+      now = like.map(({ n }) => n);
+      clock = s.clock;
+    }
+    const open = now.map((n) => clock + wait(n));
+    return open.some((t) => (next === undefined ? t === Infinity : t === next)) ? undefined : `ends with the next wait over at ${next}; the text gives ${open.join(' or ')}`;
+  };
+  return { text, follow, states: all.map((s) => s.name), steps: steps.map((t) => t.name), reached };
 }

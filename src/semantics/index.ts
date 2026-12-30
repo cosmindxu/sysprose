@@ -100,6 +100,8 @@ export {
   type StateFire,
   type PerformedAction,
   type RunStateOptions,
+  REPORTED_WAITS,
+  waitsLeftSentence,
   type StateRunResult,
   type TimedStep,
   type StateStep,
