@@ -13,21 +13,27 @@ import { propagateValues } from '../../../src/semantics/connectors';
 import { evaluateFeatureValue } from '../../../src/semantics/evaluate-model';
 import { evaluateModel, runActionFlow, runStateMachine } from '../../../src/semantics/execute';
 import { checkConstraintsNumeric, evaluateMoEs, solve } from '../../../src/semantics/solver';
-import { drawEnds, type EndAsk, type EndModel } from '../independent/end-models';
-import { Tally, loaded, packageOf, type Compared, type Seeds } from './compared';
+import { drawEnds, type EndAsk } from '../independent/end-models';
+import { Tally, loaded, packageOf, type Area, type Compared, type Loaded, type Seeds } from './compared';
 
-/** The questions in the text: each number as a value and as a relation, and one of them as the guard of a machine and the `if` of an action. */
-function asking({ asks }: EndModel, seed: number): string {
+/** The questions in the text: each number as a value and as a relation (one that is met by no solving for it where there is none), and one of them as the guard of a machine and the `if` of an action. */
+function asking({ asks }: { asks: readonly { path: string; is?: number }[] }, seed: number): string {
   const { path, is = 0 } = asks[seed % asks.length]!;
-  return `part asks { ${asks.map((a, i) => `attribute a${i} : Real = ${a.path}; constraint k${i} { ${a.path} == ${a.is ?? 0} }`).join(' ')}
+  return `part asks { ${asks.map((a, i) => `attribute a${i} : Real = ${a.path}; constraint k${i} { ${a.path} ${a.is === undefined ? '>= 0' : `== ${a.is}`} }`).join(' ')}
     action ac { attribute got : Integer := 0; first start; then if ${path} == ${is} { assign got := 1; } else { assign got := 2; } then done; }
     exhibit state st { entry; then off; state off; state yes; state no; transition first off accept go if ${path} == ${is} then yes; transition first off accept go if ${path} != ${is} then no; } }`;
 }
 
-export async function compareEnds(seeds: Seeds): Promise<Compared> {
-  const tally = new Tally('ends of a definition');
-  const draw = (seed: number): EndModel => { const m = drawEnds(seed); return { ...m, text: `${m.text}\n${asking(m, seed)}` }; };
-  for await (const { model, drawn, idOf } of loaded(seeds, 12, draw, tally)) {
+export const compareEnds = (seeds: Seeds): Promise<Compared> => compareNumbers('ends of a definition', seeds, drawEnds);
+
+/** A question of {@link compareNumbers}: only an end is held to the value at its port. */
+type Ask = Omit<EndAsk, 'through'> & { through: string };
+
+export async function compareNumbers<T extends { text: string; asks: Ask[] }>(area: Area, seeds: Seeds, drawn: (seed: number) => T | undefined, more?: (group: Loaded<T>, tally: Tally) => Promise<void>): Promise<Compared> {
+  const tally = new Tally(area);
+  const draw = (seed: number): T | undefined => { const m = drawn(seed); return m && { ...m, text: `${m.text}\n${asking(m, seed)}` }; };
+  for await (const group of loaded(seeds, 12, draw, tally)) {
+    const { model, drawn, idOf } = group;
     const api = new ModelApi(model);
     const measured = model.clone();
     for (const [seed, { asks }] of drawn) for (const i of asks.keys()) measured.setAttrs(idOf(`${packageOf(seed)}::asks::a${i}`), { isMoe: true });
@@ -39,7 +45,7 @@ export async function compareEnds(seeds: Seeds): Promise<Compared> {
       const p = `${packageOf(seed)}::asks`;
       const start = new Map(fmiVariablesOf(model, idOf(p)).filter((v) => !v.startDefaulted && !v.startWithheld && v.start !== undefined).map((v) => [v.featureId, Number(v.start)]));
       const own = (id: ElementId): unknown => { const v = evaluateFeatureValue(model, id); return 'value' in v ? v.value : undefined; };
-      const wrong = (kind: string, ask: EndAsk, detail: string): void => tally.wrong(seed, kind, `${ask.path}: ${detail}; the text has ${ask.is ?? 'no one number'} there`, m.text);
+      const wrong = (kind: string, ask: Ask, detail: string): void => tally.wrong(seed, kind, `${ask.path}: ${detail}; the text has ${ask.is ?? 'no one number'} there`, m.text);
       const numbersOf = (i: number): Record<string, unknown> => {
         const a = idOf(`${p}::a${i}`);
         return { value: own(a), table: table.get(a), 'evaluated model': values.get(a), solver: solved.get(a), measure: moes.get(a), panel: api.evaluateQuantity(a)?.magnitude, fmi: start.get(a) };
@@ -74,6 +80,7 @@ export async function compareEnds(seeds: Seeds): Promise<Compared> {
         if (no || (yes && ask.is === undefined)) wrong('A WAY THE THING DOES NOT TAKE', ask, `the ${where} takes the one of ${yes ? 'equal' : 'not equal'}`);
       }
     }
+    await more?.(group, tally);
   }
   return tally.result;
 }

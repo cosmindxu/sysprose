@@ -1603,12 +1603,10 @@ describe('a value read where its inputs are changed is that context’s own, and
     };
     const p50 = 'part :>> p1 { attribute :>> load = 50.0; }';
     // Each resolved to a feature read at W's own values, or to T0's own load, and was bounded "1 exactly" where
-    // w's is 50: the subject of W's q (`w.q.s.load`), W's sub's outward `r = p1` under a value (`w.sub.m`), and
-    // w's `ref part :>> r;` over W's `r = x`. Every row that reads it abstains; the bound too.
+    // w's is 50: the subject of W's q (`w.q.s.load`) and W's sub's outward `r = p1` under a value (`w.sub.m`). Every row that reads it abstains; the bound too.
     for (const [name, text, measure, said] of [
       ['SB', `package SB { ${T0} requirement def RF { subject s : T0; } part def W { part p1 : T0; requirement q : RF { subject s = p1; } } part w : W { ${p50} } }`, 'w.q.s.load', '`subject s = p1` in SB::W::q'],
       ['RO', `package RO { ${T0} part def W { part p1 : T0; part sub { ref part r : T0 = p1; attribute m : ScalarValues::Real = r.load; } } part w : W { ${p50} } }`, 'w.sub.m', '`r = p1` in RO::W::sub'],
-      ['VL', `package VL { ${T0} part def W { part x : T0 { attribute :>> load = 50.0; } ref part r : T0 = x; } part w : W { ref part :>> r; } }`, 'w.r.load', '`r` in VL::w redefines VL::W::r'],
       // An asserted equation that reads through either gives what else it names that value (decision 14): W's `x ==
       // p2.load`, a package's `y == w.p2.load` and W's sub's `x == r.load` were bounded at 1 exactly, where it is 50.
       ['AX', `package AX { ${T0} part def W { part p1 : T0; part p2 :> p1; attribute x : ScalarValues::Real; assert constraint ax { x == p2.load } } part w : W { ${p50} } }`, 'w.x', '`p2` in AX::W subsets `p1`, which AX::w reads otherwise'],
@@ -1622,6 +1620,10 @@ describe('a value read where its inputs are changed is that context’s own, and
       // Named by the path asked, not by the definition's shared feature the spelling resolves to (`SA7::T0::load`).
       expect(detail, name).toContain(`no max of \`${measure}\` is claimed`);
     }
+    // w's `ref part :>> r;` is W's `r = x`, whose load is 50: its own load is left unread, and says of which it is one.
+    const [vl, exitOfVl, whyVl] = await bound(`package VL { ${T0} part def W { part x : T0 { attribute :>> load = 50.0; } ref part r : T0 = x; } part w : W { ref part :>> r; } }`, 'VL', 'w.r.load');
+    expect([vl, exitOfVl]).toEqual([[['inconclusive', 'verification/unsupported-construct', null]], 2]);
+    expect(whyVl).toContain('`r` is `x`, and `x` gives its `load` a value of its own in place of the default it has, which this tool does not carry to `r`');
     // Where no instance reads p1 otherwise, the reference reads as written: bounded at W's p1's 1.
     const same = `package RS { ${T0} part def W { part p1 : T0; part sub { ref part r : T0 = p1; } } part w : W; }`;
     expect((await bound(same, 'RS', 'w.sub.r.load')).slice(0, 2)).toEqual([[['optimum', null, 1]], 0]);
@@ -6382,7 +6384,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part v : Q2 { attribute :>> M; bind p.load = M; }
         constraint vp { v.p.load == 2.0 }
       }`, {
-      'MI7C::vp': ['?/?/t/?', '?'],
+      'MI7C::vp': ['?/?/?/?', '?'],
       'MI7C::w::d': ['T/T/T/T', 'T'],
     }),
     // Where the most specific feature would make TWO of a usage's features one, each keeps the feature its name finds,
@@ -13229,6 +13231,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { w.sub.r.load <= 5.0 }
       }`, {
       'COWN2::W::sub::c': ['?/?/?/?', 'T'],
+      'COWN2::W::sub::c in COWN2::w::sub': ['?/?/?/?', 'F'],
       'COWN2::k': ['?/?/?/?', 'F'],
     }),
     'ref-outward-same': probe(`package COWN0 {
@@ -13267,6 +13270,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'X17NB::P::c': ['T/T/T/T', 'T'],
       'X17NB::P::c in X17NB::Q::p': ['?/?/?/?', 'T'],
+      'X17NB::P::c in X17NB::q2::p': ['?/?/?/?', 'F'],
     }),
     // The same shapes read through a value or a binding (the review of per-instance-rest S1): each was T on all
     // four surfaces where w breaks the relation. A requirement that reads its satisfier through a feature of its
@@ -13396,8 +13400,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { w.m <= 5.0 }
       }`, {
       'RBB4K::W::pF': ['?/?/?/?', '?'],
-      'RBB4K::W::pF in RBB4K::w': ['?/?/?/?', '?'],
-      'RBB4K::k': ['?/?/?/?', 'F'],
+      'RBB4K::W::pF in RBB4K::w': ['F/F/F/F', 'F'],
+      'RBB4K::k': ['F/F/F/F', 'F'],
     }),
     // A value or a binding over COWN2's outward `r = p1` read W's own p1 (1) for every W, where w's is 50 (RC7's
     // `sub.m` over sub's `m = r.load`, RC7B's `m = sub.r.load`): the taint stopped at the reference. It reaches
@@ -13417,6 +13421,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { ${read} <= 5.0 }
       }`, {
           [`${pkg}::W::c`]: ['?/?/?/?', 'T'],
+          [`${pkg}::W::c in ${pkg}::w`]: ['?/?/?/?', 'F'],
           [`${pkg}::k`]: ['?/?/?/?', 'F'],
         }),
       ]),
@@ -13835,6 +13840,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint kR { ${read} >= 5.0 }
       }`, at === undefined ? {
           [`${pkg}::${c}`]: ['?/?/?/?', 'T'],
+          ...(pkg === 'SA7C' ? { [`${pkg}::${c} in ${pkg}::w`]: ['?/?/?/?', 'F'] } : {}),
           [`${pkg}::k`]: ['?/?/?/?', 'F'],
           [`${pkg}::kR`]: ['?/?/?/?', 'T'],
         } : {
@@ -13992,6 +13998,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint kR { w.x >= 5.0 }
       }`, {
       'AX::W::ax': ['?/-/?/-', 'T'],
+      'AX::W::ax in AX::w': ['?/-/?/-', 'T'],
       'AX::k': ['?/?/?/?', 'F'],
       'AX::kR': ['?/?/?/?', 'T'],
     }),
@@ -14016,6 +14023,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint kR { w.sub.x >= 5.0 }
       }`, {
       'RA::W::sub::ax': ['?/-/?/-', 'T'],
+      'RA::W::sub::ax in RA::w::sub': ['?/-/?/-', 'T'],
       'RA::k': ['?/?/?/?', 'F'],
       'RA::kR': ['?/?/?/?', 'T'],
     }),
@@ -14029,6 +14037,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'VB::W::cm': ['?/?/?/?', 'T'],
       'VB::W::cx': ['?/?/?/?', 'T'],
+      'VB::W::cm in VB::w': ['?/?/?/?', 'F'],
+      'VB::W::cx in VB::w': ['?/?/?/?', 'F'],
       'VB::km': ['?/?/?/?', 'F'],
       'VB::kx': ['?/?/?/?', 'F'],
     }),
@@ -14159,6 +14169,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint kR { w.p2.load >= 5.0 }
       }`, {
       'SC::W::c': ['?/?/?/?', 'T'],
+      'SC::W::c in SC::w': ['?/?/?/?', 'F'],
       'SC::k': ['?/?/?/?', 'F'],
       'SC::kR': ['?/?/?/?', 'T'],
     }),
@@ -17858,9 +17869,10 @@ package PS {
   part def T1 { attribute L : ScalarValues::Real = 1.0; attribute load : ScalarValues::Real default = 1.0; bind load = L; }
 }`,
       {
-      'PV::ldF': ['?/?/?/X', '?'],
-      'PV::ldM': ['?/?/?/X', '?'],
-      'PV::ldT': ['?/?/?/X', '?'],
+      'PV::ldF': ['?/?/?/?', '?'],
+      'PV::ldM': ['?/?/?/?', '?'],
+      'PV::ldT': ['?/?/?/?', '?'],
+      'PV::Sub::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
       },
     ),
     ...reversed(
@@ -20059,6 +20071,7 @@ assert constraint t0 { x - x == 0.0 }
   constraint k1R { w.p1.load >= 5.0 }
 }`, {
       'GS::W::c': ['?/?/?/?', '?'],
+      'GS::W::c in GS::w': ['?/?/?/?', '?'],
       'GS::k1': ['?/?/?/?', '?'],
       'GS::k1R': ['?/?/?/?', '?'],
     }),
@@ -20070,6 +20083,7 @@ assert constraint t0 { x - x == 0.0 }
   constraint k1R { w.p1.load >= 5.0 }
 }`, {
       'GT::W::c': ['?/?/?/?', '?'],
+      'GT::W::c in GT::w': ['?/?/?/?', '?'],
       'GT::k1': ['?/?/?/?', '?'],
       'GT::k1R': ['?/?/?/?', '?'],
     }),
@@ -20081,6 +20095,7 @@ assert constraint t0 { x - x == 0.0 }
   constraint k1R { w.p1.load >= 5.0 }
 }`, {
       'GW::W::c': ['?/?/?/?', '?'],
+      'GW::W::c in GW::w': ['?/?/?/?', '?'],
       'GW::k1': ['?/?/?/?', '?'],
       'GW::k1R': ['?/?/?/?', '?'],
     }),
@@ -21573,12 +21588,12 @@ assert constraint t0 { x - x == 0.0 }
    * is read under), the bridge, the connection end — and the same sentence on the text-order twin (`-rev`).
    */
   const SENTENCES: ReadonlyArray<readonly [string, string, RegExp]> = [
-    ['sub-rv3-sentence-spec', 'SE::k1', /^.*`p1` in SE::W is subsetted by `p2`, which is read together with `q`, which an instance of SE::W3 reads otherwise: this tool reads `p1` at SE::W's own values, never as the `q` that instance holds, so no relation that reads through `p1` or `p2` is read/],
-    ['sub-rv3-sentence-spec', 'SE::k2', /`p2` in SE::W3 is subsetted by `q`, which an instance of SE::W3 reads otherwise: this tool reads `p2` at SE::W3's own values, never as the `q` that instance holds/],
-    ['sub-rv3-sentence-spec', 'SE::RF::«ConstraintUsage» in SE::«Satisfy»', /`satisfy RF by w\.p1` in SE reads its satisfier through `p1`, which `p2` subsets: this tool reads `p1` at SE::W's own values, never as the `q` that instance holds, so no relation it requires of the satisfier is read/],
-    ['sub-rv3-chain-target', 'CT::k1', /`p1` in CT::S is one usage with `q`, which says something of its own and is declared outside the instances and definitions that have `p1` as a feature \(in a package, or naming it through a path\)/],
-    ['sub-rv3-bridge-definition', 'BD::k1', /`u1` in BD::W is one usage with `u3`, which says something of its own \(`u4` subsets more than one usage, which joins them\): this tool reads `u1` at BD::W's own values, never as the `u3` it is/],
-    ['sub-rv3-bridge-definition', 'BD::k3', /`u3` in BD::W says something of its own, and `u4` subsets more than one usage, which joins it with the others/],
+    ['sub-rv3-sentence-spec', 'SE::k1', /`w\.p1\.load` is not read here: `q` is `p1`, and `q` gives its `load` a value of its own in place of the default it has, which this tool does not carry to `p1`|`p1` in SE::W is subsetted by `p2`, which SE::W3 reads otherwise: this tool reads `p1` at SE::W's own values, never as the `p2` that instance holds, so no relation that reads through `p1` or `p2` is read/],
+    ['sub-rv3-sentence-spec', 'SE::k2', /`w\.p2\.load` is not read here: `q` is `p2`, and `q` gives its `load` a value of its own in place of the default it has, which this tool does not carry to `p2`|`p2` in SE::W is one usage with `q`, which says something of its own and is declared outside the instances and definitions that have `p2` as a feature/],
+    ['sub-rv3-sentence-spec', 'SE::RF::«ConstraintUsage» in SE::«Satisfy»', /`s\.load` is not read here: `q` is `p1`, and `q` gives its `load` a value of its own in place of the default it has, which this tool does not carry to `p1`|`satisfy RF by w\.p1` in SE reads its satisfier through `p1`, which `p2` subsets: this tool reads `p1` at SE::W's own values, never as the `p2` that SE::W3 holds, so no relation it requires of the satisfier is read/],
+    ['sub-rv3-chain-target', 'CT::k1', /`w\.sub\.p1\.load` is not read here: `q` is `sub\.p1`, and `q` gives its `load` a value of its own in place of the default it has, which this tool does not carry to `sub\.p1`|`p1` in CT::S is one usage with `q`, which says something of its own and is declared outside the instances and definitions that have `p1` as a feature \(in a package, or naming it through a path\)/],
+    ['sub-rv3-bridge-definition', 'BD::k1', /`w\.u1\.load` is not read here: `u4` is `u1`, and `u4` gives its `load` a value of its own in place of the default it has, which this tool does not carry to `u1`|`u1` in BD::W says something of its own, and `u4` subsets more than one usage, which joins it with the others: this tool reads `u1` at BD::W's own values, never as one of them/],
+    ['sub-rv3-bridge-definition', 'BD::k3', /`u3` in BD::W is one usage with `u1`, which says something of its own \(`u4` subsets more than one usage, which joins them\): this tool reads `u3` at BD::W's own values, never as the `u1` it is/],
     ['line-twice-hiding', 'TH::c5', /TH::a states `x` twice \(declared beside a redefinition of it\), with 5\.0 and 6\.0, so the model states both/],
     ['line-twice-units', 'TU::c5', /TU::a redefines `x` twice, with 5\.0 \[kg\] and 5000\.0 \[g\], so the model states both/],
     ['line-sentence-twice-renamed', 'ST::c5y', /ST::a redefines `x` twice, with 6\.0 and 5\.0, so the model states both for the one feature and neither is read/],
@@ -21915,8 +21930,8 @@ describe('a witness is the value at the path the row read, not the feature’s o
       const m = await contextModel(DM1, 'DM1');
       const row = (await verifyModel(m, { engine, sourceText: DM1 })).results.find((r) => r.clause.qualifiedName === 'DM1::P::c in DM1::q3::p')!;
       expect([row.claim, row.code]).toEqual(['inconclusive', 'verification/not-evaluable']);
-      expect(row.detail).toContain('the relation reads a value this tool does not read (unread-definition): DM1::P::c is not read in DM1::q3::p');
-      expect(row.detail).toContain('This is a limit of this tool, not a defect in the relation: the model may decide it');
+      expect(row.detail).toContain('the relation reads a value this tool does not read (unread-binding): `q3` has `p` from `Q2` and `Q4`, which do not say the same of `p.extra2`, and this tool does not read what they say together');
+      expect(row.detail).toContain('This is a limit of this tool, not a defect in the relation: the model may give it a value');
       expect(row.detail).not.toContain('This is a defect in the relation');
       expect(row.detail).not.toContain('the relation itself cannot be read');
     });

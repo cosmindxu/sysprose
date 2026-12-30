@@ -26,7 +26,7 @@
 
 import { unquoteName } from '@core/index';
 import { hasOtherNames } from './reading-names';
-import { pathValuesNested, inItsNames } from './path-values';
+import { elementsBack, pathValuesNested, inItsNames } from './path-values';
 import {
   type ElementId,
   type ElementRecord,
@@ -3256,7 +3256,8 @@ export interface ModelEvaluation {
  * verdict of every constraint and requirement.
  */
 export function evaluateModel(model: Model): ModelEvaluation {
-  return { values: propagateValues(model, { flows: false }), constraints: checkConstraints(pathValuesNested(model)) };
+  const reading = pathValuesNested(model);
+  return { values: propagateValues(model, { flows: false }), constraints: elementsBack(reading, checkConstraints(reading)) };
 }
 
 /* ─────────────────────────── model execution ─────────────────────────── */
@@ -3320,7 +3321,7 @@ export function executeModel(model: Model): ModelExecution {
     }
   }
 
-  return { values, traces, constraints: checkConstraints(model) };
+  return { values, traces, constraints: elementsBack(model, checkConstraints(model)) };
 }
 
 /* ─────────────────────── unified behavior execution ──────────────────── */

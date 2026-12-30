@@ -112,7 +112,8 @@ export function placedIn(reading: Model, name: string): string {
   return file !== undefined && reading.roots().some((el) => el.attrs.isLibrary !== true && el.declaredName === first) ? `${file}::${name}` : name;
 }
 
-function inStrings(node: unknown, change: (s: string) => string, done: Map<object, unknown>): unknown {
+/** `node` with each text in it, the keys too, as `change` has it. */
+export function inStrings(node: unknown, change: (s: string) => string, done: Map<object, unknown>): unknown {
   if (typeof node === 'string') return change(node);
   if (typeof node !== 'object' || node === null) return node;
   const hit = done.get(node);

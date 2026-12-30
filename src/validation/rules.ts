@@ -1982,7 +1982,13 @@ type Sweep = ConstraintCheck[];
 /** Findings of a reading of the model ({@link pathValuesNested}), each at an element the model has. */
 function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
   if (writtenModel(reading) === reading) return found;
-  const written = (id: string | undefined): string | undefined => (id === undefined ? undefined : writtenElement(reading, id));
+  // One that the text does not write, the copy that the end of a binding makes, is told at what it is in: nobody finds a line at it.
+  const text = writtenModel(reading);
+  const written = (id: string | undefined): string | undefined => {
+    let at = id === undefined ? undefined : text.get(writtenElement(reading, id));
+    while (at?.attrs.implicit === true && at.ownerId !== null) at = text.get(at.ownerId);
+    return at?.id ?? id;
+  };
   return found.map((d) => (d.elementId === undefined ? d : { ...d, elementId: written(d.elementId), ...(d.relationId !== undefined ? { relationId: written(d.relationId) } : {}) }));
 }
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
