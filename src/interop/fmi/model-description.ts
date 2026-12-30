@@ -26,13 +26,14 @@
  */
 
 import { hasOtherNames } from '@semantics/reading-names';
-import { pathValuesNested, inItsNames } from '@semantics/path-values';
+import { pathValuesNested, inItsNames, writtenModel } from '@semantics/path-values';
+import { statedBy } from '@semantics/connected-ends';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { propagateValues } from '@semantics/connectors';
-import { readsContradictedDefinition, relationNamesOf } from '@semantics/defining-equation';
+import { definingEquationFor, equationRecord, equationText, readsContradictedDefinition, relationNamesOf } from '@semantics/defining-equation';
 import { effectiveFeatures, effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
 import { relationScope, storageScaleOf } from '@semantics/relations';
-import { dimensionalFacets, type DerivationMemo } from '@semantics/units-eval';
+import { boundTo, dimensionalFacets, type DerivationMemo } from '@semantics/units-eval';
 import { DIMENSIONLESS, dimEqual, resolveUnit, siSymbolOf, type Dimension } from '@semantics/units';
 import { PRODUCT_NAME } from '../../branding';
 
@@ -109,6 +110,18 @@ export interface FmiExportOptions {
  * resolution), then a resolved FeatureTyping's declaredName.
  */
 function declaredTypeName(model: Model, feat: ElementRecord): string {
+  // A redefinition that says no type has the one of what it redefines.
+  for (const f of lineOf(model, feat)) {
+    const name = ownTypeName(model, f);
+    if (name !== '') return name;
+  }
+  return '';
+}
+
+/** A feature and all it redefines, nearest first. */
+const lineOf = (model: Model, f: ElementRecord): ElementRecord[] => [f, ...redefinedClosure(model, f)];
+
+function ownTypeName(model: Model, feat: ElementRecord): string {
   const attrType = feat.attrs.type ?? feat.attrs.typeRef;
   if (typeof attrType === 'string' && attrType.trim() !== '') return attrType.trim();
   // The first typing, not the first type: a subsetting listed before a typing an edit added is not the declared type.
@@ -177,10 +190,33 @@ function startOf(model: Model, feat: ElementRecord, type: FmiType): string | und
   if (type === 'String') return typeof v === 'string' && !(typeof feat.attrs.value === 'string' && !writesLiteral(feat) && v === feat.attrs.value) ? v : undefined;
   if (typeof v === 'number' && Number.isFinite(v)) {
     // An Int64 start is integral: a value that is not (`n : Integer = 7 / 2`) has none, for 4 is not the 3.5 the model gives.
+    if (Number.isInteger(v) && !Number.isSafeInteger(v)) return pastTheExact(model, feat, v, type);
     return type !== 'Int64' || Number.isInteger(v) ? String(v) : undefined;
   }
   if (typeof v === 'boolean') return v ? '1' : '0';
   return undefined;
+}
+
+/**
+ * The start of a whole number `v` past 2^53, where a number of this program is rounded: the digits the model writes for it, of the
+ * feature or of what it is bound to. For an Int64 there is none where the model writes none, or more than its 64 bits hold.
+ */
+function pastTheExact(model: Model, feat: ElementRecord, v: number, type: FmiType): string | undefined {
+  const seen = new Set<ElementId>([feat.id]);
+  for (const id of seen) {
+    const by = statedBy(model, model.require(id));
+    if (by === undefined) {
+      for (const f of lineOf(model, model.require(id))) for (const partner of boundTo(model, f.id, new Map())) seen.add(partner);
+      continue;
+    }
+    // As the author wrote it: the reading has such a number as a sum.
+    const { valueText, value } = (writtenModel(model).get(by.id) ?? by).attrs;
+    const digits = String(valueText ?? value).trim();
+    if (!/^[-+]?\d+$/.test(digits) || Number(digits) !== v) continue;
+    const exact = BigInt(digits.replace(/^\+/, ''));
+    if (type !== 'Int64' || BigInt.asIntN(64, exact) === exact) return String(exact);
+  }
+  return type === 'Int64' ? undefined : String(v);
 }
 
 /** A type-appropriate default start (FMI requires one for parameter/input). */
@@ -196,14 +232,29 @@ function unitOf(model: Model, id: ElementId, memo: DerivationMemo): string | und
   return dimension === undefined || dimEqual(dimension, DIMENSIONLESS) ? undefined : siSymbolOf(dimension);
 }
 
+/** What a feature is: one written without a keyword is what it redefines (`:>> k = 5.0;`). */
+function kindOf(model: Model, f: ElementRecord): string {
+  if (f.eClass !== 'ReferenceUsage') return f.eClass;
+  return redefinedClosure(model, f).find((g) => g.eClass === 'AttributeUsage' || g.eClass === 'PortUsage')?.eClass ?? f.eClass;
+}
+
+/** The direction of a feature: its own, else the one of what it redefines. */
+const directionOf = (model: Model, f: ElementRecord): unknown => lineOf(model, f).find((g) => typeof g.attrs.direction === 'string')?.attrs.direction;
+
+/** The name a feature has in the model: the reading the checks are handed may have another ({@link ../../semantics/names-put-in}). */
+function nameIn(model: Model, f: ElementRecord): string | undefined {
+  const own = writtenModel(model);
+  return effectiveNameOf(own, own.get(f.id) ?? f);
+}
+
 /** The causality of a feature from its direction + metaclass. */
-function causalityOf(feat: ElementRecord): FmiVariable['causality'] {
-  const dir = feat.attrs.direction;
+function causalityOf(model: Model, feat: ElementRecord): FmiVariable['causality'] {
+  const dir = directionOf(model, feat);
   if (dir === 'in') return 'input';
   if (dir === 'out') return 'output';
   if (dir === 'inout') return 'local';
   // Directionless: a plain attribute is a fixed parameter; a port is a local.
-  return feat.eClass === 'AttributeUsage' ? 'parameter' : 'local';
+  return kindOf(model, feat) === 'AttributeUsage' ? 'parameter' : 'local';
 }
 
 /** The FMI variability for a (type, causality) pair. */
@@ -222,34 +273,59 @@ function interfaceFeatures(model: Model, blockId: ElementId): ElementRecord[] {
       c.attrs.isLibrary !== true &&
       (c.eClass === 'AttributeUsage' ||
         c.eClass === 'PortUsage' ||
-        (c.eClass === 'ReferenceUsage' && typeof c.attrs.direction === 'string' && c.attrs.isEnd !== true)),
+        (c.eClass === 'ReferenceUsage' && c.attrs.isEnd !== true && (kindOf(model, c) !== 'ReferenceUsage' || directionOf(model, c) !== undefined))),
   );
 }
 
 /** Is it a port with features of its own? Such a port is no number, and what it carries is not in the description. */
 const isStructured = (model: Model, f: ElementRecord): boolean =>
-  f.eClass === 'PortUsage' && effectiveFeatures(model, f.id).some((g) => g.attrs.isLibrary !== true);
+  kindOf(model, f) === 'PortUsage' && effectiveFeatures(model, f.id).some((g) => g.attrs.isLibrary !== true);
 
-/** Is the value of `feat` worked out from other `features` of the block, and from an input among them? */
+/**
+ * Is the value of `feat` worked out from other `features` of the block, and from an input among them? It is where what gives it the
+ * value reads one: the value written on it or on what it redefines, else what it is bound to, else the asserted equation that
+ * defines it (`assert constraint { z == k * 2.0 }`).
+ */
 function workedOutFrom(model: Model, feat: ElementRecord, features: readonly ElementRecord[]): 'input' | 'parameters' | undefined {
-  const line = (f: ElementRecord): ElementId[] => [f.id, ...[...redefinedClosure(model, f)].map((g) => g.id)];
+  const line = (f: ElementRecord): ElementId[] => lineOf(model, f).map((g) => g.id);
   const own = new Set(line(feat));
-  const inputs = new Set(features.filter((f) => f.attrs.direction === 'in' || f.attrs.direction === 'inout').flatMap(line));
+  const isInput = (f: ElementRecord): boolean => ['in', 'inout'].includes(directionOf(model, f) as string);
+  const inputs = new Set(features.filter(isInput).flatMap(line));
   const others = new Set(features.flatMap(line).filter((id) => !own.has(id)));
   const seen = new Set<ElementId>();
   let found: 'input' | 'parameters' | undefined;
-  const visit = (f: ElementRecord): void => {
-    if (seen.has(f.id) || typeof f.attrs.value !== 'string' || writesLiteral(f)) return;
-    seen.add(f.id);
-    const scope = relationScope(model, f);
-    for (const name of relationNamesOf(f.attrs.value)) {
+  const read = (id: ElementId): void => {
+    if (inputs.has(id)) found = 'input';
+    else if (others.has(id)) found ??= 'parameters';
+    const f = model.get(id);
+    if (f !== undefined) visit(f);
+  };
+  const readNames = (at: ElementRecord, text: string): void => {
+    const scope = relationScope(model, at);
+    for (const name of relationNamesOf(text)) {
       const id = scope.get(name);
-      if (id === undefined) continue;
-      if (inputs.has(id)) found = 'input';
-      else if (others.has(id)) found ??= 'parameters';
-      const read = model.get(id);
-      if (read !== undefined) visit(read);
+      if (id !== undefined && !own.has(id)) read(id);
     }
+  };
+  const visit = (f: ElementRecord): void => {
+    if (seen.has(f.id)) return;
+    seen.add(f.id);
+    const by = statedBy(model, f);
+    if (by !== undefined) {
+      if (typeof by.attrs.value === 'string' && !writesLiteral(by)) readNames(by, by.attrs.value);
+      return;
+    }
+    // A binding says that two are one: the value is that of the one that has it.
+    const partners = lineOf(model, f).flatMap((g) => boundTo(model, g.id, new Map()));
+    for (const id of partners) {
+      const partner = model.require(id);
+      if (statedBy(model, partner) !== undefined || inputs.has(id)) read(id);
+      else visit(partner);
+    }
+    const name = effectiveNameOf(model, f);
+    if (partners.length > 0 || name === undefined || f.ownerId === null) return;
+    const equation = definingEquationFor(model, f.ownerId, name);
+    if (equation !== undefined && propagateValues(model, { flows: false }).get(f.id) !== undefined) readNames(equationRecord(equation), equationText(equation));
   };
   visit(feat);
   return found;
@@ -267,7 +343,7 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
   let vr = 0;
   const seen = new Set<string>();
   for (const feat of features) {
-    const rawName = effectiveNameOf(model, feat)?.trim() || feat.declaredShortName?.trim();
+    const rawName = nameIn(model, feat)?.trim() || feat.declaredShortName?.trim();
     if (!rawName || isStructured(model, feat)) continue;
     // FMI variable names must be unique; suffix collisions deterministically.
     let name = rawName;
@@ -277,8 +353,8 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
 
     const type = fmiTypeOf(model, feat);
     const isInherited = feat.ownerId !== blockId;
-    const from = feat.attrs.direction === undefined ? workedOutFrom(model, feat, features) : undefined;
-    const causality = from === undefined ? causalityOf(feat) : from === 'input' ? 'local' : 'calculatedParameter';
+    const from = directionOf(model, feat) === undefined ? workedOutFrom(model, feat, features) : undefined;
+    const causality = from === undefined ? causalityOf(model, feat) : from === 'input' ? 'local' : 'calculatedParameter';
     const variability = variabilityOf(type, causality);
     // FMI 3.0: outputs are calculated (no start); parameter & input REQUIRE a
     // start (fall back to a type default); a local carries a start only when the
@@ -354,9 +430,19 @@ function baseUnitExponents(dim: Dimension): string {
   return parts.join(' ');
 }
 
+/** What a reader of the variables must be told: which of the block they leave out, and which have a name the model does not give them. */
+function remarks(model: Model, blockId: ElementId, variables: readonly FmiVariable[]): string[] {
+  const renamed = variables.flatMap((v) => {
+    const f = model.require(v.featureId);
+    const name = nameIn(model, f)?.trim();
+    return name === undefined || name === v.name || model.get(f.ownerId ?? '') === undefined ? [] : [`The variable ${v.name} is the ${name} of ${nameIn(model, model.require(f.ownerId!)) ?? 'the block'}: no two variables may have one name.`];
+  });
+  return [...leftOut(model, blockId), ...renamed];
+}
+
 /** What of the block its variables leave out: the ports with features of their own. */
 function leftOut(model: Model, blockId: ElementId): string[] {
-  const ports = interfaceFeatures(model, blockId).filter((f) => isStructured(model, f)).map((f) => effectiveNameOf(model, f) ?? 'a port without a name');
+  const ports = interfaceFeatures(model, blockId).filter((f) => isStructured(model, f)).map((f) => nameIn(model, f) ?? 'a port without a name');
   return ports.length === 0 ? [] : [`Not in this description: what the ports ${ports.join(', ')} carry. A variable is written for a feature of the block itself only.`];
 }
 
@@ -404,7 +490,7 @@ export function fmiModelDescription(
       `canHandleVariableCommunicationStepSize="true"/>`,
   );
 
-  const notes = leftOut(model, blockId);
+  const notes = remarks(model, blockId, variables);
   // Two hyphens end a comment.
   for (const n of notes) lines.splice(1, 0, `<!-- ${xmlEscape(n).replace(/-(?=-|$)/g, '- ')} -->`);
 
