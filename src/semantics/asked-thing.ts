@@ -875,7 +875,13 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   };
   /** Does a type of these say it, read again by the name another has for one of them, `s.p.q.v <= 5.0`? It says it here already, and nothing of that other. */
   const isSaidAgain = (st: Statement): boolean => st.contract === undefined && featureOfValue(st.rows[0]!) === undefined && kinds.has(elementOf(model, st.rows[0]!)?.ownerId ?? '') && symbolsIn(st.rows).every((x) => isOfThing(x) || isConstant(x));
-  const isMadeOfThese = (st: Statement, of = definedBy(st.rows[0]!)): boolean => of !== undefined && !isOfThing(of) && (namesOne(st) || symbolsIn(st.rows).some((s) => s !== of && (isOfThing(s) || made.has(s))));
+  /** Does the row give a value to one thing, by the symbol all of its type share? `bind p1.x = p0.x` says nothing of the x of every C, nor does the x it gives p1. */
+  const isOfOneNamed = (row: Obligation, of: string): boolean => {
+    if (!isOfType(of)) return false;
+    const holders = [tops.of(placeOf(model, row)), ...row.vars.map((v) => (v.qualifiedName === of ? holderOf(row, v) : undefined))];
+    return holders.some((el) => el !== undefined && isThing(el));
+  };
+  const isMadeOfThese = (st: Statement, of = definedBy(st.rows[0]!)): boolean => of !== undefined && !isOfThing(of) && !isOfOneNamed(st.rows[0]!, of) && (namesOne(st) || symbolsIn(st.rows).some((s) => s !== of && (isOfThing(s) || made.has(s))));
   const held = new Set<S>(near?.held);
   // The numbers `near` reads of others, and what is said with these, by symbol and by feature.
   const tied = new Set<string>();

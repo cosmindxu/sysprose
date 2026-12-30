@@ -7,22 +7,35 @@
 import type { ElementRecord, Model } from '@core/index';
 import { itemFlowsOf, type ItemFlowInfo } from './connectors';
 import { isPackage, isType, spelled as spelledName } from './asked-names';
-import { effectiveNameOf, effectiveQualifiedName, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
-import { readAsOneThing } from './one-thing';
-import { readingFrom } from './path-values';
+import { readAgain, writtenModel } from './path-values';
+import { statesValue } from './states-value';
 
 export type ValueFlow = ItemFlowInfo & { source: string; target: string };
 
-/** The flows of the model from one attribute to another. */
+/**
+ * The flows of the model that may give a value: one to a number, or to something that has one in it. What the flow is written with does not
+ * matter, `in temp : Real` is a value as `in attribute temp : Real` is.
+ */
 export function valueFlowsOf(model: Model): ValueFlow[] {
-  const isValue = (id: string | undefined): boolean => id !== undefined && model.get(id)?.eClass === 'AttributeUsage';
-  return itemFlowsOf(model).filter((f): f is ValueFlow => model.get(f.id)?.attrs.isLibrary !== true && isValue(f.source) && isValue(f.target));
+  return itemFlowsOf(model).filter((f): f is ValueFlow => f.source !== undefined && f.target !== undefined && model.get(f.id)?.attrs.isLibrary !== true && model.has(f.source) && hasValue(model, f.target));
+}
+
+/** Is `id` a value, or has it one in it? */
+function hasValue(model: Model, id: string, on: ReadonlySet<string> = new Set()): boolean {
+  const f = model.get(id);
+  if (f === undefined || f.attrs.isLibrary === true || on.has(id)) return false;
+  return statesValue(model, f) || effectiveFeatures(model, id).some((x) => hasValue(model, x.id, new Set([...on, id])));
 }
 
 const equalities = new WeakMap<Model, { rev: number; readings: Map<string, Model | undefined> }>();
 
-/** The reading `model` with each flow between two values as a binding of the two, or each of `only`; `undefined` where there is none. */
+/**
+ * The reading `model` with each flow between two values as a binding of the two, or each of `only`; `undefined` where there is none. The
+ * binding is written where the flow is, and all is read again ({@link readAgain}): it is what `bind b.u = a.y;` there would be, over the
+ * ends of a connection and of two wholes too, and where such a binding is not read, neither is the flow.
+ */
 export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Model | undefined {
   let memo = equalities.get(model);
   if (memo === undefined || memo.rev !== model.rev) equalities.set(model, (memo = { rev: model.rev, readings: new Map() }));
@@ -31,40 +44,47 @@ export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Mo
   const every = only ?? valueFlowsOf(model);
   // Asked of again, the flows of such a reading are said already.
   const flows = every.some((f) => model.has(`${f.id}::equality`)) ? [] : every;
-  const bound = flows.length === 0 ? undefined : readingFrom(model, (m) => {
+  const ends = new Map<string, string>();
+  const reading = flows.length === 0 ? undefined : withWritten(model, (m) => {
     for (const f of flows) {
       const e = m.require(f.id);
       // As `bind b.u = a.y;` is held: what is given stands first, each end with what is said of it.
       const turned = Object.fromEntries(Object.entries(e.attrs).map(([k, v]) => [k.replace(/^(?:source|target)(?=[A-Z])/, (end) => (end === 'source' ? 'target' : 'source')), v]));
-      m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: { ...turned, carries: true } });
-      withoutDefault(m, e.ownerId, f.target);
+      ends.set(`${f.id}::equality`, endsOf(m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: turned })));
     }
-    chosenAgain(m, flows);
   });
   // A flow to `r.x`, where r is w, is one to `w.x`: no other name of a value is read on where a binding would hold it back.
-  const reading = bound && readAsOneThing(bound);
-  if (reading !== undefined && reading !== bound) notCarried.add(reading);
+  if (reading !== undefined && [...ends].some(([id, was]) => { const b = reading.get(id); return b === undefined || endsOf(b) !== was; })) notCarried.add(reading);
   memo.readings.set(key, reading);
   return reading;
 }
 /** The readings with the flows as equalities where one gives a value that has another name by a reference. */
 const notCarried = new WeakSet<Model>();
+const endsOf = (e: ElementRecord): string => JSON.stringify([e.source, e.target, e.attrs.sourceChain, e.attrs.targetChain]);
+
+/** The reading `model` of the same text with what `write` writes in it. */
+function withWritten(model: Model, write: (text: Model) => void): Model {
+  const text = writtenModel(model).clone();
+  write(text);
+  return readAgain(model, text);
+}
 
 /**
  * The reading `model` with each of `flows` as `assert constraint { b.u == a.y }` where it is written: read wherever that is, where a
  * binding of what a type hands on is not. For the engines that prove alone, as it gives `u` no value. `overDefault`: some `u` has a
  * `default`, which a binding replaces and an assertion contradicts: a design found is one all the same, and that there is none says
- * nothing.
+ * nothing. `undefined` where one is of more than a number: such an equation is not read.
  */
 function flowsAsserted(model: Model, flows: readonly ValueFlow[]): { reading: Model; overDefault: boolean } | undefined {
   const said: { f: ValueFlow; expression: string }[] = [];
   for (const f of flows) {
+    if ([f.source, f.target].some((id) => !statesValue(model, model.require(id)) || effectiveFeatures(model, id).some((x) => x.attrs.isLibrary !== true))) return undefined;
     const { ownerId, attrs } = model.require(f.id);
     const [from, to] = [pathTo(model, ownerId, f.source, attrs.sourceChain), pathTo(model, ownerId, f.target, attrs.targetChain)];
     if (from === undefined || to === undefined) return undefined;
     said.push({ f, expression: `${to} == ${from}` });
   }
-  const reading = readingFrom(model, (m) => {
+  const reading = withWritten(model, (m) => {
     for (const { f, expression } of said) m.create('ConstraintUsage', { id: `${f.id}::equality`, ownerId: m.require(f.id).ownerId, attrs: { requirementRole: 'assert', declares: 'constraint', expression } });
     for (const { f } of said) withoutDefault(m, m.require(f.id).ownerId, f.target);
   });
@@ -87,14 +107,6 @@ function pathTo(model: Model, ownerId: string | null, id: string, chain: unknown
     if (at.ownerId !== null && isPackage(model.get(at.ownerId))) return [effectiveQualifiedName(model, at.ownerId), ...steps.slice(0, 1)].join('::') + steps.slice(1).map((x) => `.${x}`).join('');
   }
   return undefined;
-}
-
-/** A reference that a condition over what is given chose, `ref part r = if amp > 2.0 ? lamp else two;`, is what its text says: which one that is, is asked again. */
-function chosenAgain(m: Model, flows: readonly ValueFlow[]): void {
-  const given = new Set(flows.flatMap((f) => [f.target, ...redefinedClosure(m, m.require(f.target)).map((g) => g.id)]));
-  for (const e of m.all()) {
-    if (e.attrs.chosenBy !== undefined && Object.keys(e.attrs.chosenOn ?? {}).some((id) => given.has(id))) m.setAttrs(e.id, { value: e.attrs.chosenBy, chosenBy: undefined, chosenOn: undefined });
-  }
 }
 
 /** What a flow of its own type is to is given in each of that type: its `default` is that of none, once the flow has carried. */
@@ -181,6 +193,8 @@ function flowsReached(model: Model, flows: readonly ValueFlow[], { rows, all }: 
   const features = new Set<string>();
   const met = new Set<string>();
   const lineOf = (id: string): string[] => (model.has(id) ? [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)] : []);
+  /** The end of a flow with all that is in it: `flow a.v to b.v` gives `b.v.x`. */
+  const inEnd = (id: string, on: ReadonlySet<string> = new Set()): string[] => (on.has(id) || model.get(id)?.attrs.isLibrary === true ? [] : [...lineOf(id), ...effectiveFeatures(model, id).flatMap((x) => inEnd(x.id, new Set([...on, id])))]);
   const reads = (r: Obligation): void => { for (const id of [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? [])]) for (const g of lineOf(id)) features.add(g); };
   rows.forEach(reads);
   for (const s of symbols) for (const r of told.has(s) && !own.has(s) ? [] : bySymbol.get(s) ?? []) {
@@ -191,6 +205,6 @@ function flowsReached(model: Model, flows: readonly ValueFlow[], { rows, all }: 
   const joined = flows.filter((f) => met.has(`${f.id}::equality`));
   // What a condition read to choose which thing a name is, no row reads.
   const choosing = new Set(model.all().flatMap((e) => Object.keys(e.attrs.chosenOn ?? {})));
-  const near = anything ? [...flows] : flows.filter((f) => joined.includes(f) || lineOf(f.target).some((g) => choosing.has(g)) || [f.source, f.target].some((id) => lineOf(id).some((g) => features.has(g))));
+  const near = anything ? [...flows] : flows.filter((f) => joined.includes(f) || inEnd(f.target).some((g) => choosing.has(g)) || [f.source, f.target].some((id) => inEnd(id).some((g) => features.has(g))));
   return { joined, near };
 }

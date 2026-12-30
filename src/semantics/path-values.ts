@@ -307,6 +307,17 @@ export function readingBeside(model: Model, more: readonly ElementRecord[]): Mod
   return reading;
 }
 
+/**
+ * The reading `reading` made again of `text`, which is what it is a reading of with something more written in it. What is put into a
+ * finished reading is not read as it is where it is written: an end is not followed there, and what is known of a binding of two wholes
+ * is not asked. What the reading has beside its own, for who asks ({@link readingBeside}), it has again.
+ */
+export function readAgain(reading: Model, text: Model): Model {
+  const how = isFamilyReading(reading) ? familyReading : pathValuesNested;
+  const own = how(writtenModel(reading));
+  return readingBeside(how(text), own === reading ? [] : reading.all().filter((e) => !own.has(e.id)));
+}
+
 /** Is the value of the feature `id` released in the reading `model`? It is then no one value, whatever it redefines says. */
 export const isReleasedIn = (model: Model, id: ElementId): boolean => releases.get(model)?.released.has(id) === true;
 
