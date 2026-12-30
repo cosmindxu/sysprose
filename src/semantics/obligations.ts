@@ -2296,6 +2296,7 @@ function wholeRequirementRows(
   };
   const symbols = (vars: readonly ContractVariable[]): string => vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
   const seen = new Set<string>();
+  const unread = new Set<string>();
   for (const context of model.all()) {
     if ((context.eClass !== 'Satisfy' && context.eClass !== 'RequirementUsage') || !isUserModelElement(model, context) || !inScope(context)) continue;
     const subject = definitions.subjectInstance(context.id);
@@ -2336,13 +2337,15 @@ function wholeRequirementRows(
     if (!isAsked && !members.some((m, i) => generic(m) !== there[i])) continue;
     const under = members.flatMap((m, i) => (goals(m.clause!) ? [] : [`${m.clause!.id}=${there[i]}`])).join('\n');
     members.forEach((m, i) => {
-      // One part may satisfy two requirements of one definition: what that says is asked of it once.
-      const asked = `${m.clause!.id}=${there[i]}\n${under}`;
-      if (!isAsked && seen.has(asked)) return;
+      // One part may satisfy two requirements of one definition: what that says is asked of it once. A body is asked of each of its parts.
+      const asked = `${m.clause!.id}=${there[i]}\n${under}${definitions.addsItself(context.id, m.clause!) ? `\n${subject.instance}` : ''}`;
+      // Where nothing of it is read, what two parts have in common is not told: each has a row that says so.
+      if (!isAsked && seen.has(asked) && (!unread.has(asked) || unread.has(`${asked} ${subject.instance}`))) return;
       if (!isAsked) seen.add(asked);
       // Read through the features another part has its row by: what is worked out there is worked out here.
       const alike = m.clause!.said.through.length > 0 ? undefined : filed.find((r) => r.role !== 'axiom' && r.instance?.baseId === m.el.id && r.instance.path === undefined && r.instance.through === undefined && symbols(r.vars) === there[i]);
       const rows = rowsOfRelation(model, m, memo, [context]);
+      if (!isAsked && rows.some((r) => r.encodable !== true)) unread.add(asked).add(`${asked} ${subject.instance}`);
       // The check has one row for all places that read every name alike: where it is written, or the first of them. It is the word here too.
       const how = m.clause!.said.through.length === 0 ? definitions.readingsApart(m.el.ownerId!, m.clause!.names) : undefined;
       const as = how?.get(context.id);
@@ -2456,6 +2459,8 @@ function placesOfTheAccount(model: Model, rows: readonly Obligation[], budget: {
   for (const { goal, unasked } of accountOf(model, rows).asked) {
     const context = unasked === undefined ? undefined : model.get(unasked.context);
     if (unasked === undefined || context === undefined) continue;
+    // A `satisfy` that is asked at the places it names has its rows there ({@link ./asked-of}, `satisfiesPutInPlaces`).
+    if (context.attrs.isInPlaces === true) continue;
     const { row, below, says } = unasked;
     // Satisfied by what is not of the type of its subject: who asks says so ({@link ./asked-of}).
     if (below.length === 0 && row.requirement !== null && definitions.clausesAt(context.id).length === 0) continue;

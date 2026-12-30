@@ -191,4 +191,82 @@ export const CASES: readonly Case[] = [
     sets: ['consistent', 'inconsistent'],
     bounds: { 'P::s::c::y': { at: [8, 8], released: [7, 9] }, 'P::t::u::c::y': { at: NEVER, released: [7, 9] } },
   },
+  ...([
+    ['what a part of a definition is limited to where it is, beside the `satisfy` it has from there', 'part def Fleet { part b : Boat; satisfy r by b; } part f2 : Fleet { part :>> b { assert constraint { load <= 10.0 } } }', 'P::r in P::f2::b'],
+    ['and that by its path, where nobody satisfies the requirement', 'part def Fleet { part b : Boat; } part f2 : Fleet { assert constraint { b.load <= 10.0 } }', 'P::r'],
+    ['and in a special of the definition', 'part def Fleet { part b : Boat; satisfy r by b; } part def Fleet2 :> Fleet { assert constraint { b.load <= 10.0 } } part f2 : Fleet2;', 'P::r in P::f2::b'],
+  ] as const).map(([says, fleet, goal]): Case => ({
+    says,
+    model: `part def Boat { attribute load : Real; } requirement r { subject b : Boat; require constraint { b.load >= 20.0 } } ${fleet}`,
+    goals: { [`${goal} | b.load >= 20.0`]: 'open' },
+    broken: 0,
+    sets: ['inconsistent', 'inconsistent'],
+    bounds: { 'P::f2::b::load': { at: NEVER, released: NEVER } },
+  })),
+  {
+    // One of the boats is a small one: it has 10 at most, and needs 20.
+    says: 'and what one of several is limited to by its type',
+    model: `part def Boat { attribute load : Real; } part def Small :> Boat { assert constraint { load <= 10.0 } } part def Fleet { part boats : Boat[*]; part b1 : Small :> boats; } part f : Fleet;
+      requirement r { subject b : Boat; require constraint { b.load >= 20.0 } } satisfy r by f.boats;`,
+    goals: { 'P::r in P::f::boats | b.load >= 20.0': 'open', 'P::r in P::f::b1 | b.load >= 20.0': 'open' },
+    broken: 0,
+    sets: ['inconsistent', 'inconsistent'],
+  },
+  {
+    says: 'a name in the body of a `satisfy` is the requirement\'s before it is one of the package',
+    model: `${C3} part def S { part c : C; satisfy r by c { attribute :>> lim = 9.0; require constraint { s.y >= 8.0 } } } part s : S { part :>> c { attribute :>> y = 8.0; } } ${LIMITED} requirement r : R;`,
+    goals: { 'P::R in P::s::c (satisfy r by s.c) | s.y <= lim': 'holds', 'P::r in P::s::c (satisfy r by s.c) | s.y >= 8.0': 'holds' },
+    broken: 0,
+    sets: ['consistent', 'consistent'],
+    bounds: { 'P::s::c::y': { at: [8, 8], released: [8, 9] } },
+  },
+  {
+    says: 'a body with a limit, an assumption and a clause is asked in each of the parts, also where they are alike',
+    model: `${C} part def W { part a : C { attribute :>> y default = 1.0; } satisfy r by a { :>> lim = 7.0; assume constraint { s.y <= 8.5 } require constraint { s.y >= 1.5 } } } part w : W; part w2 : W; ${LIMITED} requirement r : R;`,
+    goals: {
+      'P::R in P::w::a (satisfy r by w.a) | s.y <= lim': 'holds', 'P::r in P::w::a (satisfy r by w.a) | s.y >= 1.5': 'fails',
+      'P::R in P::w2::a (satisfy r by w2.a) | s.y <= lim': 'holds', 'P::r in P::w2::a (satisfy r by w2.a) | s.y >= 1.5': 'fails',
+    },
+    broken: 2,
+    sets: ['consistent', 'inconsistent'],
+    // Above 8.5 nothing is asked.
+    bounds: { 'P::w2::a::y': { at: NEVER, released: [1.5, 'none'] } },
+  },
+  {
+    // As the first says 7 at least, and as the second does 6.
+    says: 'two `satisfy` of one requirement by one part, one of them with a limit of its own, are two questions',
+    model: `part def C { attribute y : Real default = 6.5; } part def W { part a : C; } part w : W; part b : C { attribute :>> y = 6.6; }
+      requirement r { subject s : C; attribute lim : Real default = 7.0; require constraint { s.y >= lim } }
+      satisfy r by w.a; satisfy r by W::a { attribute :>> lim = 6.0; } satisfy r by b; satisfy r by b { attribute :>> lim = 6.0; }`,
+    goals: { 'P::r | s.y >= lim': 'fails', 'P::r in P::w::a (satisfy r by w.a) | s.y >= lim': 'holds', 'P::r in P::b | s.y >= lim': 'fails', 'P::r in P::b (satisfy r by b) | s.y >= lim': 'holds' },
+    broken: 2,
+    sets: ['consistent', 'inconsistent'],
+    bounds: { 'P::w::a::y': { at: NEVER, released: [7, 'none'] }, 'P::b::y': { at: NEVER, released: [7, 'none'] } },
+  },
+  {
+    // What r is one of is not read where a part says more of it.
+    says: 'a place that is not read has a row that says so, each of them',
+    model: `part def C { attribute y : Real default = 7.5; } part def W { part a : C; ref part r : C :> a; satisfy r1 by a; } part w : W { part :>> a { attribute :>> y = 2.5; } } part w2 : W { part :>> a { attribute :>> y = 0.0; } }
+      requirement r1 { subject s : C; require constraint { s.y >= 7.0 } }`,
+    goals: { 'P::r1 in P::w::a | s.y >= 7.0': 'open', 'P::r1 in P::w2::a | s.y >= 7.0': 'open' },
+    broken: 0,
+    sets: ['inconclusive', 'inconclusive'],
+  },
+  {
+    // Nothing gives q a type, so what it is said to refer to is not read: b, and what else is not told.
+    says: 'but a reference that has no type of its own is not read',
+    model: `${C3} part b : C { attribute :>> y = 8.0; } ref part q ::> b; ${LEAST5} satisfy r by q;`,
+    goals: { 'P::r in P::q | s.y >= 5.0': 'open' },
+    broken: 0,
+    sets: ['inconclusive', 'inconclusive'],
+  },
+  {
+    // No S there is: what is asked of its c is asked of the c of any S.
+    says: 'a part of a definition nobody has is asked in the definition',
+    model: `${C3} part def S { part c : C { attribute :>> y = 8.0; } satisfy r by c; } ${LEAST5}`,
+    goals: { 'P::r in P::S::c | s.y >= 5.0': 'holds' },
+    broken: 0,
+    sets: ['consistent', 'consistent'],
+    bounds: { 'P::S::c::y': { at: [8, 8], released: [5, 'none'] } },
+  },
 ];

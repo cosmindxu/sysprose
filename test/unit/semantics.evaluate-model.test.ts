@@ -6889,7 +6889,8 @@ describe('a value, a reference and a binding that equate two parts or structured
       const goals = obligationsOf(m!).filter((o) => o.role !== 'axiom' && o.instance !== undefined);
       expect(goals.length, name).toBeGreaterThan(0);
       for (const g of goals) expect(g.encodable, name).toMatchObject({ reason: 'unread-binding' });
-      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual([]);
+      // The report asks the `satisfy` of the p50 that w's r is, and the value of a subject is asked as it is written.
+      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual(name === 'F1' ? ['p50::s.load = 50 misses a constraint in RF (s.load <= 5.0)'] : []);
     }
   });
 
@@ -6923,6 +6924,10 @@ describe('a value, a reference and a binding that equate two parts or structured
       const [base, at] = String(r.id).split('@');
       return at !== undefined && m.qualifiedName(base!) === rel && m.qualifiedName(at) === ctx;
     })?.result;
+  /** What the numeric check says of `rel` wherever it is asked otherwise than as it is written: a `satisfy` of a type is asked at each place of it. */
+  const numericApart = (m: Model, rel: string) =>
+    checkConstraintsNumeric(m).flatMap((r) => (String(r.id).includes('@') && m.qualifiedName(String(r.id).split('@')[0]!) === rel ? [r.result] : []));
+  const missed = (place: string, clause = 's.load <= 5.0', read = 's.load') => [`${place}::${read} = 50 misses a constraint in RF (${clause})`];
 
   it('reads a definition’s relation in an instance that rebinds a reference on its path, or renames a part on it (v8x, v8xd, v8n)', async () => {
     const shapes = {
@@ -6961,26 +6966,26 @@ describe('a value, a reference and a binding that equate two parts or structured
     const RF = 'requirement def RF { subject s : T0; require constraint { s.load <= 5.0 } }';
     const p50 = 'part :>> p1 { attribute :>> load = 50.0; }';
     const shapes = {
-      SD0: { W: 'part p1 : T0; satisfy RF by p1;', w: p50, ctx: 'SD0::W::«Satisfy»', said: '`satisfy RF by p1` in SD0::W is read at SD0::W’s' },
-      SD1: { W: 'part top : T1; satisfy RF by top.a;', w: 'part :>> top { attribute :>> L = 50.0; }', ctx: 'SD1::W::«Satisfy»', said: '`satisfy RF by top.a` in SD1::W is read at SD1::W’s' },
-      SBJ0: { W: 'part p1 : T0; requirement q : RF { subject s = p1; }', w: p50, ctx: 'SBJ0::W::q', said: '`subject s = p1` in SBJ0::W::q is read at SBJ0::W’s' },
+      SD0: { at: 'w::p1', W: 'part p1 : T0; satisfy RF by p1;', w: p50, ctx: 'SD0::W::«Satisfy»', said: '`satisfy RF by p1` in SD0::W is read at SD0::W’s' },
+      SD1: { at: 'w::top::a', W: 'part top : T1; satisfy RF by top.a;', w: 'part :>> top { attribute :>> L = 50.0; }', ctx: 'SD1::W::«Satisfy»', said: '`satisfy RF by top.a` in SD1::W is read at SD1::W’s' },
+      SBJ0: { at: undefined, W: 'part p1 : T0; requirement q : RF { subject s = p1; }', w: p50, ctx: 'SBJ0::W::q', said: '`subject s = p1` in SBJ0::W::q is read at SBJ0::W’s' },
     };
     for (const [name, s] of Object.entries(shapes)) {
       const { model: m, report } = await loadModelText(`package ${name} { ${T} ${RF} part def W { ${s.W} } part w : W { ${s.w} } }`, {
         fileName: `${name}.sysml`,
         strict: true,
       });
-      // Every surface reads it once, at W's own values (1), never in each instance of W: w's 50 breaks RF, yet
+      // Read as it is written it is read once, at W's own values (1), never in each instance of W: w's 50 breaks RF, yet
       // no row was filed for it, `sysml-check --strict` passed and `verify` exited 0 (O9's review). Its row
-      // abstains now, naming the instance, on every surface.
+      // abstains, naming the instance. The report and the numeric check ask a `satisfy` at w itself, where it is broken.
       const rows = check(m!, `${name}::RF::«ConstraintUsage»`).instances!;
       expect(rows.map((i) => [m!.qualifiedName(i.contextId), i.result]), name).toEqual([[s.ctx, 'unknown']]);
       expect(rows[0]!.message.replace(/'/g, '’'), name).toContain(s.said);
       expect(rows[0]!.message, name).toContain(`${name}::w reads`);
-      expect(numericIn(m!, `${name}::RF::«ConstraintUsage»`, s.ctx), name).toBe('unknown');
+      expect(numericApart(m!, `${name}::RF::«ConstraintUsage»`), name).toEqual([s.at === undefined ? 'unknown' : 'violated']);
       const g = obligationsOf(m!).find((o) => o.role !== 'axiom' && o.instance?.contextId === rows[0]!.contextId)!;
       expect(g.encodable, name).toMatchObject({ reason: 'unread-binding' });
-      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual([]);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual(s.at === undefined ? [] : missed(s.at));
     }
     // A requirement usage's own clause over the subject abstains with it.
     const { model: own } = await loadModelText(`package SBJOWN { ${T}
@@ -7136,10 +7141,11 @@ describe('a value, a reference and a binding that equate two parts or structured
       expect(rows.map((i) => [x!.qualifiedName(i.contextId), i.result]), name).toEqual([[s.ctx, 'unknown']]);
       expect(rows[0]!.message.replace(/'/g, '’'), name).toContain(s.said);
       expect(rows[0]!.message, name).toContain(`${name}::w reads`);
-      expect(numericIn(x!, rel, s.ctx), name).toBe('unknown');
+      // Asked at w itself, by the report and the numeric check: 50.
+      expect(numericApart(x!, rel), name).toEqual([name === 'SM3' ? 'unknown' : 'violated']);
       const g = obligationsOf(x!).find((o) => o.role !== 'axiom' && o.instance?.contextId === rows[0]!.contextId)!;
       expect(g.encodable, name).toMatchObject({ reason: 'unread-binding' });
-      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual([]);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual(name === 'SM3' ? [] : missed('p1', 'm <= 5.0', 'm'));
     }
     // A requirement usage's own clause over a feature of its own that reads the subject abstains with it.
     const { model: own } = await loadModelText(`package SM2 { ${T}
@@ -7366,10 +7372,11 @@ describe('a value, a reference and a binding that equate two parts or structured
       const rows = check(x!, `${name}::RF::«ConstraintUsage»`).instances!;
       expect(rows.map((i) => [x!.qualifiedName(i.contextId), i.result]), name).toEqual([[ctx, 'unknown']]);
       expect(rows[0]!.message, name).toContain(said);
-      expect(numericIn(x!, `${name}::RF::«ConstraintUsage»`, ctx), name).toBe('unknown');
+      // Asked at w itself, by the report and the numeric check: its p2 is its p1, 50.
+      expect(numericApart(x!, `${name}::RF::«ConstraintUsage»`), name).toEqual([name === 'SA3' ? 'violated' : 'unknown']);
       const g = obligationsOf(x!).find((o) => o.role !== 'axiom' && o.instance?.contextId === rows[0]!.contextId)!;
       expect(g.encodable, name).toMatchObject({ reason: 'unread-binding' });
-      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual([]);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual(name === 'SA3' ? missed('w::p1') : []);
     }
     // A part a requirement subsets its subject with (`part q :> s;`) read RF's own s, never the satisfier (50).
     const { model: subj } = await loadModelText(`package SA3S { ${T0}
@@ -7419,12 +7426,12 @@ describe('a value, a reference and a binding that equate two parts or structured
       expect(rows[0]!.message, op).toContain(`\`satisfy RF by w.p2\` in IP reads its satisfier ${said('IP')}, so no relation it requires of the satisfier is read`);
       expect(rows[1]!.message, op).toContain(`\`subject s = w.p2\` in IP::r reads what it names ${said('IP')}, so no relation it requires of the subject is read`);
       for (const i of rows) {
-        expect(numericIn(x!, 'IP::RF::«ConstraintUsage»', x!.qualifiedName(i.contextId)), op).toBe('unknown');
         const g = obligationsOf(x!).find((o) => o.role !== 'axiom' && o.instance?.contextId === i.contextId)!;
         expect(g.encodable, op).toMatchObject({ reason: 'unread-binding' });
       }
-      // RF's own row reads RF's own subject (1): reversed, it is violated there, as sa3's twin.
-      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), op).toEqual(op === '<=' ? [] : ['Constraint violated: s.load >= 5.0']);
+      // The report and the numeric check ask the `satisfy` of w's p1, which its p2 is (50), and RF, which has a requirement and a `satisfy`, of nobody else.
+      expect(numericApart(x!, 'IP::RF::«ConstraintUsage»').sort(), op).toEqual(['unknown', op === '<=' ? 'violated' : 'satisfied'].sort());
+      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), op).toEqual(op === '<=' ? missed('w::p1') : []);
     }
     const { model: plain } = await loadModelText(`package IQ { ${T0} ${RF('<=')} ${W} satisfy RF by w.p1; }`);
     // w's own p1 abstained with the component (round 3); beside a p2 that is p1 again (instance3-pass S2) it is w's 50.

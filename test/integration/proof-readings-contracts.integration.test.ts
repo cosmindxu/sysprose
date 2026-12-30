@@ -150,7 +150,8 @@ describe('a subject under another name', () => {
   const RENAMED: [string, string, Record<string, string>][] = [
     ['of a definition', 'requirement def B :> A { subject t : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in B: t.x <= 4.0': 'refuted' }],
     ['under the same name', 'requirement def B :> A { subject s : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in B: s.x <= 4.0': 'refuted' }],
-    ['of a usage', 'requirement b : A { subject t : H2; }', { 'A: s.x <= 4.0': 'proved', 'A in b: t.x <= 4.0': 'refuted' }],
+    // What the definition says is asked through its requirement.
+    ['of a usage', 'requirement b : A { subject t : H2; }', { 'A in b: t.x <= 4.0': 'refuted' }],
     ['further down', 'requirement def B :> A { subject t : H2; } requirement def D :> B { subject u : H2 { attribute :>> x = 1.0; } }', { 'A in B: t.x <= 4.0': 'refuted', 'A in D: u.x <= 4.0': 'proved' }],
     ['of what a part satisfies', 'requirement def B :> A { subject t : H2; } part h : H2 { attribute :>> x = 1.0; } satisfy B by h;', { 'A in h: t.x <= 4.0': 'proved' }],
   ];

@@ -253,7 +253,7 @@ describe('what is asked of every one of a type is asked of each part that has a 
   it('a variant is asked too: it is one of its variation, and holds none of the others', async () => {
     const model = 'part def Eng { attribute pw : Real default 4.0; } variation part def Choice :> Eng { variant part small : Eng { attribute :>> pw = 2.0; } variant part big : Eng { attribute :>> pw = 6.0; } } part def Car { part eng : Choice; } part car : Car; requirement re { subject e : Eng; require constraint { e.pw >= 3.0 } }';
     // Which one a car has is open.
-    expect(await asked(model)).toEqual({ re: 'holds-at-default', 're in Choice::small': 'refuted', 're in Choice::big': 'proved', 're in Car::eng': 'inconclusive' });
+    expect(await asked(model)).toEqual({ re: 'holds-at-default', 're in Choice::small': 'refuted', 're in Choice::big': 'proved', 're in car::eng': 'inconclusive' });
     expect(await asked(`${model} satisfy re by Choice::big;`)).toEqual({ 're in Choice::big': 'proved' });
   }, 60_000);
 
@@ -261,8 +261,8 @@ describe('what is asked of every one of a type is asked of each part that has a 
     // Any Car has 1000; at most 990 are allowed. The binding gives n its number, and the car none.
     const fleet = 'part def Car { attribute dry : Real default 900.0; attribute total : Real = dry + 100.0; } part def Fleet { attribute n : Real; part lead : Car; bind n = lead.total; } part fleet : Fleet;';
     const light = 'requirement def Light { subject c : Car; attribute top : Real default 1000.0; require constraint { c.total <= top } } requirement r : Light { attribute :>> top = 990.0; }';
-    expect(await asked(`${fleet} ${light} satisfy r by Fleet::lead;`)).toEqual({ 'Light in Fleet::lead': 'refuted' });
-    expect(await asked(`${fleet} ${light.replace('990.0', '1010.0')} satisfy r by Fleet::lead;`)).toEqual({ 'Light in Fleet::lead': 'proved' });
+    expect(await asked(`${fleet} ${light} satisfy r by Fleet::lead;`)).toEqual({ 'Light in fleet::lead': 'refuted' });
+    expect(await asked(`${fleet} ${light.replace('990.0', '1010.0')} satisfy r by Fleet::lead;`)).toEqual({ 'Light in fleet::lead': 'proved' });
   }, 60_000);
 });
 

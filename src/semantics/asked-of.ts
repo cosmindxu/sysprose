@@ -287,17 +287,23 @@ function asker(model: Model, read: readonly { clause: ElementId; context: Elemen
   const onEvery = new Set(onTypes(model, contracts).map((c) => c.id));
   /** Has it a subject whose type is known? One that has none is asked as it is written. */
   const isOfType = new Set(contracts.filter((c) => c.subject?.typeId != null).map((c) => c.id));
+  /** The part a context asks of, and the body it asks with: two that differ in the body are two questions. */
+  const questionOf = (context: ElementId): string | undefined => {
+    const satisfy = model.get(context);
+    const of = satisfy?.eClass === 'Satisfy' ? definitions.subjectInstance(context)?.instance : undefined;
+    return of === undefined ? undefined : `of ${of}${withBody(bodyIn(model, satisfy!).body).id}`;
+  };
   /** By clause, the contexts it is read in, and the parts it is read of there. */
   const readIn = new Map<ElementId, Set<string>>();
   for (const { clause, context } of read) {
     const at = readIn.get(clause) ?? new Set<string>();
     readIn.set(clause, at.add(context));
-    const of = model.get(context)?.eClass === 'Satisfy' ? definitions.subjectInstance(context)?.instance : undefined;
-    if (of !== undefined) at.add(`of ${of}`);
+    const of = questionOf(context);
+    if (of !== undefined) at.add(of);
   }
   const isReadIn = (clause: ElementId, context: ElementId): boolean => {
     const at = readIn.get(clause);
-    return at !== undefined && (at.has(context) || at.has(`of ${definitions.subjectInstance(context)?.instance ?? ''}`));
+    return at !== undefined && (at.has(context) || at.has(questionOf(context) ?? ''));
   };
   const strangers = new Map<string, string | undefined>();
   const notAsked = (requirement: ElementId, s: ElementRecord, clause: ElementId): string | undefined => {
@@ -534,7 +540,7 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
     // One set, asked as it is written: of the same parts, all of it, and of nobody else. What a requirement on a more general type asks
     // is written of any one of this one, and not of the part.
     if (asked.length === 0 && ofAny.length === 0) return undefined;
-    if (isOfSpecial !== true && ofAny.length === 0 && asked.length === mine.length && asked.every((s) => named.every((c) => s.asked.includes(c.id)) && s.asked.every((id) => ids.has(id)))) { same[group] = true; whose[group] = asked.map(nameOfSpot); return undefined; }
+    if (isOfSpecial !== true && ofAny.length === 0 && asked.length === mine.length && asked.every((s) => [...s.bodies.values()].every((by) => by.length < 2) && named.every((c) => s.asked.includes(c.id)) && s.asked.every((id) => ids.has(id)))) { same[group] = true; whose[group] = asked.map(nameOfSpot); return undefined; }
     const sets = new Map<string, { requirements: Set<ElementId>; names: string[]; contexts: Set<ElementId> }>();
     for (const s of asked) {
       const requirements = [...new Set(asked === near ? s.asked : s.asked.filter((id) => ids.has(id)))].sort();
