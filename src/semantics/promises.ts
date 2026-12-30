@@ -30,7 +30,7 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { firstNameAmbiguous } from './defining-equation';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure, subjectTypeOf, variantGeneral } from './inheritance';
+import { bodyOf, effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure, subjectTypeOf, variantGeneral } from './inheritance';
 import { otherNameOf } from './other-name';
 import { featureNamed, STEP_KINDS } from './path-values';
 
@@ -335,7 +335,9 @@ function read(model: Model): Promises {
     type Found = { promise: WrittenPromise; way: readonly ElementRecord[]; oneOf: (readonly string[])[]; byThat: boolean };
     const found: { [k in 'held' | 'loose']: Map<string, Found> } = { held: new Map(), loose: new Map() };
     const named = (way: readonly ElementRecord[]): string[] => way.map((f) => effectiveNameOf(model, f)!);
-    const keyOf = (promise: WrittenPromise, way: readonly ElementRecord[]): string => JSON.stringify([promise.satisfy.target, ...named(way)]);
+    // Two of one requirement for one part are one promise, unless one of them says more in its body.
+    const saysOf = ({ satisfy }: WrittenPromise): ElementId | null => (model.children(bodyOf(model, satisfy.id)).length > 0 ? bodyOf(model, satisfy.id) : null);
+    const keyOf = (promise: WrittenPromise, way: readonly ElementRecord[]): string => JSON.stringify([promise.satisfy.target, saysOf(promise), ...named(way)]);
     const walk = (el: ElementRecord, place: readonly ElementRecord[], around: ReadonlySet<ElementId>): void => {
       for (const { promise, path, loose } of promisedOf(el)) {
         const along = partsAlong(model, el, path);

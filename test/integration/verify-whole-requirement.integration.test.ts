@@ -99,9 +99,9 @@ describe('the clauses of a requirement, wherever they are written', () => {
     expect(rows[0]!.detail).toContain('the assumption `warm` reads `unknown`');
     expect(rows[0]!.detail).toContain('what `warm` assumes is written elsewhere, and is not read here');
   });
-  it('and one that no part differs in has its own row under all that is assumed', async () => {
+  it('and one that no part differs in has one row under all that is assumed, and none where the definition writes it', async () => {
     const body = `${FREE} part c1 : C; requirement def D { ${S} require constraint { c.t >= 3.0 } } requirement R : D { ${A} } satisfy R by c1;`;
-    expect((await rowsOf(body)).map((r) => [r.clause.replace('::«ConstraintUsage»', ''), r.claim])).toEqual([['P::D', 'inconclusive'], ['P::D in P::R', 'proved']]);
+    expect((await rowsOf(body)).map((r) => [r.clause.replace('::«ConstraintUsage»', ''), r.claim])).toEqual([['P::D in P::R', 'proved']]);
   });
   it('but not one the requirement writes anew', async () => {
     const body = (l1: string): string => `${C} part c1 : C { attribute :>> m = 8.0; } requirement def D { ${S} require constraint l0 { c.m <= 5.0 } } requirement R : D { ${l1} } satisfy R by c1;`;

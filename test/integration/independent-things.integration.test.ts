@@ -1,5 +1,6 @@
 /** The ends of one value of one thing among others of its kind, over random models, against what the text says of that thing. */
 import { it } from 'vitest';
+import { compareAsked } from '../support/compared/asked-model-answers';
 import { compareAskedThings, comparePartsInDoubt, compareSaidFromElsewhere } from '../support/compared/asked-thing-answers';
 import { holdTo } from '../support/compared/held-to';
 
@@ -14,3 +15,7 @@ it('an end is that of the thing asked, whoever says what holds of it', async () 
 it('an end is that of what may be, where a part need not be there or is one of several', async () => {
   await holdTo('ends of parts in doubt', 20, comparePartsInDoubt, { comparisons: 180, definite: 90 });
 }, 300_000);
+
+it('a requirement is asked of the same parts, with the same limits and what its `satisfy` adds, by every command', async () => {
+  await holdTo('requirements asked', 12, compareAsked, { comparisons: 1, definite: 1 });
+}, 600_000);

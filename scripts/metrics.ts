@@ -24,6 +24,7 @@ import { obligationsReport, verifyModel } from '../src/api/verification';
 import { loadModelText } from '../src/text/load';
 import { saveRoundTripLosses } from '../src/text/save-roundtrip';
 import { compareAskedThings, comparePartsInDoubt, compareSaidFromElsewhere } from '../test/support/compared/asked-thing-answers';
+import { compareAsked } from '../test/support/compared/asked-model-answers';
 import { compareActions, compareMachines, compareRunValues, compareWalk } from '../test/support/compared/behaviour-answers';
 import { AREAS, type Area, type Compared, type Seeds } from '../test/support/compared/compared';
 import { compareBounds, compareProofs } from '../test/support/compared/design-answers';
@@ -50,6 +51,7 @@ const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
   'fault trees': compareFaults, 'promises further down': compareDeep, coverage: compareCoverage, 'nested ports': comparePorts, 'ends of a definition': compareEnds, 'open designs': compareDesigns,
   'ends of one thing': compareAskedThings, 'ends said from elsewhere': compareSaidFromElsewhere, 'ends of parts in doubt': comparePartsInDoubt, 'names of one thing': compareNames, families: compareFamilies,
+  'requirements asked': compareAsked,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────

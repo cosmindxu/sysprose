@@ -2336,8 +2336,8 @@ function wholeRequirementRows(
     if (!isAsked && !members.some((m, i) => generic(m) !== there[i])) continue;
     const under = members.flatMap((m, i) => (goals(m.clause!) ? [] : [`${m.clause!.id}=${there[i]}`])).join('\n');
     members.forEach((m, i) => {
-      // One part may satisfy two requirements of one definition: what that says is asked of it once.
-      const asked = `${m.clause!.id}=${there[i]}\n${under}`;
+      // One part may satisfy two requirements of one definition: what that says is asked of it once. A body is asked of each of its parts.
+      const asked = `${m.clause!.id}=${there[i]}\n${under}${definitions.addsItself(context.id, m.clause!) ? `\n${subject.instance}` : ''}`;
       if (!isAsked && seen.has(asked)) return;
       if (!isAsked) seen.add(asked);
       // Read through the features another part has its row by: what is worked out there is worked out here.
@@ -2456,6 +2456,8 @@ function placesOfTheAccount(model: Model, rows: readonly Obligation[], budget: {
   for (const { goal, unasked } of accountOf(model, rows).asked) {
     const context = unasked === undefined ? undefined : model.get(unasked.context);
     if (unasked === undefined || context === undefined) continue;
+    // A `satisfy` that is asked at the places it names has its rows there ({@link ./asked-of}, `satisfiesPutInPlaces`).
+    if (context.attrs.isInPlaces === true) continue;
     const { row, below, says } = unasked;
     // Satisfied by what is not of the type of its subject: who asks says so ({@link ./asked-of}).
     if (below.length === 0 && row.requirement !== null && definitions.clausesAt(context.id).length === 0) continue;

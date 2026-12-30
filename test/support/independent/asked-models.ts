@@ -1,0 +1,207 @@
+/**
+ * Models with requirements that are asked of this part and that, drawn from a seed, and what each of them comes to there: of which part
+ * a requirement is asked, with which limits, and with what the body of a `satisfy` adds. ./linear decides each exactly.
+ *
+ * Written from the standard alone. `satisfy r by p { … }` is a requirement of its own that has what r says and what its body says, with p
+ * for its subject (SysML v2 7.21.4); a requirement with no `satisfy` is asked of everything of its subject's type. A limit is what it is
+ * given last: in the body, in the requirement, in its definition (KerML 7.3.4.5). What requires holds where what is assumed does (7.21.2).
+ * A part in a definition is one in each part of that definition, with the values given there (7.6.3); a reference is what it is given or
+ * refers to (7.6.4). A default stands until another value is given; what is asserted holds of each of a type.
+ *
+ * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool.
+ */
+import { Draw } from './draw';
+import { mayHold, not, rangeOf, type Claim, type End, type Op, type Relation, type Sum } from './linear';
+
+/** One clause of a requirement as it is asked of one part. */
+export interface AskedClause {
+  requirement: string;
+  /** The definition that writes the clause, where one does. */
+  writer: string;
+  /** The part, `w::a`. */
+  place: string;
+  clause: string;
+  /** What is assumed can never hold; else, whether the clause always does where that holds, and whether it may not. */
+  is: 'vacuous' | 'holds' | 'fails' | 'may fail';
+  /** Asked of what one of the type would be that says nothing itself: what a row about any one of the type says, beside the parts there are. */
+  isAny?: true;
+}
+export interface AskedModel {
+  text: string;
+  asked: readonly AskedClause[];
+  /** Can these requirements hold together, with the numbers released or at them; `ofC`: asked of the parts that are no D alone? */
+  together(requirements: readonly string[], withValues: boolean, ofC?: boolean): boolean;
+  /**
+   * Where the value of a part lies with all requirements, at the values and with these released; `none` where there can be none. Of the
+   * thing alone that has the part, and of that with those a relation of the package ties to it: which of these cannot be says nothing of
+   * the others.
+   */
+  ends: readonly { measure: string; at: readonly Ends[]; released: readonly Ends[] }[];
+}
+export type Ends = { low?: End; high?: End } | 'none';
+
+type Name = 'y' | 'z';
+interface Number_ { n: number; isDefault: boolean }
+type Values = Partial<Record<Name, Number_>>;
+/** `y + z <= 4.0`, or `y <= lim`. */
+interface Said { of: readonly Name[]; op: Op; k: number | 'lim' }
+interface Body { lim?: number; assumes: Said[]; requires: Said[] }
+interface Satisfied { by: string; isIn?: 'W'; body?: Body }
+interface Demand { name: string; definition?: string; type: 'C' | 'D'; standard?: number; lim?: number; isFixed?: true; assumes: Said[]; requires: Said[]; satisfied: Satisfied[] }
+interface Place { path: string; type: 'C' | 'D'; values: Values }
+
+const OPS: readonly Op[] = ['<=', '>='];
+const real = (n: number): string => (n < 0 ? `(${n.toFixed(1)})` : n.toFixed(1));
+const textOf = ({ of, op, k }: Said, before: string): string => `${of.map((n) => `${before}${n}`).join(' + ')} ${op} ${k === 'lim' ? 'lim' : real(k)}`;
+const givenText = (values: Values): string => Object.entries(values).map(([n, v]) => `attribute :>> ${n} ${v.isDefault ? 'default ' : ''}= ${real(v.n)};`).join(' ');
+
+export function drawAsked(seed: number): AskedModel | undefined {
+  const d = new Draw(seed);
+  const number = (): number => d.upTo(19) / 2;
+  const said = (lim = false): Said => ({ of: d.chance(0.2) ? ['y', 'z'] : [d.chance(0.75) ? 'y' : 'z'], op: d.of(OPS), k: lim ? 'lim' : number() });
+  const given = (p: number, isDefault: () => boolean): Values => { const out: Values = {}; for (const n of ['y', 'z'] as const) if (d.chance(p)) out[n] = { n: number(), isDefault: isDefault() }; return out; };
+
+  /* What there is. */
+  const ofC = given(0.6, () => true);
+  const inC: Said[] = d.chance(0.3) ? [said()] : [];
+  const ofD = given(0.3, () => true);
+  const inD: Said[] = d.chance(0.3) ? [said()] : [];
+  const kind = (): 'C' | 'D' => (d.chance(0.3) ? 'D' : 'C');
+  const parts = { a: { type: kind(), values: given(0.3, () => true) }, b: { type: kind(), values: given(0.3, () => true) } };
+  const inW: string[] = [];
+  const linksInW: ((path: string) => Relation)[] = [];
+  if (d.chance(0.3)) {
+    const [x, y, k, op] = [d.of(['y', 'z'] as const), d.of(['y', 'z'] as const), number(), d.of(OPS)];
+    inW.push(`assert constraint { a.${x} ${op} b.${y} + ${real(k)} }`);
+    linksInW.push((w) => ({ left: { [`${w}::a.${x}`]: 1 }, op, right: { [`${w}::b.${y}`]: 1, '': k } }));
+  }
+  const ref = d.of(['= a', '::> a', ':> a']);
+  inW.push(`ref part r : ${parts.a.type} ${ref};`);
+  const places: Place[] = [];
+  const tops: string[] = [];
+  const over = (...all: Values[]): Values => Object.assign({}, ...all) as Values;
+  const typed = (type: 'C' | 'D', ...more: Values[]): Values => over(ofC, type === 'D' ? ofD : {}, ...more);
+  for (const name of ['p', 'p2'].slice(0, 1 + d.upTo(2))) {
+    const [type, values] = [kind(), given(0.5, () => d.chance(0.2))];
+    tops.push(`part ${name} : ${type} { ${givenText(values)} }`);
+    places.push({ path: name, type, values: typed(type, values) });
+  }
+  for (const name of ['w', 'w2'].slice(0, 1 + d.upTo(2))) {
+    const has: string[] = [];
+    for (const part of ['a', 'b'] as const) {
+      const values = given(0.4, () => false);
+      if (Object.keys(values).length > 0) has.push(`part :>> ${part} { ${givenText(values)} }`);
+      places.push({ path: `${name}::${part}`, type: parts[part].type, values: typed(parts[part].type, parts[part].values, values) });
+    }
+    tops.push(`part ${name} : W { ${has.join(' ')} }`);
+  }
+  const across: Relation[] = [];
+  for (let i = d.upTo(3); i > 0; i--) {
+    const [one, two] = [d.of(places), d.of(places)];
+    if (one === two) continue;
+    const path = (p: Place): string => p.path.replace('::', '.');
+    const [open, other] = [(['y', 'z'] as const).find((n) => one.values[n] === undefined), d.of(['y', 'z'] as const)];
+    // What two parts are bound by is one value; the first of them states none.
+    if (open !== undefined && !one.path.includes('::') && d.chance(0.5)) {
+      tops.push(`bind ${path(one)}.${open} = ${path(two)}.${other};`);
+      across.push({ left: { [`${one.path}.${open}`]: 1 }, op: '==', right: { [`${two.path}.${other}`]: 1 } });
+      continue;
+    }
+    const [x, y, k, op] = [d.of(['y', 'z'] as const), d.of(['y', 'z'] as const), number(), d.of(OPS)];
+    tops.push(`assert constraint { ${path(one)}.${x} ${op} ${path(two)}.${y} + ${real(k)} }`);
+    across.push({ left: { [`${one.path}.${x}`]: 1 }, op, right: { [`${two.path}.${y}`]: 1, '': k } });
+  }
+
+  /* What is asked. */
+  const wholes = places.filter((p) => p.path.endsWith('::a')).map((p) => p.path.split('::')[0]!);
+  const single = places.filter((p) => !p.path.includes('::')).map((p) => p.path);
+  const demands: Demand[] = [];
+  const texts: string[] = [];
+  for (let i = 1 + d.upTo(3); i > 0; i--) {
+    const name = `q${i}`;
+    const type = d.chance(0.2) ? 'D' : 'C';
+    const hasLimit = d.chance(0.6);
+    const isOf = d.chance(0.6);
+    const demand: Demand = { name, type, assumes: d.chance(0.2) ? [said()] : [], requires: [said(hasLimit)], satisfied: [] };
+    if (d.chance(0.2)) demand.requires.push(said());
+    if (hasLimit) demand.standard = number();
+    if (isOf) demand.definition = `R${i}`;
+    if (isOf && hasLimit && d.chance(0.5)) { demand.lim = number(); if (d.chance(0.4)) demand.isFixed = true; }
+    const all = [`subject s : ${type};`, ...(hasLimit ? [`attribute lim : Real default = ${real(demand.standard!)};`] : []),
+      ...demand.assumes.map((x) => `assume constraint { ${textOf(x, 's.')} }`), ...demand.requires.map((x) => `require constraint { ${textOf(x, 's.')} }`)].join(' ');
+    // What is given with `=` is so of each that has it, and no `satisfy` of it says otherwise (KerML 7.4.11).
+    const limited = (n: number, isDefault = false): string => `${d.of(['attribute ', ''])}:>> lim ${isDefault ? 'default ' : ''}= ${real(n)};`;
+    texts.push(isOf ? `requirement def R${i} { ${all} } requirement ${name} : R${i} ${demand.lim === undefined ? ';' : `{ ${limited(demand.lim, !demand.isFixed)} }`}` : `requirement ${name} { ${all} }`);
+    const by = [...single, ...wholes.flatMap((w) => [`${w}.a`, `${w}.b`, `${w}.r`]), 'W::a', 'W::b', 'in a', 'in r'];
+    const typeOf = (x: string): 'C' | 'D' => places.find((p) => p.path === x)?.type ?? (x.endsWith('b') ? parts.b.type : parts.a.type);
+    for (let n = d.upTo(3); n > 0; n--) {
+      const x = d.of(by);
+      if ((type === 'D' && typeOf(x) !== 'D') || demand.satisfied.some((s) => s.by === x)) continue;
+      const body: Body | undefined = d.chance(0.5) ? { assumes: d.chance(0.3) ? [said()] : [], requires: d.chance(0.4) ? [said()] : [], ...(hasLimit && !demand.isFixed && d.chance(0.6) ? { lim: number() } : {}) } : undefined;
+      const inside = body === undefined ? '' : [...(body.lim === undefined ? [] : [limited(body.lim)]), ...body.assumes.map((s) => `assume constraint { ${textOf(s, 's.')} }`), ...body.requires.map((s) => `require constraint { ${textOf(s, 's.')} }`)].join(' ');
+      const isIn = x.startsWith('in ');
+      const written = `satisfy ${name} by ${isIn ? x.slice(3) : x}${inside === '' ? ';' : ` { ${inside} }`}`;
+      if (isIn) inW.push(written); else texts.push(written);
+      demand.satisfied.push({ by: x, ...(isIn ? { isIn: 'W' as const } : {}), ...(inside === '' ? {} : { body: body! }) });
+    }
+    demands.push(demand);
+  }
+
+  /* What holds. */
+  const relation = (s: Said, place: string, lim: number | undefined): Relation => ({ left: Object.fromEntries(s.of.map((n) => [`${place}.${n}`, 1])), op: s.op, right: { '': s.k === 'lim' ? lim! : s.k } });
+  // One that says nothing itself is asked as well: what holds of every C holds of that one.
+  const any: Place[] = (['C', 'D'] as const).map((type) => ({ path: type, type, values: typed(type) }));
+  const there = [...places];
+  places.push(...any);
+  const facts: Relation[] = [...across, ...wholes.flatMap((w) => linksInW.map((l) => l(w))), ...places.flatMap((p) => [...inC, ...(p.type === 'D' ? inD : [])].map((s) => relation(s, p.path, undefined)))];
+  const values: Relation[] = places.flatMap((p) => Object.entries(p.values).map(([n, v]): Relation => ({ left: { [`${p.path}.${n}`]: 1 } as Sum, op: '==', right: { '': v.n } })));
+  const stated: Claim = { all: [...facts, ...values] };
+  if (!mayHold(stated)) return undefined;
+
+  /** Who a requirement is asked of, and with which body. */
+  const askedOf = (q: Demand): { place: string; body?: Body }[] => {
+    if (q.satisfied.length === 0) return [...there.filter((p) => q.type === 'C' || p.type === 'D').map((p) => ({ place: p.path })), { place: q.type }];
+    return q.satisfied.flatMap(({ by, body }) => {
+      const part = by.replace(/^in |^W::/, '').replace(/^r$/, 'a').replace(/\.r$/, '.a').replace('.', '::');
+      return (/^(?:in |W::)/.test(by) ? wholes.map((w) => `${w}::${part}`) : [part]).map((place) => ({ place, ...(body === undefined ? {} : { body }) }));
+    });
+  };
+  const asked: AskedClause[] = [];
+  const claims = new Map<string, { place: string; claim: Claim }[]>();
+  for (const q of demands) {
+    for (const { place, body } of askedOf(q)) {
+      const lim = body?.lim ?? q.lim ?? q.standard;
+      const assumed: Claim = { all: [...q.assumes, ...(body?.assumes ?? [])].map((s) => relation(s, place, lim)) };
+      const clauses = [...q.requires.map((s) => ({ s, writer: q.definition ?? q.name })), ...(body?.requires ?? []).map((s) => ({ s, writer: q.name }))];
+      for (const { s, writer } of clauses) {
+        const it = relation(s, place, lim);
+        const [canApply, canFail, canHold] = [mayHold({ all: [stated, assumed] }), mayHold({ all: [stated, assumed, not(it)] }), mayHold({ all: [stated, assumed, it] })];
+        asked.push({ requirement: q.name, writer, place, clause: textOf(s, 's.'), is: !canApply ? 'vacuous' : !canFail ? 'holds' : canHold ? 'may fail' : 'fails', ...(place === 'C' || place === 'D' ? { isAny: true } : {}) });
+      }
+      claims.set(q.name, [...(claims.get(q.name) ?? []), { place, claim: { any: [not(assumed), { all: clauses.map(({ s }) => relation(s, place, lim)) }] } }]);
+    }
+  }
+  const isD = (path: string): boolean => places.some((p) => p.path === path && p.type === 'D');
+  const topOf = (name: string): string => name.split(/::|\./)[0]!;
+  const topsIn = (r: Relation): string[] => [...Object.keys(r.left), ...Object.keys(r.right)].filter((n) => n !== '').map(topOf);
+  const ends = there.filter(() => d.chance(0.5)).map((p) => {
+    const measure = `${p.path}.${d.of(['y', 'z'])}`;
+    const alone = new Set([topOf(p.path)]);
+    const tied = new Set(alone);
+    for (let n = 0; n < tied.size; ) { n = tied.size; for (const r of across) if (topsIn(r).some((t) => tied.has(t))) for (const t of topsIn(r)) tied.add(t); }
+    const where = (base: readonly Relation[], of: ReadonlySet<string>): Ends =>
+      rangeOf(measure, { all: [...base.filter((r) => topsIn(r).every((t) => of.has(t))), ...[...claims.values()].flat().filter((c) => of.has(topOf(c.place))).map((c) => c.claim)] }) ?? 'none';
+    return { measure: measure.replace('.', '::'), at: [tied, alone].map((of) => where([...facts, ...values], of)), released: [tied, alone].map((of) => where(facts, of)) };
+  });
+  const values1 = (v: Values): string => (['y', 'z'] as const).map((n) => `attribute ${n} : Real${v[n] === undefined ? '' : ` default = ${real(v[n]!.n)}`};`).join(' ');
+  const text = [
+    `part def C { ${values1(ofC)} ${inC.map((s) => `assert constraint { ${textOf(s, '')} }`).join(' ')} }`,
+    `part def D :> C { ${givenText(ofD)} ${inD.map((s) => `assert constraint { ${textOf(s, '')} }`).join(' ')} }`,
+    `part def W { ${(['a', 'b'] as const).map((p) => `part ${p} : ${parts[p].type} { ${givenText(parts[p].values)} }`).join(' ')} ${inW.join(' ')} }`,
+    ...tops, ...texts,
+  ].join('\n');
+  return {
+    text, asked, ends,
+    together: (names, withValues, ofC) => mayHold({ all: [withValues ? stated : { all: facts }, ...names.flatMap((n) => (claims.get(n) ?? []).filter((c) => !ofC || !isD(c.place)).map((c) => c.claim))] }),
+  };
+}
