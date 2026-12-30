@@ -142,6 +142,9 @@ function below(model: Model, way: ElementRecord[], names: readonly string[]): El
 }
 
 /** `model` with the plain name in place of a value that says the same in another way ({@link plainPath}); `model` itself where there is none. */
+/** What stands in the id of a feature that the reading alone writes again, where a part inherits it. */
+export const AGAIN = '::again::';
+
 export function plainNamesPutIn(model: Model): Model {
   const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
   for (const r of model.all()) {
@@ -914,7 +917,7 @@ function writeAgain(m: Model, { root, way }: Place): void {
       at = f.id;
       continue;
     }
-    const id = `${at}::again::${f.id}`;
+    const id = `${at}${AGAIN}${f.id}`;
     m.create(f.eClass, { id, ownerId: at, attrs: { ...(f.attrs.isRef === true ? { isRef: true } : {}), ...said } });
     m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [f.id], attrs: { addedForEnds: root.id } });
     land(m, id, f.id, at);

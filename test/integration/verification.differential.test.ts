@@ -13231,8 +13231,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { w.sub.r.load <= 5.0 }
       }`, {
       'COWN2::W::sub::c': ['?/?/?/?', 'T'],
-      'COWN2::W::sub::c in COWN2::w': ['?/-/?/-', 'F'],
-      'COWN2::W::sub::c in COWN2::w::sub': ['-/?/-/?', 'F'],
+      'COWN2::W::sub::c in COWN2::w::sub': ['?/?/?/?', 'F'],
       'COWN2::k': ['?/?/?/?', 'F'],
     }),
     'ref-outward-same': probe(`package COWN0 {
@@ -13271,8 +13270,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'X17NB::P::c': ['T/T/T/T', 'T'],
       'X17NB::P::c in X17NB::Q::p': ['?/?/?/?', 'T'],
-      'X17NB::P::c in X17NB::q2': ['?/-/?/-', 'F'],
-      'X17NB::P::c in X17NB::q2::p': ['-/?/-/?', 'F'],
+      'X17NB::P::c in X17NB::q2::p': ['?/?/?/?', 'F'],
     }),
     // The same shapes read through a value or a binding (the review of per-instance-rest S1): each was T on all
     // four surfaces where w breaks the relation. A requirement that reads its satisfier through a feature of its
@@ -14025,7 +14023,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint kR { w.sub.x >= 5.0 }
       }`, {
       'RA::W::sub::ax': ['?/-/?/-', 'T'],
-      'RA::W::sub::ax in RA::w': ['?/-/?/-', 'T'],
+      'RA::W::sub::ax in RA::w::sub': ['?/-/?/-', 'T'],
       'RA::k': ['?/?/?/?', 'F'],
       'RA::kR': ['?/?/?/?', 'T'],
     }),

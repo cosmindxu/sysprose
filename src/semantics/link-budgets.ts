@@ -17,7 +17,7 @@
 
 import { answered, answerOfLink, withAnswers, type AnswerCounts, type Answered } from './answer';
 import { familyReading, pathValuesNested, relationReading } from './path-values';
-import { withWritten } from './written-text';
+import { asReported } from './written-text';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   ALLOCATION_KINDS,
@@ -1821,7 +1821,7 @@ export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {
   const reading = familyReading(model);
   const report = await budgetsRead(reading, opts);
   const rows = report.rows.map((r) => (r.configurations === undefined ? r : { ...r, configurations: answered(r.configurations, answerOfLink) }));
-  return withWritten(reading, { ...report, ...withAnswers('links', 'rows', rows, answerOfLink) });
+  return asReported(reading, { ...report, ...withAnswers('links', 'rows', rows, answerOfLink) });
 }
 
 async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {

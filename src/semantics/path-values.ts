@@ -38,8 +38,8 @@ import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, ta
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
-import { plainNamesPutIn, readAsOneThing } from './one-thing';
-import { askedOf, namesBack, namesOfOnePiece } from './reading-names';
+import { AGAIN, plainNamesPutIn, readAsOneThing } from './one-thing';
+import { askedOf, inStrings, namesBack, namesOfOnePiece } from './reading-names';
 import { fileRead } from './file-read';
 import { namesPutIn } from './names-put-in';
 import { numbersPutIn } from './numbers-put-in';
@@ -87,6 +87,29 @@ export function writtenContext(reading: Model, id: ElementId): { contextId: Elem
   const names: string[] = [];
   for (let e = reading.get(id); e !== undefined && stoodInFor(e) !== contextId && e.ownerId !== null; e = reading.get(e.ownerId)) names.unshift(effectiveNameOf(reading, e) ?? '');
   return names.length === 0 ? { contextId } : { contextId, path: [effectiveQualifiedName(reading, contextId), ...names].join('::') };
+}
+
+/** The features that `reading` alone writes again, each that holds another after it. */
+function writtenAgain(reading: Model): RegExp | undefined {
+  const hit = again.get(reading);
+  if (hit !== undefined && hit.rev === reading.rev) return hit.ids;
+  const ids = reading.all().flatMap((e) => (e.id.includes(AGAIN) ? [e.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []));
+  const found = ids.length === 0 ? undefined : new RegExp(`(@?)(${ids.sort((a, b) => b.length - a.length).join('|')})`, 'g');
+  again.set(reading, { rev: reading.rev, ids: found });
+  return found;
+}
+const again = new WeakMap<Model, { rev: number; ids: RegExp | undefined }>();
+
+/**
+ * `report`, on `reading`, with elements of the written model only. A part that the reading alone writes again is no element that
+ * anybody can look up: after the `@` of a row's id it is given by its path, as an instance is, and elsewhere by the element
+ * that holds it ({@link writtenContext}).
+ */
+export function elementsBack<T>(reading: Model, report: T): T {
+  const ids = writtenAgain(reading);
+  if (ids === undefined) return report;
+  const back = (at: string, id: ElementId): string => (at === '' ? writtenElement(reading, id) : `@${writtenContext(reading, id).path ?? writtenElement(reading, id)}`);
+  return inStrings(report, (s) => (s.includes(AGAIN) ? s.replace(ids, (_all, at: string, id: ElementId) => back(at, id)) : s), new Map()) as T;
 }
 
 /**

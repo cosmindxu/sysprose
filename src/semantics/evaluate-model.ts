@@ -15,7 +15,7 @@
 
 import { propagatedValue } from './connectors';
 import { heldBack, isPackage, usagesDownTo } from './connected-ends';
-import { unreadHere, pathValuesNested, writtenElement, writtenModel } from './path-values';
+import { unreadHere, pathValuesNested, writtenModel } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { scopesOf } from './constraint-generals';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isUsage } from '@core/index';
@@ -1724,17 +1724,6 @@ export interface InstanceCounts {
  */
 export function checkConstraints(model: Model): ConstraintCheck[] {
   return drain(checkConstraintsSteps(model));
-}
-
-/** `checks` of a reading, each row of an instance at elements that the written model has ({@link writtenElement}): `context` says which part of it. */
-export function inWrittenContexts(reading: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
-  const at = (i: SpecialisationInstance): SpecialisationInstance => {
-    const [contextId, featureId] = [writtenElement(reading, i.contextId), writtenElement(reading, i.featureId)];
-    const anchorId = i.anchorId === undefined ? undefined : writtenElement(reading, i.anchorId);
-    if (contextId === i.contextId && featureId === i.featureId && anchorId === i.anchorId) return i;
-    return { ...i, contextId, featureId, ...(anchorId === undefined ? {} : { anchorId }) };
-  };
-  return checks.map((c) => (c.instances?.some((i) => at(i) !== i) === true ? { ...c, instances: c.instances.map(at) } : c));
 }
 
 /**

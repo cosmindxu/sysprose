@@ -58,7 +58,8 @@
 
 import { namesBack, hasOtherNames } from './reading-names';
 import { heldBack, statedBy } from './connected-ends';
-import { asWritten, inItsNames, pathValuesNested, writtenContext } from './path-values';
+import { AGAIN } from './one-thing';
+import { asWritten, elementsBack, inItsNames, pathValuesNested, writtenContext } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
@@ -2381,16 +2382,21 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
     }
     for (const id of withheld) values.delete(id);
   }
+  // A feature that only the reading has is nobody's to look up, and the one it is written again of has its own answer.
+  for (const id of [...values.keys()]) if (id.includes(AGAIN)) values.delete(id);
   const severalRoots = new Map([...core.curved].filter(([id]) => values.has(id) && !core.given.has(id)));
   return {
     values,
     converged: core.converged,
     iterations: core.iterations,
     residual: core.residual,
-    free: [...core.free],
+    free: ofTheModel(core.free),
     ...(severalRoots.size > 0 ? { severalRoots } : {}),
   };
 }
+
+/** The ids of `free` that are of the model, none of what its reading alone writes again. */
+const ofTheModel = (free: Iterable<ElementId>): ElementId[] => [...free].filter((id) => !id.includes(AGAIN));
 
 /**
  * Does the value `f` is written as read a name the checks refuse there (`e.r` under `bind e.r = e.u`, which D gives two values),
@@ -6209,7 +6215,7 @@ export function optimize(
   // scored the `b` a least-squares step happened to leave.
   const probe = solveCore(model, { fixed: best });
   const loose = [...probe.free].some((id) => id === objectiveId || ineqs.some((iq) => iq.vars.includes(id)));
-  if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: [...probe.free] };
+  if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: ofTheModel(probe.free) };
 
   let bestScore = scoreOf(best);
 
@@ -6268,7 +6274,7 @@ export function optimize(
       }
     }
     if (violated || !unjudged) result.feasible = !violated;
-    else if (readsFree) result.free = [...fin.free];
+    else if (readsFree) result.free = ofTheModel(fin.free);
   }
   return result;
 }
@@ -7143,7 +7149,7 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
     const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
     const row = opts.fixed !== undefined ? said : withoutTwoValues(model, said);
     const at = row.context === undefined ? undefined : writtenContext(model, row.context.contextId);
-    out.push(at === undefined || at.contextId === row.context!.contextId ? row : { ...row, context: { ...at, ...row.context!, contextId: at.contextId } });
+    out.push(at === undefined || at.contextId === row.context!.contextId ? row : { ...elementsBack(model, row), context: { ...at, ...row.context!, contextId: at.contextId } });
   }
   return out;
 }

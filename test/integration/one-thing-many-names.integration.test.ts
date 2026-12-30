@@ -6,13 +6,13 @@
  * each path was worked out by hand. `open` marks what the tool does not work out: there no reader may give any number.
  */
 import { describe, expect, it } from 'vitest';
-import { constraintReport } from '../../src/api/analytics';
+import { analysisReport, constraintReport } from '../../src/api/analytics';
 import { ModelApi } from '../../src/api/sdk';
-import { boundsReport, verifyModel } from '../../src/api/verification';
+import { boundsReport, consistencyReport, verifyModel } from '../../src/api/verification';
 import type { Model } from '../../src/core';
 import { propagateValues } from '../../src/semantics/connectors';
 import { evaluateFeatureValue } from '../../src/semantics/evaluate-model';
-import { runStateMachine } from '../../src/semantics/execute';
+import { evaluateModel, executeModel, runStateMachine } from '../../src/semantics/execute';
 import { checkConstraintsNumeric, solve } from '../../src/semantics/solver';
 import { loadModelText } from '../../src/text/load';
 import { compareNames } from '../support/compared/name-answers';
@@ -241,6 +241,18 @@ describe('a part that is written again for the reading alone', () => {
     const reported = constraintReport(model).constraints.flatMap((c) => c.instances ?? []);
     expect(reported.map((i) => [i.contextId, model.has(i.featureId)])).toEqual([[w, true]]);
     expect(solved.map((c) => [c.contextId, c.path])).toEqual([[w, 'M::w::sub']]);
+  }, 60_000);
+
+  it('and no report has an id that the model does not: the place of a row is given by its path', async () => {
+    const text = `package M { private import ScalarValues::*; part def T0 { attribute load : Real default = 1.0; } part def W { part p1 : T0; part sub { ref part r : T0 = p1; constraint c { r.load <= 5.0 } } } part w : W { part :>> p1 { attribute :>> load = 50.0; } } }`;
+    const model = await load(text);
+    const c = model.all().find((e) => model.qualifiedName(e.id) === 'M::W::sub::c')!.id;
+    const row = `${c}@M::w::sub`;
+    const verified = await verifyModel(model, { engine: 'literal', sourceText: text });
+    expect(verified.results.map((r) => r.clause.id)).toContain(row);
+    expect(checkConstraintsNumeric(model).map((r) => r.id)).toContain(row);
+    const reports = [verified, analysisReport(model), constraintReport(model), evaluateModel(model).constraints, executeModel(model).constraints, await consistencyReport(model)];
+    expect(reports.map((r) => JSON.stringify(r).includes('::again::'))).toEqual(reports.map(() => false));
   }, 60_000);
 });
 

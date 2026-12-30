@@ -10,12 +10,12 @@ import { resolve } from 'node:path';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { fmiVariablesOf } from '@interop/index';
 import { verifyModel, type ObligationVerdict } from '@api/index';
-import { anchorFor, checkConstraints, inWrittenContexts, withEveryInstanceJudged, type ConstraintCheck, type SpecialisationInstance } from '@semantics/evaluate-model';
+import { anchorFor, checkConstraints, withEveryInstanceJudged, type ConstraintCheck, type SpecialisationInstance } from '@semantics/evaluate-model';
 import { contradictedDefinitions, readsContradictedDefinition } from '@semantics/defining-equation';
 import { effectiveQualifiedName } from '@semantics/inheritance';
 import { checkConstraintsNumeric, evaluateMoEs } from '@semantics/solver';
 import { resolveUnit } from '@semantics/units';
-import { pathValuesNested } from '@semantics/path-values';
+import { elementsBack, pathValuesNested, writtenContext } from '@semantics/path-values';
 import { loadModelText } from '@text/load';
 
 export type Letter = 'T' | 'F' | '?' | 'X' | 'V' | 'U' | 't' | '-';
@@ -170,20 +170,22 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   };
   // I10: each per-instance row the check files, by its id, with the check it belongs to.
   const filedBy = new Map<string, { check: ConstraintCheck; inst: SpecialisationInstance }>();
-  // As a report gives them: each row of an instance at an element of the model.
-  const checks = inWrittenContexts(pathValuesNested(m), checkConstraints(pathValuesNested(m)));
+  const reading = pathValuesNested(m);
+  const checks = checkConstraints(reading);
+  // Where a row stands: an instance by its path, and so a part that the reading alone writes again.
+  const placeOf = (i: SpecialisationInstance) => i.instance ?? writtenContext(reading, i.contextId).path ?? qn(i.contextId);
   // I11: every row as each instance's own reading gives it, none taken from another read alike.
   const rowsOf = (list: ConstraintCheck[]) =>
     list.flatMap((c) => [
       `${key(c.id)}: ${c.result} | ${c.message}`,
       ...(c.instances ?? []).map(
         (i) =>
-          `${key(c.id)} in ${(i as { instance?: string }).instance ?? qn(i.contextId)}: ${i.result} ${i.abstention ?? ''} ${i.cause ?? ''} | ` +
+          `${key(c.id)} in ${placeOf(i)}: ${i.result} ${i.abstention ?? ''} ${i.cause ?? ''} | ` +
           `${i.message} | ${JSON.stringify(i.reads ?? null)}`,
       ),
     ]);
   const shared = rowsOf(checks);
-  const full = rowsOf(inWrittenContexts(pathValuesNested(m), withEveryInstanceJudged(() => checkConstraints(pathValuesNested(m)))));
+  const full = rowsOf(withEveryInstanceJudged(() => checkConstraints(reading)));
   const differ = shared.flatMap((row, k) => (row === full[k] ? [] : [`shared ${row} ≠ own ${full[k] ?? 'no row'}`]));
   if (differ.length > 0 || shared.length !== full.length) unshared.set(pkg, differ.length > 0 ? differ : ['a different number of rows']);
   // I12: the same model with each relation's body copied beside it under another name.
@@ -195,9 +197,9 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
     for (const i of c.instances ?? []) {
       // An instance row (plan F7: `instance`, its path as the solver spells it) is keyed and filed by
       // that path, as the other surfaces file it (`${id}@${path}`); a context's reading by the context.
-      const at = (i as { instance?: string }).instance;
-      put(`${key(c.id)} in ${at ?? qn(i.contextId)}`, 0, POINT[i.result]!, `${c.id}@${at ?? i.contextId}`, i.message);
-      filedBy.set(`${c.id}@${at ?? i.contextId}`, { check: c, inst: i });
+      const id = `${c.id}@${i.instance ?? writtenContext(reading, i.contextId).path ?? i.contextId}`;
+      put(`${key(c.id)} in ${placeOf(i)}`, 0, POINT[i.result]!, id, i.message);
+      filedBy.set(id, { check: c, inst: elementsBack(reading, i) });
     }
   }
   for (const r of checkConstraintsNumeric(m)) {
