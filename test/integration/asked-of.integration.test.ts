@@ -313,6 +313,23 @@ describe('a set of requirements that is asked of several', () => {
       expect(of('P::q').map((v) => v >= 2 && v <= 4.5)).toEqual([true]);
     }
   });
+
+  // It was undecided as soon as one of them says what it asks in words alone, since that one is asked of others than the rest.
+  const WORDS = 'requirement tell { doc /* It is light. */ subject d : D; }';
+  it.each([
+    ['of any D', `${LIGHT} satisfy r by p; ${WORDS}`, 'consistent', 1],
+    ['of another part', `${LIGHT} satisfy r by p; ${WORDS} satisfy tell by q;`, 'consistent', 1],
+    ['beside one that cannot be met', `requirement r { subject d : D; require constraint { d.m < d.m } } satisfy r by p; ${WORDS}`, 'inconsistent', 1],
+    ['and no other asks anything else', `${WORDS} satisfy tell by p; requirement say { doc /* So is this. */ subject d : D; }`, 'inconclusive', 2],
+    ['beside one that is not read', `${LIGHT} satisfy r by p; requirement tell { subject d : D; require constraint { d.nowhere <= 1.0 } }`, 'inconclusive', 0],
+  ])('leaves out one that is in words alone: %s', async (_name, says, outcome, inWords) => {
+    const m = await load(`${D} part p : D; part q : D; ${says}`);
+    for (const withValues of [false, true]) {
+      const [group] = (await consistencyReport(m, { withValues })).groups;
+      expect([group!.outcome, group!.noFormalClause, group!.requirements.length]).toEqual([outcome, inWords, 2]);
+      if (outcome === 'consistent') expect(group!.detail).toContain('1 requirement(s) state no relation at all and were not part of the question');
+    }
+  });
 });
 
 describe('what is asked of two parts that a relation joins', () => {

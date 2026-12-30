@@ -1596,9 +1596,12 @@ async function judgeGroup(run: ClassRollup, members: readonly Contract[], untold
     x.group = { ...again, checks: again.checks + checks };
     idle.push(` ${unengageable.map((u) => `${u.shortId || u.qualifiedName} (assume ${u.assumptions.map((a) => `\`${a}\``).join(' and ')})`).join(', ')} never appl${unengageable.length === 1 ? 'ies' : 'y'} to ${whom(x.input)}, and to another it is asked of it does.`);
   }
+  // What is asked in words alone, of others than the rest is asked of, is no part of the question, as it is none within one set.
+  const asking = judged.filter((x) => x.group.noFormalClause < x.group.requirements.length);
+  const asked = asking.length > 0 ? asking : judged;
   // Each part can meet what is asked of it, and a relation may join two of them: all of it is asked of one design as well.
-  const whole = joint === undefined || judged.some((x) => x.group.outcome !== 'consistent') ? undefined : { input: joint, group: await judgeGroupInner({ ...joint, rollup, appliesElsewhere: appliedIn(judged.filter((x) => x.input.at === undefined)) }) };
-  const joined = sets.length === 1 && sets[0]!.at === undefined ? judged[0]!.group : together(judged, members, untold, whole);
+  const whole = joint === undefined || asked.some((x) => x.group.outcome !== 'consistent') ? undefined : { input: joint, group: await judgeGroupInner({ ...joint, rollup, appliesElsewhere: appliedIn(judged.filter((x) => x.input.at === undefined)) }) };
+  const joined = sets.length === 1 && sets[0]!.at === undefined ? judged[0]!.group : together(asked, judged.filter((x) => !asked.includes(x)), members, untold, whole);
   const group = joined.outcome === 'consistent' && idle.length > 0 ? { ...joined, detail: `${joined.detail}.${idle.join('')}` } : joined;
   return attachClasses(
     group,
@@ -1614,12 +1617,13 @@ const whom = ({ at }: JudgeInput): string => (at === undefined ? 'any other' : l
 
 /**
  * One answer for the sets of a group, each asked of its own parts: that of the first that cannot be met, else of the first that is open.
- * `whole`: where each can be met, all that is asked of the named parts, in one design.
+ * `whole`: where each can be met, all that is asked of the named parts, in one design. `inWords`: the sets that state no relation, which are
+ * named and counted alone.
  */
-function together(judged: readonly { input: JudgeInput; group: ConsistencyGroup }[], members: readonly Contract[], untold: ReadonlyMap<ElementId, string>, whole?: { input: JudgeInput; group: ConsistencyGroup }): ConsistencyGroup {
+function together(judged: readonly { input: JudgeInput; group: ConsistencyGroup }[], inWords: readonly { group: ConsistencyGroup }[], members: readonly Contract[], untold: ReadonlyMap<ElementId, string>, whole?: { input: JudgeInput; group: ConsistencyGroup }): ConsistencyGroup {
   const answers = whole === undefined ? judged : [...judged.filter((x) => x.input.at === undefined), whole];
   const by = ['inconsistent', 'inconclusive', 'consistent'].map((outcome) => answers.find(({ group }) => group.outcome === outcome)).find((x) => x !== undefined)!;
-  const all = judged.map(({ group }) => group);
+  const all = [...judged, ...inWords].map(({ group }) => group);
   const requirements = new Map<ElementId, ConsistencyRequirement>();
   for (const r of all.flatMap((g) => g.requirements)) if ((requirements.get(r.id)?.asserted ?? -1) + (requirements.get(r.id)?.refused ?? 0) < r.asserted + r.refused) requirements.set(r.id, r);
   const place = (id: ElementId): number => { const i = members.findIndex((c) => c.id === id); return i < 0 ? members.length : i; };
@@ -1638,7 +1642,10 @@ function together(judged: readonly { input: JudgeInput; group: ConsistencyGroup 
   const group = { ...by.group, ...shared, witness: [...by.group.witness, ...rest.flatMap(({ own }) => own.filter((w) => !known.has(w.symbol)))] };
   if (group.outcome !== 'consistent' || open.length === 0) {
     const who = group.outcome === 'consistent' ? `each asked of whom it is asked of (${judged.map(({ input, group: g }) => `${whom(input)}: ${g.requirements.map((r) => r.qualifiedName).join(', ')}`).join('; ')})` : `asked of ${whom(by.input)}${by === whole ? ' together' : ''}`;
-    return { ...group, detail: `${who}: ${group.detail}${rest.map(({ who: name, own }) => `. Of ${name}: witness ${witnessSentence(own)}`).join('')}` };
+    const told = new Set(judged.flatMap((x) => x.group.requirements.map((r) => r.id)));
+    const alone = new Set(inWords.flatMap((x) => x.group.requirements.map((r) => r.id)).filter((id) => !told.has(id))).size;
+    const words = group.outcome !== 'consistent' || alone === 0 ? '' : `. ${alone}${by.group.noFormalClause > 0 ? ' more' : ''} requirement(s) state no relation at all and were not part of the question`;
+    return { ...group, detail: `${who}: ${group.detail}${rest.map(({ who: name, own }) => `. Of ${name}: witness ${witnessSentence(own)}`).join('')}${words}` };
   }
   return { ...group, outcome: 'inconclusive', code: 'verification/not-evaluable', witnessConfirmed: false, detail: `${[...new Set(open)].join('; ')}, so the set has not been shown consistent. ${refusedSentence(shared.refused)}` };
 }
