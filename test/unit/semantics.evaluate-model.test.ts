@@ -11868,6 +11868,24 @@ constraint kf { Q::x == 9.0 }
     ]);
   });
 
+  it('says of a qualified name with a unit beside a bare number that the two are not compared, and not that it states no value', async () => {
+    // 60 [min] is 3600 s: what a bare 60 beside it is, the text does not say. The same number without a unit is read.
+    const text = `package QU {
+private import SI::*;
+part def R { attribute m = 60 [min]; attribute n = 60; }
+constraint km { QU::R::m <= 60 }
+constraint kn { QU::R::n <= 60 }
+}`;
+    const said = '`QU::R::m` has a value with a unit, and what stands beside it is not known to be in the same one (a bare number says none), so the two are not compared';
+    expect((await rows(text)).map(([n, r, why]) => [n, r, String(why).includes(said)])).toEqual([['QU::km', 'unknown', true], ['QU::kn', 'satisfied', false]]);
+    const { model: m } = await loadModelText(text);
+    for (const engine of ['smt', 'literal'] as const) {
+      const { results } = await verifyModel(m!, { engine, sourceText: text });
+      const km = results.find((r) => r.clause.qualifiedName === 'QU::km')!;
+      expect([engine, km.claim, JSON.stringify(km).includes(said)]).toEqual([engine, 'inconclusive', true]);
+    }
+  });
+
   it('refuses a valueless or `default` qualified name, a call, an arrow and an enumeration literal, naming each', async () => {
     const sentence = (text: string, name: string) => rows(text).then((r) => r.find(([n]) => n === name)?.[2] ?? '');
     // Decision 10: a qualified name is read only where the feature states an `=`, never a `default`.

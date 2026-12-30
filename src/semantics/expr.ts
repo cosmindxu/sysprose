@@ -57,9 +57,9 @@ export type ExprNode =
   /**
    * A name, or a chain of names. A `qualifier` (`Q::x`, `A::B::x`) is read only
    * where the feature it names states an `=` literal ({@link parseExpr}'s PA4
-   * rule): the value one instance cannot change.
+   * rule): the value one instance cannot change. `inUnit`: it does, in a unit that what stands beside the name is not known to be in.
    */
-  | { kind: 'ref'; path: string[]; qualifier?: string }
+  | { kind: 'ref'; path: string[]; qualifier?: string; inUnit?: true }
   /** A call (`sum(...)`, `Lib::f(...)`): parsed, and read by no lane of this tool. One of a calculation of the model is gone before a lane sees it ({@link ./calculation-calls}). */
   | { kind: 'call'; name: string; args: ExprNode[] }
   /** A feature chain's arrow (`xs->forAll(...)`), kept as its text: no lane reads it. */
@@ -605,6 +605,10 @@ export function constructText(node: ExprNode): string {
   }
 }
 
+/** Why a name that states its value in a unit is not read beside what is in none, or in another. */
+export const inUnitSentence = (name: string): string =>
+  `\`${name}\` has a value with a unit, and what stands beside it is not known to be in the same one (a bare number says none), so the two are not compared`;
+
 /**
  * The first construct of `node` this tool does not read, with the sentence that names it (PA4): a call
  * (`sum(...)`), an arrow (`xs->forAll(...)`), or a qualified name — an enumeration literal, or a feature
@@ -622,6 +626,7 @@ export function exprRefusal(
     case 'ref': {
       if (node.qualifier === undefined) return undefined;
       const name = refText(node);
+      if (node.inUnit === true) return { reason: 'unresolved-name', detail: inUnitSentence(name) };
       const kind = resolve?.(name);
       return kind === 'EnumerationLiteral'
         ? { reason: 'unsupported-operator', detail: `the body names \`${name}\`, an enumeration literal, which this lane does not read` }

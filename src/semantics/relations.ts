@@ -1062,7 +1062,7 @@ export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?:
     found.set(refText(ref), stated.id);
     return { kind: 'num', value: Number(numerals[1]) };
   });
-  if (quantity && !inOneUnit(model, node, units, contextId)) return node;
+  if (quantity && !inOneUnit(model, node, units, contextId)) return mapExpr(node, (ref) => (found.has(refText(ref)) ? { ...ref, inUnit: true } : ref));
   for (const [name, id] of found) read?.set(name, id);
   return lowered;
 }

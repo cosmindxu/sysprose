@@ -49,7 +49,7 @@ import {
 import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
 import { isGivenNearer, resolveFullName, unreadScopes, type UnreadScope } from './bind';
-import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
+import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, isNote, usagesWithEnds } from './connected-ends';
 import { evaluateDecided, lowest } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { callsSomething } from './expression-tokens';
@@ -2425,7 +2425,7 @@ export class DefiningEquations {
         scope ??= g.ownerId != null ? this.model.get(g.ownerId) : undefined;
         if (!scope || isPackage(scope)) continue;
         const names = [...this.denote(scope.id).keys()].filter((k) => k === path || k.startsWith(`${path}.`));
-        const otherwise = names.length > 0 ? this.instanceReadingOtherwise(`${f.id} subsetting`, scope, names) : undefined;
+        const otherwise = names.length > 0 ? this.instanceReadingOtherwise(`${f.id} subsetting`, scope, names, g) : undefined;
         if (!otherwise) continue;
         // Read below it in each instance as one of what g is there, where every context that reads g otherwise
         // redefines it ({@link subsettedIn}) — or, for a pair the union reads, where every such context has the
@@ -2623,7 +2623,7 @@ export class DefiningEquations {
     }
     if (!scope || isPackage(scope) || path === undefined) return undefined;
     const names = [...this.denote(scope.id).keys()].filter((k) => k === path || k.startsWith(`${path}.`));
-    const otherwise = names.length > 0 ? this.instanceReadingOtherwise(`${f.id} subsetted`, scope, names) : undefined;
+    const otherwise = names.length > 0 ? this.instanceReadingOtherwise(`${f.id} subsetted`, scope, names, g) : undefined;
     return otherwise ? { kind: 'subsetting', written: g, scope, path, instance: otherwise.instance, subsetter: f } : undefined;
   }
 
@@ -2632,16 +2632,19 @@ export class DefiningEquations {
    * or have a type that does — one `g`'s does not have, with a redefinition, a constraint, a calculation or a binding
    * (`part q : Q50 :> p1;` over `part def Q50 :> T0 { attribute :>> load = 50.0; }`)? `g` may be several usages (the others a usage is joined with); `undefined`: any type. `strict`:
    * a value, a constraint, a calculation or a binding, at any depth below — not a bare redefinition (`attribute :>> M;`),
-   * which states nothing the redefined feature does not.
+   * which states nothing the redefined feature does not. Nor is it what the reading notes below it ({@link isNote}) of one that `g`, of
+   * which there is one at most, is as well.
    */
   saysOwnOver(f: ElementRecord, g: ElementRecord | readonly ElementRecord[] | undefined, strict = false): boolean {
     const own = (c: ElementRecord): boolean => c.eClass === 'ConstraintUsage' || c.eClass === 'CalculationUsage' || isBindingConnector(c);
+    const isOne = g !== undefined && !Array.isArray(g) && isAtMostOne(this.model, g as ElementRecord);
+    const isAside = (c: ElementRecord): boolean => isOne && isNote(this.model, c);
     // What a usage declares below it that is a value, at any depth (a bare redefinition, `attribute :>> M;`, is none).
     const valued = (x: ElementRecord, depth: number): boolean =>
       this.model.children(x.id).some(
-        (c) => c.attrs.isLibrary !== true && !isConnectedEnd(c) && (own(c) || (isUsage(c.eClass) && (hasStatedValue(this.model, c) || (depth < 8 && valued(c, depth + 1))))),
+        (c) => c.attrs.isLibrary !== true && !isConnectedEnd(c) && !isAside(c) && (own(c) || (isUsage(c.eClass) && (hasStatedValue(this.model, c) || (depth < 8 && valued(c, depth + 1))))),
       );
-    if (strict ? hasStatedValue(this.model, f) || valued(f, 0) : this.saysOwn(f) || hasStatedValue(this.model, f)) return true;
+    if (strict ? hasStatedValue(this.model, f) || valued(f, 0) : this.saysOwn(f, isAside) || hasStatedValue(this.model, f)) return true;
     const typed = (x: ElementRecord): Map<ElementId, ElementRecord> => {
       const out = new Map<ElementId, ElementRecord>();
       // The definitions it is typed by (the usage a subsetter subsets is among `typesOf`, and is no type).
@@ -2677,15 +2680,23 @@ export class DefiningEquations {
    * one that specialises `scope` ({@link changingContexts}, under the pseudo
    * relation `key`), or, `scope` a usage below another instance (`part def Sys {
    * part w : W { … } }`), a binding above it that reads them otherwise there
-   * ({@link boundAbove}; `instance` `undefined` past a cap) — else `undefined`.
+   * ({@link boundAbove}; `instance` `undefined` past a cap) — else `undefined`. One that differs by a note alone is none, where
+   * there is one at most of `subsetted`: what subsets it is that one, and is noted by its own name as well ({@link isNote}).
    */
   private instanceReadingOtherwise(
     key: string,
     scope: ElementRecord,
     names: readonly string[],
+    subsetted?: ElementRecord,
   ): { instance: ElementRecord | undefined } | undefined {
+    const read = (those: readonly string[]): ContextsRead => this.contextsOf({ id: key, ownerId: scope.id }, those);
+    const isNotedAlone = (x: ElementRecord): boolean => {
+      const said = names.filter((n) => { const f = this.denote(x.id).get(n)?.feature; return f === undefined || !isNote(this.model, f); });
+      return said.length < names.length && !read(said).keys.has(x.id);
+    };
     // A variant is one of its variation, which offers it beside the others: no variant is a part of another one.
-    const listed = this.contextsOf({ id: key, ownerId: scope.id }, names).listed.filter((c) => !(c.attrs.isVariant === true && c.ownerId === scope.id));
+    const all = read(names).listed.filter((c) => !(c.attrs.isVariant === true && c.ownerId === scope.id));
+    const listed = all.length > 0 && subsetted !== undefined && isAtMostOne(this.model, subsetted) ? all.filter((x) => !isNotedAlone(x)) : all;
     if (listed.length > 0) return { instance: listed[0] };
     if (!isUsage(scope.eClass)) return undefined;
     const seen = new Set<ElementId>();
@@ -2710,15 +2721,15 @@ export class DefiningEquations {
   /**
    * Does a usage say something of its own below it — a feature with a value
    * or a redefinition, a constraint (asserted or not), a calculation, or a
-   * binding ({@link instanceBelow})?
+   * binding ({@link instanceBelow})? What is `aside` is not looked at.
    */
-  saysOwn(f: ElementRecord): boolean {
+  saysOwn(f: ElementRecord, aside: (c: ElementRecord) => boolean = () => false): boolean {
     return this.model.children(f.id).some(
       (c) =>
         c.eClass === 'ConstraintUsage' ||
         c.eClass === 'CalculationUsage' ||
         isBindingConnector(c) ||
-        (isUsage(c.eClass) && (hasStatedValue(this.model, c) || redefinedClosure(this.model, c).length > 0)),
+        (isUsage(c.eClass) && !aside(c) && (hasStatedValue(this.model, c) || redefinedClosure(this.model, c).length > 0)),
     );
   }
 
@@ -6884,9 +6895,14 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
     valued.push({ e, path, ...(found ? { found } : {}) });
   }
   if (pairs.length > 0 || valued.length > 0) {
-    const redefined = new Set(
-      [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting')].flatMap((r) => r.target ?? []),
-    );
+    // What a reading alone notes below a feature, of a value it holds back there (./one-thing), is nothing the text says.
+    const isNoted = (c: ElementRecord): boolean =>
+      c.attrs.addedForEnds !== undefined && c.attrs.writtenValue === undefined && (c.attrs.heldBack !== undefined || model.children(c.id).some((x) => isUsage(x.eClass))) &&
+      model.children(c.id).every((x) => !isUsage(x.eClass) || isNoted(x));
+    const over = [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting')];
+    const redefined = new Set(over.flatMap((r) => r.target ?? []));
+    /** Those that the text redefines or subsets, and not a note alone. */
+    const redefinedInText = new Set(over.filter((r) => !(r.source ?? []).some((id) => model.has(id) && isNoted(model.require(id)))).flatMap((r) => r.target ?? []));
     // The names an asserted relation reads a feature THROUGH (`pp` of `pp.load
     // == 3.0`): such a relation says something of the part.
     // `definingThrough`: those among them an asserted relation that defines something does — one whose every feature
@@ -6921,14 +6937,10 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       }
       return true;
     };
-    // What a reading alone notes below a feature, of a value it holds back there (./one-thing), is nothing the text says.
-    const isNote = (c: ElementRecord): boolean =>
-      c.attrs.addedForEnds !== undefined && c.attrs.writtenValue === undefined && (c.attrs.heldBack !== undefined || model.children(c.id).some((x) => isUsage(x.eClass))) &&
-      model.children(c.id).every((x) => !isUsage(x.eClass) || isNote(x));
     // `f` says nothing of its own, bound `binds` times; `valuedBy`: the value
-    // that equates it, which is no value of its own; `notesAside`: {@link isNote}s do not count.
+    // that equates it, which is no value of its own; `notesAside`: {@link isNoted}s do not count.
     const silent = (f: ElementRecord, holder: ElementId, binds: number, valuedBy: boolean, notesAside = false): boolean => {
-      if ((count.get(f.id) ?? 0) !== binds || redefined.has(f.id)) return false;
+      if ((count.get(f.id) ?? 0) !== binds || (notesAside ? redefinedInText : redefined).has(f.id)) return false;
       const name = effectiveNameOf(model, f);
       if (name === undefined || (valuedBy ? definingThrough : through).has(name)) return false;
       // Read below the binding's owner, the partner is resolved in that owner's
@@ -6939,7 +6951,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       for (const h of [f, ...redefinedClosure(model, f)]) {
         if ((h !== f || !valuedBy) && h.attrs.value !== undefined) return false;
         if (h.attrs.requirementRole === 'subject') return false;
-        if (model.children(h.id).some((c) => isUsage(c.eClass) && !(notesAside && isNote(c)))) return false;
+        if (model.children(h.id).some((c) => isUsage(c.eClass) && !(notesAside && isNoted(c)))) return false;
       }
       return cleanTo(f, holder);
     };
@@ -8943,6 +8955,16 @@ export function effectiveMultiplicityOf(model: Model, el: ElementRecord): readon
   if (!owner || owner.eClass.endsWith('Package') || (!isDefinition(owner.eClass) && !isUsage(owner.eClass))) return undefined;
   if (model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition')) return undefined;
   return ['1', '1'];
+}
+
+/**
+ * Is there at most one of `g` in what has it, as SysML v2 §7.6.3 has it: by its own multiplicity, else by that of what it subsets or
+ * redefines? One in a package that says nothing of it is any number: two parts that subset it are two. A bound that is no number may be one.
+ */
+export function isAtMostOne(model: Model, g: ElementRecord): boolean {
+  const usages = [g, ...generalizationsOf(model, g.id).filter((x) => isUsage(x.eClass))];
+  const upper = usages.map((x) => effectiveMultiplicityOf(model, x)).find((m) => m !== undefined)?.[1];
+  return upper !== undefined && (upper === '1' || !/^(?:\d+|\*)$/.test(upper));
 }
 
 /** The model-wide lists {@link unionSubsetting} reads, built once per {@link DefiningEquations.unionedSubsetters}. */
@@ -18106,7 +18128,7 @@ export function bindingsBeside(model: Model, f: ElementRecord, from = f): Bindin
     // The standard library's own values are its modelling, not a design's
     // bindings: a redefinition of one is read as the library means it.
     if (w === undefined || w === null || g.attrs.defaultValue === true || g.attrs.isLibrary === true) return [];
-    const compared = g.id === from.id ? 'same' : compareWrittenValues(from, g);
+    const compared = g.id === from.id ? 'same' : compareWrittenValues(from.attrs.chosenBy === undefined ? from : asWritten(from), g);
     return compared === 'same' ? [] : [{ binding: g, decided: compared === 'differs' }];
   });
 }

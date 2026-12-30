@@ -156,6 +156,15 @@ export function usagesDownTo(model: Model, id: ElementId): ElementRecord[] {
 }
 
 /** Is `e` an element the reading adds for the ends of a connection? The model as written has none of them, and no report shows one. */
+/**
+ * Is `f` nothing but what the reading notes in one place of a value that it leaves unread there, for what the thing is by another of its
+ * names (`isAlone` of {@link Held})? The text says nothing by it, and it is noted under each of those names.
+ */
+export function isNote(model: Model, f: ElementRecord): boolean {
+  const below = model.children(f.id).filter((c) => isUsage(c.eClass));
+  return f.attrs.addedForEnds !== undefined && (f.attrs.heldAlone === true || below.length > 0) && below.every((c) => isNote(model, c));
+}
+
 export const isAddedForEnds = (e: ElementRecord): boolean => e.attrs.addedForEnds !== undefined;
 
 /**
