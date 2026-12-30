@@ -334,6 +334,24 @@ describe('what is not read of a requirement is not left out where it is asked of
   }, 60_000);
 });
 
+describe('a requirement that never applies to one of those it is asked of', () => {
+  const E = (ofP: string, says: string): string => `part def E { attribute a : Real; attribute b : Real; } part p : E { ${ofP} } ${says}`;
+  const LOW = 'assert constraint { b <= 4.5 }';
+  const r2 = (what = 'e.a <= 2.5'): string => `requirement r2 { subject e : E; require constraint { ${what} } } satisfy r2 by p;`;
+  const R7 = 'requirement r7 { subject e : E; assume constraint { e.b >= 6.0 } require constraint { e.a <= 9.0 } }';
+  it.each([
+    // It applies to another E, and p meets what is asked of it: p5 said so, and it was undecided.
+    ['applies, where it does to another', E(LOW, `${r2()} ${R7}`), 'consistent'],
+    ['applies, where of two each has one that does', E(LOW, `part q : E { assert constraint { b >= 7.0 } } requirement r1 { subject e : E; assume constraint { e.b <= 5.0 } require constraint { e.a <= 9.0 } } ${R7} satisfy r1 by p; satisfy r1 by q; satisfy r7 by p; satisfy r7 by q;`), 'consistent'],
+    ['does not apply, where that is all it is asked of', E(LOW, `${R7} satisfy r7 by p;`), 'inconclusive'],
+    // The set is asked again and not only told otherwise: a clause of p's that is not read may exclude the design.
+    ['applies, and what is not read of p is still in doubt', E(LOW, `${r2('e.a.foo(3) == e.b')} ${R7}`), 'inconclusive'],
+    ['applies, and p cannot meet another', E(`${LOW} assert constraint { a >= 3.0 }`, `${r2()} ${R7}`), 'inconsistent'],
+  ])('%s', async (_name, body, outcome) => {
+    expect((await consistencyReport(await load(body))).groups.map((g) => g.outcome)).toEqual([outcome]);
+  }, 60_000);
+});
+
 describe('the evidence a run writes', () => {
   // The record of the part that is of another type was refused: it was "produced against a different file", and the requirement was `pass`.
   it('is taken back by the model it was written of, and what is not told of one part is not told', async () => {
