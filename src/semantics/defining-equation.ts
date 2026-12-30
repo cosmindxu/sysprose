@@ -5123,7 +5123,8 @@ export class DefiningEquations {
       for (const id of reads) {
         const met = overCap.get(id);
         if (met !== undefined) return { pastCap: met };
-        if (unread.has(id) && !this.isBoundOfOthers(contextId, id)) return { pastCap: 'outside' };
+        const writers = unread.get(id);
+        if (writers !== undefined && !this.isBoundOfOthers(contextId, id) && !this.isReadInItsType(contextId, writers)) return { pastCap: 'outside' };
       }
     }
     const seen = new Set<ElementId>();
@@ -5160,6 +5161,19 @@ export class DefiningEquations {
     return !model.all().some((el) => el.attrs.isLibrary !== true && (el.eClass === 'BindingConnectorAsUsage'
       ? model.ancestors(el.id).some((a) => types.has(a.id))
       : isThing(el) && [...this.denote(el.id).values()].some((d) => d.feature.id === id)));
+  }
+
+  /**
+   * Is `contextId` about the one more of a type that a question puts beside the model, or about a part of it, and is each of the bindings
+   * written in that type, or in what it specialises: `bind Bus::level = Supply::level;` in a rig, by the names of the types? That one
+   * has what its type has and nothing else, so what is read in the type is read in it.
+   */
+  private isReadInItsType(contextId: ElementId, writers: ReadonlySet<ElementId>): boolean {
+    const { model } = this;
+    const one = model.get(String(model.require(contextId).attrs.askedThing ?? contextId));
+    if (one?.attrs.asked !== true || !isUsage(one.eClass)) return false;
+    const types = new Set(generalizationsOf(model, one.id).map((g) => g.id));
+    return [...writers].every((w) => types.has(w));
   }
 
   /**
@@ -6324,9 +6338,9 @@ interface BindingEnds {
    * The ends of the bindings read in a context where one of their ends is no
    * feature this tool finds ({@link heldDefaults}) — held as past a cap, and
    * read for no one instance ({@link boundPartnerSafe}, {@link
-   * DefiningEquations.boundAbove}): per binding, not model-wide.
+   * DefiningEquations.boundAbove}): per binding, not model-wide. Each with what these bindings are written in.
    */
-  unread: ReadonlySet<ElementId>;
+  unread: ReadonlyMap<ElementId, ReadonlySet<ElementId>>;
   /**
    * The instance spellings at which a held redefinition's fall-through would
    * read the redefined feature's own `default` — the original feature's
@@ -6494,7 +6508,7 @@ function bindingEnds(model: Model): BindingEnds {
   const read: Pick<BindingEnds, 'held' | 'standing' | 'standingAt' | 'headSlots' | 'readings' | 'cap' | 'unread' | 'enclosed' | 'heldIn' | 'heldSomewhere' | 'givenAt' | 'overCap' | 'heads'> =
     bindings.length > 0
       ? heldDefaults(model, bindings)
-      : { held: new Set<ElementId>(), standing: new Set<ElementId>(), standingAt: new Set<string>(), headSlots: new Map(), readings: new Map(), unread: new Set<ElementId>(), enclosed: new Set<ElementId>(), heldIn: new Set<string>(), heldSomewhere: new Set<ElementId>(), givenAt: new Set<string>(), overCap: new Map(), heads: new Map() };
+      : { held: new Set<ElementId>(), standing: new Set<ElementId>(), standingAt: new Set<string>(), headSlots: new Map(), readings: new Map(), unread: new Map(), enclosed: new Set<ElementId>(), heldIn: new Set<string>(), heldSomewhere: new Set<ElementId>(), givenAt: new Set<string>(), overCap: new Map(), heads: new Map() };
   const fresh: BindingEnds = {
     rev: model.rev,
     ends,
@@ -11391,7 +11405,7 @@ function heldDefaults(
   const held = new Set<ElementId>();
   const standing = new Set<ElementId>();
   const replaceable = replaceableDefaults(model);
-  const unread = new Set<ElementId>();
+  const unread = new Map<ElementId, Set<ElementId>>();
   const enclosed = new Set<ElementId>();
   const heldIn = new Set<string>();
   const heldSomewhere = new Set<ElementId>();
@@ -11605,7 +11619,7 @@ function heldDefaults(
     if (pending.some((p, i) => p && reached[i] !== true)) outside = true;
     if (outside) {
       holdEnds(holder, pair);
-      for (const id of pair) unread.add(id);
+      for (const id of pair) unread.set(id, (unread.get(id) ?? new Set()).add(holder.id));
     }
   }
   if (overCap.size > 0) pastCapComponents(model, bindings, overCap, holdEnds);

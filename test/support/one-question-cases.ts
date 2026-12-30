@@ -325,6 +325,15 @@ export const CASES: readonly Case[] = [
     broken,
     sets: [...sets],
   })),
+  // Any one rig has what its type has: what is bound there by the names of the types is read of it as well.
+  ...([['of the whole', 'subject a : Rig; require constraint { a.bus.v >= 20.0 }', 'Rig', 'a.bus.v >= 20.0', 'holds', ['consistent', 'consistent'], { at: [24, 24], released: [20, 'none'] }], ['of a part of it', 'subject b : Bus; require constraint { b.v <= 20.0 }', 'Rig::bus', 'b.v <= 20.0', 'fails', ['consistent', 'inconsistent'], { at: ['vacuous', 'vacuous'], released: ['none', 20] }]] as const).map(([who, says, by, clause, word, sets, ends]): Case => ({
+    says: `what a type binds by the names of its parts' types is so of any one of it, asked ${who}`,
+    model: `part def Supply { attribute volt : Real = 24.0; } part def Bus { attribute v : Real = 24.0; } part def Rig { part supply : Supply; part bus : Bus; bind Bus::v = Supply::volt; } requirement def R { ${says} } satisfy R by ${by};`,
+    goals: { [`P::R | ${clause}`]: word },
+    broken: word === 'fails' ? 1 : 0,
+    sets: [...sets],
+    bounds: { 'P::Rig::bus::v': { at: [...ends.at], released: [...ends.released] } },
+  })),
   {
     // What r is one of is not read where a part says more of it.
     says: 'a place that is not read has a row that says so, each of them',

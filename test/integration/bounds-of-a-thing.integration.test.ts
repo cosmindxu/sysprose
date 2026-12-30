@@ -339,7 +339,7 @@ describe('a binding that names a value by its type', () => {
   it('leaves what is asked of one of a type as it is, where it joins the parts of a rig', async () => {
     const RIG = 'part def Supply { attribute level : Real = 12.0; } part def Sink { attribute level : Real = 12.0; } part def Rig { part supply : Supply; part sink : Sink; bind Supply::level = Sink::level; } requirement def Top { subject sys : Rig; require constraint { sys.sink.level >= 1.0 } }';
     await holds(`${RIG} requirement def Good { subject k : Sink; require constraint { k.level >= 2.0 } } satisfy Top by Rig; satisfy Good by Rig::sink;`, ['P::Sink::level', [12, 12], REQ]);
-    await holds(`${RIG} requirement def Bad { subject k : Sink; require constraint { k.level <= 5.0 } } satisfy Top by Rig; satisfy Bad by Rig::sink;`, ['P::Rig::sink::level', ['open', 'open'], REQ], ['P::Sink::level', [12, 12], REQ], ['P::Rig::sink::level', [12, 12]]);
+    await holds(`${RIG} requirement def Bad { subject k : Sink; require constraint { k.level <= 5.0 } } satisfy Top by Rig; satisfy Bad by Rig::sink;`, ['P::Rig::sink::level', ['vacuous', 'vacuous'], REQ], ['P::Sink::level', [12, 12], REQ], ['P::Rig::sink::level', [12, 12]]);
   }, 60_000);
 });
 

@@ -248,7 +248,7 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
         for (const [path, of] of parts) {
           if (type === undefined ? at !== path : !conforms(model, of, type)) continue;
           const id = `asked::${r.id}::${thing.id}::${path}${said.id}`;
-          const attrs: Record<string, AttrValue> = { asked: true, ...said.attrs, ...(path === '' ? {} : { sourceChain: [thing.name, ...stepsOf(path)].map(spelled).join('.') }) };
+          const attrs: Record<string, AttrValue> = { asked: true, askedThing: thing.id, ...said.attrs, ...(path === '' ? {} : { sourceChain: [thing.name, ...stepsOf(path)].map(spelled).join('.') }) };
           more.push({ id, eClass: 'Satisfy', ownerId: thing.ownerId, source: [path === '' ? thing.id : of], target: [r.id], attrs } as ElementRecord);
           asked.set(id, thing.id);
         }
