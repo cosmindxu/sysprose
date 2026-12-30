@@ -1,8 +1,11 @@
 /**
  * Pairs of numbers with 1 to 25 digits, and what one is beside the other, by the digits written.
  *
- * SysML's Real is the real number and a literal is the number its digits say (KerML 8.2.2.4, 8.4.4.9), whatever a machine holds of it. The order of
+ * SysML's Real is the real number and a literal is the number its digits say (KerML §8.2.2.4), whatever a machine holds of it. The order of
  * two is worked out here in whole numbers: both times one power of ten.
+ *
+ * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool
+ * (`test/unit/independent-imports.test.ts` checks it).
  */
 import type { Draw } from './draw';
 
