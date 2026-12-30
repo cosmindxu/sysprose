@@ -1309,18 +1309,17 @@ function untold(model: Model, facts: FactIndex, at: string): string | undefined 
   }
   return said === '' ? undefined : `a counterexample was found, and ${said}`;
 }
-/** `asked`, where a counterexample is one of `systems`: it is left open where what is said of one of them is not all read. A proof stands. */
-const toldOf = (model: Model, facts: FactIndex, systems: Iterable<string>, asked: Asked): Asked => {
-  if (asked.outcome.status !== 'sat' || asked.open !== undefined) return asked;
-  for (const at of systems) { const open = untold(model, facts, at); if (open !== undefined) return { ...asked, open }; }
-  return asked;
+/** {@link untold} of the first of `systems` it is so of. */
+const untoldAmong = (model: Model, facts: FactIndex, systems: Iterable<string>): string | undefined => {
+  for (const at of systems) { const why = untold(model, facts, at); if (why !== undefined) return why; }
+  return undefined;
 };
 
 /**
  * A counterexample is one of a system that can be ({@link doubted}): where the values it gives may have to be those of another part, it is
  * asked for with these alike, and stands where there is one. `asked` is what `question` came to of `read`.
  */
-async function standingAlike(model: Model, run: RunWith, { root, at, facts: index, told }: Scope, reread: (alike: readonly (readonly string[])[]) => ReadGroup, read: ReadGroup, asked: Asked, question: Goal, already: readonly (readonly string[])[] = []): Promise<Asked> {
+async function standing(model: Model, run: RunWith, { root, at, facts: index, told }: Scope, reread: (alike: readonly (readonly string[])[]) => ReadGroup, read: ReadGroup, asked: Asked, question: Goal, already: readonly (readonly string[])[] = []): Promise<Asked> {
   if (asked.outcome.status !== 'sat' || asked.open !== undefined) return asked;
   const { system, components, gamma, facts } = read;
   const goal = question.goal === 'owed' ? clausesOf([system]) : components[question.goal]!.assumptions;
@@ -1355,14 +1354,11 @@ async function standingAlike(model: Model, run: RunWith, { root, at, facts: inde
     // Alike in nothing that is read, it is the same question again.
     if (way.some((set) => !with_.gamma.rows.some((g) => g.row.row.vars.every((v) => set.some((p) => v.qualifiedName.startsWith(`${p}::`)))))) continue;
     // Alike with one of them, its values may have to be those of another in turn.
-    const again = await standingAlike(model, run, { root, at, facts: index, told }, reread, with_, await askGroup(model, run, with_, question), question, [...already, ...way]);
+    const again = await standing(model, run, { root, at, facts: index, told }, reread, with_, await askGroup(model, run, with_, question), question, [...already, ...way]);
     if (again.outcome.status === 'sat' && again.open === undefined) return again;
   }
   return no(doubts[0]!.why);
 }
-/** {@link standingAlike}, and of a system all that is said of is read. */
-const standing = async (...of: Parameters<typeof standingAlike>): Promise<Asked> => toldOf(of[0], of[2].facts, [of[2].at], await standingAlike(...of));
-
 /**
  * Is something said of the value `value` of the part `place`: promised, joined, asserted or computed? The promises `dropped`, by their
  * number in `d`, count for nothing; what else is promised of the same part does.
@@ -3028,7 +3024,7 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
   const { system: parent, components: children, gamma: groupGamma, facts } = read;
   const said = new Set(readNames([...clausesOf([parent, ...children]), ...groupGamma.rows.map((g) => g.row)]).map((n) => n.name));
   // A chain says of a part what its requirements do.
-  const held = (of: Asked, question: Goal): Promise<Asked> => (root === undefined ? Promise.resolve(toldOf(model, prepared.facts, names, of)) : standing(model, run, { root, at, facts: prepared.facts, told: () => (place, value) => said.has(`${place}::${value}`) }, chain, read, of, question));
+  const held = (of: Asked, question: Goal): Promise<Asked> => (root === undefined ? Promise.resolve(of) : standing(model, run, { root, at, facts: prepared.facts, told: () => (place, value) => said.has(`${place}::${value}`) }, chain, read, of, question));
   const gammaEdges = groupGamma.edges;
   // A DERIVATION IS NOT ABOUT WIRING. `notEncoded` is attributed to the
   // decomposition a connector sits in, and a `derive` edge sits in no
@@ -3110,6 +3106,7 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
   // What every published obligation is held to ({@link guarded}). A withheld
   // child is this function's own rule below, so only γ is passed here.
   const guard = {
+    untold: () => untoldAmong(model, prepared.facts, names),
     refusedGamma: refusedGammaIn(
       prepared.gamma,
       reachedOfScript([parent, ...premises.map((p) => p.contract)], [...groupGamma.rows, ...(facts?.sure ?? [])]),
@@ -3990,6 +3987,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   // γ edges and withheld contracts that reach what this group asserts.
   const reached = reachedOfScript([system, ...premises.map((p) => p.contract)], [...groupGamma.rows, ...(facts?.sure ?? [])]);
   const guard = {
+    untold: () => untold(model, scope.facts, scope.at),
     refusedGamma: refusedGammaIn(prepared.gamma, reached),
     // One whose `assume` lost a conjunct is no premise; one whose `require` did is a weaker one than the file states.
     // A proof stands on either set; a counterexample may break the very clause that was dropped.
@@ -4490,6 +4488,9 @@ function assumptionReach(
  * this tool holds) in the direction that matters. A counterexample this tool
  * cannot reproduce is `inconclusive: witness not confirmed`, never a refutation.
  */
+/** What was not read beside a proof, said after it. */
+const standsWithout = (unread: string): string => `. Not read here: ${unread}. The proof stands without it; whether it leaves room for such a system is not told`;
+
 function obligationRow(input: {
   kind: RefinementObligationKind;
   component: ContractRef | null;
@@ -4522,7 +4523,7 @@ function obligationRow(input: {
       ...shape,
       outcome: 'proved',
       code: null,
-      detail: `${input.proved}. ${input.unread === undefined ? '' : `Not read here: ${input.unread}. The proof stands without it; whether it leaves room for such a system is not told. `}Nothing here is about ordering or time`,
+      detail: `${input.proved}${input.unread === undefined ? '' : standsWithout(input.unread)}. Nothing here is about ordering or time`,
       witness: [],
       witnessConfirmed: false,
     };
@@ -4890,6 +4891,8 @@ interface ObligationGuard {
   withheld: readonly EncodedContract[];
   /** Step (0)'s `sat` not shown of the contracts the file states, in words — a proof of (3) may be vacuous. */
   zeroDoubt: string | null;
+  /** Why it is not told that there is such a system as a counterexample is ({@link untold}). */
+  untold: () => string | undefined;
   census: string;
 }
 
@@ -4930,6 +4933,10 @@ function guarded(o: RefinementObligation, g: ObligationGuard): RefinementObligat
         `(${[...new Set(g.withheld.flatMap((c) => c.refused.map(reasonOf)))].join(', ') || 'not read'}), and the very clause that was dropped may exclude this point. A proof under a ` +
         `partial premise set would still be sound; a refutation is not. ${g.census}`,
     };
+  }
+  if (o.outcome === 'refuted') {
+    const why = g.untold();
+    return why === undefined ? o : { ...o, outcome: 'undecided', code: REFINEMENT_UNDECIDED_CODE, witness: [], witnessConfirmed: false, detail: `${why}, so nothing is claimed. ${g.census}` };
   }
   if (o.outcome !== 'proved') return o;
   if (g.zeroDoubt !== null) {
@@ -5354,6 +5361,8 @@ function injectionTarget(
             'exclude this point',
         };
       }
+      const why = injected.status === 'fails' ? untold(model, scope.facts, scope.at) : undefined;
+      if (why !== undefined) return { ...injected, status: 'undecided', code: REFINEMENT_UNDECIDED_CODE, detail: why, witness: [], witnessConfirmed: false };
       return injected;
     },
   };
@@ -6170,7 +6179,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
             outcome: 'discharged',
             providers,
             reason: null,
-            detail: `discharged: the normal forms of ${chain.length} provider contract(s) and the connecting equalities entail it (negation unsat)`,
+            detail: `discharged: the normal forms of ${chain.length} provider contract(s) and the connecting equalities entail it (negation unsat)${asked.unread === undefined ? '' : standsWithout(asked.unread)}`,
             checks: checks - before,
           });
         } else {
@@ -6231,7 +6240,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
           continue;
         }
       }
-      const { open: unsaid } = toldOf(model, prepared.facts, providing, { ...asked, outcome: second });
+      const unsaid = untoldAmong(model, prepared.facts, providing);
       if (unsaid !== undefined) {
         rows.push(notSaid(unsaid));
         continue;

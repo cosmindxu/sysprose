@@ -68,9 +68,9 @@ describe('what a part asserts, where one of its promises has failed', () => {
     const a = await answers(model('assert constraint { z == x + 1.0 }', at, ['x.x <= 5.0', 'x.z <= 9.0'], 'x <= 5.0'));
     expect([a.refine, a.tree]).toEqual(['refined', 'cut-sets {p0}']);
   });
-  it('and leaves all open where it is not read', async () => {
+  it('and leaves the tree open where it is not read, while the proof stands', async () => {
     const a = await answers(model('assert constraint { z % 8.0 == x }', at, ['x.x <= 5.0', 'x.z <= 5.0'], 'z <= 5.0'));
-    expect([a.refine, a.tree]).toEqual(['inconclusive', 'inconclusive']);
+    expect([a.refine, a.tree]).toEqual(['refined', 'inconclusive']);
   });
 });
 
