@@ -1335,9 +1335,11 @@ export async function checkConsistency(
     }
   }
 
+  // A question about some of the parts, or some of the requirements, is asked to weigh another one, and is weighed there: it has no exit.
+  const isWhole = !needed && !each && among === undefined && back === undefined;
   // THE EXIT, of a proof. That no design of a type meets a set stands on no default that one of the type has otherwise ({@link ./at-default}):
   // it is asked again of each there is.
-  if (!needed && !each && among === undefined && back === undefined) {
+  if (isWhole) {
     const defaults = new DefaultsRestedOn(stated, [], new Set());
     const restsOn = (g: ConsistencyGroup, i: number): AtDefault[] => {
       const types = askedAbout[i]!.flatMap((a) => a.things.flatMap((t) => ('id' in t ? [stated.require(t.id)] : [])));
@@ -1351,15 +1353,17 @@ export async function checkConsistency(
     };
     const resting = out.map((g, i) => (g.outcome === 'inconsistent' ? restsOn(g, i) : []));
     if (resting.some((r) => r.length > 0)) {
-      const asked = async (values: boolean): Promise<Map<string, ConsistencyGroup>> => {
-        const again = await checkConsistency(stated, { ...opts, withValues: values }, values ? { needed: true, each: true } : {});
+      // It asks each part, which asks no more, and at values the same with the numbers released, which asks each part at most. The second
+      // is a whole question with an exit of its own: that none can meet the set with no number stated may rest on a default as well.
+      const ask = async (values: boolean, how: { needed?: boolean; each?: boolean }): Promise<Map<string, ConsistencyGroup>> => {
+        const again = await checkConsistency(stated, { ...opts, withValues: values }, how);
         checks += again.checks;
         return new Map(again.groups.map((g) => [keyOf(g), g]));
       };
       // What no numbers at all can meet, these cannot.
-      const loose = withValues ? await asked(false) : undefined;
+      const loose = withValues ? await ask(false, {}) : undefined;
       const isNever = (g: ConsistencyGroup): boolean => loose?.get(keyOf(g))?.outcome === 'inconsistent';
-      const its = resting.some((r, i) => r.length > 0 && !isNever(out[i]!)) ? await asked(withValues) : undefined;
+      const its = resting.some((r, i) => r.length > 0 && !isNever(out[i]!)) ? await ask(withValues, { needed: true, each: true }) : undefined;
       for (const [i, rests] of resting.entries()) {
         if (rests.length === 0 || isNever(out[i]!)) continue;
         const there = its?.get(keyOf(out[i]!));
@@ -1369,7 +1373,7 @@ export async function checkConsistency(
   }
 
   // THE EXIT. That the requirements can hold together is said of a thing, and all that is said of that one has to be read ({@link ./there-is}).
-  if (!needed && !each && among === undefined && back === undefined) {
+  if (isWhole) {
     let swept: ReadonlyMap<ElementId, ConstraintCheck> | undefined;
     let open: ReadonlySet<ElementId> | undefined;
     const filed = obligationsOf(stated);

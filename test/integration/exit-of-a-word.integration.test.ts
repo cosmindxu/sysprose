@@ -2,13 +2,22 @@
  * No definite word leaves a command while something else in the model could change it. Each model is put through every command that
  * answers the same question, and what is expected is all that may be said for certain, worked out by hand.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
 import { boundsReport, consistencyReport, verifyModel } from '../../src/api/verification';
 import { loadZ3 } from '../../src/semantics/smt/z3-bridge';
 import { loadModelText } from '../../src/text/load';
 
-beforeAll(async () => { const z3 = await loadZ3(); if (z3.absent) throw new Error('z3 is a devDependency'); }, 60_000);
+/** What one of these small models may be asked of the solver by all commands together: one that is asked without end fails, and does not hang. */
+const MOST = 400;
+let asked = 0;
+beforeAll(async () => {
+  const z3 = await loadZ3();
+  if (z3.absent) throw new Error('z3 is a devDependency');
+  const check = z3.check.bind(z3);
+  vi.spyOn(z3, 'check').mockImplementation((...of) => { if (++asked > MOST) throw new Error(`more than ${MOST} questions to the solver`); return check(...of); });
+}, 60_000);
+afterAll(() => { vi.restoreAllMocks(); });
 
 const short = (name: string): string => name.replace(/::«ConstraintUsage»/g, '').replace(/P::/g, '');
 
@@ -16,6 +25,7 @@ const short = (name: string): string => name.replace(/::«ConstraintUsage»/g, '
 async function certain(body: string, { bounds = [], free = [], solve = false }: { bounds?: string[]; free?: string[]; solve?: boolean } = {}): Promise<string[]> {
   const { model } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`, { fileName: 'm.sysml' });
   if (model === undefined) throw new Error('not loaded');
+  asked = 0;
   const out: string[] = [];
   const say = (command: string, word: string, of: string): void => { if (!['unknown', 'inconclusive'].includes(word)) out.push(`${command}: ${word} ${short(of)}`.trim()); };
   const api = new ModelApi(model);
@@ -180,7 +190,46 @@ describe('a value that is only the one it starts with proves nothing of those it
 
 describe('what a name leads to is the thing whose value is read by it', () => {
   each([
-    ['or there is no word: a reference that is one of another part', `part def A0 { attribute x : Real default = 1.0; } part a : A0 { attribute :>> x = 5.0; } part def W { ref part r : A0; } part w : W { ref part :>> r ::> a; constraint ok { r.x <= 2.0 } }`,
-      [], { bounds: ['P::w.r.x'] }],
+    ['a reference that is another part', `part def A0 { attribute x : Real default = 1.0; } part a : A0 { attribute :>> x = 5.0; } part def W { ref part r : A0; } part w : W { ref part :>> r ::> a; constraint ok { r.x <= 2.0 } }`,
+      ['check: violated w::ok', 'smt: refuted w::ok', 'literal: refuted w::ok'], { bounds: ['P::w.r.x'] }],
   ]);
+});
+
+/**
+ * A word that is weighed is weighed by further questions, and each of those has an exit too. `t` of an S is `a * 2.0` by default, and of s2
+ * it is 5: no S that has its default meets both, and s2 does.
+ */
+describe('a question that an exit asks comes to an end', () => {
+  const S = 'part def S { attribute a : Real; attribute t : Real default = a * 2.0; }';
+  const BOTH = 'requirement r1 { subject s : S; require constraint { s.a >= 10.0 } } requirement r2 { subject s : S; require constraint { s.t <= 5.0 } }';
+  const ALONE = 'part def S { attribute t : Real default = 20.0; } part s2 : S { attribute :>> t = 5.0; } requirement r { subject s : S; require constraint { s.t <= 5.0 } }';
+  const [OF_S2, ASKED] = [['proved', 'holds-at-values'], { bounds: ['P::s2.t'], free: ['P::S::a'], solve: true }];
+  each([
+    ['where no one that has the default meets the set', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } ${BOTH}`,
+      ['check: satisfied r1 in s2', 'check: satisfied r2 in s2', ...OF_S2.flatMap((word, k) => ['r1', 'r2'].map((r) => `${['smt', 'literal'][k]}: ${word} ${r} in s2`)), 'free: proved r1 in s2', 'free: proved r2 in s2', ...['bounds', 'bounds asked'].flatMap((b) => [`${b}: optimum min 5`, `${b}: optimum max 5`]), 'solve: feasible'], ASKED],
+    ['and where a flow comes beside it', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } part from : S; flow from from.a to s2.a; ${BOTH}`, [], { bounds: ['P::s2.a'] }],
+    ['where the numbers released leave it open', ALONE, ['check: violated r', 'check: satisfied r in s2', 'smt: refuted r', 'smt: proved r in s2', 'literal: refuted r', 'literal: holds-at-values r in s2', 'consistency: consistent S']],
+  ]);
+});
+
+describe('what is asserted inside an asserted condition, or in a requirement a part has, is not left out in silence', () => {
+  each([
+    ['in a condition', 'part def Boat { attribute load : Real; assert constraint q { assert constraint { load <= 10.0 } load >= 0.0 } } part b2 : Boat;', [], { bounds: ['P::b2.load'] }],
+    ['in a requirement', 'part def Boat { attribute load : Real; assert constraint { load >= 1.0 } requirement q [1] { assert constraint { load <= 10.0 } } } part b2 : Boat;', [], { bounds: ['P::b2.load'] }],
+  ]);
+});
+
+describe('a number that is found is one its type has', () => {
+  const says = async (typed: string, asserts: string): Promise<boolean | undefined> => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; part def S { attribute n : ${typed}; ${asserts.split(',').map((a) => `assert constraint { ${a} }`).join(' ')} } part s : S; }`, { fileName: 'm.sysml' });
+    const { feasible, decided, values } = new ModelApi(model!).solveFeasible();
+    expect(decided && feasible && typed !== 'Real' && [...values.values()].some((v) => !Number.isInteger(v))).toBe(false);
+    return decided ? feasible : undefined;
+  };
+  it.each([['Integer', 'n > 1, n < 2'], ['Natural', 'n < 0'], ['Positive', 'n <= 0'], ['Integer', '2 * n == 3']])('no %s with %s', async (typed, asserts) => {
+    expect(await says(typed, asserts)).not.toBe(true);
+  }, 30_000);
+  it.each([['Integer', 'n > 1, n < 3'], ['Natural', 'n < 1'], ['Integer', '2 * n == 4'], ['Real', 'n > 1, n < 2']])('one %s with %s', async (typed, asserts) => {
+    expect(await says(typed, asserts)).toBe(true);
+  }, 30_000);
 });

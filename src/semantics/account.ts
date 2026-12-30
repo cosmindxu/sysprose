@@ -21,7 +21,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { drain, isDefinition, isRelationship, isUsage, refSegments, type Steps } from '@core/index';
 import { resolveFullName } from './bind';
 import { holdsOne } from './calculation-kinds';
-import { restrictedDomainOf, type Contract } from './contracts';
+import { restrictedDomainOf, sortOf, type Contract } from './contracts';
 import { isBindingEdge } from './connectors';
 import { constantText, sharedDefinitions } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
@@ -1373,7 +1373,7 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
 
 /** Is `f` an attribute with a value for each value of what it reads? A function may have none for some, a quotient too, and `Natural` takes not every one. */
 function isWorkedOut(model: Model, f: ElementRecord): boolean {
-  return f.eClass === 'AttributeUsage' && restrictedDomainOf(model, f.id) === undefined && !model.typesOf(f.id).some((t) => t.declaredName === 'Integer') && typeof f.attrs.value === 'string' && !/[(/%^[]|\*\*/.test(f.attrs.value);
+  return f.eClass === 'AttributeUsage' && restrictedDomainOf(model, f.id) === undefined && sortOf(model, f.id) !== 'Int' && typeof f.attrs.value === 'string' && !/[(/%^[]|\*\*/.test(f.attrs.value);
 }
 
 /** The nearest place with a row that `at` is one of. */

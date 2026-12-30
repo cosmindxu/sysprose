@@ -549,6 +549,17 @@ export function restrictedDomainOf(model: Model, id: ElementId): string | undefi
   return ['Positive', 'Natural', 'UnlimitedNatural'].find((n) => names.has(n));
 }
 
+/** The least number the type of the feature `id` has: 0 for a `Natural`, 1 for a `Positive`. */
+export function leastOfItsType(model: Model, id: ElementId): number {
+  const restricted = restrictedDomainOf(model, id);
+  return restricted === undefined ? -Infinity : restricted === 'Positive' ? 1 : 0;
+}
+
+/** Is `value` one that the type of the feature `id` has? */
+export function isOfItsType(model: Model, id: ElementId, value: number): boolean {
+  return value >= leastOfItsType(model, id) && (sortOf(model, id) !== 'Int' || Number.isInteger(value));
+}
+
 /**
  * The floor this lane carries for a {@link restrictedDomainOf} feature, or `undefined` where it carries none and
  * the encoder refuses the read.
