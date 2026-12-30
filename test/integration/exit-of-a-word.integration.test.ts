@@ -84,6 +84,22 @@ describe('an assertion that is not read is about the thing whose type, or whose 
   each([['by a body that is read', 'part def Boat { attribute load : Real; assert constraint { load <= 10.0 } } part b2 : Boat;', ['bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: unbounded min', 'bounds asked: optimum max 10'], asks]]);
 });
 
+describe('an assertion that nothing gives a body limits nothing', () => {
+  const asks = { bounds: ['P::d.m'] };
+  const asked = (rule: string, holds = 'Rule', given = 'in cap = d.m;'): string => `${rule} part def D { attribute m : Real; } part d : D; assert constraint k : ${holds} { ${given} } requirement r { subject s : D; require constraint { s.m <= 5.0 } } satisfy r by d;`;
+  const FREE = ['consistency: consistent D', 'at values: consistent D', 'bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: optimum max 5'];
+  each([
+    ['where its definition has none', asked('constraint def Rule { in cap : Real; }'), FREE, asks],
+    ['and says something in words', asked('constraint def Rule { in cap : Real; doc /* It has to be enough. */ }'), FREE, asks],
+    ['but in another language it has one', asked('constraint def Rule { in cap : Real; rep inOcl language "ocl" /* cap >= 9.0 */ }'), [], asks],
+    ['and so has one that returns what it says', asked('constraint def Rule { in cap : Real; return : Boolean = cap >= 9.0; }'), [], asks],
+    ['or that has another number for what it is given', asked('constraint def Rule { in cap : Real = 9.0; }', 'Rule', 'in :>> cap = d.m;'), [], asks],
+    ['or takes no number but a natural one', asked('constraint def Rule { in cap : Natural; }'), [], asks],
+    ['a definition that is not there may have one', asked('', 'Missing'), [], asks],
+    ['and so may what the definition is of', asked('constraint def Rule :> Gone { in cap : Real; }'), [], asks],
+  ]);
+});
+
 /** K says what it reads by what its parameters are given, and by its own body. The A of the question is any A, so b too. */
 describe('an assertion whose body is that of its definition is about what is given to it, and what the definition reads', () => {
   const W = 'private import NumericalFunctions::sum; part def W { attribute m : Real; } constraint def K { in u : Real; in v : Real; u >= v } part def A { attribute y : Real; }';

@@ -1371,7 +1371,7 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
     for (const x of notReached(bears, read, new Set(), new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
       const statement = model.get(x);
       // What a step assigns is no value of the design, which is asked at the values it starts with.
-      if (statement === undefined || out.has(x) || statement.eClass === 'AssignmentActionUsage') continue;
+      if (statement === undefined || out.has(x) || statement.eClass === 'AssignmentActionUsage' || limitsNothing(model, statement)) continue;
       // The same number said of it twice is read once.
       if ([...bears.said.values()].some((said) => said.some((s) => s.id === x && s.value !== undefined && said.some((o) => o.value !== undefined && o.to[0] === s.to[0] && read.has(o.id) && sameNumber(o.value, s.value!))))) continue;
       const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
@@ -1386,6 +1386,21 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
     for (const [x, { statement }] of out) if ((isWorkedOut(model, statement) || statement.attrs.defaultValue === true) && (readers.get(things.lineOf(x)) ?? []).length === 0) out.delete(x);
   }
   return [...out.values()];
+}
+
+/**
+ * Is `c` an assertion that has no body, nor has anything it is one of: `assert constraint k : Rule { in cap = m; }` of a
+ * `constraint def Rule { in cap : Real; }`? Then nothing says when it holds, and it limits nothing. What it says in words does not either.
+ * One in another language, `rep language "ocl"`, is a body that is not read.
+ */
+function limitsNothing(model: Model, c: ElementRecord): boolean {
+  if (c.eClass !== 'ConstraintUsage' || c.attrs.refers === true) return false;
+  const all = [c, ...generalizationsOf(model, c.id)];
+  const isOpen = (p: ElementRecord): boolean => p.attrs.direction === 'in' && p.attrs.multiplicity === undefined && restrictedDomainOf(model, p.id) === undefined && sortOf(model, p.id) !== 'Int';
+  const saysNothing = (k: ElementRecord, of: ElementRecord): boolean => k.eClass === 'Documentation' || k.eClass === 'Comment' || k.eClass === 'FeatureTyping' || k.eClass === 'Subclassification' || (isOpen(k) && (of === c || !isValue(k)));
+  // A type or a general that is not there is in its attributes, by its name.
+  const isPlain = (x: ElementRecord): boolean => Object.keys(x.attrs).every((k) => k === 'requirementRole' || k === 'declares' || k === 'lineComments');
+  return all.every((x) => SAYS.test(x.eClass) && isPlain(x) && model.children(x.id).every((k) => saysNothing(k, x)));
 }
 
 /** Is it given a text? */
