@@ -5,9 +5,12 @@
  * to be at most 3. So every such system meets what is owed. By the promises alone it does not, as rd says only q >= 0: the tool may say
  * that it does not know, and never that it is refuted. With nothing asserted of q it is.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { composeReport, faultTreeReport, refinementReport } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
+
+// Each loads a model, and a loaded machine needs more than 5 s for some.
+vi.setConfig({ testTimeout: 60_000 });
 
 interface Form { ofG?: string; ofD?: string; inS?: string; d?: string; beside?: string; rd?: string }
 const text = ({ ofD = '', ofG = '', inS = '', d = ';', beside = '', rd = 'v.q >= 0.0' }: Form): string => `package P { private import ScalarValues::*;

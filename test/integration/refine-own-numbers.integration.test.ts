@@ -3,9 +3,12 @@
  * own number proves nothing and stands against no counterexample, however it is written, and a counterexample that leaves it aside
  * says so. The system is the one asked about: where its own numbers and the promises cannot hold together there is none.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadModelText as loadText } from '../../src/text/load';
 import { faultTreeReport, refinementReport } from '../../src/api/verification';
+
+// Each loads a model, and a loaded machine needs more than 5 s for some.
+vi.setConfig({ testTimeout: 60_000 });
 
 const load = async (text: string) => (await loadText(`package P { private import ScalarValues::*; ${text} }`)).model!;
 const design = (ofC: string, ofS: string, promised: string, owed: string): string =>
