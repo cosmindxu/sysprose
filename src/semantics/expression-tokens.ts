@@ -9,10 +9,10 @@ import { parseRelationBody } from './unit-literals';
 import { resolveUnit } from './units';
 
 export const NAME = String.raw`(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)`;
-/** `$::`, with which a name starts at the root (KerML BNF QualifiedName). */
-const GLOBAL = String.raw`(?:\$\s*::\s*)`;
+/** `$::`, with which a name starts at the root (KerML BNF QualifiedName), or the `$` of a name the tool puts in itself. */
+const START = String.raw`(?:\$\s*::\s*|\$)`;
 const TOKEN = new RegExp(
-  String.raw`(?<string>"(?:\\.|[^"\\])*")|(?<unit>\[[^\]]*\])|(?<name>${GLOBAL}?${NAME}(?:\s*(?:::|\.)\s*${GLOBAL}?${NAME})*)|(?<number>(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][-+]?\d+)?)|(?<space>(?:\s|//[^\n]*|/\*[^]*?\*/)+)|(?<sign>==|!=|<=|>=|\*\*|->|::|\.\.|[^])`,
+  String.raw`(?<string>"(?:\\.|[^"\\])*")|(?<unit>\[[^\]]*\])|(?<name>${START}?${NAME}(?:\s*(?:::|\.)\s*\$?${NAME})*)|(?<number>(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][-+]?\d+)?)|(?<space>(?:\s|//[^\n]*|/\*[^]*?\*/)+)|(?<sign>==|!=|<=|>=|\*\*|->|::|\.\.|[^])`,
   'g',
 );
 /** Is `text` a number, with or without a sign and a unit, a Boolean or a string: a value whatever the model says? */
