@@ -660,39 +660,44 @@ export function plainReadingFault(node: ExprNode, quantities: ReadonlyMap<string
 }
 
 /**
- * The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}: that of the feature, or, where any value it comes
- * from is written in one that is not the SI unit of its kind, that one ({@link comesFrom}). `attribute a : LengthValue; bind a = d;`
- * with d at 70 [cm] is d, so a bare 50 beside a says as little as beside d.
+ * The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. A feature that declares no unit and is bound to a
+ * quantity holds what that holds, in the unit of that ({@link comesFrom}): with d at 70 [cm] and `attribute a : LengthValue;
+ * bind a = d;` a bare 50 beside a says as little as beside d. One that declares a unit is read in it, whatever a binding carries.
  */
 export function storedAs(model: Model, id: ElementId | undefined, name: string, memo: DerivationMemo): Stored | undefined {
   if (id === undefined) return undefined;
+  const { unit, kindDimension } = declaredFacetsOf(model, id);
   const own = storageScaleOf(model, id, memo);
-  const isQuantity = own !== undefined && isDimensioned(own);
-  // A number is no quantity, whatever it is computed from: `d / 1 [m]`.
-  if (own === undefined || isQuantity || declaredFacetsOf(model, id).kindDimension === undefined) {
-    for (const from of comesFrom(model, id, memo, own !== undefined && !isQuantity)) {
-      const s = declaredFacetsOf(model, from).unit === undefined ? undefined : storageScaleOf(model, from, memo);
-      if (s !== undefined && isDimensioned(s) && !isCoherent({ ...s, name })) return { ...s, dimension: isQuantity ? own.dimension : s.dimension, name };
-    }
+  const isNumber = own !== undefined && !isDimensioned(own);
+  // One computed from quantities is refused for that, which says more ({@link derivedBareLiteral}).
+  const partners =
+    unit !== undefined || derivedOperandOf(model, id, memo) !== undefined ? []
+    : isNumber || (kindDimension === undefined && !statesValue(model, id)) ? boundTo(model, id, memo)
+    : comesFrom(model, id, memo);
+  for (const from of partners) {
+    const s = declaredFacetsOf(model, from).unit === undefined ? undefined : storageScaleOf(model, from, memo);
+    if (s !== undefined && isDimensioned(s) && !isCoherent({ ...s, name })) return { ...s, name };
   }
-  return own === undefined || !isQuantity ? undefined : { ...own, name };
+  return own === undefined || isNumber ? undefined : { ...own, name };
 }
 
+const statesValue = (model: Model, id: ElementId): boolean => typeof model.get(id)?.attrs.value === 'string';
+
 /**
- * The features the value of `id` comes from, itself first: what a binding makes one with it, in its own definition or in a part that
- * says more of it, and what the value of each is computed from (not where `isBoundOnly`).
+ * The features the value of `id` comes from: what a binding makes one with it, in its own definition or in a part that says more of
+ * it, and what the value of each of those is computed from.
  */
-function* comesFrom(model: Model, id: ElementId, memo: DerivationMemo, isBoundOnly: boolean): Generator<ElementId> {
+function* comesFrom(model: Model, id: ElementId, memo: DerivationMemo): Generator<ElementId> {
   const seen = new Set<ElementId>([id]);
   for (const at of seen) {
-    yield at;
+    if (at !== id) yield at;
     const f = model.require(at);
     const saysOver = model.relationshipsTo(at).filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.source ?? []);
     const isOfReference = (g: ElementId): boolean => model.get(model.get(g)?.ownerId ?? '')?.attrs.isRef === true;
     for (const g of [at, ...redefinedClosure(model, f).map((x) => x.id), ...saysOver.filter(isOfReference)]) for (const partner of boundTo(model, g, memo)) seen.add(partner);
     // What the binding of a definition ends at is, in a part, what that says in its place.
     if (at !== id) for (const g of saysOver) seen.add(g);
-    if (isBoundOnly || typeof f.attrs.value !== 'string') continue;
+    if (!statesValue(model, at)) continue;
     const value = valueBodyOf(model, at, operandDerivation(model, at, memo)?.derivation);
     for (const n of value === undefined ? [] : namesReadIn(value.node)) {
       const read = value!.nameToId.get(n);
