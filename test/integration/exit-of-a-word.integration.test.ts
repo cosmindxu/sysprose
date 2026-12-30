@@ -134,6 +134,17 @@ describe('a value that nobody reads limits nothing, and one that may be read doe
   ]);
 });
 
+/** What is without an engine is given as what has one: of a thing and its parts alone, no two statements are at odds. */
+describe('a model that states no number has nothing that a search could meet', () => {
+  const line = (more = '', type = 'Vehicle'): string => `item def Assembly { ${more} } part def Engine; part def Vehicle :> Assembly;
+    part shop { item bare : Assembly; part motor : Engine; item whole : Assembly = bare { part engine : Engine = motor; } bind whole = vehicle; part vehicle : ${type} { part engine : Engine; } }`;
+  each([
+    ['whatever is said to be which', line(), ['solve: feasible'], { solve: true }],
+    ['but where a number is stated', line('attribute mass : Real = 5.0;'), [], { solve: true }],
+    ['or a type is not there', line('', 'Gone'), [], { solve: true }],
+  ]);
+});
+
 /** `consistency` asks of all the types at once, each of one more of it: what is said of the one of M is nothing the one of S needs. */
 describe('two types are asked about that read one number of the package', () => {
   const M = 'attribute g : Real = 3.0; part def M { attribute y : Real; assert constraint { y == g } } requirement mr { subject x : M; require constraint { x.y >= 2.0 } }';
