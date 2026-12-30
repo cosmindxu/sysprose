@@ -53,7 +53,7 @@ import { evaluateDecided, lowest } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { callsSomething } from './expression-tokens';
 import { isKindOf } from './metaclasses';
-import { isAbsentValue, isReleasedIn, unreadHere } from './path-values';
+import { asWritten, isAbsentValue, isReleasedIn, unreadHere } from './path-values';
 import { decimalRational, scaleRational, type Rational } from './smt/encode';
 import { isNonNormativeStatement } from './statement-kind';
 import { NO_MARKERS, parseRelationBody, substituteLiterals, type MarkerDimensions } from './unit-literals';
@@ -6917,9 +6917,13 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       }
       return true;
     };
+    // What a reading alone notes below a feature, of a value it holds back there (./one-thing), is nothing the text says.
+    const isNote = (c: ElementRecord): boolean =>
+      c.attrs.addedForEnds !== undefined && c.attrs.writtenValue === undefined && (c.attrs.heldBack !== undefined || model.children(c.id).some((x) => isUsage(x.eClass))) &&
+      model.children(c.id).every((x) => !isUsage(x.eClass) || isNote(x));
     // `f` says nothing of its own, bound `binds` times; `valuedBy`: the value
-    // that equates it, which is no value of its own.
-    const silent = (f: ElementRecord, holder: ElementId, binds: number, valuedBy: boolean): boolean => {
+    // that equates it, which is no value of its own; `notesAside`: {@link isNote}s do not count.
+    const silent = (f: ElementRecord, holder: ElementId, binds: number, valuedBy: boolean, notesAside = false): boolean => {
       if ((count.get(f.id) ?? 0) !== binds || redefined.has(f.id)) return false;
       const name = effectiveNameOf(model, f);
       if (name === undefined || (valuedBy ? definingThrough : through).has(name)) return false;
@@ -6931,7 +6935,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       for (const h of [f, ...redefinedClosure(model, f)]) {
         if ((h !== f || !valuedBy) && h.attrs.value !== undefined) return false;
         if (h.attrs.requirementRole === 'subject') return false;
-        if (model.children(h.id).some((c) => isUsage(c.eClass))) return false;
+        if (model.children(h.id).some((c) => isUsage(c.eClass) && !(notesAside && isNote(c)))) return false;
       }
       return cleanTo(f, holder);
     };
@@ -6984,7 +6988,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       // unless it says nothing of its own and has no type the partner lacks
       // (`in port cap = drone.battery.capacity`, a value only the call reads):
       // then the partner's reading is the whole of it.
-      const quiet = silent(e, holder, 0, true);
+      const quiet = silent(e, holder, 0, true, true);
       // What a reading says of a value it leaves out names nothing of the model ({@link unreadHere}).
       const named = (unreadHere(e) !== undefined ? [] : valuePartners(model, e, path))
         .filter(({ partner }) => !quiet || ![...kinds(e)].every((t) => kinds(partner).has(t)))
@@ -7510,6 +7514,8 @@ interface ReadLink {
   on: boolean;
   /** Read by a relation that names the feature asked of ({@link linksSaidOf}), or one `below` it; `undefined`: by its value. */
   by?: 'name' | 'below';
+  /** That relation is a binding. */
+  bound?: boolean;
 }
 
 /** An entry of a taint a reading reaches, with the features and the elements on the way there. */
@@ -7558,6 +7564,8 @@ function saidOver(model: Model, taint: ScopedTaint, frames: readonly ElementId[]
       const entry =
         taintEntryAt(model, taint, link.feature, undefined, undefined, link.on) ??
         link.inside.map((id) => taintEntryAt(model, taint, model.get(id), undefined, undefined, true)).find((x) => x !== undefined);
+      // As in {@link spreadOtherwise}: what the other side of a binding is held back for is no doubt of this one.
+      if (link.bound === true && entry?.source.attrs.heldAlone === true) continue;
       if (entry !== undefined && entry.within === undefined) return answer([{ entry, walk }]);
       if (entry !== undefined) found.push({ entry, walk });
       const key = keyOf(link);
@@ -7707,7 +7715,7 @@ function linksSaidOf(model: Model, frames: readonly ElementId[], feature: Elemen
       for (const n of names) {
         const inside = placedIn(model, at, relation.path, n);
         const links = inside !== undefined ? linksIn(model, around, inside) : linksOf(model, around, model.get(general)?.ownerId ?? null, n);
-        out.push(...links.map((link) => ({ ...link, by })));
+        out.push(...links.map((link) => ({ ...link, by, bound: relation.binding })));
       }
     }
   });
@@ -8016,7 +8024,8 @@ function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrow
       const ends = endsOf(b);
       const hit = ends
         .map((e) => taintedAt(model, taint, e) ?? readsTainted(model, taint, [b.ownerId!], bindingEndPath(model, e.id, b.ownerId!)))
-        .find((x) => x !== undefined);
+        // Each side of a binding is held back, or not, by itself, where the names of one thing are put together (./one-thing).
+        .find((x) => x !== undefined && x.attrs.heldAlone !== true);
       if (hit) for (const e of ends) join(e, hit);
     }
     // An asserted equation that reads through one gives what else it names that value (decision 14): W's `assert
@@ -8918,7 +8927,7 @@ const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', ...VA
  *    which no caller wants guessed ({@link singleValued} reads an `undefined` as one, {@link unionSubsetting} as not
  *    exactly `[1..1]`).
  */
-function effectiveMultiplicityOf(model: Model, el: ElementRecord): readonly [string, string] | undefined {
+export function effectiveMultiplicityOf(model: Model, el: ElementRecord): readonly [string, string] | undefined {
   const m = el.attrs.multiplicity;
   if (m !== undefined) {
     if (typeof m !== 'string') return undefined;
@@ -8927,7 +8936,7 @@ function effectiveMultiplicityOf(model: Model, el: ElementRecord): readonly [str
   }
   if (!IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId == null) return undefined;
   const owner = model.get(el.ownerId);
-  if (!owner || (!isDefinition(owner.eClass) && !isUsage(owner.eClass))) return undefined;
+  if (!owner || owner.eClass.endsWith('Package') || (!isDefinition(owner.eClass) && !isUsage(owner.eClass))) return undefined;
   if (model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition')) return undefined;
   return ['1', '1'];
 }
@@ -16196,7 +16205,7 @@ function writtenPairOf(model: Model, a: ElementRecord, b: ElementRecord): Writte
   const y = valueSourceOf(model, b);
   if (x === undefined || y === undefined || x === y) return undefined;
   if (x.attrs.defaultValue === true || y.attrs.defaultValue === true) return undefined;
-  return compareWrittenValues(x, y);
+  return compareWrittenValues(asWritten(x), asWritten(y));
 }
 
 /**
@@ -18040,12 +18049,12 @@ export function bindingsBeside(model: Model, f: ElementRecord, from = f): Bindin
   const v = from.attrs.value;
   // What a reading says of a value it leaves out (`setNoOne` in ./path-values) is no second value of the file.
   if (v === undefined || v === null || from.attrs.noOne === true) return [];
-  return overriddenBy(model, f).flatMap((g): BindingConflict[] => {
+  return overriddenBy(model, f).map(asWritten).flatMap((g): BindingConflict[] => {
     const w = g.attrs.value;
     // The standard library's own values are its modelling, not a design's
     // bindings: a redefinition of one is read as the library means it.
     if (w === undefined || w === null || g.attrs.defaultValue === true || g.attrs.isLibrary === true) return [];
-    const compared = g === from ? 'same' : compareWrittenValues(from, g);
+    const compared = g.id === from.id ? 'same' : compareWrittenValues(from, g);
     return compared === 'same' ? [] : [{ binding: g, decided: compared === 'differs' }];
   });
 }
@@ -18847,7 +18856,7 @@ export function carriedEnd(model: Model, id: ElementId | undefined, holder: Elem
 }
 
 /** Does a feature between `f` and `holder` have its value from another one, itself or by what it redefines? */
-function givenAbove(model: Model, f: ElementRecord, holder: ElementId): boolean {
+export function givenAbove(model: Model, f: ElementRecord, holder: ElementId): boolean {
   for (const a of model.ancestors(f.id)) {
     if (a.id === holder) return false;
     if ([a, ...redefinedClosure(model, a)].some((g) => typeof g.attrs.value === 'string')) return true;
