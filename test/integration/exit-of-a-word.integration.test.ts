@@ -71,3 +71,13 @@ describe('an assertion that is not read is about the thing whose type, or whose 
   // Read, it gives the end.
   each([['by a body that is read', 'part def Boat { attribute load : Real; assert constraint { load <= 10.0 } } part b2 : Boat;', ['bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: unbounded min', 'bounds asked: optimum max 10'], asks]]);
 });
+
+describe('what redefines or subsets an asserted constraint is asserted', () => {
+  const model = (own: string): string => `part def Boat { attribute load : Real; assert constraint c { load <= 100.0 } } part b2 : Boat { ${own} } requirement r { subject b : Boat; require constraint { b.load >= 20.0 } } satisfy r by b2;`;
+  const AT_MOST_10 = ['consistency: inconsistent Boat', 'at values: inconsistent Boat', 'bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: vacuous min', 'bounds asked: vacuous max'];
+  each([
+    ['by its own name', model('constraint :>> c { load <= 10.0 }'), AT_MOST_10, { bounds: ['P::b2.load'] }],
+    ['by another', model('constraint tight redefines c { load <= 10.0 }'), AT_MOST_10, { bounds: ['P::b2.load'] }],
+    ['as an assertion itself', model('assert constraint :>> c { load <= 10.0 }'), AT_MOST_10, { bounds: ['P::b2.load'] }],
+  ]);
+});
