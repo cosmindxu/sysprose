@@ -58,10 +58,10 @@
  *     relation fell under: it PROVED that 0.1 × 1 kg is not 0.1 kg, it PROVED
  *     `0.1 + 0.2 > 0.3`, and an unrelated dimensioned requirement that read
  *     one more feature flipped a verdict. {@link exactNumeral} writes a
- *     double's own rational: a numeral written past 15 digits, and a number
- *     the tool sets itself rather than reads from the file (the free-domain
- *     bound of ../engines/smt). {@link valueTextNumeral} reads an author's
- *     decimal text by the same rule.
+ *     double's own rational: a number the tool sets itself rather than reads
+ *     from the file (the free-domain bound of ../engines/smt), and no numeral
+ *     of the author's, however long. {@link valueTextNumeral} reads an
+ *     author's decimal text by the same rule.
  *  4. **Symbols are qualified names.** Element ids are fresh UUIDs on every load
  *     (§6, "element ids are not stable"), so a script keyed on them would differ
  *     between two loads of one file and no digest over it would mean anything.
@@ -74,7 +74,7 @@
  * unique in assertion order, so the same input is the same bytes in any process.
  */
 
-import { DOUBLE_DIGITS, constructText, literalExponent, refText, significantDigitsOf, type ExprNode } from '../expr';
+import { constructText, literalExponent, refText, type ExprNode } from '../expr';
 import type { ContractVariable, Fragment, Refusal, VarSort } from '../contracts';
 import type { ScaleMap } from '../relations';
 import { resolveUnit, type FactorTerm } from '../units';
@@ -904,14 +904,15 @@ function readsFree(node: ExprNode, walk: Walk): boolean {
  * (the charter's decision 3). A lowered `[unit]` literal is the author's
  * magnitude times the unit's factor ({@link scaleRational}).
  *
- * Up to {@link DOUBLE_DIGITS} significant digits the double determines that
- * decimal, and `String` prints it. A numeral written with MORE is read as the
- * double it parsed to, exactly ({@link exactRationalOfDouble}) — the number
- * every binary64 surface holds — whether it is a body literal or a value axiom
- * (`text`, which the parser keeps for exactly these) or a `[unit]` literal's
- * magnitude. Never as the shorter decimal that double prints as:
- * `0.29999999999999999` prints as `0.3`, and read as three tenths beside
- * decimals it PROVED `0.1 + 0.2 <= 0.29999999999999999`.
+ * Up to fifteen significant digits the double determines that
+ * decimal, and `String` prints it. A numeral written with MORE carries its
+ * text, and is the decimal of that text ({@link writtenDecimal}) — a body
+ * literal, a value axiom and a `[unit]` literal's magnitude alike. Never the
+ * double: `1234567.123456789` prints as itself, so a value that keeps no text
+ * is that decimal, and a relation that took the double had
+ * `t > 1234567.123456789` PROVED of `t = 1234567.123456789`. Nor the shorter
+ * decimal the double prints as: `0.29999999999999999` prints as `0.3`, and as
+ * three tenths it PROVED `0.1 + 0.2 <= 0.29999999999999999`.
  */
 function numeral(node: Extract<ExprNode, { kind: 'num' }>): Encoded {
   const value = node.value;
@@ -929,30 +930,29 @@ function numeral(node: Extract<ExprNode, { kind: 'num' }>): Encoded {
  * {@link numeral} writes and the point evaluators decide a tie by
  * (`decideComparison` of ../exact), so a proof and a re-read never hold two
  * numbers for one numeral. A lowered `[unit]` literal is the author's
- * magnitude times the unit's factor ({@link scaleRational}); a numeral written
- * past {@link DOUBLE_DIGITS} significant digits is the double it parsed to,
- * exactly; any other is the decimal `String` prints, which is the decimal
- * written. `undefined` for a value that is no number (∞, NaN), which
+ * magnitude times the unit's factor ({@link scaleRational}); a numeral that
+ * carries its text is the decimal of that text; any other is the decimal
+ * `String` prints, which is the decimal written. `undefined` for a value that is no number (∞, NaN), which
  * {@link numeral} refuses.
  */
 export function numeralRational(node: Extract<ExprNode, { kind: 'num' }>): Rational | undefined {
   const value = node.value;
   if (!Number.isFinite(value)) return undefined;
   if (node.literal) {
-    const written = node.literal.magnitude;
-    const magnitude =
-      significantDigitsOf(written) > DOUBLE_DIGITS && Number.isFinite(Number(written))
-        ? exactRationalOfDouble(Number(written))
-        : decimalRational(written);
+    const magnitude = decimalRational(node.literal.magnitude);
     if (magnitude) return multiply(magnitude, scaleRational(node.literal.factor, node.literal.factorTerms));
   }
-  if (node.text !== undefined && significantDigitsOf(node.text) > DOUBLE_DIGITS) {
-    return exactRationalOfDouble(value);
-  }
+  const written = node.text === undefined ? undefined : writtenDecimal(node.text, value);
+  if (written) return written;
   // `String` prints the shortest decimal that round-trips the double, which
   // `decimalRational` always reads; the double's own rational is the
   // unreachable fallback, never a second reading.
   return decimalRational(String(value)) ?? exactRationalOfDouble(value);
+}
+
+/** The decimal `text` writes, which parsed to `value` — `undefined` where the double is 0: a power of ten past its range is not written out. */
+function writtenDecimal(text: string, value: number): Rational | undefined {
+  return value === 0 ? undefined : decimalRational(text);
 }
 
 /** An exact rational, `den > 0`. */
@@ -999,9 +999,7 @@ export function renderRational(r: Rational): string {
  * `3602879701896397 / 2^55`, not one tenth. That is the right reading of a
  * number the TOOL sets (the free-domain bound) and the wrong one of a number
  * the AUTHOR wrote: for those, one tenth is the reading and the double is not,
- * which is why {@link numeral} and {@link valueTextNumeral} read the decimal —
- * up to 15 significant digits, past which the double is all that determines
- * the numeral and is its reading.
+ * which is why {@link numeral} and {@link valueTextNumeral} read the decimal.
  */
 export function exactNumeral(value: number): string {
   if (!Number.isFinite(value)) {
@@ -1038,9 +1036,7 @@ export function exactRationalOfDouble(value: number): { num: bigint; den: bigint
  * `attrs.valueText` is what the file says — `18.5`, `0.1`, `1.5e3` — and it is
  * preferred over the double it parsed to wherever the tool has it. Anything
  * that is not a decimal literal is refused rather than coerced: a value this
- * function cannot read is a value the axiom set must not contain. A text
- * written past 15 significant digits is the double it parses to, as
- * {@link numeral} reads the same numeral in a body.
+ * function cannot read is a value the axiom set must not contain.
  */
 export function valueTextNumeral(text: string): { ok: true; text: string } | RefusedRelation {
   const t = text.trim();
@@ -1050,9 +1046,6 @@ export function valueTextNumeral(text: string): { ok: true; text: string } | Ref
       'non-numeric-operand',
       `\`${text}\` is not a decimal literal this encoder can read as an exact rational`,
     );
-  }
-  if (significantDigitsOf(t) > DOUBLE_DIGITS && Number.isFinite(Number(t))) {
-    return { ok: true, text: exactNumeral(Number(t)) };
   }
   const [, sign, whole, frac = '', exp = '0'] = m;
   let num = BigInt(whole + frac);

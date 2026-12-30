@@ -30,9 +30,10 @@
 
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { definedSideOf, hasStatedValue, sharedDefinitions, statedAgainstBoundSomewhere, statedValueOf, unreadTypedBodySentence } from './defining-equation';
-import { literalExponent, mapExpr, refKey, refText, type ExprNode } from './expr';
+import { DOUBLE_DIGITS, literalExponent, mapExpr, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { isGivenNearer, isMeantElsewhere, resolveFullName } from './bind';
 import { effectiveNameOf, redefinedClosure } from './inheritance';
+import { asOneNumber } from './numbers-put-in';
 import {
   boundTo,
   declaredFacetsOf,
@@ -1078,7 +1079,8 @@ export function statedByQualifiedName(model: Model, name: string, contextId?: El
   if (!stated || stated.attrs.defaultValue === true || (stated.attrs.released !== undefined && !released)) return undefined;
   // A value that a binding contradicts is not read: the model states two (bare, the name has none either).
   if (statedAgainstBoundSomewhere(model, stated)) return undefined;
-  const [value, written] = stated.attrs.released === undefined ? [stated.attrs.value, stated.attrs.valueText] : [stated.attrs.released, stated.attrs.releasedText];
+  const one = asOneNumber(stated); // not the sum a number of many digits is read as
+  const [value, written] = stated.attrs.released === undefined ? [one.attrs.value, one.attrs.valueText] : [stated.attrs.released, stated.attrs.releasedText];
   const number = /^\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*$/.exec(typeof written === 'string' ? written : String(value))?.[1];
   return number === undefined ? undefined : { id: stated.id, number };
 }
@@ -1112,7 +1114,7 @@ export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?:
     if (unit !== PURE) quantity = true;
     if (unit !== undefined) units.set(name, unit);
     found.set(name, stated.id);
-    return { kind: 'num', value: Number(stated.number) };
+    return { kind: 'num', value: Number(stated.number), ...(significantDigitsOf(stated.number) > DOUBLE_DIGITS ? { text: stated.number } : {}) };
   });
   const beside = quantity ? besideNames(model, node, units, contextId) : 'one';
   if (beside !== 'bare') for (const [name, id] of found) read?.set(name, id);
