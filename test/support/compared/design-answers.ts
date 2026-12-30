@@ -158,7 +158,9 @@ async function compareConsistency(model: Parameters<typeof consistencyReport>[0]
         const of = (node: Node): Reading[] => world.readings({ node, static: true }).filter((x) => names.includes(qname(x.req)));
         const any = of(type).filter((x) => x.label === null);
         const parts = world.partsOf(type).map(({ node }) => ({ name: qname(node), rows: of(node).filter((x) => x.label === null || x.label === qname(node)) }));
-        const sets = [{ name: 'the type', rows: any }, ...parts].filter(({ rows }) => rows.length > 0);
+        const named = new Set(parts.flatMap(({ rows }) => rows.filter((x) => x.label !== null).map((x) => qname(x.req))));
+        const ofEach = parts.map(({ name, rows }) => ({ name, rows: withValues || rows.some((x) => x.label !== null) ? rows : rows.filter((x) => !named.has(qname(x.req))) }));
+        const sets = [{ name: 'the type', rows: any }, ...ofEach].filter(({ rows }) => rows.length > 0);
         return { world, type, sets };
       });
       const facts = (world: World, x: Reading): (boolean | undefined)[] => x.axioms.map((a) => world.holds(a.e, a.lex, x.subject));

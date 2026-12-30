@@ -25,6 +25,10 @@ const C2 = 'part def C { attribute y : Real = 2.0; }';
 const C3 = 'part def C { attribute y : Real default = 3.0; }';
 const LIMITED = 'requirement def R { subject s : C; attribute lim : Real default = 1.0; require constraint { s.y <= lim } }';
 const MOST5 = 'requirement r { subject s : C; require constraint { s.y <= 5.0 } }';
+/** w1 refers to b, with 7 + 9, and w2 to a, with 2 + 9; the q of each whole wants no more than 9 of what it refers to. */
+const LINKED = `part def A { attribute x : Real default = 2.0; attribute y : Real = x + 9.0; } part def W { part p : A; ref part r : A default = a; }
+      part a : A; part b : A { attribute :>> x = 7.0; } part w1 : W { ref part :>> r = b; } part w2 : W; part a2 : A;
+      requirement q { subject v : W; require constraint { v.r.y <= 9.0 } }`;
 const LEAST5 = 'requirement r { subject s : C; require constraint { s.y >= 5.0 } }';
 
 export const CASES: readonly Case[] = [
@@ -243,6 +247,62 @@ export const CASES: readonly Case[] = [
     sets: ['consistent', 'inconsistent'],
     bounds: { 'P::w::a::y': { at: NEVER, released: [7, 'none'] }, 'P::b::y': { at: NEVER, released: [7, 'none'] } },
   },
+  {
+    says: 'what is asked of a whole is said of the part that whole refers to, and of no other',
+    model: `${LINKED} satisfy q by w1;`,
+    goals: { 'P::q in P::w1 | v.r.y <= 9.0': 'fails' },
+    broken: 1,
+    sets: ['consistent', 'inconsistent'],
+    bounds: { 'P::a::y': { at: [11, 11], released: ['none', 'none'] }, 'P::b::y': { at: NEVER, released: ['none', 9] }, 'P::w2::p::x': { at: [2, 2], released: ['none', 'none'] } },
+  },
+  {
+    says: 'nor of another that has what it has from its type alone',
+    model: `${LINKED} satisfy q by w2;`,
+    goals: { 'P::q | v.r.y <= 9.0': 'fails' },
+    broken: 1,
+    sets: ['consistent', 'inconsistent'],
+    bounds: { 'P::a::y': { at: NEVER, released: ['none', 9] }, 'P::b::y': { at: [16, 16], released: ['none', 'none'] }, 'P::a2::y': { at: [11, 11], released: ['none', 'none'] } },
+  },
+  {
+    says: 'and where every whole is asked, of each part that one of them refers to',
+    model: LINKED,
+    goals: { 'P::q | v.r.y <= 9.0': 'fails', 'P::q in P::w1 | v.r.y <= 9.0': 'fails' },
+    broken: 2,
+    sets: ['consistent', 'inconsistent'],
+    bounds: { 'P::a::y': { at: NEVER, released: ['none', 9] }, 'P::b::y': { at: NEVER, released: ['none', 9] }, 'P::a2::y': { at: [11, 11], released: ['none', 'none'] } },
+  },
+  {
+    says: 'and of none that no whole refers to',
+    model: LINKED.replace('part w2 : W;', ''),
+    goals: { 'P::q | v.r.y <= 9.0': 'fails', 'P::q in P::w1 | v.r.y <= 9.0': 'fails' },
+    broken: 2,
+    sets: ['consistent', 'inconsistent'],
+    bounds: { 'P::a::y': { at: [11, 11], released: ['none', 'none'] }, 'P::b::y': { at: NEVER, released: ['none', 9] } },
+  },
+  {
+    says: 'a part that refers to another than the default cannot meet it, though one with the default can',
+    model: LINKED.replace('default = 2.0', 'default = 0.0'),
+    goals: { 'P::q | v.r.y <= 9.0': 'holds', 'P::q in P::w1 | v.r.y <= 9.0': 'fails' },
+    broken: 1,
+    sets: ['consistent', 'inconsistent'],
+  },
+  {
+    says: 'and what is asked of a part of a whole is not said of another part that the whole refers to',
+    model: `${C} part def W { part a : C { attribute :>> y = 2.0; } ref part u : C = p; } part p : C { attribute :>> y = 7.0; } part w : W;
+      requirement q { subject s : C; require constraint { s.y >= 5.0 } } satisfy q by w.a;`,
+    goals: { 'P::q in P::w::a | s.y >= 5.0': 'fails' },
+    broken: 1,
+    sets: ['consistent', 'inconsistent'],
+    bounds: { 'P::p::y': { at: [7, 7], released: ['none', 'none'] }, 'P::w::a::y': { at: NEVER, released: [5, 'none'] } },
+  },
+  ...([['p : T0 { attribute :>> load = 50.0; }', '<=', 'fails', ['inconclusive', 'inconsistent']], ['p : T0;', '>=', 'fails', ['consistent', 'inconsistent']], ['p : T0;', '<=', 'holds', ['consistent', 'consistent']]] as const).map(([part, op, word, sets]): Case => ({
+    // `bind m = s.load;` is of the part it is asked of: 50, and 1 by the default.
+    says: `what the requirement binds to a value of its subject is that of the part: ${part} ${op}`,
+    model: `part def T0 { attribute load : Real default = 1.0; } part ${part} requirement def RF { subject s : T0; attribute m : Real; bind m = s.load; require constraint { m ${op} 5.0 } } satisfy RF by p;`,
+    goals: { [`P::RF in P::p | m ${op} 5.0`]: word },
+    broken: word === 'fails' ? 1 : 0,
+    sets: [...sets],
+  })),
   {
     // What r is one of is not read where a part says more of it.
     says: 'a place that is not read has a row that says so, each of them',

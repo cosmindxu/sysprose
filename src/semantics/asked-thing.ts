@@ -667,6 +667,30 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     return join(effectiveQualifiedName(model, (holders[0] ?? type).id), true);
   };
   const named = new Named(model);
+  // What is asked of every one of a type is asked of each part there is of it, and says of these what it reads of them there: `s.r.y`, of
+  // the part that r of that one is. That the whole of it refers to these otherwise says nothing of them.
+  if (near === undefined && r.roots.some((id) => isThing(model.require(id)))) {
+    const isOfThese = (instance: string): boolean => roots.has(tops.of(instance)?.id ?? '');
+    /** The references by which one of `type`, in each thing that is or has one, comes to these. */
+    const waysOf = (type: ElementRecord): { el: ElementRecord; by: Set<ElementId> }[] => holdersOf(type).filter((el) => !roots.has(el.id)).flatMap((el) => {
+      const values = definitions.denote(el.id);
+      const by = new Set<ElementId>();
+      for (const [path, d] of values) {
+        if (!isOfThese(d.instance)) continue;
+        const way = stepsOf(path).map((_, i, all) => values.get(pathOf(all.slice(0, i + 1))));
+        const at = way.findIndex((x) => x !== undefined && isOfThese(x.instance)) - 1;
+        if (at >= 0 && way[at] !== undefined && (conforms(model, el.id, type.id) || way.slice(0, at).some((x) => x !== undefined && conforms(model, x.feature.id, type.id)))) by.add(way[at]!.feature.id);
+      }
+      return by.size === 0 ? [] : [{ el, by }];
+    });
+    const ways = new Map<ElementId, ReturnType<typeof waysOf>>();
+    for (const st of statements) {
+      const type = st.contract !== undefined && r.onEvery.has(st.contract.id) ? definitions.subjectTypeOf(st.contract.id) : undefined;
+      if (type === undefined) continue;
+      if (!ways.has(type.id)) ways.set(type.id, waysOf(type));
+      for (const { el, by } of ways.get(type.id)!) if ([...by].some((f) => st.rows.some((row) => named.mentions(row, f)))) join(effectiveQualifiedName(model, el.id));
+    }
+  }
   /** References whose thing is not found. */
   const unfollowed = new Map<string, ElementRecord>();
   /** Those given several, each of which has values of its own: no one is that of the reference. */
@@ -779,7 +803,8 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   const isOfAnother = (st: Statement): boolean => (st.contract !== undefined || !isOfNone(st.rows[0]!)) && !(symbolsIn(st.rows).some(isOfType) && namesThrough(st)) && st.rows.every((row) => {
     // What is not read may be of more than it lists.
     if (isOneValue(row) || !named.listsAll(row) || row.vars.some((v) => made.has(v.qualifiedName))) return false;
-    const open = row.vars.filter((v) => !one.has(v.qualifiedName) && v.qualifiedName !== definedBy(row));
+    // What a requirement asks of another is said of that one, be its numbers given or not.
+    const open = row.vars.filter((v) => (!one.has(v.qualifiedName) || (st.contract !== undefined && isOfOther(v.qualifiedName))) && v.qualifiedName !== definedBy(row));
     return open.length > 0 && open.every((v) => {
       const holder = holderOf(row, v);
       return holder !== undefined && ((isThing(holder) && !statesValue(model, holder)) || isType(holder)) && !roots.has(holder.id) && !kinds.has(holder.id);
@@ -827,7 +852,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       if (isAsked(context)) return true;
       if (isOfAnother(st)) return false;
       // What is asked of every one of a type is asked of these by name.
-      if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
+      if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (namesOne(st) || (reads.some(isOfThing) && !namesThrough(st)));
     } else if (isOfThing(place) || isAsked(context)) return true;
     // A value counts as what limits it would, said of what it is worked out from. So does what its type says of one these have, a Natural.
     const of = definedBy(rows[0]!);

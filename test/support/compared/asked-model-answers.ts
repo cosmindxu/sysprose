@@ -26,10 +26,10 @@ function judge(tally: Tally, how: string, seed: number, drawn: AskedModel, rows:
   // A part of a definition stands for that part in each of its places.
   const isOf = (a: AskedClause, r: Row): boolean => a.place === r.place || (r.place!.startsWith('W::') && a.place.endsWith(r.place!.slice(1)));
   const own = (a: AskedClause): Row[] => rows.filter((r) => isNamed(r) && r.place === a.place && at(a, r));
+  // Said of a part by two `satisfy`, one with a body: that one's row names the part, and the other's may be the one that names none.
+  const isTwice = (a: AskedClause, r: Row): boolean => drawn.asked.filter((x) => x.place === a.place && at(x, r)).length > 1;
   for (const r of rows) {
-    // Said of a part by two `satisfy`, one with a body: that one's row names the part, and the other's may be the one that names none.
-    const isTwice = (a: AskedClause): boolean => drawn.asked.filter((x) => x.place === a.place && at(x, r)).length > 1;
-    const about = drawn.asked.filter((a) => at(a, r) && (isNamed(r) ? isOf(a, r) : own(a).length === 0 || isTwice(a)));
+    const about = drawn.asked.filter((a) => at(a, r) && (isNamed(r) ? isOf(a, r) : own(a).length === 0 || isTwice(a, r)));
     if (r.word === 'open') { tally.open(`${how}: open`); if (process.env.INDEPENDENT_SHOW) tally.bump(`${how}: open, ${(r.why ?? '').replace(/`[^`]*`/g, '…').slice(0, 170)}`); continue; }
     tally.definite(`${how}: ${r.word}`);
     const what = `${how} says ${r.word}: ${r.writer}${r.place === undefined ? '' : ` in ${r.place}`} | ${r.clause}`;
@@ -39,7 +39,7 @@ function judge(tally: Tally, how: string, seed: number, drawn: AskedModel, rows:
   for (const a of drawn.asked) {
     if (a.is !== 'fails' || a.isAny) continue;
     const named = own(a);
-    const its = named.length > 0 ? named : rows.filter((r) => !isNamed(r) && at(a, r));
+    const its = [...named, ...rows.filter((r) => !isNamed(r) && at(a, r) && (named.length === 0 || isTwice(a, r)))];
     // One line is said for all the places something is undecided in: it names the others.
     const isInALine = rows.some((r) => r.word === 'open' && at(a, r) && /undecided (?:too )?in \d+/.test(r.why ?? ''));
     if (!isInALine && !its.some((r) => r.word === 'fails' || r.word === 'open')) tally.wrong(seed, `${how}: WHAT FAILS IS NOT SAID`, `${how} says nothing of ${a.requirement} at ${a.place} | ${a.clause}, which fails`, drawn.text);
@@ -68,10 +68,16 @@ export async function compareAsked(seeds: Seeds, size = 6): Promise<Compared> {
       for (const [seed, d] of drawn) judge(tally, engine, seed, d, (said.get(seed) ?? []).map((r) => ({ ...rowOf(r.requirement!.qualifiedName, r.expression, WORDS[r.claim] ?? 'open'), why: r.detail })));
     }
     // It names no part, and knows no assumptions: only that it finds nothing false where nothing is, and something where something is.
-    const violated = new Set(checkConstraintsNumeric(model).filter((c) => c.result === 'violated').map((c) => seedOf(model.qualifiedName(c.id))));
+    const numeric = checkConstraintsNumeric(model).filter((c) => /^P\d+::/.test(model.qualifiedName(String(c.id).split('@')[0]!)));
+    const numericOf = bySeed(numeric, (c) => model.qualifiedName(String(c.id).split('@')[0]!));
+    const violated = new Set(numeric.filter((c) => c.result === 'violated').map((c) => seedOf(model.qualifiedName(String(c.id).split('@')[0]!))));
     for (const [seed, d] of drawn) {
       const isFalse = d.asked.some((a) => a.is === 'fails' || a.is === 'may fail' || a.is === 'vacuous');
       if (violated.has(seed)) { tally.definite('numeric: violated'); if (!isFalse) tally.wrong(seed, 'numeric: VIOLATED WHERE NOTHING IS', 'the numeric check says that something is violated', d.text); }
+      for (const a of d.asked) {
+        if (a.is !== 'fails' || a.isAny) continue;
+        if (!(numericOf.get(seed) ?? []).some((c) => c.result !== 'satisfied' && squash(c.raw ?? '') === squash(a.clause))) tally.wrong(seed, 'numeric: WHAT FAILS IS NOT SAID', `the numeric check says nothing of ${a.requirement} at ${a.place} | ${a.clause}, which fails`, d.text);
+      }
     }
     for (const withValues of [false, true]) {
       const how = withValues ? 'sets at the values' : 'sets';
@@ -84,8 +90,8 @@ export async function compareAsked(seeds: Seeds, size = 6): Promise<Compared> {
         for (const g of groups) {
           if (g.outcome === 'inconclusive') { tally.open(`${how}: open`); continue; }
           tally.definite(`${how}: ${g.outcome}`);
-          const isOfD = g.subject?.typeQualifiedName?.endsWith('::D') === true;
-          const can = isOfD ? [d.together(names(g), withValues, 'D')] : [d.together(names(g), withValues), ...(isOne ? [] : [d.together(names(g), withValues, 'C')])];
+          const special = /::([DW])$/.exec(g.subject?.typeQualifiedName ?? '')?.[1] as 'D' | 'W' | undefined;
+          const can = special !== undefined ? [d.together(names(g), withValues, special)] : [d.together(names(g), withValues), ...(isOne ? [] : [d.together(names(g), withValues, 'C')])];
           if (!can.includes(g.outcome === 'consistent')) tally.wrong(seed, `${how}: NOT SO`, `${how}: ${names(g).join(', ')} ${g.outcome}`, d.text);
         }
         if (groups.every((g) => g.outcome === 'consistent') && groups.some((g) => !d.together(names(g), withValues))) tally.wrong(seed, `${how}: NOBODY SAYS SO`, `${how}: all consistent, and they are not`, d.text);

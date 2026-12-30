@@ -96,7 +96,7 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
-import { askedByName, type AskedByName } from './asked-of';
+import { askedAmong, askedByName, type AskedByName } from './asked-of';
 import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
 import { isPackage, isPlainName, Named, namesIn, spelledName } from './asked-names';
 import { isBindingEdge } from './connectors';
@@ -843,6 +843,7 @@ function gather(
     // Each requirement's own reading, and its reading in every context that
     // binds its subject and reads it differently (`satisfy R by p`): one
     // implication each, every goal under the assumptions of its own reading.
+    const asked: Said[] = [];
     for (const contract of members) {
       if (opts.among?.has(contract.id) === false) continue;
       const readings = new Map<ElementId, EncodedRow[]>();
@@ -850,8 +851,13 @@ function gather(
         const key = row.requirement!.id;
         readings.set(key, [...(readings.get(key) ?? []), encodedOf.get(row) ?? encodeRow(row, free)]);
       }
-      for (const clauses of readings.values()) statements.push({ rows: clauses.map((c) => c.row), encoded: clauses, contract });
+      for (const clauses of readings.values()) asked.push({ rows: clauses.map((c) => c.row), encoded: clauses, contract });
     }
+    // As it is written it is asked of who reads it so: where each that satisfies it has a reading of its own, of nobody.
+    statements.push(...askedAmong(read.model, asked, ({ rows: them }) => {
+      const row = them.find((x) => x.role === 'obligation') ?? them[0];
+      return row === undefined ? undefined : { clause: row.instance?.baseId ?? row.element.id, context: row.instance?.contextId, isOfPath: row.instance?.path !== undefined };
+    }));
   }
   const assertionsOf = (s: Said): Assertion[] => {
     if (s.contract !== undefined) return [requirementAssertion(s.contract, s.encoded)].flatMap((a) => a ?? []);

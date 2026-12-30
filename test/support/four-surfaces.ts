@@ -11,8 +11,8 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { fmiVariablesOf } from '@interop/index';
 import { verifyModel, type ObligationVerdict } from '@api/index';
 import { anchorFor, checkConstraints, withEveryInstanceJudged, type ConstraintCheck, type SpecialisationInstance } from '@semantics/evaluate-model';
-import { contradictedDefinitions, readsContradictedDefinition } from '@semantics/defining-equation';
-import { askedReading } from '@semantics/asked-of';
+import { contradictedDefinitions, readsContradictedDefinition, sharedDefinitions } from '@semantics/defining-equation';
+import { askedChecks, askedReading } from '@semantics/asked-of';
 import { effectiveQualifiedName } from '@semantics/inheritance';
 import { obligationsOf } from '@semantics/obligations';
 import { checkConstraintsNumeric, evaluateMoEs } from '@semantics/solver';
@@ -149,7 +149,10 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   // The model, and the report `sysml-check --strict` prints for the same text (I10).
   const { model: m, report } = await loadModelText(text, { fileName: `${pkg}.sysml`, strict: true });
   if (!m) throw new Error(`${pkg} produced no model`);
-  const qn = (id: string) => m.qualifiedName(id as ElementId) || id;
+  // A `satisfy` of a type is asked of each part of it: a context the questions alone have, named by that part as `verify` names it.
+  const asked = askedReading(m);
+  const isOfQuestion = (id: string): boolean => !m.has(id as ElementId) && asked.has(id as ElementId);
+  const qn = (id: string) => (isOfQuestion(id) ? sharedDefinitions(asked).contextName(id as ElementId) : m.qualifiedName(id as ElementId) || id);
   const key = (id: string) => {
     const [base, ctx] = id.split('@');
     return ctx === undefined ? qn(base!) : `${qn(base!)} in ${qn(ctx)}`;
@@ -204,6 +207,16 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
       filedBy.set(id, { check: c, inst: elementsBack(reading, i) });
     }
   }
+  // `sysml-check` asks there as well: the row of each such part, beside the relation as it is written.
+  const askedAnew = new Set<ConstraintCheck>();
+  if (asked !== m)
+    for (const c of askedChecks(asked, checkConstraints(asked)))
+      for (const i of c.instances ?? []) {
+        if (!isOfQuestion(i.contextId) || i.instance !== undefined || asked.get(i.contextId)?.attrs.ofEvery === true) continue;
+        put(`${key(c.id)} in ${qn(i.contextId)}`, 0, POINT[i.result]!, `${c.id}@${i.contextId}`, i.message);
+        askedAnew.add(c);
+        filedBy.set(`${c.id}@${i.contextId}`, { check: c, inst: elementsBack(asked, i) });
+      }
   for (const r of checkConstraintsNumeric(m)) {
     const k = r.conflict ? `${key(r.id)}#${r.conflict}` : key(r.id);
     put(k, 2, r.imposed ? 't' : POINT[r.result]!, r.id, r.reason ?? '');
@@ -330,7 +343,7 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
         continue;
       }
     } else if (filed !== undefined && filed.inst.via !== true) {
-      const anchor = anchorFor(m, filed.check, filed.inst);
+      const anchor = anchorFor(askedAnew.has(filed.check) ? asked : m, filed.check, filed.inst);
       const misses = byCode('validation/target-by-specialisation').filter(
         (d) => d.elementId === anchor && d.message.includes(` misses ${targetOf(base)} (`),
       ).length;

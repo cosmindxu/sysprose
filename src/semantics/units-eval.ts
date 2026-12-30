@@ -3007,8 +3007,10 @@ function boundWithin(model: Model, feat: ElementRecord, memo: DerivationMemo): F
   const defined = members.find((m) => !m.stated && valued(m.d));
   if (defined) {
     for (const m of members) {
-      if (!m.stated || !valued(m.d)) continue;
-      const verdict = sameBoundValue(defined.d!, m.d);
+      // One that states a value nothing reads may state another ({@link boundApart}); one that comes back here states none of its own.
+      const read = valued(m.d) ? m.d : undefined;
+      if (!m.stated || (read === undefined && m.d?.contact !== undefined)) continue;
+      const verdict = read === undefined ? 'undecided' : sameBoundValue(defined.d!, read);
       if (verdict === 'same') continue;
       return { ...claimOnly('unknown', 'contradiction', boundAgainstAssertSentence(model, feat, defined.p, m.p, defined.d!.definedBy, verdict)), ...met };
     }

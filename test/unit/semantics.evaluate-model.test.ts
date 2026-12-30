@@ -7145,7 +7145,7 @@ describe('a value, a reference and a binding that equate two parts or structured
       expect(numericApart(x!, rel), name).toEqual([name === 'SM3' ? 'unknown' : 'violated']);
       const g = obligationsOf(x!).find((o) => o.role !== 'axiom' && o.instance?.contextId === rows[0]!.contextId)!;
       expect(g.encodable, name).toMatchObject({ reason: 'unread-binding' });
-      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual(name === 'SM3' ? [] : missed('p1', 'm <= 5.0', 'm'));
+      expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual(name === 'SM3' ? [] : missed('w::p1', 'm <= 5.0', 'm'));
     }
     // A requirement usage's own clause over a feature of its own that reads the subject abstains with it.
     const { model: own } = await loadModelText(`package SM2 { ${T}
