@@ -107,6 +107,8 @@ export class Model {
   private _sawLibrary = false;
   /** Whether this is a reading that shares its records with the model it is of ({@link readingWith}). */
   private _isReading = false;
+  /** The elements of a reading by their kind, each with its place among all; `null` until asked for ({@link ofKind}). */
+  private _byKind: Map<string, { el: ElementRecord; place: number }[]> | null = null;
   /**
    * Whether the model may have left its text order ({@link adoptSerialOrder})
    * since it was last listed in it or reset: an element of the user's added
@@ -363,7 +365,21 @@ export class Model {
 
   ofKind(...eClasses: string[]): ElementRecord[] {
     const set = new Set(eClasses);
-    return this.filter((el) => set.has(el.eClass));
+    if (!this._isReading) return this.filter((el) => set.has(el.eClass));
+    // A reading does not change, and is asked for many kinds: its elements are sorted by kind once.
+    if (this._byKind === null) {
+      this._byKind = new Map();
+      let place = 0;
+      for (const el of this.elements.values()) {
+        const list = this._byKind.get(el.eClass);
+        if (list === undefined) this._byKind.set(el.eClass, [{ el, place }]);
+        else list.push({ el, place });
+        place++;
+      }
+    }
+    const lists = [...set].flatMap((k) => this._byKind!.get(k) ?? []);
+    if (set.size > 1) lists.sort((a, b) => a.place - b.place);
+    return lists.map(({ el }) => el);
   }
 
   /** All node (non-relationship) elements. */

@@ -104,18 +104,31 @@ export const valueNamed = (model: Model, spelling: string): ElementRecord | unde
     return hit !== undefined && (hit.eClass === 'ReferenceUsage' || statesValue(model, hit)) ? hit : undefined;
   })?.feature;
 
+/** What a text may start in: the elements of no owner, the packages, and these and the types by the last name each has. */
+const holdersOfModel = new WeakMap<Model, { rev: number; top: ElementRecord[]; packages: ElementRecord[]; byName: ReadonlyMap<string, ElementRecord[]> }>();
+const lastOf = (name: string): string => name.slice(name.lastIndexOf('::') + 1);
+function holdersIn(model: Model): { top: ElementRecord[]; packages: ElementRecord[]; byName: ReadonlyMap<string, ElementRecord[]> } {
+  let hit = holdersOfModel.get(model);
+  if (hit === undefined || hit.rev !== model.rev) {
+    const written = model.all().filter(isWritten);
+    const byName = new Map<string, ElementRecord[]>();
+    for (const el of written) if (isPackage(el) || isType(el)) { const name = lastOf(`::${model.qualifiedName(el.id)}`); byName.set(name, [...(byName.get(name) ?? []), el]); }
+    holdersOfModel.set(model, (hit = { rev: model.rev, top: written.filter((c) => c.ownerId === null), packages: written.filter(isPackage), byName }));
+  }
+  return hit;
+}
+
 function placeBy(model: Model, spelling: string, featureOf: (root: ElementRecord, steps: readonly string[]) => ElementRecord | undefined): Place | undefined {
   const steps = namesIn(spelling);
-  const written = model.all().filter(isWritten);
-  // What is in no package is in one that has no name.
-  const holders: (ElementRecord | undefined)[] = [undefined, ...written.filter((el) => isPackage(el) || isType(el))];
+  const { top, packages, byName } = holdersIn(model);
   const held = (el: ElementRecord | undefined, name: string): ElementRecord | undefined =>
-    (el === undefined ? written.filter((c) => c.ownerId === null) : model.children(el.id)).find((c) => isUsage(c.eClass) && effectiveNameOf(model, c) === name);
+    (el === undefined ? top : model.children(el.id)).find((c) => isUsage(c.eClass) && effectiveNameOf(model, c) === name);
   for (let i = 0; i < steps.length; i++) {
     const within = steps.slice(0, i).join('::');
-    for (const el of holders) {
+    // What is in no package is in one that has no name.
+    for (const el of i === 0 ? [undefined, ...packages] : (byName.get(lastOf(within)) ?? [])) {
       // A name alone is one of a package: `x` says of no type whose x it is, `H2::x` does.
-      if (i === 0 ? !isPackage(el) : el === undefined || !`::${model.qualifiedName(el.id)}`.endsWith(`::${within}`)) continue;
+      if (i > 0 && (el === undefined || !`::${model.qualifiedName(el.id)}`.endsWith(`::${within}`))) continue;
       const root = isPackage(el) ? held(el, steps[i]!) : el;
       if (root === undefined) continue;
       const inside = steps.slice(root === el ? i : i + 1);

@@ -705,6 +705,14 @@ interface Said extends Statement {
   encoded: EncodedRow[];
 }
 
+const worklists = new WeakMap<Model, { rev: number; rows: readonly Obligation[] }>();
+/** The worklist of `model`, read once for all that is asked of it: `consistency` asks of each type whether there can be one. */
+function worklistOnce(model: Model): readonly Obligation[] {
+  let hit = worklists.get(model);
+  if (hit === undefined || hit.rev !== model.rev) worklists.set(model, (hit = { rev: model.rev, rows: obligationsOf(model) }));
+  return hit.rows;
+}
+
 /**
  * The pure half of a run: read the thing the measure is of ({@link ./asked-thing}), release, encode, and gather what holds of it.
  *
@@ -737,7 +745,7 @@ export function prepareBounds(
   const stated =
     opts.rows !== undefined && opts.rowsRev === model.rev && isCurrentWorklist(model, opts.rows)
       ? opts.rows
-      : obligationsOf(model);
+      : worklistOnce(model);
 
   const held = opts.freeAll === true ? limitsHeld(model, stated) : model;
   if (held !== model) return prepareBounds(held, { ...opts, rows: undefined });
