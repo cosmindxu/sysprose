@@ -154,7 +154,7 @@ examples/uav-isr.sysml: 113 element(s) — 82 node(s), 31 relationship(s), 1 roo
     ...
 ```
 
-**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:526-668`,
+**Source of truth:** `src/ui/App.tsx:166-293`, `src/ui/panels/Toolbar.tsx:528-670`,
 `src/core/factory.ts:194` (the boot sample), `scripts/sysprose.ts`.
 
 ---
@@ -263,10 +263,25 @@ satisfy EnduranceRequirement by uav;
 ```
 
 **Documentation.** `doc /* … */` is part of the model and survives a
-round-trip. `//` line notes do not — they are stripped, like whitespace. A
+round-trip. A `//` note stays with the declaration it stands above or behind, and
+so does one at the end of a body. A save puts a note written inside a statement on
+the line above it. A
 statement can also say what it is *for* — a rule, an explanation, or guidance
 for an agent — with one keyword in front of its declaration:
 [§7](#7-three-kinds-of-statement).
+
+**Four small things that change what is read.**
+
+- *The `;` at the end.* Without it the declaration is still read, and the next word
+  begins another one. `attribute mass : MassValue = 5 kg;` is a mass of 5 and a
+  feature called `kg`. The warning `mapper/no-semicolon` says so. A unit stands in
+  brackets: `5 [kg]`.
+- *Keywords as names.* `attribute class;` needs quotes: `attribute 'class';`. It is
+  the same name, and every SysML v2 tool reads it (`mapper/keyword-as-name`).
+- *`private`.* A private feature of a type is not inherited: a part of the type
+  cannot read it. Leave `private` out if parts must read it.
+- *Packages.* What stands in a file outside any package is read and checked like
+  the rest.
 
 **Everything else you will meet:** `import`, `alias … for …`, `dependency A to
 B`, `allocate`, `verify`, `refine`, `trace`, `derive`, `@Metadata`, and
@@ -349,7 +364,7 @@ instead of a verdict nobody measured.
 | Tree | Pure containment, one branch at a time: a box that owns more shows **+N**; click it to open that branch (the Explorer opens with it), **−** to close it | What owns what? | `tb-view-tree` |
 | Parametric | Constraint nodes, each showing its expression in a monospace compartment (an unnamed one is headed by the expression alone), and the parameters bound into them. An attribute that states no value beside an asserted equation, `assert constraint { x == … }`, takes the value the equation fixes — and so beside an asserted conjunction, which reads as its conjuncts written as asserts of their own (`x == 50.0 and x >= 0.0` as `x == 50.0` and `x >= 0.0`; its own row is the conjunction, judged whole, and reads plain *Constraint satisfied*, with no *defines*) — Problems reads *Constraint satisfied: defines x = …*, with the unit when the equation derives a dimensioned quantity — so an estimate can be arithmetic over the model's own values rather than a literal, values other asserted equations fix included — the chain is derived link by link with its units. Where a name stands alone in several asserted equations, the first that gives it a value is its definition — those of the `x == …` form are tried first, then the rest, each in the order written — so one that would read a value back into its own derivation, or whose input nothing fixes, is passed over, and while the equations agree the order they are written in does not matter. Where two give it different values (`x == 50.0` beside `x == 60.0`, or beside `x == a * 2.0` with `a = 30.0`), or values this tool cannot compare, no surface that judges a relation reads x — the check, the literal engine and the numeric surface: every relation over it is *could not be evaluated*, the SMT engine's axioms are inconsistent where the model states both, and Problems reports the pair once (see *Two asserted equations that disagree*). A loop of equations is refused, naming every link, and so is a chain nested more than 64 definitions deep: a definition that deep, tried before one that gives a value, is the name's answer, refused, rather than passed over. A constraint beside it reads that quantity: a dimensioned derivation is compared against a unit literal (`x >= 45 [min]`), never as a bare number, while a dimensionless one — like a kinded literal, `limit : ISQ::MassValue = 25.0` — reads a bare literal in the feature's declared unit, for `==` and `!=` exactly as for `<=` and `>=`. Only an asserted equation defines: the same equation as a `require constraint`, a plain `constraint` or a requirement's `require`/`assume` is a check of a value given elsewhere, and with none given it cannot be evaluated (*x has no value anywhere, no asserted equation, and nothing specialises it*) unless its two sides are one expression (`y == y`, `x - x == 0.0`), which reads *Constraint satisfied*; an equation the unit-aware evaluator refuses (two dimensions, an offset scale) defines nothing, and says why — through a chain too, naming the link it refused | Which equations connect which values? | `tb-view-parametric` |
 | Case | Use cases and the cases that include them | What is the system for? | `tb-view-case` |
-| Sequence | Lifelines and time-ordered messages, falling back to control flow when the model has no explicit flows | Who talks to whom, in what order? | `tb-view-sequence` |
+| Sequence | One lifeline per part, and the messages in the order the successions state (`then`, `first … then`). Where the model states no order, or one that goes round, a note under the view says so. Without explicit flows it shows the control flow | Who talks to whom, in what order? | `tb-view-sequence` |
 | Geometry | One primitive solid per structural part, from `shape` / `position` / `size` / `color` attributes, orbitable in 3D | Roughly how big is it, and what is inside what? | `tb-view-geometry` |
 
 #### How the diagrams are laid out
@@ -516,11 +531,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:342-355` (`diagramRootId`, the diagram
-scope), `1603-1777` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `3096-3113` (`pinNodePositions`: the move itself), `2685-2745`
+(the grouping); `src/ui/store.ts:362-375` (`diagramRootId`, the diagram
+scope), `1661-1835` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `3300-3317` (`pinNodePositions`: the move itself), `2835-2897`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4779-4821` (`openText`: a file opened as text starts afresh).
+`5186-5228` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -565,6 +580,17 @@ the other: the line ends on the PORTS, written as feature chains —
 `interface connect memberA.meshOut to memberB.meshIn;` — exactly what the text
 form parses to. Name it and give it its interface definition in Properties
 (Name, Type). Clicking two boxes instead of two ports still connects the parts.
+
+**A constraint's condition.** Select a constraint and write what must hold
+under **Formula** in Properties, for example `mass <= 1200 [kg]`. Enter applies
+it, and Validate, Check and the commands then judge it. What does not read as
+one expression is not applied: it stays in the box, with the reason under it.
+
+**A name that changes.** Rename or move an element, in the app or through the
+SDK, and the names in the model's texts follow: formulas, values, units, imports
+and paths such as `top.pump.flow`. Delete one, and a formula that named it keeps
+the name; Problems says which. A rename through the REST or the OSLC service does
+not follow into the texts.
 
 **Tags and a requirement's subject.** **Tags** in Properties holds the `#Tag`
 keywords written on the element (`#Hazard #Accepted`); Enter writes them, and
@@ -665,9 +691,10 @@ terminal lists them in, which depends on where the element stands.
   yet applied*; applying it — or saving it, or exporting it with **Export ▾ →
   SysML**, outside a collaboration room — puts it over the SDK's edit, which
   one Undo brings back.
-- **A field's change over typed text.** A change applied from a field — a
-  Properties box, the Documentation box included, a rename, a Requirements
-  table cell — while the Text view holds text typed there and not applied
+- **A change over typed text.** A change made in the app — a Properties box,
+  the Documentation box included, a rename, a Requirements table cell, an
+  element placed, drawn, moved, duplicated, pasted, regrouped or deleted —
+  while the Text view holds text typed there and not applied
   applies that text first, as **Apply text → model** does, and then goes in
   over it: the Text view shows both, and two Undo steps take them back, the
   change first. The elements keep their ids, so Properties stays on the
@@ -676,11 +703,15 @@ terminal lists them in, which depends on where the element stands.
   Documentation box then shows that one, and its keystroke is not written
   over it. A box or a cell left as it was is no change, and applies nothing. Where the text cannot go first,
   it stays, reading *modified — not yet applied*, as over an SDK edit: when
-  it has a syntax error, in a collaboration room, when the element the
-  field changes is not in it under the same qualified name and kind, or
-  when the model has changed since you began typing it. A **Save** or an
+  it has a syntax error, in a collaboration room, when an element the
+  change is about is not in it under the same qualified name and kind, or
+  when the model has changed since you began typing it. An **Apply text → model**, a **Save** or an
   **Export ▾ → SysML** that later applies that text puts it over the change,
-  and, in the cases [§8](#8-what-is-kept-and-what-is-not) lists, says so.
+  and says so; one Undo brings the change back.
+- **Undo over typed text.** Typing is a step of its own. **Undo**, with text typed
+  and nothing changed since, takes the typed text out and leaves the model; **Redo**
+  puts the text back as you typed it. Where a change was made over the text, Undo
+  takes that change first.
 - **Text → model** happens when you press **Apply text → model** — or **Save**
   / `Ctrl/⌘ + S` or **Export ▾ → SysML**, which apply it first unless it has a
   syntax error or a collaboration room is connected
@@ -688,6 +719,9 @@ terminal lists them in, which depends on where the element stands.
   Until then the indicator reads *modified — not yet applied* — unless you
   type the text back as it was (delete what you typed) before the model
   changes: nothing typed stands then, and it reads *in sync with model* again.
+- **A text with a fault keeps what it can.** Where a file with a syntax error is
+  saved from the model, the saved text begins with a note that lists lines the
+  reading left out (five at most). Fix the fault first.
 - **Parse findings** sit in a strip under the editor. Errors are shown in full;
   warnings alone fold to one line — *▸ 12 parse warnings — also listed under
   Problems* — which a click opens, so a model with a few warnings still leaves
@@ -706,12 +740,10 @@ terminal lists them in, which depends on where the element stands.
 >    ([§8](#8-what-is-kept-and-what-is-not)).
 > 2. **One undo restores exactly what you had** — one snapshot is pushed first,
 >    and that is the whole safety net. A second edit and it is gone.
-> 3. **Editing the model discards unapplied text edits.** A local model edit
->    force-overwrites the buffer. If you typed into the Text tab and then
->    created, deleted, duplicated, pasted, connected, re-parented, regrouped
->    or imported something — in the diagram, the tree or a table — or pressed
->    Undo or Redo, your typing is gone. (A change applied from a field does not
->    overwrite it, nor does an edit made through `window.sysml`; see above.)
+> 3. **An edit does not discard what you typed.** Text typed and not yet
+>    applied goes into the model before an edit does, or stays as you typed it
+>    (see above). Only a command that replaces the model drops it — New, Open,
+>    Import, a branch switch — and that asks first.
 >
 > After an apply, the standard library is re-merged asynchronously, which is why
 > Problems and the text buffer visibly refresh a second time a few hundred
@@ -726,17 +758,20 @@ theme), and any new edit clears the redo stack. One view change rides along:
 undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
+Text typed in the Text view is a step too: see above. In a collaboration room an
+Undo or a Redo puts the whole model back for everyone, with what the others
+changed since; the strip says so, and the other of the two brings it back.
 
-**Source of truth:** `src/ui/store.ts:1832-2011` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2361-2592` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2279-2333` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2601-2787` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1891-2099` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2508-2741` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2417-2478` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2751-2985` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `938-995` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3392-3423`
-(`createElement`: a new element), `3723-3791` (`reparent`, `reparentMany`: a
-move), `5631-5719` (`libraryNote`: the note that says so), `4149-4162`
-(`applyText`), `4625-4683` (`undo`, `redo`), `5847-5907`
+field's change over typed text), `968-1025` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3597-3629`
+(`createElement`: a new element), `3931-4002` (`reparent`, `reparentMany`: a
+move), `6081-6169` (`libraryNote`: the note that says so), `4377-4390`
+(`applyText`), `5009-5088` (`undo`, `redo`), `6297-6357`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -752,7 +787,7 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (85 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (90 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -983,10 +1018,11 @@ result to record, not a contradiction in the model.
 ### The Problems panel is one list
 
 Validate, Check, Simulate, Solve, parse diagnostics and the FMI-import error all
-write into the **same** list, and each one **replaces** the last. They do not
-accumulate. Click Solve after Validate and the validation findings are gone
-until you click Validate again. Every row with an element selects it when
-clicked.
+write into the **same** list. Validate and Check each replace the whole list.
+Simulate and Solve replace only the rows of the last run: what the model
+violates stays listed below them. Every row with an element selects it when
+clicked. By keyboard, `Tab` reaches the list, the up and down arrows go from
+row to row, and Enter or the space bar selects.
 
 ### The same answers from a terminal
 
@@ -1081,6 +1117,13 @@ it at a `#derive` end and another at the `#original` end. A requirement is *with
 `assume` or a `require`, of its own or inherited, in any form, whether or not the tool can read it. One that
 has words alone is *text only*.
 
+**What uses it.** `where-used` lists what names an element: by type,
+redefinition or connection, and by a name in a formula, a guard, a trigger, a
+metadata value, a path or an alias. Each line says how (`via Expression from v`).
+If a name in the model is not resolved, the answer ends *not complete*, since that
+name could mean this element. `orphans` reads the same names. The percentage of `requirements` is 100 only when every
+requirement has a link: 199 of 200 is 99 %.
+
 Two of the subcommands are about what a statement is *for* rather than what it
 constrains. `requirements --kind prose` (or `prompt`, or `requirement`) narrows
 the listing to statements of one kind without moving the coverage ratio, which
@@ -1094,11 +1137,12 @@ their own: [§7](#7-three-kinds-of-statement).
 Add `--json` to any `sysprose` **subcommand** for `{ok, file, <report>}` on
 stdout. `npm run check -- model.sysml --json` is the other shape —
 `{ok, files: [...]}`, plural, because `check` takes several files at once — and
-it is the other exit-code contract too. For a subcommand, **0** means clean, **1** the model did not load
+it is the other exit-code contract too. For a report, **0** means clean, **1** the model did not load
 cleanly (you still get a report, of what parsed, with a `degraded` banner on
-stderr) and **2** you asked for something impossible; `check` *judges*, so its
-**1** means the file has findings — a file that parsed perfectly and broke one
-validation rule exits 1. Full flag list:
+stderr) and **2** you asked for something impossible. `check` ends with **1**
+when a file has an error, or with `--strict` a warning. A violated constraint is
+a warning: the exit code stays 0, and the last line says it (`loads, but 1
+constraint violated`). Full flag list:
 [`CLI-REFERENCE.md`](CLI-REFERENCE.md).
 
 ### What a requirement promises, and what would have to be shown
@@ -2402,12 +2446,11 @@ over `bind a = K` with `K = 30.0`, beside `L == 50.0`; `W == m * g` over the
 package's `g = 9.81`, beside `W == 20.0`. Two it reads alike or within the tie
 rule (`L == 2.0 ^ 3` beside `L == 8.0`), a side it reads no value of, and a side
 over a value another such pair leaves undecided leave the pair's own row an info
-that says why. A number with no unit beside a quantity of the feature's kind is
-that quantity in the kind's coherent SI unit, as every surface reads such an
-equation: `L == 50.0` beside `L == 50.0 [kg]` (or `50000.0 [g]`) on a `MassValue`
-is one value, and defines L as 50 kg — written second, the bare one is itself
+that says why. A number with no unit in such an equation is
+that quantity in the kind's coherent SI unit: `L == 50.0` beside `L == 50.0 [kg]` (or `50000.0 [g]`) on a `MassValue`
+is one value, and defines L as 50 kg. Written second, the bare one is itself
 *could not be evaluated* (a bare number against a derived quantity), and the
-literal and SMT engines then decide nothing over L. A feature that declares a
+literal and SMT engines then decide nothing over L: write the unit. A feature that declares a
 unit other than its kind's coherent SI one (`L : ISQ::MassValue [g]`) is defined
 by no equation that gives it a bare number, alone or beside another: *its
 asserted equation gives it a number with no unit beside the unit it declares,
@@ -2987,6 +3030,44 @@ read over what parsed, and none of them is a verdict on the model.
 same way, so over a degraded load it opens with a `degraded` line of its own
 (its exit stays 1, the reporting contract's).
 
+**Yes, no or undecided, in one field.** With `--json`, every row of a command
+that judges has `answer`: `yes`, `no` or `undecided`. Beside it, `by` says how a
+yes or no was reached: `proof` (the solver), `calculation` (worked out at the
+values), `default` (holds at a default that another place replaces), `walk` (every
+state gone through), `structure` (what is written and linked) or `record` (read
+from a record in the file). An undecided row has `by: null` and `whyUndecided:
+{code, reason}`. `answers: {question, yes, no, undecided}` counts them, and prints
+the question, since a yes to one command is not a yes to another:
+
+| Command | What `yes` answers | Undecided is, among others |
+|---|---|---|
+| **`check`** | Does the constraint hold at the values the model gives? | not evaluated, not read, not asked for |
+| **`verify`** | Does the requirement hold for what the row names? | no solver, a value released, an assumption that never holds, true of every model |
+| `verify`, verification cases | Does the design pass this case? | not performed by this tool |
+| **`consistency`** | Can the requirements on this subject hold together? | a relation that is not encoded |
+| **`refine`** | Do the contracts of the parts give what the whole promises? | an assumption that never holds |
+| **`bounds`** | Is the bound decided? | not decided |
+| `fault-tree` | Is it shown that no single failure breaks the top requirement? | any check left open |
+| `contracts --compose` | Do the connected parts give this assumption? | an assumption on the surroundings |
+| **`links`** | Does the link carry what is allocated to it? | no capacity stated |
+| **`icd`** | Is every exchange allocated to a connection that carries it? | nothing allocated to it |
+| **`reach`** | Is every state reached and every transition taken in some run? | a walk that is not whole |
+| `check-behaviour` | Does the machine have this property? | never triggered, or a walk that is not whole |
+| **`simulate`** | Does the constraint hold at this step of this run? | not evaluated |
+| **`variability`** | Is the family or the configuration valid? | a choice left open |
+| **`requirements`** | Does a `satisfy` name something that is said to meet it? | |
+| **`connectivity`** | Is the port connected in at least one place? | not read |
+| `evidence-status` | Does a record made of this very model say that the requirement holds? | stale, or none |
+
+The answers follow the exit code: a run that ends with 0 has no `no`, and no `undecided`
+that a flag did not forgive, with these exceptions. `icd` and `contracts --compose` end with 0 over
+undecided rows; reports such as `reach` and `requirements` end with 0 whatever
+they find; and `check` ends with 0 over a violated requirement, because only
+errors, or warnings under `--strict`, make it fail. Read `verdict` there: `check
+--json` gives each file `verdict: {violated, notJudged, notAsked,
+onlyWhereGiven, answers}`. Over a file that did not load as written, every
+answer is `undecided`.
+
 What is proved of a `part def` is asked again of each special and each part that gives another value to something the proof rests on,
 however deep it stands. It has a row of its own, `Boat::lit in slow`: what was proved of `Boat` is no answer for it.
 
@@ -2997,10 +3078,10 @@ read as a pass with a footnote.
 ```console
 $ npm run sysprose -- verify examples/uav-isr.sysml --engine literal
 examples/uav-isr.sysml: 0 inconclusive, 2 discharged, 0 refuted — engine literal
-  a point evaluation at the model's own values — `holds-at-values`, never `proved`
+  a point evaluation at the model’s own values — `holds-at-values`, never `proved`
   UAVSurveillanceSystem::EnduranceRequirement  uav.endurance >= 45.0 [min]
     holds-at-values: holds at the model's values (no assumptions — the pass is unconditional at these values)
-    bound: the model's own feature values, 1 of them; 0 free variables; compared as 2835.6923076923076 vs 2700 in T, coherent SI
+    bound: the model’s own feature values, 1 of them; 0 free variables; compared as 2835.6923076923076 vs 2700 in T, coherent SI
     digest sha256:e4618d6f...
   ...
 $ echo $?
@@ -3013,12 +3094,18 @@ its own equation produced, with no declared unit, beside a requirement written
 in `[min]`. Read on its own that number looks like a refutation of the verdict
 it supports. The SI pair is what the comparison was actually made on, it is in
 the evidence record's `bound.si`, and every witness value in a record carries
-its `role` so a computed value is never mistaken for one you could edit. Where
-the unit-aware reading made no comparison, there is no pair: a bare number beside a
-quantity (`load <= 10.0` over a `load` written `5000.0 [g]`) is read in the
-feature's declared unit, as 5000 g against 10 g, and the verdict says only
-that it is false there — a pair printed for it would have read 5 kg against 10
-kg.
+its `role` so a computed value is never mistaken for one you could edit.
+
+**A number without a unit beside a quantity.** Write the unit: `load <= 10.0
+[kg]`. A bare number is read only where the quantity is written in the SI unit of
+its kind (`m = 5.0 [kg]`, so `m <= 10.0` means 10 kg), or where the number is
+zero. Beside a value written in grams, tonnes, kilometres, minutes, bar or °C
+the relation is undecided on every surface, and the message says what to do:
+*a bare number stands beside `truck.load`, whose value is not in the SI unit of
+its kind …; give the number its unit*. Zero is not read beside a °C value
+either, since that scale has an origin of its own. A unit the model declares
+itself under a symbol this tool knows (`<gal>`) is undecided too, unless the
+declaration says the same as this tool's.
 
 **`holds-at-values` is not `proved`, and the tool will not let the two words
 blur.** The literal engine substitutes the values your file states and reads off
@@ -3044,18 +3131,42 @@ indistinguishable from a proof, so it does not happen.
 **Every claim this lane can make, and what each one costs you.** A *claim* is
 the word in the evidence record; a *verdict* is the three-valued facet written
 back into the file, and only two claims are allowed to move it (`proved` ⇒
-`pass`, `refuted` ⇒ `fail`). The exit code is the run's, not the row's: the
+`pass`, `refuted` ⇒ `fail`). A clause that is true of every model is recorded as
+`inconclusive`, although the run says `proved`: it shows nothing about yours. The exit code is the run's, not the row's: the
 strongest row wins, in the order refuted → design-admitted → undecided.
 
 | Claim | Which engine can reach it | The exact condition | The run's exit code |
 |---|---|---|---|
 | `proved` | `smt` only, and it is the only claim `smt` counts as a discharge | `A ∧ P ∧ ¬G` is **unsat** — over an axiom set itself checked satisfiable, with the assumptions satisfiable, inside the timeout, with no freed feature left unbounded | **0** when every row is discharged |
 | `holds-at-values` | `literal` only, and `literal` can reach nothing stronger | The relation evaluates true with every feature at the value your model binds it to — one point of an infinite space, and one no contradiction of the model's reaches through a value the relation reads: no `assert` the model holds false there, nor two asserted equations `check` reports giving one feature two values | **0** under `--engine literal`, because you asked for a point evaluation by name; it is **not** a discharge under `smt` or `auto` |
+| `holds-at-default` | both | The row is about a type, and holds with a value written as `default` in it. Something the model states has another value there: a part, or a type that specialises it. The row names the default and the places with another value (`atDefault` in the JSON), and each such place has a row of its own | **0**, as for `proved` and `holds-at-values` |
 | `refuted` | both | `literal`: false at your values, where no such contradiction reaches a value the relation reads. `smt`: `A ∧ P ∧ ¬G` **sat**, with the witness re-confirmed through this tool's own evaluator before you see it | **1** — and `--allow-inconclusive` does not reach it |
 | `design-admitted` | `smt` | A refutation reached only **after** `--free` released a value your model states, so it is a design your model admits rather than a violation of it | **2**, never 1 |
 | `vacuous` | both | `literal`: the `assume` clause is false at your values (`verification/vacuous-pass`). `smt`: `A ∧ P` is unsat, so nothing at all satisfies the premises (`verification/vacuous`) | **2**, with `--strict-vacuity` and without it — the flag changes the code and the severity and nothing else |
 | `inconclusive` | both | Everything else, each row carrying the `verification/*` code that says which — timeout, unsupported construct, unbounded free variable, inconsistent axioms (on the literal engine: a relation over a value an `assert` false at your values, a `bind` the check reports violated, or two asserted equations that give one feature two values, contradicts), unconfirmed witness, absent tool | **2**, unless the code is `verification/timeout` or `verification/unsupported-construct` **and** you passed `--allow-inconclusive`, which lowers those two and only those two |
 | `holds-structurally`, `holds-within-bound` | none in this build | Declared in the evidence vocabulary and in `schemas/evidence-record.schema.json`, reserved for a structural argument and for a bounded walk. **No engine here writes either**, so a record carrying one did not come from this build | — |
+
+A type and its default, on a small model:
+
+```sysml
+package Boats {
+    private import SI::*;
+    part def Boat {
+        attribute v : ISQ::ElectricPotentialValue default 12.0 [V];
+        constraint lit { v >= 11.0 [V] }
+    }
+    part slow : Boat { attribute :>> v = 10.0 [V]; }
+}
+```
+
+`Boats::Boat::lit` is *holds-at-default: holds at the default Boats::Boat::v =
+12.0 [V], where Boats::slow has 10.0 [V]*, and `Boats::Boat::lit in Boats::slow`
+is *refuted*, so the run exits 1. Where nothing gives the default another value,
+the type's row stays `proved`.
+
+A value written with `=` is not a default. Where a part gives it again with
+another value (`= 12.0 [V]` in the type, `:>> v = 10.0 [V]` in the part), the
+model states both, and both engines leave every relation over it undecided, exit 2.
 
 Two readings that table is defending. `holds-at-values` discharging a run is
 not a proof being rebranded: it is the reader naming a point evaluation on the
@@ -3075,7 +3186,7 @@ examples/uav-isr.sysml: 0 inconclusive, 2 discharged, 0 refuted — engine smt
   negation-unsat under a satisfiable axiom set — `proved` means exactly that, at 5000 ms per check, with every feature value bound as the model states it
   UAVSurveillanceSystem::EnduranceRequirement  uav.endurance >= 45.0 [min]
     proved: A ∧ P ∧ ¬G unsat, QF_NRA, 4 fixed / 0 free, timeout 5000 ms; assumptions satisfiable
-    bound: every feature at the value the model binds it to; 4 symbol(s), 0 free; compared as 2835.69… vs 2700 in T, coherent SI; decided by z3 5.3.1, seed 0
+    bound: every feature at the value the model binds it to; 4 symbol(s), 0 free; compared as 2835.69… vs 2700 in T, coherent SI; decided by z3 5.3.3, seed 0
   ...
 $ echo $?
 0
@@ -3102,9 +3213,14 @@ $ echo $?
   it (`verification/tautology`), and is never exit 0: exit 2, or 1 if something
   else is refuted. `--allow-inconclusive` does not forgive it, and a verification
   case that stands on one is inconclusive. Two limits: `--engine literal` reads
-  the clause at one point, does not find these, and counts it as holding there;
-  and `evidence-attach` writes the claim, so a tautology's record still writes
-  `verdict = "pass"`.
+  the clause at one point, does not find these, and counts it as holding there. A record of a tautology is `inconclusive`, with
+  the code `verification/tautology`.
+
+**A value that a behaviour changes is not proved.** `attribute level : Real :=
+5.0;` says what `level` starts with. Where an action or a state of the model
+assigns it, a relation that reads it is not proved: the row is inconclusive, exit
+2, and names the value and what changes it. A relation that is false at the start
+stays refuted. `check` judges the start value.
 
 **A counterexample is re-checked before you see it.** Every witness the solver
 returns is substituted back through this tool's own evaluator — over the exact
@@ -3123,10 +3239,14 @@ and `refine` alike. A strict bound is violated at its boundary (`mass < 18.5
 `1.0`. The point evaluators compute in binary64, but they decide every
 comparison by exact arithmetic over the decimals written — unit factors
 included — wherever it can be computed. Where it cannot (an operand computed
-by a fractional power), two sides within a relative 1e-9 of each other are
-*undecided*: `not-evaluable`, never forgiven, and never either verdict. Two
-readings are binary64 by definition: a numeral written with more than 15
-significant digits is the double it parses to, and a unit factor that is no
+by a fractional power), two sides within a relative 1e-9 of each other, or
+nearer than the rounding of the calculation, are
+*undecided*: `not-evaluable`, never forgiven, and never either verdict. A
+numeral keeps the digits you write, up to 120 of them: `n =
+9007199254740993` is not equal to `9007199254740992`. A number a computer's
+floating point cannot hold (over 1.80e+308, or under 2.23e-308 and not zero) is
+kept as text; Problems says so (`validation/number-not-kept`) and nothing that
+reads it is decided. A unit factor that is no
 decimal (the hartley and the nat, whose factors are logarithms) is the double
 the registry holds. A value only a numeric solve produced is read at the
 solve's own tolerance: within it `==`, `<=` and `>=` hold, and a strict
@@ -3138,6 +3258,16 @@ is nonlinear (`x * x == -1.0`) or implicit (fixed only by an inequality, or by a
 product of unknowns) reads `?` on every surface; the solver's own binary64 value
 is never read in its place, because every verdict above rests on the decimals
 you wrote. This is the standing rule, not a gap waiting for a nonlinear solve.
+
+**One thing with several names.** `ref part main : Lamp = left;`, `part spare :>
+left;` and `bind a = left;` give one part a second name. A value is read from the
+statement that gives it, under every name that leads there: with `left.v = 24.0
+[V]`, `main.v <= 12.0 [V]` is refuted, although a `Lamp` has 12 V by default.
+Where a name cannot be followed, the relation is undecided and the message names
+it: *`main` is what `if heavy ? left else right` gives, and this tool does not
+read which one that is*. Write the constraint about the part itself (`left.v`).
+Where bindings give one feature two values, nothing that rests on it is decided,
+and the message names both.
 
 **Freeing a feature is a two-sided act.** `--free F` releases a value so the
 solver may vary it — but this tool derives no domain axiom from a quantity kind.
@@ -3279,7 +3409,7 @@ whole requirement set passes while meaning nothing — so this tool says
 the engine, the tool and its version, the bound the claim holds within, the
 witness (your own values), the flags that changed what was shown (an `smt` record's
 `flags.solver` carries z3's full build string, commit included, which the
-verdict lines shorten to `z3 5.3.1`), and two
+verdict lines shorten to `z3 5.3.3`), and two
 digests — one for the obligation's normal form, one for your model. Records
 carry **no timestamp**, so two runs over an unchanged file produce byte-identical
 files and a `diff` answers "did anything change?". The model digest is taken
@@ -3550,6 +3680,9 @@ architecture whose components cannot coexist and whose system guarantee is
 absurd. It comes back `verification/contract-set-vacuous`, **never** `refined`,
 exit 2, and no flag lowers it.
 
+`refine --via refine` also follows `#refinement dependency from p to a;`, and so
+does `trace`.
+
 **γ is what your model states, and what this tool already computes with.** The
 connection assertion is built from **`bind` / `BindingConnector` equalities** and
 from the **item flows** value propagation already carries (`target = source`).
@@ -3625,12 +3758,18 @@ design in the file.** So a number a part gives a feature of its own is not used
 to prove what is owed, and a counterexample may give that feature another value:
 `examples/uav-power-budget.sysml` refines whether its design point draws 607 W or
 6 W. That is the difference between `refine` and `verify`, and it is why `--free`
-has no meaning here. One exception: a number that a formula or an assertion of
-the same part reads belongs to that formula, whether or not anything reads the
-formula. It is used, and the row lists it, as in `k == 2`; or the row stays
-undecided and names it. Nor does an answer rest on a division by 0: the row then
-stays undecided and names the quotient. A number the system states for itself can still contradict a promise
-without a word in the row; `check` warns of it.
+has no meaning here. It is the same whether the number is written out (`y = 3.0`)
+or worked out from numbers of the part alone (`y = k * 1.0` with `k = 3.0`), and
+the row says which number the counterexample changes: *it leaves `y == 3` of
+`P::s0::d` aside: a number a part states for itself is a choice of this design
+and no promise*. To make it count, promise it: `require constraint { d.y == 3.0 }`
+in a requirement the part satisfies. A number that a formula reads beside something
+that is not fixed (`y = u * k`) belongs to that formula and is used. No
+answer rests on a division by 0: the row then
+stays undecided and names the quotient. A number the system states with `=` that no promise can
+stand beside (the system has `t = 9.0`, bound to a part that promises at most 4)
+leaves no such system: the row is `vacuous`, exit 2. A nested requirement that is
+text alone is named beside `refined`: *Not read, as no constraint says it*.
 
 What is read is how a value is worked out from others, what the system asserts,
 and the numbers of the requirements and of the packages, wherever they are read:
@@ -3898,7 +4037,9 @@ is no 1 to misread.
 **Two optimisers, named so they are never read as one.** `bounds` reports a
 bound z3 **proved**; the `optimize` function in `src/semantics/solver.ts` is a
 coordinate descent with a golden-section line search that returns a point it
-**found** and proves nothing. The report says which is which, and the L8 corpus
+**found** and proves nothing: `isProved` is always false. Its `notes` say what
+limits the answer, for example that a feature without bounds was searched from 0
+to 1 only, or that it moves one variable at a time and can stop short. The report says which is which, and the L8 corpus
 pins the direction of the difference: the heuristic never beats the proved bound.
 
 **Source of truth:** `src/semantics/bounds.ts`, `boundsReport` in
@@ -4087,7 +4228,7 @@ $ npm run sysprose -- verify examples/uav-isr.sysml --engine literal --record ev
   …
   2 evidence record(s) written to evidence.json
 $ npm run sysprose -- evidence-attach examples/uav-isr.sysml --from evidence.json --out examples/uav-isr.sysml
-sysprose evidence-attach: 2 record(s) attached to 2 element(s), 0 already present, 0 skipped; 2 verdict facet(s) written
+sysprose evidence-attach: 2 record(s) attached to 2 element(s), 0 already present, 0 skipped, 0 of a model that has changed since; 2 verdict facet(s) written
 Wrote examples/uav-isr.sysml
 ```
 
@@ -4222,7 +4363,10 @@ premises, and a digest over the clause itself — each of them over the relation
 AND the scale it is read at, so relabelling a feature from `[Wh]` to `[J]` is an
 edit the scope sees even though the expression tree is unchanged. `npm run
 check` compares those rather than the whole model, so an edit that moves none of
-them raises nothing. Measured on
+them raises nothing. A record also names the parts its requirement was asked of
+(`proofScope.askedBy`): delete that `satisfy`, or add another, and it is stale. A
+record made by another build is said by `evidence-status` (*made by another build
+…*): run `verify --record` again to have this build's answer. Measured on
 `examples/uav-isr.sysml`: of nineteen single edits, eight — a declaration with
 no value, a doc line, a state, an action, a part definition, a string facet, a
 renamed connection, a prose requirement — move the whole-model digest and
@@ -4406,17 +4550,13 @@ report that printed one would have invented it.
 transitions a step of some explored run takes; `dead` counts the ones enabled at
 no configuration a run reaches. The two need not add up to `M`: a transition
 that is enabled where no run takes it is neither. That is one an inner
-transition beats wherever it is enabled (priority: innermost substate first), or
-a trigger-less one due only where the 64-step chase budget stops a chase. On a
-machine that takes one event and then a chain of 69 trigger-less steps, the
-chase after the event takes 64 of them and stops at the 65th state of the chain,
-whose step out is enabled and never taken: `reach` prints `65 of 70
-transition(s) fired, 4 dead, 1 enabled and never fired` — the event and the 64
-steps fired, the four steps after the one never taken dead, and that one
-neither. The line names the gap only where there is one, and a `never fired`
-row under the `dead` rows names each transition in it (`t65 (c65 -> c66) —
-enabled where a run reaches, and taken by no run: …`); the row has no code,
-since a step the budget or the priority rule keeps a run from taking is the
+transition beats wherever it is enabled (priority: innermost substate first).
+A state `on` with `slow accept Stop then brake` inside it, and `on accept Stop
+then off` around it, prints `2 of 3 transition(s) fired, 0 dead, 1 enabled and
+never fired`. The line names the gap only where there is one, and a `never fired`
+row under the `dead` rows names each transition in it (`t1 (on -> off) on `Stop`
+— enabled where a run reaches, and taken by no run: …`); the row has no code,
+since a step the priority rule keeps a run from taking is the
 interpreter doing what the profile says, not a defect. Both are withheld with
 the `dead` rows, over a walk that did not finish. `--json` carries the same
 count as `transitions.fired`, and the transitions in the gap as
@@ -4426,15 +4566,15 @@ count as `transitions.fired`, and the transitions in the gap as
 printed under each machine names eight things every published formalisation of
 state machines disagrees about — start (the target of the entry succession;
 where the text names none, the first state declared, and a `start:` line says
-so, for the machine and for each composite state), run-to-completion (chasing is bounded at 64
-steps), priority (innermost substate first), exits (a step exits to the least
+so, for the machine and for each composite state), run-to-completion (after an event, the steps that need
+none are followed to their end), priority (innermost substate first), exits (a step exits to the least
 common ancestor of its source and its target, and every transition is external:
 the next paragraph), history (shallow, by parent map), regions (a parallel state
 nested in an ordinary machine is performed concurrently, in declaration order
 by the interpreter, and the walk explores every order of coupled regions, those of what they do on being entered and left among
 them, and so is a parallel machine root — a state
 definition or usage, an exhibit state among them, marked `parallel`, SysML v2
-§7.18.2; a parallel machine or state with more than 4 regions coupled through an
+§7.18.2; one event is taken by one region, as described below; a parallel machine or state with more than 4 regions coupled through an
 attribute is not explored, and a witness on a parallel machine is published only if the interpreter replays it, so one that needs a non-declaration order of coupled regions is withheld; the walk
 starts from every way the regions may open, and lets a region take a transition that needs no event while another is between two of
 its actions; where it does not follow every order — where an action of several steps meets another region, where a region may go on
@@ -4450,6 +4590,43 @@ that does not say which reading is one you cannot check. `exits` is the newest:
 it was added on 2026-10-21, after the step's reading changed and moved verdicts
 that none of the other six showed, so a `reach` or `check-behaviour` report
 saved before then prints six.
+
+**One event is taken by one region.** Two regions that wait for the same event do
+not both take it: the standard lets each event be taken once in a machine (KerML
+9.2.11.1), and does not say by which region. With
+
+```sysml
+state run parallel {
+    state motor { entry; then on; state on; state off; transition first on accept Stop then off; }
+    state alarm { entry; then quiet; state quiet; state rings; transition first quiet accept Stop then rings; }
+}
+```
+
+`reach` follows both possibilities and says so on a line of its own: *one event
+`Stop` is waited for by `…::motor` and `…::alarm` at once, and only one of them takes
+it*. A run gives it to the first one written, and says which waited in vain. If
+both must react, give each its own event, or send the event twice. Two machines,
+of two parts or of one, each take their own. A wait (`accept after`, `accept
+when`) is each region's own. A model that sets the library's `isDispatch` or
+`isRunToCompletion` is not walked, and the feature is named.
+
+**An event between two steps that need none.** From a state with a step that needs
+no event and another that waits for one, the run takes the step that needs none
+first. The standard does not say that it must. So what only an event in between
+leads to is neither reached nor unreachable, but *undecided*:
+
+```console
+    2 of 3 state(s) reachable; 2 of 3 transition(s) fired, 0 dead; 1 state(s) and 1 transition(s) undecided
+    undecided    Cyc::M::c — only by an event that comes between two steps that need none: a run takes those steps first, and the standard does not say that it must (KerML 9.2.11.1)
+```
+
+This is a common slip in a model. Give the transition that needs no event a
+trigger, so that the machine rests in the state. `--json` lists them under
+`states.undecided` and `transitions.undecided`; the machine's `answer` is then
+`undecided`, unless something else is never reached. A property that depends on such an event
+is `inconclusive`, exit 2.
+
+**An end is `then done`.** A state named `final` is a state like any other.
 
 **A step out of a composite leaves it.** A transition exits to the least common
 ancestor of its source and its target: the source and every active state below
@@ -4514,12 +4691,9 @@ $ npm run sysprose -- reach examples/uav-isr.sysml --max-configs 2
 
 **The depth bound counts events, not steps.** `maxDepth 200 events` bounds the events
 a run takes from the opening. The trigger-less steps of the chase after each
-event are not counted: the 64-step chase budget bounds those already. So four
-trigger-less cycles stacked one behind another, each left on an event, are
-walked to the end, though the fourth event's target is 260 steps out. The
+event are not counted: the number of configurations bounds those. The
 `depth` printed beside the configurations still counts every step, so it can be
-larger than the `maxDepth` printed in the bounds (`depth 260` beside `maxDepth
-200 events` there). Until 2026-10-21 the bound counted steps, and that machine stopped
+larger than the `maxDepth` printed in the bounds. Until 2026-10-21 the bound counted steps, and that machine stopped
 at depth 200 with every list withheld. No flag raises the depth bound.
 
 A `check-behaviour` search can also come back short with no bound hit at all:
@@ -4530,37 +4704,23 @@ decides it, so `--max-configs` is not advised. The walk offers the whole alphabe
 wherever it can decide that the interpreter takes its next event, so a row under
 this code is a gap in the engine and not in the model.
 
-**The 64-step chase budget is not a bound: the walk follows it.** The
-interpreter fires trigger-less transitions for at most 64 steps after each
-event, and then takes the next event wherever the chase stopped — so on a
-machine whose trigger-less transitions form a cycle (`a ⇄ b`, with
-`a accept e then c`), every run spends the budget and `e` still takes it to `c`.
-The walk does the same: where a chase reaches the budget with a trigger-less
-transition still due, it offers the machine's events right there, exactly as
-the simulator takes the next one. So `c` above is reachable and `a -> c` is not
-dead, and on a chain of trigger-less transitions longer than 64 the states past
-the 64th are unreachable — no run gets there — under the `maxCompletion 64` the
-line prints. A transition still due where a chase stops is enabled there, so it
-is not dead and that state is not a `no way out`; but a set this walk could call
-inescapable is not claimed over such a machine, and the trap line says why.
+**Steps that need no event are followed to their end.** A machine that takes one
+event and then 69 steps without one is walked whole: `71 of 71 state(s)
+reachable; 70 of 70 transition(s) fired, 0 dead`, with `maxCompletion 69` in the
+bounds. A counter that never ends (a state that adds 1 and enters itself again)
+stops at the number of configurations, and the walk says `partial`. Where the
+steps go round for ever (`a ⇄ b`, with `a accept E then c`), a simulation stops
+the round after 64 steps, says so, and takes the next event there. For `reach`,
+`c` is then undecided, as described above, and no set of states is called
+inescapable over such a machine.
 
 A machine that names **no** trigger is walked as it states itself even when its
-trigger-less transitions cycle, like `FlightModes` above: a chase stopped there
-is followed by nothing, so the walk reaches the same states either way. What
-the budget does decide there is where a run *ends* — every run is the one chase
-from the opening, stopped after 64 steps wherever it is — so the two answers
-that are about where runs end are checked against those stopping points:
+trigger-less transitions cycle, like `FlightModes` above. Such a round has no
+end, so `b` comes for ever round `a ⇄ b`: `bounded-existence` of `b` at most 40
+times is a `fail`, with a run of 81 steps. Two answers about where a run ends are
+checked against the place where a simulation stops the round:
 `check-behaviour`'s `recoverable` (below) and the `every run? guaranteed` line.
-Each is withheld where the run the budget stops would read differently. A
-`check-behaviour` search ends each run where the budget stops it, as the
-simulator does, so a count round such a cycle is decided: `bounded-existence`
-of `b` at most 40 times round `a ⇄ b`, which the run enters 32 times in its 64
-steps, is a `pass`, and at most 31 times a `fail` on the run itself. Until
-2026-10-21 the search refused the 65th step as a chase past the budget and
-printed `inconclusive`. A trigger-less transition that carries a dwell (an
-`attrs.after` set through the API) is the exception: a clock advance fires it
-where the chase stopped and the chase goes on, so the search still refuses that
-step there.
+Each is withheld where that run would read differently.
 
 **A cycle the chase never leaves is a finding of its own.** On `FlightModes` the
 simulator's chase goes `standby -> manual -> autonomous -> manual -> …` for its
@@ -5095,10 +5255,8 @@ opposite.
 **And the `every run?` line says whether that witness is one run or every run.**
 `potential` means some run avoids the violation, and the line names it — here
 the cycle `manual → autonomous → manual`, which never enters `failsafe`. On a
-machine that names no trigger every run is one chase, so the cycle or the
-stopping point named is one such a run reaches inside the 64-step budget
-without the violation, and where none is, the line names the run the budget
-stops (``the run the chase budget stops in `p64` never enters `v` ``).
+machine that names no trigger every run is one chase, so the cycle named is one
+such a run goes round without the violation.
 `guaranteed` means every maximal run of the machine reaches it. Both are read
 off the same graph the witness was, and both are withheld as `not decided`, with
 the reason, whenever that graph is not the machine's: a walk that stopped at a
@@ -5142,11 +5300,10 @@ model.sysml: CoverProbe::Reachable::Modes — 1 property: 0 pass, 0 fail, 0 vacu
 Exit 0, a witness, and the environment sentence beside it: the walk offers
 every trigger the machine names wherever it can decide that the interpreter
 takes its next event — at a configuration where no completion transition is
-due, or where the 64-step chase budget is spent with one still due — so a run
+due — so a run
 that consumed `abort` is a claim about *that* environment and not about one that
-never sends it. Where a completion transition is due and the budget is not
-spent, the interpreter chases it before it takes any event, and so does the
-walk: no trigger is offered there. Nor where nothing is due but a trigger-less
+never sends it. Where a completion transition is due, a run takes it before any
+event; what an event there would lead to is followed apart, and is undecided. No trigger is offered where nothing is due but a trigger-less
 transition whose guard the walk could not evaluate: the interpreter reads that
 guard as false and takes its next event, while the walk cannot tell which it
 does and offers no trigger at all — it holds fewer runs there, not more, and
@@ -5395,8 +5552,7 @@ order and enter the states it enters. The one choice the replay makes the
 witness's way is the declaration-order tie-break, where the walk explores both
 branches and the simulator takes the first declared one (the simulator
 sentence beside such a row says so, also where an undecided guard withheld the
-choice's own row); run-to-completion, the 64-step chase
-budget and the priority rule are the interpreter's own. A row whose witness
+choice's own row); run-to-completion and the priority rule are the interpreter's own. A row whose witness
 does not replay is `inconclusive` under `verification/witness-not-replayed`,
 exit 2, with the step where the two parted — a defect in this engine, not in
 your model, and a row no flag lowers.
@@ -5536,7 +5692,11 @@ ticks have passed in its source state, under the usual priority and tie-break
 rules. A duration that is not a literal positive integer (`after 0`, `after 1.5`)
 is not run, and the machine keeps its old readings. A safety pass and an
 unreachable-state result keep the untimed over-approximation (the clocked runs
-are a subset of it), so they do not change. A witness through a dwell (a cover,
+are a subset of it), so they do not change. One wait is left out of it: a wait
+that a shorter one without a guard always comes before, out of the same state or
+one around it, is never over. With `accept after 5 [s]` beside `accept after 1
+[min]`, the second is dead. Any other wait that something can end first counts as
+undecided for the machine's `answer`. A witness through a dwell (a cover,
 a refutation, a lasso, a violating prefix) is published only where it replays on
 that clock, the n ticks inserted before the dwell step and no other transition
 firing first; one that does not (a shorter competing dwell, a completion that
@@ -5597,7 +5757,8 @@ can be read as turning the inner port or not. The two readings give opposite dir
 
 The footer lists each crossing flow allocated to no connection (the `exchange-unallocated`
 finding). Exit **1** when any row is `UNCARRIED` or a crossing flow is unallocated; **2** for a
-degraded model or when there is nothing to read; `UNUSED` and `UNJUDGED` do not move the exit code.
+degraded model or when there is nothing to read; `UNUSED` and `UNJUDGED` do not move the exit code: read
+`verdict.answers`, where they are `undecided`.
 `--json` carries the same rows under `icd` and a top-level `verdict`. The header of
 `src/semantics/icd.ts` has the profile. In the app, the Interconnection view draws each
 connection in its ICD colour (green `CONSISTENT`, red `UNCARRIED`, dotted amber `UNUSED`; `UNJUDGED`
@@ -5630,7 +5791,11 @@ npm run sysprose -- simulate model.sysml --element st
 
 The command runs one state machine, a `state def`, a `state` or an `exhibit state`, and prints a line per
 step: the clock, the event, the active states and the values. The machine is offered each of its events once,
-in the order they are written, then its longest wait passes. Without `--element` the first machine of the
+in the order they are written, then its longest wait passes. Of two regions waiting for one event, one moves in such a run
+(above). Where the waits write a unit, the output says what one tick is: `t counts steps of 10 [s]` (`clockStep` in the JSON).
+Numbers are kept as exact ratios: ten steps of 0.1 are 1. A number the JSON would round has its digits beside it, under
+`exact`. In a guard, an assignment and an `if`, a number without a unit beside a quantity that is not in its SI unit is not
+read, as in a constraint: write `x > 50 [cm]`. Without `--element` the first machine of the
 model is run. It is one run and no verdict: `reach` and `check-behaviour` read every run.
 
 When time passes, the run goes from one wait that is over to the next, in order, and what is entered there begins its own waits then: an
@@ -5653,7 +5818,8 @@ The Simulate button and the execution report run the steps of an action. An acti
 §7.6.3, §7.17.2): `action f : F { … }` performs what `F` does and what its body adds, a step written `action :>> s { … }` or `action :>> s assign x := 1;`
 stands for the inherited `s` (one that redefines another kind of statement, such as a `terminate`, is not run: the text does not
 say how the two are one step), and `action f : F;` does what `F` does. Steps with no succession between them may be performed in any
-order: a run is complete only where every order gives the same values, and otherwise names the two steps that meet and tells no
+order. A run stops at an `accept`, since nothing in the model says that the item comes: it is not complete, it says what it waits
+for, and the values after it are not told. (A caller of the API can give the item.) A run is complete only where every order gives the same values, and otherwise names the two steps that meet and tells no
 value that they change, or that was worked out from one: such a value reads `no value`, and every other is kept. A
 step that comes after all of those and gives such a feature a value worked out from known ones makes it known again. What a flow, a binding or a parameter brings from a
 value that is not told is not told. A step that
@@ -5703,7 +5869,14 @@ one). A symbolic judgement is `proved`, `refuted`, `timeout` or an unsupported
 structure; a side the model does not value, or a witness the in-process evaluator
 cannot confirm, stays `verification/not-evaluable` at exit 2 — never a pass. There
 is no inferred bandwidth and no assumed zero demand: a link with no budget, or a
-carried exchange with no demand, is not a pass.
+carried exchange with no demand, is not a pass. Written numbers are compared as
+written, however many digits they have.
+
+A budget can stand elsewhere and name its link: `metadata LinkBudget about l2 {
+… }` is the budget of `l2`, wherever it is written, and so for `LinkFailure`. A
+name there that is not followed is said, and no link is judged by it. With
+`--element` on one part, a link the part has by its type alone is named under
+`not judged here`.
 
 A link whose carried exchanges (or the allocations to them, or the link itself) sit in
 variants is judged per configuration, never by one sum across exclusive variants: for each
@@ -5798,7 +5971,11 @@ with no variants, a HOLDS only over the constraints read, or a family past the
 enumeration cap. A dead variant or a false-optional point is a warning in the
 report and does **not** move the exit code; gate on its
 `verification/variability-dead-variant` / `-false-optional` code if you want it
-to. **Redundant constraints:** for a family whose enumeration is complete, that is not void and whose
+to. **Limits and requirements** are read with the values of each configuration, a total
+worked out from a variation included. A `satisfy` of a part of a configuration is
+asked wherever it stands: beside it, in it, in the family or in a definition. One
+with a body of its own is not read, and the row is undecided. A requirement whose
+assumption is false counts as held here; `verify` says `vacuous` of it, exit 2. **Redundant constraints:** for a family whose enumeration is complete, that is not void and whose
 selection constraints are all read, each constraint whose removal leaves the set of valid configurations
 unchanged (a duplicate, a tautology, or one the one-of semantics of the points and the other constraints already
 imply) is an info line `verification/variability-redundant-constraint`; of two equivalent constraints the later in
@@ -5995,7 +6172,21 @@ any of these at the language level:
   validateAssignmentActionUsage). A warning.
 - **`modifier-not-read`.** A usage written `portion`, `derived`, `var`, `event`
   or `member`, or a type written `all`: the keyword is kept and saved, and no
-  check or analysis reads it, so no verdict takes it into account. An info.
+  check or analysis reads it, so no verdict takes it into account. Also a usage of
+  an `abstract` definition that a check reads at a default given there: a special
+  may give another value. An info.
+- **`constraint-value-not-read`.** `constraint c = m < 4;` writes the condition as
+  a value. It is kept, and nothing judges it. Write `constraint c { m < 4 }`. An
+  info.
+- **`name-looks-alike`.** A name with characters that show nothing, or a word that
+  mixes Latin letters with Cyrillic or Greek ones of the same shape, or two names
+  that look the same and are not. A warning, with the code of each character.
+- **`one-subject`.** A requirement or a case with more than one `subject`
+  (§8.3.21.8). A warning.
+- **`satisfy-no-requirement`.** `satisfy pump by rig;` where `pump` is no
+  requirement: nothing is satisfied by it. The requirement stands first. A warning.
+- **`number-not-kept`.** `1e400` is too large to calculate with, and `1e-400` too
+  small. The file keeps it, and nothing that reads it is decided. An info.
 - **`setting-not-read`.** The `to` target of a `send` or `perform` action, an
   import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first`
   prefix, or a `then` prefix with no action member before it: kept and saved,
@@ -6324,9 +6515,9 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3916-4014` (`runValidation`,
-`solveParametric`: the four buttons), `2594-2787` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/App.tsx:47-95`
+**Source of truth:** `src/ui/store.ts:4142-4242` (`runValidation`,
+`solveParametric`: the four buttons), `2744-2985` (`afterSdkEdit`: an SDK edit),
+`src/api/analytics.ts:2655-2662` (`feasible`), `src/ui/App.tsx:49-97`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -6619,7 +6810,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:744-757`, `1706-1736` (the two rules that ask),
+`src/validation/rules.ts:752-765`, `1804-1847` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6644,9 +6835,26 @@ automatically.
 | Panel widths, Explorer focus and filter, the library toggle, the diagram scope, the armed palette tool | memory | No |
 | An exported file | your downloads folder | it is a file |
 
-**Save takes no name and shows no confirmation.** It writes over the current
-project name — and, with a Google Drive file attached that has unsaved changes,
-saves to that file too (which may first ask the strip's rewrite question, or
+**The word above the canvas** says where the model on screen is kept (`save-state`):
+*Unsaved changes*, *Not saved* (no copy anywhere and nothing changed, as for the
+sample), *In Versions only* (a commit, which goes with the tab), *Saved in this
+browser* or *Saved in Google Drive*.
+
+**Save takes no name.** It writes over this project's own copy, under the current
+project name. Where the browser holds something else under that name, it stores
+nothing and the strip asks:
+
+- another project of that name: *Not saved: this browser already holds another
+  project named Drone. Saving over it would lose that project.*
+- the same project, saved from another tab or window since this page opened or
+  saved it: *… Saving over it would lose that version.*
+- the same project, saved before you joined a room whose version lacks something
+  of it: *… saved outside the room …*
+
+You can save this one under another name (a free one is proposed), replace the
+other, or cancel. A save the browser refuses is said in the strip too.
+
+Save also — with a Google Drive file attached that has unsaved changes — saves to that file (which may first ask the strip's rewrite question, or
 meet a conflict). Save — the button, or `Ctrl/⌘ + S` from anywhere in the app,
 a field included ([Appendix B](#appendix-b--keyboard-shortcuts)) — stores the
 model, so text typed in the Text view and not yet applied is applied first, as
@@ -6690,11 +6898,11 @@ could be read of a text with a syntax error at line N.* An attached Google Drive
 file gets the text as typed; after an edit it gets the partial reading, and the
 strip says so.
 
-A third note is about text that *was* applied. When a field's change (a
-Properties box, a rename, a Requirements table cell) went into the model while
+A third note is about text that *was* applied. When a change made in the app
+went into the model while
 your typed text stood — it stays, as above, when the element is not in the text
 or the model changed since you began typing — Save applies the text over the
-change, and where the two differ the text wins. With no Google Drive file
+change, as **Apply text → model** does, and where the two differ the text wins. With no Google Drive file
 attached, the strip says *Saved in this
 browser with the text typed in the Text view applied over changes made in the
 app since you began typing: where the two differ, the text won. Undo brings
@@ -6719,7 +6927,7 @@ field's change: Save applies the text over it as before and says nothing.
 **Replacing a model with unsaved work asks first.** **New**, **Open ▾**,
 **Import**, switching to a branch in the Versions tab and a merge there that
 resolves (it loads the merged model) each put another model in place of this
-one; joining a collaboration room lets the room's model change or replace it.
+one; joining a collaboration room opens the room's model in its place, or shares this one.
 When the model has work no save holds, the strip under the toolbar asks first
 — *`<project>` has unsaved changes* — with **Save and continue** (the project
 saved in this browser, text typed in the Text view applied first, then the
@@ -6747,7 +6955,7 @@ the model has work no save holds — the same text and boxes as above, an edit
 the Text view has not caught up with yet, and an attached Drive file's unsaved
 changes as well — and asks nothing once **Save** has kept them (a Drive file
 does not hold the boxes: with one attached, a box moved by hand still makes the
-tab ask). Connected to a collaboration room with a peer in it, the room's copy counts as saved —
+tab ask). Connected to a room with a peer in it, the room's copy counts as saved —
 while a peer is connected, the model is also in their tab, so the text a peer's
 edit left unsaved is not asked about (the relay keeps nothing once the last peer
 leaves, so alone in a room the tab asks as ever) — but text typed in the Text view and not
@@ -6755,6 +6963,30 @@ applied, a box moved by hand and a Versions repository still make the tab ask:
 the room holds none of them. A commit, a branch switch or a merge in the Versions tab does not stop
 the tab asking, nor does New or Open ▾ over them: those are kept in memory and go
 with the tab, so only **Save** does. Press **Save** before you leave.
+
+**In a collaboration room** everyone works on one model.
+
+- A room that holds a model opens it in place of yours. An empty room gets
+  yours. Nothing of your model is shared before the page knows which of the two
+  it is. (Two pages that join an empty room at the same moment can still both
+  put their model in.)
+- The strip says when the model you had is not in the room, or when the room holds
+  another version of it, and where yours still is: *Yours is still in this browser
+  as you saved it: leave the room, then Open ▾ → Drone.* The same holds when you
+  join a room again after working outside it.
+- Cut off from the relay, the page says so within about 15 seconds, at once where the
+  browser itself is offline: *No connection to the room*. What you change goes
+  to the room when the connection is back.
+- An element of the room that no page can read is left out by every page, and the
+  strip says how many. A change that cannot be taken in makes the page leave the
+  room, and says so.
+- Two people who change one value at the same moment: the room keeps the whole
+  value of one of them, number and unit.
+- Apply, Undo and Redo put the whole model over everyone's.
+
+The relay forgets a room when the last page leaves; each browser keeps its copy.
+If you leave a room, work on alone and join it again, the room's older version
+opens. To bring yours in, open it in the room: that puts it there for everyone.
 
 If you want the model out of the browser, use **Export ▾**: SysML text, model
 JSON, OMG-API-shaped JSON, the diagram as SVG or PNG, or an FMI 3.0 FMU /
@@ -6778,18 +7010,18 @@ one, and a save to an attached Google Drive file takes either down. The two
 JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
-**Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:862-880` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `4166-4265` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4527-4609` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5520-5530` (`mergeLoads`: a merge that loads),
-`5532-5730` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
-a save or an export, or kept back and said so), `src/ui/commands.ts:40-130`
+**Source of truth:** `src/persistence/store.ts:124-173`, `src/branding.ts:48`,
+`src/ui/store.ts:892-910` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `4394-4511` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4908-4993` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5946-5956` (`mergeLoads`: a merge that loads),
+`5958-6180` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+a save or an export, or kept back and said so), `src/ui/commands.ts:40-133`
 (Save, and Export ▾ →
-SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
-`leaveBeforeUnload`: the tab's question), `1456-1524` (the question), `src/api/versioning.ts:481-494`,
-`src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
-`src/ui/store.ts:5510-5518` (`askBeforeLeaving`),
+SysML), `src/ui/store.drive.ts:441-499` (what reads unsaved), `536-574` (`leaveUnsaved`,
+`leaveBeforeUnload`: the tab's question), `1578-1651` (the question), `src/api/versioning.ts:481-494`,
+`src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:184-194` (the page's listener),
+`src/ui/store.ts:5936-5944` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6893,11 +7125,15 @@ opened it*, with who and when — and offers **Save as copy**, **Overwrite** and
 **Reload from Drive** (one Undo step takes you back to your version). Drive
 keeps the previous version for about 30 days (up to 100 versions): **Open in
 Google Drive ↗**, then *Manage versions*; mark one *Keep forever* to keep it
-longer.
+longer. A save by someone else can still land between the check and your
+upload. The app looks at the file's versions after such a save and says so: *Saved,
+but another save of Pump.sysml reached Drive just before yours …, and yours
+replaced it.* Where Drive does not let it tell, it says that instead.
 
 **A file written by hand.** The app writes files in its own layout. A `//`
 comment on a line of its own, behind a declaration or at the end of a body stays with
-the declaration it stands by; one inside a statement goes, and Problems says so
+the declaration it stands by; one inside a statement moves to the line above it. One
+that no declaration can hold goes, and Problems says so
 (`mapper/comment-not-kept`). `doc` and `comment` bodies stay. The first time you save a
 file that was written by hand or by another tool, the strip asks once: **Save
 anyway**, **Save as copy** (the original stays as it is), or **Cancel**. Files
@@ -6970,8 +7206,8 @@ first, as Save does — one Undo step — unless it has a syntax error or a
 collaboration room is connected ([§8](#8-what-is-kept-and-what-is-not)). It
 names the file after the project, so save it under the name the command uses.
 
-**Source of truth:** `src/ui/store.drive.ts:568-662` (every sentence the
-feature says), `1255-1269` (the content check), `src/persistence/drive/`,
+**Source of truth:** `src/ui/store.drive.ts:604-721` (every sentence the
+feature says), `1329-1343` (the content check), `src/persistence/drive/`,
 `src/ui/panels/DriveMenu.tsx`, `src/ui/panels/DriveStrip.tsx`,
 `test/e2e/drive.spec.ts` (against faked Google services).
 
@@ -7015,8 +7251,8 @@ Stated plainly, because finding these out by surprise is worse.
   somebody shared with you opens here only after you have chosen it once in
   Google's picker, so a site without the picker cannot open it. The check for
   somebody else's save runs just before the upload, so two saves landing within
-  the same second or two can still overwrite each other — Drive's version
-  history keeps the other. **Browse Drive…** lists files by type — plain text,
+  the same second or two can still overwrite each other. The app then says so,
+  and Drive keeps the other version for about 30 days. **Browse Drive…** lists files by type — plain text,
   unknown binary (which a `.sysml` file often is to Drive) and JSON — and a
   file Drive typed otherwise does not appear in it. The `resourcekey` an older
   link-shared file needs is sent as a request header, and whether Google
@@ -7039,21 +7275,21 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **No solver on the hosted site** | z3 WASM needs `SharedArrayBuffer`, which needs COOP/COEP headers GitHub Pages cannot set. On `npm run dev` and `npm run preview` the palette's solver checks run z3 in the page, with no evidence record. The Contracts view and the Requirements table's Evidence column *read*; they never decide, and each prints the command that does. |
 | **A missing solver is red, not green** | `--engine auto` and `--engine smt` with no solver report `verification/tool-absent` on every obligation and exit **2**. `--allow-inconclusive` reaches `verification/timeout` and `verification/unsupported-construct` only — never tool-absence, never a design admitted, never a vacuity, never a refutation. |
 | **`proved` is a solver's word, not a kernel's** | z3 is trusted as a solver. Nothing here is checked in a proof kernel, and the phrase "kernel-checked" is reserved for an imported result whose axiom set was parsed. |
-| **A cross-check is planned, not built** | There is no `export` command and no `--cross-check` flag: the plan for them is in [`04-formal-verification-plan.md`](04-formal-verification-plan.md). Measured on this machine: `z3` 5.0.0 is on `PATH` and `cvc5` is not, so the cross-check as planned would run the z3 binary against the z3 WASM build (`z3-solver` 5.3.1, engine 5.3.1.0). That would catch an export defect; it would not be two engines agreeing. `--cross-check cvc5` is planned to report `inconclusive: cvc5 not installed` with the command to run, and a disagreement to be always inconclusive with both verdicts named — the tool never picks a winner. |
+| **A cross-check is planned, not built** | There is no `export` command and no `--cross-check` flag: the plan for them is in [`04-formal-verification-plan.md`](04-formal-verification-plan.md). Measured on this machine: `z3` 5.0.0 is on `PATH` and `cvc5` is not, so the cross-check as planned would run the z3 binary against the z3 WASM build (`z3-solver` 5.3.3). That would catch an export defect; it would not be two engines agreeing. `--cross-check cvc5` is planned to report `inconclusive: cvc5 not installed` with the command to run, and a disagreement to be always inconclusive with both verdicts named — the tool never picks a winner. |
 | **Liveness under stated limits, and no reactive-synthesis question either** | `existence` and `response` are decided by a lasso search under no fairness and a live environment; what stays `inconclusive` is named in the row itself (a state the chase budget cut whose monitor a continuation could violate, an owed `before`/`between` run, a trigger-bearing completion livelock), and fair-SCC is held. `consistency` decides whether static contracts can hold at once, which is a different question from whether a reactive component could be built to meet them — a question this tool does not ask and whose word it never prints. Two words are reserved outright, and a guard in the test suite keeps both out of the source and the documents. |
 | **No domain axioms from a quantity kind** | Typing a feature `ISQ::PowerValue` tells this tool nothing about its sign. A freed feature bounded on one side only is `verification/free-variable-unbounded`, never a refutation — otherwise `cruisePower = -1 W` reads as a counterexample and the arithmetic check confirms it. |
 | **A narrow encodable fragment** | Only single-valued scalar features with ScalarValues typing are encoded. Multiplicity > 1, strings, `null`, `%` and variable exponents are `verification/unsupported-construct` — inconclusive, with the construct named. A name that resolves to nothing and an enum comparison (`c == Color::red`, which the expression reader does not take) are `verification/not-evaluable`, a defect in the relation that `--allow-inconclusive` does not forgive. Ordering on °C is encoded in kelvin; arithmetic on °C is refused, exactly as the numeric surface refuses it. <!-- BEGIN GENERATED constraint-classes:user-guide (scripts/gen-constraint-classes.ts; npm run classes) --> The rows this tool sorts, encoded or refused, fall into **25 constraint classes** with a computed maturity level each (shape, modifier, reading, fence): a label only, which moves no verdict and which no command prints yet — see [`CONSTRAINT-CLASSES.md`](CONSTRAINT-CLASSES.md).<!-- END GENERATED constraint-classes:user-guide --> |
-| **A bounded behaviour walk** | The in-process engine decides the finite abstraction it exhaustively explored, and says so: a `pass` needs the whole configuration graph, a `fail` does not. There is no event pool and no deferred events, completion chasing stops at 64, and `after(n)` is a discrete clock, not dense time. |
+| **A bounded behaviour walk** | The in-process engine decides the finite abstraction it exhaustively explored, and says so: a `pass` needs the whole configuration graph, a `fail` does not. There is no event pool and there are no deferred events: an event nothing accepts is dropped. A round of steps without an event is stopped after 64 of them in a run, and `after(n)` is a discrete clock, not dense time. |
 | **A guard nothing values is not a guard that is false** | `transition idle if mode == 3 then hazard;` over an `attribute mode : Integer;` with no value is a question this tool does not decide. `reach` withholds that machine's unreachable and dead lists — and, per configuration, the no-way-out row of any configuration that guard is an edge out of, printing a `withheld` line in its place — prints `undetermined under {…}` instead of `exhaustive`, and raises `verification/guard-undetermined` naming the guard and the names nothing valued — give the feature a value (`= 3`) and the walk decides it. `check-behaviour` shares the gate and reports `inconclusive` (exit 2) rather than `pass` or `vacuous`. A hidden-choice row stays where the withheld guard is beside it — two transitions enabled at once is an existential claim, and removing a candidate next to them can only shrink it — and is withheld where the withheld guard is strictly inside it, because that moves which level the choice is read at. |
 | **An edge kind the walk does not follow refuses the machine** | Between two states, `transition a then b;` and `first a then b;` are one edge and both are walked; an edge carrying a PAYLOAD (a `SuccessionFlow`, or a succession with an item) is one this relation models nothing of, and is not. Every edge-bearing element under a machine is accounted for by a census (`--json`, under `census`) as walked, read by the opening, refused, with neither end a node the walk can stand on, or as no step at all (a typing, a subsetting, a `connect` — facts about the states rather than steps between them) — and anything left over refuses the machine (`edge-not-walked`) rather than shrinking its unreachable, dead and no-way-out lists. A state definition owning no `TransitionUsage` at all is still not one of this tool's machines, and `reach` says so instead of walking it. |
 | **A vacuous requirement is not a pass** | And that is a declared disagreement with the specification, recorded in [`CONFORMANCE.md`](CONFORMANCE.md) §8 with the clause number beside it. |
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
-**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:244`
-(`UNDO_LIMIT`: undo is bounded), `1832-1862` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5898-6024` (`mergeLibrary`, `loadStandardLibraryAsync`:
+**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:257`
+(`UNDO_LIMIT`: undo is bounded), `1891-1950` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `6348-6474` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:92-107`, `277-317`,
-`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/commands.ts:224-336`.
+`src/api/analytics.ts:2655-2662` (`feasible`), `src/ui/commands.ts:227-339`.
 
 ---
 
@@ -7086,17 +7322,18 @@ quietly go stale.
 |---|---|---|
 | New | Clears the model to an empty `NewModel` package. With work no save holds, the strip under the toolbar asks first ([§8](#8-what-is-kept-and-what-is-not)) — about an attached Google Drive file's unsaved changes instead, when one is attached ([§8.1](#81-google-drive-optional)). One undo restores. The standard library stays loaded. | `tb-new` |
 | Open ▾ | Lists saved projects; picking one replaces the model; with work no save holds — or unsaved changes to an attached Drive file — the strip asks first | `tb-open` |
-| Save | Writes the model into browser storage under the current project name. No dialog. Text typed in the Text view and not applied is applied first; over a syntax error, or in a collaboration room, the model is saved as it stands — and, with no Drive file attached, the strip under the toolbar says so. A model that is only a partial reading of a text with a syntax error is not stored, and the strip says so ([§8](#8-what-is-kept-and-what-is-not)). With a Google Drive file attached that has unsaved changes it saves to that file too, as **Drive ▾ → Save to Drive** does — which may ask the strip's rewrite question or show a conflict | `tb-save` |
+| Save | Writes the model into browser storage under the current project name. Where the browser holds another copy under that name, nothing is stored and the strip asks: save under another name, replace it, or cancel. Text typed in the Text view and not applied is applied first; over a syntax error, or in a collaboration room, the model is saved as it stands — and, with no Drive file attached, the strip under the toolbar says so. A model that is only a partial reading of a text with a syntax error is not stored, and the strip says so ([§8](#8-what-is-kept-and-what-is-not)). With a Google Drive file attached that has unsaved changes it saves to that file too, as **Drive ▾ → Save to Drive** does — which may ask the strip's rewrite question or show a conflict | `tb-save` |
 | Import | Opens a `.sysml` / `.json` / `.txt` file and **replaces** the model; with work no save holds — or unsaved changes to an attached Drive file — the strip asks first, once the file is chosen. The imported model is not saved | `tb-import` |
 | The question before a model is replaced | With no Google Drive file attached, on every deployment: before New, Open ▾, Import, a branch switch or a merge that resolves (Versions tab) or joining a room replaces a model with work no save holds, the strip under the toolbar reads *`<project>` has unsaved changes* (`data-status="guard"`, announced as an alert) — **Save and continue** saves the project in this browser, text typed in the Text view applied first (disabled while that text has a syntax error, or the model is only the reading of one), then goes on; **Discard and continue** (**Join without saving**, before a room join); **Keep editing**. When the browser refuses the save, the command waits and the row says so | `guard-save`, `guard-discard`, `guard-keep` |
-| Import FMI | Adds a block read from an FMI 3.0 `modelDescription.xml` (adds, does not replace) | `tb-import-fmi` |
+| Save met another copy | The strip's question before a save replaces another project of the same name, or this one saved from another tab or outside the room (`data-status="save-over"`) | `save-over-name`, `save-over-rename`, `save-over-replace`, `save-over-cancel` |
+| Import FMI | Adds a block read from an FMI 3.0 `modelDescription.xml` (adds, does not replace). A file of another version is refused, naming it. What cannot be read (arrays, some types, a start of `INF`) is named in Problems | `tb-import-fmi` |
 | Export ▾ | The export menu | `tb-export` |
 | Export → SysML (.sysml) | The model as textual notation, text typed in the Text view applied first | `tb-export-sysml` |
 | Export → Model JSON | The native model graph | `tb-export-json` |
 | Export → OMG API JSON | The OMG-API-shaped element graph | `tb-export-api-json` |
 | Export → Diagram SVG | The current diagram (drawable views only) | `tb-export-svg` |
 | Export → Diagram PNG | The same, rasterised on white — the scale is in [§9](#9-limits) | `tb-export-png` |
-| Export → FMU (.fmu) | The selected block as an FMI 3.0 FMU | `tb-export-fmu` |
+| Export → FMU (.fmu) | The selected block as an FMI 3.0 FMU, with what it inherits. A value worked out from others is a `calculatedParameter`, or `local` where it hangs on an input. A port with features of its own has no FMI form: it is left out, and Problems says so | `tb-export-fmu` |
 | Export → FMI description | Just the `modelDescription.xml` | `tb-export-fmi-xml` |
 | Validate | Runs the rule engine into Problems | `tb-validate` |
 | Check | Validation plus one row per constraint | `tb-check` |
@@ -7110,7 +7347,7 @@ quietly go stale.
 | Drive → Save to Drive | Writes the model's text — what the Text view shows — to the attached Drive file; `Ctrl/⌘ + Shift + S` does the same, from a field too. Disabled when there is nothing to save, with the reason in its tooltip — and the key then sends nothing either | `tb-drive-save` |
 | Drive → Save to Drive as… | Writes the model to a new `.sysml` file in the root of My Drive, and attaches it | `tb-drive-save-as` |
 | Drive → Sign out | Asks Google to revoke this app's access, and forgets the session, the Recent list and the attached file | `tb-drive-signout` |
-| Collaborate | Room name, the relay’s secret where it has one, the relay it is on, connect/disconnect and the participant roster. A link to a room asks before it joins, and says whose relay it names. Joining a room asks first when the model has work no save holds, or unsaved changes to an attached Drive file | `tb-collab`, `collab-secret`, `collab-relay`, `collab-invite`, `collab-invite-join`, `collab-invite-decline` |
+| Collaborate | Room name, the relay’s secret where it has one, the relay it is on, connect/disconnect and the participant roster. A link to a room asks before it joins, and says whose relay it names. Joining a room asks first when the model has work no save holds, or unsaved changes to an attached Drive file. In a room, a strip says when the page is cut off or when elements cannot be read | `tb-collab`, `collab-secret`, `collab-relay`, `collab-invite`, `collab-invite-join`, `collab-invite-decline`, `room-cut-off`, `room-leave`, `room-unread` |
 | Undo / Redo | Snapshot undo and redo; the depth is in [§5](#5-authoring-and-the-one-dangerous-button) | `tb-undo`, `tb-redo` |
 | Theme | Light/dark, remembered | `tb-theme` |
 
@@ -7167,6 +7404,7 @@ standard library: see the *Strip · error or note* row.)
 | Scope the diagrams | ⊞ on a row draws only that element's subtree in every graph view; the breadcrumb's **Diagrams:** chip and its × clear it | `tree-scope`, `scope-chip`, `scope-clear` |
 | Add child / rename / delete | Per-row tree editing | `tree-add`, `tree-rename`, `tree-delete` |
 | Properties fields | Name, type, value, multiplicity, direction, documentation (read-only on an element of the standard library), requirement id and text | `prop-name`, `prop-type`, `prop-value`, `prop-doc` |
+| Formula | What a constraint demands, as one expression; applied on Enter or on leaving the field, and refused with the reason under it where it does not read as one | `prop-formula`, `prop-formula-refusal` |
 | Tags | The `#Tag` keywords written on the element, applied on Enter or on leaving the field; a statement kind stays with the Kind control | `prop-tags` |
 | Subject | A requirement's subject as `name : Type`, applied on Enter; empty removes it | `prop-subject` |
 | Statement kind | What the selected element is for — requirement / prose / prompt — offered wherever the notation can carry the keyword, which is most declarations and not only requirements | `prop-statement-kind` |
@@ -7175,6 +7413,7 @@ standard library: see the *Strip · error or note* row.)
 | Where-used list | Everything that references the selection, click to navigate | `prop-used-by` |
 | Impact graph | The 1-hop reference neighbourhood, drawn | `prop-impact` |
 | Breadcrumb | The containment path of the **selection** (not the diagram scope) | `breadcrumb` |
+| Save state | Where the model on screen is kept, at the end of the breadcrumb's line ([§8](#8-what-is-kept-and-what-is-not)) | `save-state` |
 | Explorer and Properties, put away | Each side column can be put away (**‹** on the Explorer, **›** on Properties) to a slim rail at the window's edge, which brings it back on a click. From the keyboard, **Enter** on the control leaves the focus on the one that replaces it, so a following `Backspace` deletes nothing | `explorer-collapse`, `explorer-expand`, `properties-collapse`, `properties-expand` |
 | Palette | Three sections for the active view — **Tools** (what to draw, including an explicit Select), **Edit** (what to do to the selection), **Checks** (what to verify). Every view has one: a table view draws nothing, so it has Edit and Checks only. The column can be put away (**‹**): it shrinks to a slim strip at the canvas's left edge, with a **›** and a label that names what it hides — *Palette: Tools, Edit, Checks* (the first word in capitals), or *Palette: Edit, Checks* on a table view — and a click anywhere on the strip brings the column back where you left it. From the keyboard, **Enter** on either control leaves the focus on the one that replaces it, and the strip shows a focus ring. Putting the column away also disarms an armed tool, so the next canvas click places nothing the screen no longer names. On a window too short for the whole label, the label ends in an ellipsis (**…**) and the strip's accessible name still reads whole | `palette`, `palette-tools`, `palette-select`, `palette-edit`, `palette-checks`, `palette-collapse`, `palette-expand`, `palette-collapsed-label` |
 | Palette · Edit | Rename (opens the explorer's inline rename), Duplicate, Delete — each disabled with the reason when nothing is selected. Reparenting stays a drag onto the new owner | `palette-rename`, `palette-duplicate`, `palette-delete` |
@@ -7196,7 +7435,7 @@ The **▾** at the end of the tab strip folds the panel down to its tabs
 
 | Tab | What it is | Test id |
 |---|---|---|
-| Problems | One shared list, overwritten by Validate / Check / Simulate / Solve / parse; each row names its kind, and the list can be filtered by it | `tab-problems`, `problems-filter-toggle`, `problems-hidden`, `problems-show-all` |
+| Problems | One shared list for Validate, Check, Simulate, Solve and the parser; each row names its kind, and the list can be filtered by it | `tab-problems`, `problems-filter-toggle`, `problems-hidden`, `problems-show-all` |
 | Checks | What each palette check last said: verdict, summary, and each finding with its code — click a finding to select the element it names. A check scoped to the selection says so in its summary (*scoped to* its name, or *covers the whole model:* and why). A check running in the background is listed at once — as `checking the load…` while its model's text is parsed, then as `running…` — in place of what it said before, which comes back if the run is cancelled. A result from before the last edit is marked stale rather than shown as current. A reach or check-behaviour result also carries the terminal's own report under `checks-report`, the same lines the command prints, each one a `checks-report-line` with `data-kind`, `data-code` and `data-withholds`; reach groups them per `checks-report-machine` (`data-machine`, `data-status`), and check-behaviour per `checks-report-property` (`data-claim`). Every witness the run found is steppable on the diagram: each step is a `checks-witness-step` button, with **Prev** / **Next** / **Close** (`checks-witness-prev`, `checks-witness-next`, `checks-witness-close`) | `tab-checks`, `checks-result`, `checks-row`, `checks-row-select`, `checks-clear`, `checks-report`, `checks-witness-step`, `checks-witness-prev`, `checks-witness-next`, `checks-witness-close` |
 | Text | The model as editable text, with **Apply text → model**; parse warnings fold to one line | `tab-text`, `text-editor`, `text-apply`, `text-editor-diags-toggle` |
 | API Console | A console over the live SDK: queries, metrics, requirement satisfaction, where-used, commit | `tab-api`, `api-query`, `api-run`, `api-metrics` |
@@ -7258,5 +7497,5 @@ over the field's change, which one Undo brings back.
 
 There is no `Ctrl+N`; **New** is a button only.
 
-**Source of truth:** `src/ui/commands.ts:40-130`, `224-459`, `src/ui/App.tsx:144-149`,
-`src/ui/panels/RequirementsTable.tsx:575-651` (the reference picker).
+**Source of truth:** `src/ui/commands.ts:40-133`, `227-462`, `src/ui/App.tsx:146-151`,
+`src/ui/panels/RequirementsTable.tsx:578-654` (the reference picker).
