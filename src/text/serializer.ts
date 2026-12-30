@@ -2401,6 +2401,10 @@ export function featureCopied(model: Model, copy: ElementRecord): ElementRecord 
 /** The path that reads as `id` where `scope` is. */
 export const pathTo = (model: Model, id: ElementId, scope: ElementId | null, but?: ElementId): string => refTo(model, id, scope, (ref, at) => resolveFullName(model, ref, at, { exclude: but }));
 
+/** What `rel`, stated in the head of `of`, names `id` by there: `:>> m`, `: Lib::T`. */
+export const headText = (model: Model, rel: ElementRecord, of: ElementRecord, id: ElementId): string =>
+  of.attrs.stateSubactionRef === true ? qualifiedRef(model, id) : rel.eClass === 'Redefinition' ? redefinitionForm(model, id, of.ownerId, of.id).ref : refTo(model, id, of.ownerId, specResolver(model, rel.eClass, of.id));
+
 /** Is it a connection, a binding or a flow, whose ends are written as paths to what they reach? */
 export const endsByPath = (el: ElementRecord): boolean => CHAIN_STATEMENT_CLASSES.has(el.eClass);
 

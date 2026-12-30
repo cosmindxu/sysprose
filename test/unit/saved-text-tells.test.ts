@@ -17,6 +17,29 @@ describe('a text with an error', () => {
     expect(errors(text) > 0 || text.startsWith(TOLD), text).toBe(true);
     if (text.startsWith(TOLD)) expect(text).toContain(`//   line 2: ${body.split('\n')[0]}`);
   });
+  it.each([
+    ['abstract def X;\n  abstract def Y;', 3],
+    ['variation def X;\n  variation def Y;', 3],
+    ['ref def X;\n  ref def Y;', 3],
+    ['private abstract def X;\n  public def Y;', 3],
+    ['abstract def X :> Z;\n  def Z;', 3],
+    ['abstract def <s> X;', 2],
+  ])('`%s` is told of though another error is kept', (body, line) => {
+    const text = saved(`package P {\n  ${body}\n}`);
+    expect(text.split('\n').slice(0, 3)).toEqual([expect.stringContaining(TOLD), `//   line ${line}: ${body.split('\n')[line - 2]!.trim()}`, 'package P {']);
+    expect(saved(text)).toBe(text);
+  });
+  it.each(['abstract def X;', 'variation def X;', 'ref def X { attribute a; }', 'blok def V;', 'part def A { abstract def X; abstract def Y; }', 'part w; blok def V;'])('`%s` is saved as it stands, and nothing is told', (body) => {
+    const text = saved(`package P { ${body} }`);
+    expect(text.replace(/\s+/g, ' ').trim()).toBe(`package P { ${body} }`);
+  });
+  it('a comment before a statement that is kept is no part of it', () => {
+    expect(saved('package P {\n  part x; // after\n  blok def V;\n}')).toBe('package P {\n    part x;\n    blok def V;\n}');
+  });
+  it.each(['individual def X;\n  individual def Y;', 'individual def X :> Y;\n  individual def <s> Y;'])('`%s` has none, and comes back', (body) => {
+    expect(errors(`package P {\n  ${body}\n}`)).toBe(0);
+    expect(saved(`package P {\n  ${body}\n}`).trim().replace(/\s+/g, ' ')).toBe(`package P { ${body.replace(/\s+/g, ' ')} }`);
+  });
   it('says so once, however often it is saved', () => {
     const once = saved('package P {\n  def X;\n}');
     expect(saved(once)).toBe(once);
