@@ -96,6 +96,7 @@ curl -H "Authorization: Bearer choose-a-secret" http://localhost:5178/openapi.js
 - With Docker, keep `127.0.0.1:` in `-p`; without it the port is open to your network.
 - There is one token for everyone, and no HTTPS. For use over a network, put it behind a reverse proxy that adds HTTPS.
 - It keeps its data in memory: a restart empties it.
+- What it cannot read it refuses with 400 and a reason; an unknown id gives 404.
 
 ### The collaboration relay (optional)
 

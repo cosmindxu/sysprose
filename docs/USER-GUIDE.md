@@ -2569,17 +2569,50 @@ checked against the default, which it does not replace: `part p : P { assert
 constraint { x == L } }` beside the package's `L = 50.0` is reported violated
 against P's x, and so is Q's `assert constraint { p.x == L }`.
 
-A requirement is read where its subject is bound. `satisfy R by p` and
-`requirement r : R { subject s = p; }` read R's clauses at p — `s.m` is p's
-`m` — as rows named `R::c in R::p` (or `in R::r`), each goal under its own
-assumptions, beside R's own reading at the subject's type, wherever p reads
-them otherwise: a value of its own, or an instance that holds more than R's
-subject does — an assert or value of p's own, a narrower type, an instance
-enclosing it (`satisfy R by q1.p` is q1's p), a relation of the model that
-reads it. A satisfier that holds exactly what the subject holds reads R as the
-subject does, and adds no row. `refine` reads a component's contract at the
-part that satisfies it. `satisfy R;` in a part, with no `by`, is by that part,
-and in a definition by each of its usages (SysML v2 §7.21.4).
+**Which parts a requirement is asked of.** `verify`, `consistency` and `bounds`
+read it alike:
+
+- Where a `satisfy` names a part, of that part alone. Several `satisfy`, several
+  parts. `satisfy R;` in a part, with no `by`, is by that part, and in a
+  definition by each of its usages (SysML v2 §7.21.4).
+- Where the subject has a value (`subject s = p;`), of that part.
+- Where nothing is named, of every part of the subject's type. A part that gives
+  a value of its own to something the requirement reads has a row of its own.
+- Where it cannot be told, it is undecided: the name is not found, the part is not
+  of the subject's type (`validation/satisfy-subject-type`), or it is a part
+  inside a type (`satisfy R by Boat::engine`).
+
+The row says which part: `R in slow`, or `r in p (satisfy r by p)`. What a
+`satisfy` says in its own body counts: with `satisfy low by main { attribute :>>
+top = 13.0 [V]; }`, `main` is held to 13 V.
+
+```sysml
+package Batteries {
+    private import SI::*;
+    part def Battery { attribute u : ISQ::ElectricPotentialValue default 12.0 [V]; }
+    part main : Battery;
+    part spare : Battery { attribute :>> u = 24.0 [V]; }
+    requirement low { subject b : Battery; require constraint { b.u <= 14.0 [V] } }
+}
+```
+
+`verify` has two rows: `low` *holds at the default 12.0 [V], where spare has 24.0
+[V]*, and `low in spare` is *refuted*, exit 1. `check` reports the same part. If
+only `main` has to meet the requirement, write `satisfy low by main;`.
+
+Parts for which the answer is undecided share one row for each relation: *It is
+undecided in 1 more place where something may be given otherwise*. One run asks at
+most 256 such parts. For the others there is one undecided row, *44 places not
+asked*, and the exit code is 2.
+
+`refine` reads a component's contract at the part that satisfies it.
+
+**A value that a flow brings.** With `flow of Real from pump.rate to tank.inflow;`,
+`inflow` has its own value before the flow and that of `rate` after it. Where both
+give the same answer, that is the answer. Where they differ, `verify`, `check` and
+`consistency` leave it undecided and name the flow, for the model does not say when
+it happens. Write `bind tank.inflow = pump.rate;` if the two are always equal.
+`bounds` does not look at flows.
 
 A requirement stands on the assumptions it inherits as on its own: B's `require`
 under `requirement def B :> A` asks nothing where an `assume` of A is false. Its
@@ -3265,7 +3298,9 @@ statement that gives it, under every name that leads there: with `left.v = 24.0
 [V]`, `main.v <= 12.0 [V]` is refuted, although a `Lamp` has 12 V by default.
 Where a name cannot be followed, the relation is undecided and the message names
 it: *`main` is what `if heavy ? left else right` gives, and this tool does not
-read which one that is*. Write the constraint about the part itself (`left.v`).
+read which one that is*. That is so in a definition. In a part of it the condition
+is worked out where it compares plain numbers (`if load > 5.0 ? left else right`).
+Otherwise write the constraint about the part itself (`left.v`).
 Where bindings give one feature two values, nothing that rests on it is decided,
 and the message names both.
 
@@ -3617,9 +3652,9 @@ are the ones that theorem names.
 $ npm run sysprose -- refine examples/uav-power-budget.sysml --via composition
 examples/uav-power-budget.sysml: 0 not refined, 0 vacuous, 0 inconclusive, 1 refined — 1 decomposition(s) over 5 contract(s)
   obligations are Cimatti's Theorem 1 in normal form (`nf(C) = ¬A ∨ G`), preceded by the satisfiability precondition step (0): …
-  γ, the connection assertion: 2 bind equalities, 1 item flow(s); 1 connection(s) NOT encoded — a connection is not an equality; bind the attributes if they are one quantity
+  γ, the connection assertion: 2 bind equalities, 1 item flow(s), taken as equalities; 1 connection(s) NOT encoded — a connection is not an equality; bind the attributes if they are one quantity
   UAVPowerBudget::PowerBudget on `UAVPowerBudget::PowerSystem` — refined
-    refines: 4 obligation(s) proved over 4 sub-contract(s), 2 bind equalities and 1 item flow(s); 1 connection(s) not encoded as equalities. 0 relations refused. …
+    refines: 4 obligation(s) proved over 4 sub-contract(s), 2 bind equalities and 1 item flow(s), taken as equalities; 1 connection(s) not encoded as equalities. 0 relations refused. …
       obligation (3)  proved
       obligation (4) UAVPowerBudget::ComputerDraw  proved
       …
@@ -3685,7 +3720,8 @@ does `trace`.
 
 **γ is what your model states, and what this tool already computes with.** The
 connection assertion is built from **`bind` / `BindingConnector` equalities** and
-from the **item flows** value propagation already carries (`target = source`).
+from the **item flows** value propagation already carries (`target = source`): the
+answer is about the time after they have happened.
 Those are exactly the edges `checkConstraints`, the app and every existing report
 honour, so a proof here cannot rest on an equality the rest of the tool does not
 believe — and an item flow that *does* carry a voltage is not left out, which is
@@ -3920,8 +3956,8 @@ over different design spaces.
 nothing else is said. `::` and `.` mean the same here. What counts is what its
 types, the thing itself and its parts say, the requirements asked of it, and what is said of its
 value elsewhere, by a connection for example. A requirement whose subject is a
-type is asked of every part of that type, also where a `satisfy` names only one
-of them. A limit that another part states for itself does not count. There is no end, and the row says so, where the thing, a part in it or
+type is asked of every part of that type, unless a `satisfy` names the parts it is
+for: then of those alone. A limit that another part states for itself does not count. There is no end, and the row says so, where the thing, a part in it or
 something it refers to cannot exist as described. A part that may be absent
 counts only when it is asked for itself. The range of a type counts too: a
 `Natural` is not negative.
@@ -6184,6 +6220,8 @@ any of these at the language level:
   that look the same and are not. A warning, with the code of each character.
 - **`one-subject`.** A requirement or a case with more than one `subject`
   (§8.3.21.8). A warning.
+- **`satisfy-subject-type`.** `satisfy low by pump;` where `low` is about a battery
+  and `pump` is not declared as one. What it asks of `pump` is undecided. A warning.
 - **`satisfy-no-requirement`.** `satisfy pump by rig;` where `pump` is no
   requirement: nothing is satisfied by it. The requirement stands first. A warning.
 - **`number-not-kept`.** `1e400` is too large to calculate with, and `1e-400` too

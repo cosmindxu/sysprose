@@ -2432,8 +2432,7 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       DONE 2026-12-30: `check` says that the binding joins two values, and nothing is judged by either.
 - [ ] **Open after them**: an `exhibit state` has no report of its simulation; a feature a path and a declaration contest can be
       read by its own path; a value that is infinite in a run is `null` in JSON; `:>> q = 7.0` over a `default = 5 [km]` decides no
-      relation; the bounds report takes the asserts of a definition nothing uses. (`x = m + 5.0` over a mass: since 2026-12-30 one rule
-      for a bare number in every reader.)
+      relation. (`x = m + 5.0` over a mass: since 2026-12-30 one rule for a bare number in every reader.)
 - [x] **A binding of another package that contradicts a written value** (`part def T { attribute L = 1.0; }`, `bind top.L = x` over
       50) leaves the feature without a value, and the check still judges `top.L < 5` by the 1.0 and does not report the two.
       DONE 2026-12-30: the binding is reported and neither number is read (`test/integration/one-thing-many-names`).
@@ -2516,9 +2515,12 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [ ] **`where-used` does not list a connection to the port of a part when asked for the port of its type**, and says "complete":
       `port def Pt; part def W { port p : Pt; }`, `connect a1.p to b1.p`, asked for `P::W::p`. (Names in formulas, triggers and metadata
       are followed since 2026-12-30.)
-- [ ] **What a `satisfy` says in its own body is not read**: `satisfy r by p { attribute :>> lim = 3; }` is judged with the limit of `r`, and
+- [x] **What a `satisfy` says in its own body is not read**: `satisfy r by p { attribute :>> lim = 3; }` is judged with the limit of `r`, and
       proved by `verify`. `refine`, `compose` and `fault-tree` leave it undecided and say so (2026-12-28).
-- [ ] **A `satisfy` by a part that is not of the subject's type is neither judged nor mentioned.** The standard states no rule on the type.
+      DONE 2026-12-30: read by `verify`, `check`, `consistency` and `bounds`, or undecided
+      (`test/integration/one-owner.integration.test.ts`).
+- [x] **A `satisfy` by a part that is not of the subject's type is neither judged nor mentioned.** The standard states no rule on the type.
+      DONE 2026-12-30: undecided, and `validation/satisfy-subject-type` says so (`test/integration/asked-of.integration.test.ts`).
 - [x] **"Proved" is said over an initial value (`:=`) the model's own behaviour changes.** The load names it; the row of `verify`, its record
       and the exit code do not. `bounds` gives no end over such a value.
       DONE 2026-12-30: no proof where an action or a machine of the model assigns the value; the row names it, exit 2.
@@ -2541,7 +2543,8 @@ that load lose something on a save, all through a file of theirs with a syntax e
       (`test/unit/fmi-import.test.ts`).
 - [x] **The server's older routes and OSLC answer from the model it started with**, after a commit too, with status 200.
       DONE 2026-12-30: they answer from the latest commit of the project asked (`test/unit/api.head-and-refusals.test.ts`).
-- [ ] **A stored query can stall the server**: the guard against slow patterns lets `(a|a)*` through, and each letter doubles the time.
+- [x] **A stored query can stall the server**: the guard against slow patterns lets `(a|a)*` through, and each letter doubles the time.
+      DONE 2026-12-30: `test/unit/api.linear-pattern.test.ts`.
 - [ ] **Loading and committing take more than their share**: a chain of 1,000 specialisations 32 s, a cycle of 300 lines 39 s, a commit of one
       element at 40,000 elements over 9 s, by the review of 2026-12-28. Part of faster loading.
 - [x] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
@@ -2645,13 +2648,21 @@ every reader, which is why comparing the readers never showed them.
 - [x] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
       refine` does not know `#refinement dependency from p to a;`. `verify` refutes a requirement definition nobody satisfies at its default.
       DONE 2026-12-30: `refine` prints "Not read, as no constraint says it"; `trace` knows `#refinement`.
+- [ ] **"Proved" where a definition's own binding replaces the default of a part it inherits**: `part def S0 { part c : C; }`, `part
+      def S :> S0 { attribute t : Real = 5.0; bind c.y = t; }`, with `y default 0.0` in C and `y <= 1.0` asked of every C. The c of S has
+      5.
+- [ ] **`bounds` gives an end for a value that a flow brings**: with `flow from a.y to b.u`, y = 3 and `u default 1`, "exactly 1".
+      It is 3 after the flow. `verify` and `check` leave it undecided.
+- [ ] **`consistency` says "consistent" of any one part** where two parts of one design cannot both meet the requirement: each C
+      needs y from 0.5 to 1.0, and S asserts `c.y == d.y + 1.0`. With `--with-values` it is inconsistent.
 - [ ] **"Proved" for a type whose default a part replaces through a reference**: `part def Cart { part w : Wheel; ref part r : Wheel
       = w; } part cart : Cart { bind r.dia = big; attribute big = 3.0; }`, with `dia default 1.0` and a requirement `s.w.dia <= 2.0` on
       every Cart. Right is "holds at its default"; with `bind w.dia = big` the tool says so. (Places beyond the first 1,000 of a type that
       contains itself: undecided since 2026-12-30, and said.)
-- [ ] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
+- [x] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
       undecided, before they were wrong): `assert constraint { levelOk and heatOk }`, `plant.pump == cooling.pump`. A constraint
       definition with no body asserted over a part still leaves an end in `bounds`.
+      DONE 2026-12-30: such a constraint is named, and what rests on it is undecided.
 - [ ] **What the review of the tests left** (2026-12-28): 29 small wrong changes were made on purpose, and the tests named for the
       changed file did not notice 13. Two are covered now (a requirement with an unread assumption in `bounds`, equality on °C). Of
       eleven it is not known whether the line has any effect: consistency.ts (the check of a conflict at the model's values),
@@ -2669,7 +2680,7 @@ every reader, which is why comparing the readers never showed them.
       `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
       `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
       in src/semantics/obligations.ts.
-- [ ] **`consistency` finds a design where there is none, in three forms** (2026-12-28, published version too). (1) A value bound by the
+- [x] **`consistency` finds a design where there is none, in three forms** (2026-12-28, published version too). (1) A value bound by the
       name of a type: `part def Supply { attribute level : Real; assert constraint { level <= 9.0 } }`, `part def Sink { attribute level
       : Real; bind level = Supply::level; }`, one part of each, and a requirement `k.level >= 10.0` on the sink: "consistent" at 10, and
       there is no such design. The binding is counted as refused, and is not seen to concern the sink. `bounds` reads it
@@ -2680,21 +2691,20 @@ every reader, which is why comparing the readers never showed them.
       `part def S { part e : E; }`, and a requirement `u.e.y >= 3.0` on an S: "consistent" at y = 3, and y is 2 (asked of an E it is
       "inconsistent", which is right). `bindingRows` files the general's binding for E and nobody for the e of S; `verify` is undecided
       there, also where the promise holds. `bounds` files it (`instanceRelationRows` in src/semantics/obligations.ts, the `whole` loop).
-- [ ] **`bounds` gives ends for a thing whose type forbids one of its values** (2026-12-29, published version too). `attribute k : Natural
+      DONE 2026-12-30: (1) and (3) inconsistent, (2) too (`test/integration/one-owner`).
+- [x] **`bounds` gives ends for a thing whose type forbids one of its values** (2026-12-29, published version too). `attribute k : Natural
       = -3;` beside `b <= 10.0` leaves `p.b` at most 10, though there can be no such `p`; so with `Integer = 2.5` and with a text for a
       number. The load warns of the value (`validation/value-type-mismatch`), and `p.k` itself is vacuous. No end is to be given for a
       thing that has such a value, or refers to one that has.
-- [ ] **`bounds` does not read which part a requirement in a type is about**: `requirement local { subject p = pl; … }` in `part def Yard`
+      DONE 2026-12-30: no value is possible, and the row says so.
+- [x] **`bounds` does not read which part a requirement in a type is about**: `requirement local { subject p = pl; … }` in `part def Yard`
       leaves the end of `yard.pl.m` open. In a part it is read, and so is `satisfy Heavy by pl;` in the type. A value of a thing with no
       name of its own (`part <engine>`, a link with no name) is open too.
-- [ ] **`bounds` misses a value that is stated twice, in two forms** (2026-12-28, published version too). (1) One value that redefines two:
-      `part def A { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def B { attribute x2 : Real = z + 2.0; attribute z :
-      Real; }`, `part def E :> A, B { attribute w : Real :>> x, x2 = 3.0; }`, `part p : E;`: y is 2, and z is 1, of which `bounds`
-      says that it has no end. `contradictedBindingOf` (src/semantics/defining-equation.ts) gives the first binding the value stands
-      beside, and the second is filed by nobody. (2) Two texts: `attribute s : String = "a";` in a general and `:>> s = "b"` in a
-      special, both with `=`: there is no such special, and `bounds` gives its other values the ends they would have. Of two numbers or
-      two Booleans it says `vacuous`. `bindingRows` files no row for a text.
-- [ ] **`bounds` does not see that a part reads what cannot be, where the relation that reads it is not read itself** (2026-12-28,
+      DONE 2026-12-30: read.
+- [ ] **`bounds` leaves both ends open where one value redefines two features** (`part def E :> A, B { attribute w : Real :>> x, x2
+      = 3.0; }`, with `x = y + 1.0` in A and `x2 = z + 2.0` in B): y is 2 and z is 1, and both are undecided. Before 2026-12-30 z was
+      wrong and y right.
+- [x] **`bounds` does not see that a part reads what cannot be, where the relation that reads it is not read itself** (2026-12-28,
       published version too): `part g { attribute w : Real = 3.0; }`, `attribute z : Real = 5.0; bind g.w = z;` and `part h { attribute
       b : Real; assert constraint { b <= 10.0 } attribute y : Real = NumericalFunctions::max(g.w, 1.0); }`: there is no such h, and
       `bounds` says that b is at most 10. With `y = g.w + 1.0` it says `vacuous`. What is not read brings no other part in
@@ -2702,10 +2712,12 @@ every reader, which is why comparing the readers never showed them.
       src/semantics/bounds.ts). To bring in each part such a relation names will leave right answers undecided; count these first.
       Where a part reads the number by a relation that is read, `assert constraint { x <= g.w }`, and g has a part that cannot be, x is at
       most 3 too; the same relation in the package gives no end.
-- [ ] **`bounds` gives no end for a thing with a part of multiplicity `[0]`** (2026-12-29, published version too): `part def C { part no : Bad
+      DONE 2026-12-30: undecided, with the reason.
+- [x] **`bounds` gives no end for a thing with a part of multiplicity `[0]`** (2026-12-29, published version too): `part def C { part no : Bad
       [0]; attribute x : Real; assert constraint { x <= 6.0 } }`, where a Bad cannot be: x is at most 6, for there is no such part. The
       answer is undecided, and its reason is an odd sentence on `'no, of which the multiplicity 0 leaves none'` (`withholdAbsent` in
       src/semantics/path-values.ts gives the part that text as a value, and `factsAbout` takes it for a reference it cannot follow).
+      DONE 2026-12-30: it does (`test/integration/asked-of`).
 - [ ] **`bounds` reads a variation as one thing, and leaves it open where its variants say something of their own** (2026-12-29): with one
       reading for each variant the ends would be the widest of theirs, and a value beside it (`car.z`) would keep its own.
 - [ ] **`bounds` gives no end for a usage that specialises a usage** (2026-12-29, published version too): `part base : E { assert constraint {
@@ -2742,8 +2754,9 @@ every reader, which is why comparing the readers never showed them.
       mentions no variation point, where `check` says that it reads one.
       DONE 2026-12-30: limits are read with the values of each configuration.
 - [ ] **`requirement h :> g` in one package is left undecided** by `consistency` and `verify`.
-- [ ] **What a set of requirements asks of one named thing** (2026-12-28): `requirement g : G { subject e = tank; … }` with a limit of its own
+- [x] **What a set of requirements asks of one named thing** (2026-12-28): `requirement g : G { subject e = tank; … }` with a limit of its own
       leaves its set undecided, as does one with a typed subject and a value. To be asked with the others of that thing.
+      DONE 2026-12-30: asked with the others of that thing.
 - [x] **A unit the model declares itself under a symbol this tool knows is read as this tool's** (2026-12-28): with `<gal>` as the imperial
       gallon, `1.0 [gal] == 4.54609 [L]` is violated; `<nm>` as a nautical mile is a nanometre. src/semantics/units.ts asks no model.
       DONE 2026-12-30: undecided with the reason, or read where the declaration says what the tool knows.
@@ -2870,12 +2883,13 @@ every reader, which is why comparing the readers never showed them.
       value of its type, so 1.0 and 1.0 look equal.
       DONE 2026-12-30: read from the statement that gives the value, else undecided with the name of the reference or part
       (`test/integration/one-thing-many-names`).
-- [ ] **A constraint named in a value or a binding, and two parts said equal in a requirement, say nothing** (2026-12-28, published version
+- [x] **A constraint named in a value or a binding, and two parts said equal in a requirement, say nothing** (2026-12-28, published version
       too). `constraint levelOk { level <= 4.0 } attribute ok : Boolean = levelOk; assert constraint { ok }` in a tank and a requirement
       `t.level >= 60.0`: `consistency` says "consistent", `verify --free` "design-admitted", and there is no such tank. The same with
       `bind ok = levelOk;`, and with `require constraint { p.pump == p.cooling }` beside `cooling.flow <= 4.0` and a required `p.pump.flow
       >= 60.0`. Asserted, both are held back: the loop of `isReadByNameOnly` in src/semantics/obligations.ts passes over values,
       bindings and what is required.
+      DONE 2026-12-30: undecided, and named.
 - [x] **What an asserted constraint redefines is asked only where it is asserted itself** (2026-12-28, published version too): `constraint k
       { m >= 5.0 }` in G, `assert constraint :>> k { m >= 1.0 }` in a special, and a variant with m = 2: `variability` says HOLDS, where
       `check` finds that the variant breaks `G::k`. `consistency` finds a design that breaks one in the same way. `isAssertion(g)` in
@@ -2906,9 +2920,24 @@ No item here is a known wrong answer.
       requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
 - [ ] **`verify` refutes a requirement definition that nobody satisfies**, at its default. No part of the model breaks it.
 - [ ] **A reference that a condition chooses** (`if heavy ? left else right`) is not followed in a definition, nor where the
-      condition has a truth value or a unit; one given by a call is not followed either.
+      condition has a truth value or a unit, or has a body of its own. In a part it is, where the condition compares plain numbers. One
+      given by a call is not followed. Of two chosen one through the other's number, the second is undecided.
 - [ ] **A part of a package without a multiplicity** (`part ba : Ba; part b1 :> ba { … }`) is read at its own default, for the text
       does not say that there is only one. With `[1]` it is undecided. To decide: whether a part without a multiplicity is one.
+- [ ] **A proof is held back by what is said of another part of the same type** (`p : E { assert constraint { y - x <= 6.5 } }`
+      beside a requirement on `p2 : E`). To ask the row again without that statement: a proof without it is sound.
+- [ ] **A flow leaves the answer open** where it brings another number. Of 649 right answers of `verify`, 11 were lost to this.
+- [ ] **A requirement on a part inside a type, named from outside** (`satisfy low by Boat::battery`) is undecided where a default or
+      the part's own statements decide. Many authors mean the part of each boat.
+- [ ] **`require P::g;`**: the row says that the requirement "carries no constraint body and no text", which is not true.
+- [ ] **Two part definitions that read each other's values and refer to each other** end the load with "Maximum call stack size
+      exceeded".
+- [ ] **`requirement h :> g` in one package, where h has a limit of its own**, is undecided. A mistake in that rule would give wrong
+      answers, so it was left.
+- [ ] **`verify` takes longer where many parts have values of their own**: 40 parts by 40 requirements 21 s for 256 rows, where the
+      version before asked none of them in 1.2 s.
+- [ ] **The reason for a relation over a type that holds itself can name a part it has nothing to do with** (`no` in another
+      definition, of multiplicity 0).
 - [ ] **One answer for a requirement whose assumption is false**: `variability` says yes, `verify` undecided.
 - [ ] **A name with `::` beside a unit is not read** (`Pump::Tank::level <= 60 [min]`), so the repair the message asks for does not
       help there.
@@ -2985,15 +3014,17 @@ the faults were), a proof checker of our own, and a list of changes no requireme
 - [ ] **A nightly list of statements an answer does not depend on**, for a person to read, not a test that fails: change one value of a
       model so that the answer has to change, and list each statement whose change nobody notices. The first search found a serious fault
       in 96 models; of what it flagged a third was one, so a list of those already looked at belongs to it.
-- [ ] **`consistency --with-values` asks the type of the subject, not the part that is said to satisfy the requirements**: it says the set
+- [x] **`consistency --with-values` asks the type of the subject, not the part that is said to satisfy the requirements**: it says the set
       "cannot be satisfied" by the numbers of `Boat`, though the one part named in the `satisfy` meets each. The design is to be asked of
       each part a requirement is promised by, as `verify` does.
+      DONE 2026-12-30: asked of the part a `satisfy` names.
 - [x] **`solveFeasible` of the package for programs calls a constraint violated that holds** (2026-12-29, published version too): a default
       that gives way in one part, by a binding there, is dropped for every part of the type. Every command says it right. It is to be
       asked at each place.
       DONE 2026-12-30: each part is read at its own values.
-- [ ] **`bounds` takes 80 seconds and more for two parts that refer to each other** (2026-12-29, published version slower): where the types A
+- [x] **`bounds` takes 80 seconds and more for two parts that refer to each other** (2026-12-29, published version slower): where the types A
       and B each refer to the other, each level of A's b's a is read again. It ends, undecided.
+      DONE 2026-12-30: it stops, undecided, with the reason.
 - [x] **Words of `variability` and `refine`**: `variability` says a constraint over an interface is not read and treated as absent, and then
       decides it for each configuration; `refine` calls the part written `part :>> boat { … }` `P::f::«PartUsage»`.
       DONE 2026-12-30: both.
@@ -3130,16 +3161,16 @@ Small additions that rest on what exists:
       though it shares no feature with the measure. In a part it has nothing to do with it takes no answer away, by design.
 - [ ] **A lost answer: an end of a connection that a part writes again**, where a special of that part says anything of what the end is
       joined to (`hot :>> w connect … to bay.lamp.in1;` and `hotter :> hot` with `bay.lamp.colour` of its own), has no value in `hot` either.
-- [ ] **`bounds` says "there can be none" of a thing where one sentence says something of it and of another that cannot be**
+- [x] **`bounds` says "there can be none" of a thing where one sentence says something of it and of another that cannot be**
       (`assert constraint { s.n <= top and k.a + 5.0 + top < 1.0 }`), or where the type of the other reads the shared constant. As two sentences, the first has its bounds. So it is where the other cannot be for what it says
       of a third that this one reads too (`a <= g.w` in k, `n >= g.w` in s).
+      DONE 2026-12-30: the thing has its bounds.
 - [x] **A state usage that has a value of its own of the name a guard of its definition reads** (`state st1 : Q::M { attribute x = 9.0; }`, where Q has the `x`
       the guard means) takes its own.
       DONE 2026-12-30: the machine is not walked and says why (`test/unit/own-name-of-a-machine.test.ts`).
-- [ ] **A lost answer: `bounds --measure P::Q::lamp.w`** where Q has `lamp` by a public import, and an end of a thing that contradicts itself where another cannot be either.
-- [ ] **Lost answers: `bounds --with-requirements` is inconclusive where a requirement names what it is about in a way that is not followed**:
-  `subject = w;` with no name, one that specialises another usage (`requirement a :> base { subject q = w; }`), one inside another
-  requirement, one in a part definition that names a part of it, an alias or a name in brackets, a reference that a `bind` gives, and `subject q = w;` with no type where an equation in the type gives the value. The first and the last are read with
-  the subject written `subject q : D = w;`.
+- [x] **A lost answer: `bounds --measure P::Q::lamp.w`** where Q has `lamp` by a public import, and an end of a thing that contradicts itself where another cannot be either.
+      DONE 2026-12-30: read.
+- [ ] **Lost answers: `bounds --with-requirements` is inconclusive** where a requirement specialises another usage (`requirement a
+      :> base { subject q = w; }`), or a reference that a `bind` gives names what it is about.
 - [ ] **The comparison of proofs lets a refutation pass whose witness leaves an open feature out**, where the design that would meet the clause has
       a value the search does not try (`faultOf` in test/support/compared/design-answers.ts: y is open, has to be 10, and only small numbers are tried).
