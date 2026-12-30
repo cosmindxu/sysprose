@@ -295,6 +295,15 @@ export const CASES: readonly Case[] = [
     sets: ['consistent', 'inconsistent'],
     bounds: { 'P::p::y': { at: [7, 7], released: ['none', 'none'] }, 'P::w::a::y': { at: NEVER, released: [5, 'none'] } },
   },
+  ...[':> a', '= a'].map((is): Case => ({
+    says: `what is said of a part by two names of it, \`r\` being \`${is}\`, is said of the part there is, once`,
+    model: `part def C { attribute z : Real; } part def W { part a : C; ref part r : C ${is}; satisfy q by r; satisfy q by a; } part w : W;
+      requirement q { subject s : C; attribute m : Real = s.z; require constraint { m <= 6.0 } }`,
+    goals: { 'P::q in P::w::a | m <= 6.0': 'open' },
+    broken: 0,
+    sets: ['consistent', 'consistent'],
+    bounds: { 'P::w::a::z': { at: ['none', 6], released: ['none', 6] } },
+  })),
   ...([['p : T0 { attribute :>> load = 50.0; }', '<=', 'fails', ['inconclusive', 'inconsistent']], ['p : T0;', '>=', 'fails', ['consistent', 'inconsistent']], ['p : T0;', '<=', 'holds', ['consistent', 'consistent']]] as const).map(([part, op, word, sets]): Case => ({
     // `bind m = s.load;` is of the part it is asked of: 50, and 1 by the default.
     says: `what the requirement binds to a value of its subject is that of the part: ${part} ${op}`,
