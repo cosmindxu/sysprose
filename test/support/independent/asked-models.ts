@@ -29,8 +29,8 @@ export interface AskedClause {
 export interface AskedModel {
   text: string;
   asked: readonly AskedClause[];
-  /** Can these requirements hold together, with the numbers released or at them; `only`: asked of the parts of that type alone? */
-  together(requirements: readonly string[], withValues: boolean, only?: Kind): boolean;
+  /** Can these requirements hold together, with the numbers released or at them; `only`: asked of the parts of that type alone, or of what there is, and of no D where no part is one? */
+  together(requirements: readonly string[], withValues: boolean, only?: Kind | 'there'): boolean;
   /**
    * Where the value of a part lies with all requirements, at the values and with these released; `none` where there can be none. Of the
    * thing alone that has the part, and of that with those a relation of the package ties to it: which of these cannot be says nothing of
@@ -208,7 +208,8 @@ export function drawAsked(seed: number): AskedModel | undefined {
   const topsIn = (r: Relation): string[] => [...Object.keys(r.left), ...Object.keys(r.right)].filter((n) => n !== '').map(topOf);
   const ends = there.filter(() => d.chance(0.5)).map((p) => {
     const measure = `${p.path}.${d.of(['y', 'z'])}`;
-    const claimed = [...claims.values()].flat();
+    // What any one W would be asked is asked of none there is: a part can be without it, also where W refers to that part.
+    const claimed = [...claims.values()].flat().filter((c) => c.place !== 'W');
     // A whole that is asked something of this part through a reference is one of those it is asked with.
     const alone = new Set([topOf(p.path), ...claimed.filter((c) => c.reads.includes(topOf(p.path))).map((c) => topOf(c.place))]);
     const tied = new Set(alone);
@@ -230,6 +231,6 @@ export function drawAsked(seed: number): AskedModel | undefined {
   ].join('\n');
   return {
     text, asked, ends,
-    together: (names, withValues, only) => mayHold({ all: [withValues ? stated : { all: facts }, ...names.flatMap((n) => (claims.get(n) ?? []).filter((c) => only === undefined || kindOf(c.place) === only).map((c) => c.claim))] }),
+    together: (names, withValues, only) => mayHold({ all: [withValues ? stated : { all: facts }, ...names.flatMap((n) => (claims.get(n) ?? []).filter((c) => only === undefined || (only === 'there' ? c.place !== 'D' : kindOf(c.place) === only)).map((c) => c.claim))] }),
   };
 }

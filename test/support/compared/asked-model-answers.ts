@@ -86,15 +86,16 @@ export async function compareAsked(seeds: Seeds, size = 6): Promise<Compared> {
         const d = drawn.get(seed)!;
         const names = (g: (typeof groups)[number]): string[] => g.requirements.map((r) => r.qualifiedName.split('::').at(-1)!);
         // Of what is a D there is a set of its own, where something is asked of it: the set of a C may leave that to it.
+        // And where no part is a D, that there can be none is nothing against the parts there are.
         const isOne = new Set(groups.map((g) => g.subject?.typeId)).size < 2;
         for (const g of groups) {
           if (g.outcome === 'inconclusive') { tally.open(`${how}: open`); continue; }
           tally.definite(`${how}: ${g.outcome}`);
           const special = /::([DW])$/.exec(g.subject?.typeQualifiedName ?? '')?.[1] as 'D' | 'W' | undefined;
-          const can = special !== undefined ? [d.together(names(g), withValues, special)] : [d.together(names(g), withValues), ...(isOne ? [] : [d.together(names(g), withValues, 'C')])];
+          const can = special !== undefined ? [d.together(names(g), withValues, special)] : [d.together(names(g), withValues, 'there'), ...(isOne ? [] : [d.together(names(g), withValues, 'C')])];
           if (!can.includes(g.outcome === 'consistent')) tally.wrong(seed, `${how}: NOT SO`, `${how}: ${names(g).join(', ')} ${g.outcome}`, d.text);
         }
-        if (groups.every((g) => g.outcome === 'consistent') && groups.some((g) => !d.together(names(g), withValues))) tally.wrong(seed, `${how}: NOBODY SAYS SO`, `${how}: all consistent, and they are not`, d.text);
+        if (groups.every((g) => g.outcome === 'consistent') && groups.some((g) => !d.together(names(g), withValues, 'there'))) tally.wrong(seed, `${how}: NOBODY SAYS SO`, `${how}: all consistent, and they are not`, d.text);
       }
     }
     for (const [seed, d] of drawn) {
