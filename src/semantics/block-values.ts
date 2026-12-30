@@ -70,10 +70,18 @@ function readUnder(copy: Model, blockId: ElementId, named: readonly (readonly [E
   const read = pathValuesNested(copy);
   const scope = runScope(read, blockId);
   const out = new Map<ElementId, BlockValue>();
+  const isRefused = (name: string): boolean => checkedRead(read, blockId, name).refused;
+  const refusals = named.filter(([, name]) => isRefused(name)).map(([id]) => id);
+  // `bind x = w` with two values for w gives x none of them.
+  const restsOnRefused = (id: ElementId): boolean => {
+    if (refusals.length === 0) return false;
+    const { on } = scope.rests(read.require(id));
+    return refusals.some((r) => on.has(r));
+  };
   named.forEach(([id, name], i) => {
-    const { refused, si } = checkedRead(read, blockId, name);
+    const { si } = checkedRead(read, blockId, name);
     const value = table.get(probes[i]!) ?? table.get(id) ?? si;
-    if (refused || value === undefined) return;
+    if (value === undefined || isRefused(name) || restsOnRefused(id)) return;
     const isTabled = table.has(probes[i]!) || table.has(id);
     // Where the two do not say the same number, one of them may be in another unit than SI: the check is asked of the quantity.
     const isConfirmed = (): boolean => typeof value === 'number' && checkedHolds(read, blockId, `${exprRef(name)} == ${Number(value.toPrecision(15))}${inSI(read, id)}`);

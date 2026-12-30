@@ -135,6 +135,14 @@ describe('a start of the FMI description is the value the feature has in the exp
     expect((await lines('part def B { attribute v3 : Real; attribute w : Real; attribute q : Real; assert constraint { v3 == w + q } }', 'B')).by).toEqual({ v3: 'calculatedParameter undefined', w: 'parameter 0', q: 'parameter 0' });
   }, 60_000);
 
+  it('and none where it rests on one the model gives two values', async () => {
+    const H = 'part def D { attribute q : Real default = 7.0; } part def H { attribute w : Real; attribute x : Real; attribute j : Real = x * 2.0; part e : D; attribute :>> e.q = 300.0; bind w = e.q; bind x = w; assert constraint { 7.0 == w } } part b : H;';
+    for (const name of ['H', 'b']) {
+      const { by } = await lines(H, name);
+      expect([by.x, by.j], name).toEqual(['calculatedParameter undefined', 'calculatedParameter undefined']);
+    }
+  }, 60_000);
+
   it('and names the second of two features of one name', async () => {
     const { md, by } = await lines('part def A1 { attribute k : Real = 1.0; } part def A2 { attribute k : Real = 2.0; } part def B :> A1, A2;', 'B');
     expect(by).toEqual({ k: 'parameter 1' });
