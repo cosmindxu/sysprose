@@ -68,6 +68,8 @@ export function unreadOf(model: Model, thing: Asked, how: Question = {}): { unre
     measureId: id,
     measureSpelling: name,
     isAlongside: true,
+    // What is said of another part of it alone holds of the whole as well: one design with all of it is what is looked for.
+    back: 'all',
     ...(how.freeAll === true ? { freeAll: true } : {}),
     ...(how.free === undefined ? {} : { free: how.free }),
     ...(how.among === undefined ? {} : { withRequirements: true, among: how.among }),
@@ -110,7 +112,9 @@ export function isMoreSaid(model: Model, inScope: (el: ElementRecord) => boolean
   const flows = new Set(valueFlowsOf(model).map((f) => f.id));
   const things = own.filter(isTop).map((el) => el.id);
   const unsaid = things.length === 0 ? [] : unsaidOf(model, obligationsOf(model), things);
-  if (unsaid === null || unsaid.some((u) => typeof u.statement.attrs.expression !== 'string' && !flows.has(u.statement.id))) return true;
+  // A text a feature has, `mode : String = "auto"`, the check of the values reads, and no search sets it.
+  const isText = (el: ElementRecord): boolean => typeof el.attrs.value === 'string' && /^"[^"]*"$/.test(el.attrs.value);
+  if (unsaid === null || unsaid.some((u) => typeof u.statement.attrs.expression !== 'string' && !flows.has(u.statement.id) && !isText(u.statement))) return true;
   const named = new Named(model);
   const given = new Set<ElementId>();
   for (const el of own) {

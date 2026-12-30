@@ -17,7 +17,8 @@
  *
  * Where each of them has it from the same default the row keeps its own word: every Boat this model states has the 12 V.
  */
-import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isPackage, Named, namesIn } from './asked-names';
 import { compareWrittenValues, defaultGivesWayIn, equatedPartsRefusal, hasStatedValue, placesGivenWay, sharedDefinitions, spelledIn, type GivenWay } from './defining-equation';
 import { footprintOf, type Obligation } from './obligations';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
@@ -68,6 +69,7 @@ export function statingOf(model: Model, id: ElementId): ElementRecord | undefine
 
 /** The defaults the rows of one worklist rest on and that are given another value elsewhere, by row. */
 export class DefaultsRestedOn {
+  private readonly named: Named;
   private readonly varied = new Map<string, Varied['otherwise']>();
   private readonly paths = new Map<ElementId, ReadonlyMap<ElementId, readonly string[]>>();
 
@@ -77,7 +79,9 @@ export class DefaultsRestedOn {
     private readonly free: ReadonlySet<string>,
     /** What is asked in all, where `rows` leaves some of it out. */
     private readonly askedInAll: readonly Obligation[] = rows,
-  ) {}
+  ) {
+    this.named = new Named(model);
+  }
 
   /** `isChosen`: a condition reads the default and chooses which thing a name of the row is, so the row itself is another one without it. */
   of(row: Obligation): readonly { feature: ElementId; said: AtDefault; isChosen: boolean }[] {
@@ -146,6 +150,9 @@ export class DefaultsRestedOn {
    */
   private namesFrom(type: ElementRecord, f: ElementRecord, resting: readonly Obligation[], row: Obligation): readonly string[] {
     const all = this.pathsTo(type, f);
+    // Each relation that reads it reads that of one certain part, `fast.v`: it says nothing of the others of the type.
+    const readers = resting.flatMap((r) => r.vars.flatMap((v) => (r.source !== 'feature-value' && statingOf(this.model, v.featureId)?.id === f.id ? [{ r, v }] : [])));
+    if (readers.length > 0 && readers.every(({ r, v }) => this.isOfPackage(v.path, r)) && !resting.some((r) => r.source === 'feature-value' && r.element.id !== f.id && r.vars.some((v) => statingOf(this.model, v.featureId)?.id === f.id))) return [];
     if (all.length < 2) return all;
     const defs = sharedDefinitions(this.model);
     const has = defs.denote(type.id);
@@ -210,6 +217,12 @@ export class DefaultsRestedOn {
     }
     const out = [...read].filter((name) => all.includes(name));
     return isLost || out.length === 0 ? all : out;
+  }
+
+  /** Does `path`, a name in the relation `r`, start at a part of a package? */
+  private isOfPackage(path: string, r: Obligation): boolean {
+    const top = this.named.start(namesIn(path), this.model.get(r.instance?.baseId ?? r.element.id)?.ownerId ?? null);
+    return top !== undefined && isUsage(top.eClass) && isPackage(this.model.get(top.ownerId ?? ''));
   }
 
   /** The way from `type` to where `r` is written, or to the thing it is read in. */

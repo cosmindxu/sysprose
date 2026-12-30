@@ -10300,7 +10300,8 @@ describe('a per-instance reading that throws is reported, never thrown (A.2.9)',
       expect(survivors(m!)).toEqual(['constraint-violation', 'unresolved-import']);
       // `verify` closes that row in a sentence that blames the tool, on both engines.
       for (const engine of ['literal', 'smt'] as const) {
-        const row = (await verifyModel(m!, { engine })).results.find((r) => r.detail.includes('T2::Q::p'));
+        // The row of the type names that place too: what holds at its default is not told of it.
+        const row = (await verifyModel(m!, { engine })).results.find((r) => r.detail.includes('T2::Q::p') && r.claim !== 'holds-at-default');
         expect(row?.detail, engine).toContain('this tool failed while reading the relation (unread-definition)');
         expect(row?.detail, engine).toContain('This is a failure of this tool, not a defect in the relation');
       }
@@ -10639,7 +10640,7 @@ describe('a per-instance reading that throws is reported, never thrown (A.2.9)',
       expect(checkConstraintsNumeric(m!).filter((r) => r.result !== 'unknown')).toEqual([]);
       expect(obligationsOf(m!).filter((o) => o.role !== 'axiom' && o.encodable === true)).toEqual([]);
       const k = m!.all().find((e) => m!.qualifiedName(e.id) === 'SD0B::K')!;
-      expect(equatedPartsMeasureRefusal(m!, k.id, 'SD0B::K', 'K')).toBe(
+      expect(equatedPartsMeasureRefusal(m!, k.id, 'SD0B::K', 'K')?.why).toBe(
         'the satisfactions, subjects, references and subsetting usages an instance reads otherwise could not be listed: ' +
           'the reading failed (RangeError); reported, not dropped, so no bound of a value read through one is claimed',
       );

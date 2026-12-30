@@ -310,7 +310,9 @@ it('a part of the package that is given another has what that one has', async ()
   // Where both say something of their own this tool reads neither by the other.
   await holds(`${T0} part own : T0 { attribute :>> load = 50.0; } part rest : T0 { assert constraint { free <= 0.5 } } bind own = rest;`, ['own.load, rest.load', ['open', 'open']]);
   await holds(`${T0} part 'p 1' : T0 { attribute :>> load = 50.0; } ref part r1 : T0 = 'p 1'; ref part r2 : T0 = r1; assert constraint { r1.free <= 40.0 }`, ['r2.load', [50, 50]], ['r2.free, r1.free', ['none', 40]]);
-  await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free, own.free, p1.free', ['open', 'open']], ['p2.free', ['none', 1]]);
+  await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free, own.free, p1.free', ['open', 'open']], ['p2.free', ['open', 'open']]);
+  // With the two in a list it is not told which one the body of `own` is about; without the list it is not p2.
+  await holds(`${T0} part p1 : T0; part p2 : T0; ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['own.free, p1.free', ['open', 'open']], ['p2.free', ['none', 1]]);
 }, 60_000);
 
 describe('a binding that names a value by its type', () => {

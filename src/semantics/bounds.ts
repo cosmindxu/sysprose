@@ -98,7 +98,7 @@ import {
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
 import { askedAmong, askedByName, type AskedByName } from './asked-of';
 import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
-import { isPlainName, Named, namesIn, spelledName } from './asked-names';
+import { isPackage, isPlainName, Named, namesIn, spelledName } from './asked-names';
 import { isBindingEdge } from './connectors';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, joinedDefaultsOf, sharedDefinitions } from './defining-equation';
@@ -919,8 +919,11 @@ function gather(
   // The value of a thing that nothing limits is not held, and is read all the same.
   const heldRows = readable.filter((x) => x.assertions.length > 0 && (facts.held.has(x.s) || featureOfValue(x.s.rows[0]!) !== undefined)).flatMap((x) => x.s.rows);
   // A value that is released is not said here, and is not overlooked.
-  const releasedOf = new Set([...read.releasedOf, ...rows.flatMap((r) => (r.source === 'feature-value' && isFreedValueAxiom(r, free) ? [featureOfValue(r) ?? r.element.id, r.instance?.baseId ?? r.element.id] : [])), ...rows.flatMap((r) => r.vars.flatMap((x) => (free.has(x.qualifiedName) ? [x.featureId] : [])))]);
-  const unsaidHere = place === undefined ? [] : (unsaidOf(read.model, heldRows, read.roots.filter((id) => !read.read.has(id)), releasedOf) ?? []).filter((u) => !isFlow.has(u.statement.id));
+  const releasedOf = new Set([...read.releasedOf, ...[...free].flatMap((name) => placeNamed(read.model, name)?.feature.id ?? read.model.resolveQualifiedName(name)?.id ?? []), ...rows.flatMap((r) => (r.source === 'feature-value' && isFreedValueAxiom(r, free) ? [featureOfValue(r) ?? r.element.id, r.instance?.baseId ?? r.element.id] : [])), ...rows.flatMap((r) => r.vars.flatMap((x) => (free.has(x.qualifiedName) ? [x.featureId] : [])))]);
+  // One of a package has the one row, and whether that is about the thing is told above.
+  const rowed = new Set(rows.map((r) => r.element.id));
+  const isOfPackage = (id: ElementId): boolean => read.model.has(id) && read.model.ancestors(id).every(isPackage);
+  const unsaidHere = place === undefined ? [] : (unsaidOf(read.model, heldRows, read.roots.filter((id) => !read.read.has(id)), releasedOf) ?? []).filter((u) => !isFlow.has(u.statement.id) && !(rowed.has(u.statement.id) && isOfPackage(u.statement.id)));
   const over = (isWithout: boolean): Prepared => {
     const assertions = readable.filter((x) => facts.held.has(x.s) && !isGone(x.s, isWithout)).flatMap((x) => x.assertions);
     const { kept, reached } = reachable(assertions, [measureName]);
@@ -969,7 +972,7 @@ function gather(
     const silent = [...nowhere, ...here.filter((t) => t.isNone !== true)].map((t: Silent) => ({ near: isNear(t.symbol), isOwn: t.isOwn, axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
     // And what no row says at all, by the account of what is written.
     const known = new Set(about.flatMap((r) => r.s.rows.map((row) => (row.instance?.baseId ?? row.element.id).replace(/[#@].*$/, ''))));
-    const unsaid = unsaidHere.filter((u) => !u.isRefused || !known.has(u.statement.id)).map((u) => ({ near: u.of.some((f) => redefinedLine(read.model, f).some((x) => features.has(x))), axiom: { id: u.statement.id, qualifiedName: effectiveQualifiedName(model, u.statement.id), expression: String(u.statement.attrs.expression ?? ''), reason: 'unread-definition' as const, detail: u.why } }));
+    const unsaid = unsaidHere.filter((u) => !known.has(u.statement.id)).map((u) => ({ near: u.of.some((f) => redefinedLine(read.model, f).some((x) => features.has(x))), axiom: { id: u.statement.id, qualifiedName: effectiveQualifiedName(model, u.statement.id), expression: String(u.statement.attrs.expression ?? ''), reason: 'unread-definition' as const, detail: u.why } }));
     const listed = (near: boolean): RefusedAxiom[] => [...once(concerning.filter((r) => r.near === near).flatMap((r) => r.rows.map(refusalOf))), ...silent.filter((t) => t.near === near && (near || t.isOwn !== true)).map((t) => t.axiom), ...unsaid.filter((u) => u.near === near).map((u) => u.axiom)];
     // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
     const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);

@@ -22,6 +22,7 @@ import { drain, isDefinition, isRelationship, isUsage, refSegments, type Steps }
 import { resolveFullName } from './bind';
 import { holdsOne } from './calculation-kinds';
 import { restrictedDomainOf, sortOf, type Contract } from './contracts';
+import { sameNumber } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { constantText, sharedDefinitions } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
@@ -660,7 +661,7 @@ class Things {
       for (const s of this.subsets.get(f.id) ?? []) has(s, () => one);
       for (const s of this.references.get(f.id) ?? []) if (!isBeside(s)) has(s, () => one);
       if (this.lineOf(f.id) !== c.line) continue;
-      for (const r of this.model.relationshipsFrom(f.id)) if (r.eClass === 'Subsetting') for (const g of r.target ?? []) { const t = this.model.get(g); if (t !== undefined) has(t, (at) => isBeside(t) || isOne(at)); }
+      for (const r of this.model.relationshipsFrom(f.id)) if (r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting') for (const g of r.target ?? []) { const t = this.model.get(g); if (t !== undefined) has(t, (at) => isBeside(t) || isOne(at)); }
     }
     return out;
   }
@@ -777,6 +778,8 @@ function bearing(things: Things, asked: ElementRecord | readonly Thing[], place:
     const wholes: { t: Thing; way: ElementId[] }[] = [];
     for (let t = c.up, way: ElementId[] = [c.line]; t !== undefined; way = [t.line, ...way], t = t.up) wholes.push({ t, way });
     for (const { t, way } of wholes) for (const m of things.alsoIs(t)) { const at = inside(m.at, way); if (at !== undefined) alsoIt.push({ ...m, at }); }
+    // `bind pp = top;`: the load of top is that of pp.
+    for (const { t, way } of wholes) for (const s of things.factsAbout(t, place)) if (s.same && s.value === undefined && holds(s)) for (const w of s.ends) { const at = w.at === t ? undefined : inside(w.at, way); if (at !== undefined) alsoIt.push({ at, isIt: true }); }
     const values = [...told.filter(ofIt), ...alsoIt.flatMap((m) => (m.isIt ? things.factsAbout(m.at, place).filter((s) => holds(s) && s.value !== undefined && s.ends[0]!.at === m.at) : []))];
     for (const s of told) {
       // Two fixed values hold both, and contradict each other: only a default gives way.
@@ -1346,6 +1349,9 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
   const reached = new Reached(rows);
   const filed = new Set(rows.flatMap((r) => [baseOf(r), r.instance?.featureId, r.instance?.contextId, ...(r.instance?.through ?? [])].flatMap((id) => (id === undefined ? [] : [written(id)]))));
   const out = new Map<ElementId, Unsaid>();
+  const symbolsIn = (id: ElementId): string[] => [reading.qualifiedName(id), ...[...definitions.denote(id).values()].map((d) => definitions.symbolOf(d))];
+  // A number that every one of a type has is said once, by its name in the type, where nobody has another.
+  const ofType = new Set(rows.filter((r) => r.source === 'feature-value' && r.instance === undefined && isRead(r)).map((r) => written(r.element.id)));
   for (const id of of) {
     // The one more of a type that a question puts there is written nowhere: the type says what is said of it.
     const el = model.get(id) ?? model.get(reading.typesOf(id)[0]?.id ?? '');
@@ -1354,19 +1360,27 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
     const all = things.allIn(at, MOST_PARTS);
     if (all === undefined) return null;
     const bears = bearing(things, all, at, false);
-    const got = reached.ofSymbols(new Set([...definitions.denote(id).values()].map((d) => definitions.symbolOf(d))));
+    // A value of a package is one itself, and has none in it. And with a part goes the one that is this one by a binding.
+    const got = reached.ofSymbols(new Set([id, ...of.filter((o) => o !== id && bears.about.has(o))].flatMap(symbolsIn)));
     const [read, named] = [got.read, got.named].map((s) => new Set([...s].map(written))) as [Set<ElementId>, Set<ElementId>];
+    // Of a value that is released the row says what a general gives it.
+    for (const x of [...read].filter((x) => released.has(x) && model.has(x))) { const by = redefinedClosure(model, model.require(x)).find((g) => g.attrs.value !== undefined); if (by !== undefined) read.add(by.id); }
+    const has = new Set([...definitions.denote(id).values()].flatMap((d) => [d.feature.id, ...redefinedClosure(reading, d.feature).map((g) => g.id)]).map(written));
+    for (const x of ofType) if (!has.has(x)) read.add(x);
     for (const id of released) read.add(id);
     for (const x of notReached(bears, read, new Set(), new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
       const statement = model.get(x);
-      if (statement === undefined || out.has(x)) continue;
+      // What a step assigns is no value of the design, which is asked at the values it starts with.
+      if (statement === undefined || out.has(x) || statement.eClass === 'AssignmentActionUsage') continue;
+      // The same number said of it twice is read once.
+      if ([...bears.said.values()].some((said) => said.some((s) => s.id === x && s.value !== undefined && said.some((o) => o.value !== undefined && o.to[0] === s.to[0] && read.has(o.id) && sameNumber(o.value, s.value!))))) continue;
       const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
       out.set(x, { statement, of: [...new Set(ends.map(lineOfKey))], isRefused: named.has(x), why: `${model.qualifiedName(x) || x} ${filed.has(x) ? 'is not read there' : 'has no row'}` });
     }
-    // A value that is worked out and that nothing else reads limits nothing: `attribute ok : Boolean = levelOk;` with no word on `ok`.
+    // A value that is worked out, or a default, and that nothing else reads limits nothing: `attribute ok : Boolean = levelOk;` with no word on `ok`.
     const readers = new Map<string, ElementId[]>();
     for (const said of bears.said.values()) for (const s of said) if (s.id !== '') for (const to of s.value === undefined ? s.to : s.to.slice(1)) push(readers, lineOfKey(to), s.id);
-    for (const [x, { statement }] of out) if (isWorkedOut(model, statement) && (readers.get(things.lineOf(x)) ?? []).length === 0) out.delete(x);
+    for (const [x, { statement }] of out) if ((isWorkedOut(model, statement) || statement.attrs.defaultValue === true) && (readers.get(things.lineOf(x)) ?? []).length === 0) out.delete(x);
   }
   return [...out.values()];
 }

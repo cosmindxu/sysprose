@@ -192,7 +192,8 @@ describe('the set of a subject', () => {
   }, 60_000);
 
   const AT_VALUES: [string, string, Record<string, string>][] = [
-    ['a value the special redefines', `part def V { attribute x : Real default 9.0; } part def W :> V { attribute :>> x = 0.0; } requirement def A { subject s : V; require constraint { s.x <= 8.5 } } requirement def B { subject t : W; require constraint { t.x >= 0.0 } }`, { V: 'inconsistent', W: 'consistent' }],
+    // None that has its default does, and W, which has another value, does.
+    ['a value the special redefines', `part def V { attribute x : Real default 9.0; } part def W :> V { attribute :>> x = 0.0; } requirement def A { subject s : V; require constraint { s.x <= 8.5 } } requirement def B { subject t : W; require constraint { t.x >= 0.0 } }`, { V: 'inconclusive', W: 'consistent' }],
     // A is asked by B, of a W; of a V nothing is.
     ['a requirement a special of it asks of a special', `part def V { attribute x : Real default = 3.0; } part def W :> V { attribute :>> x default = 7.0; } requirement def A { subject s : V; require constraint { s.x <= 4.0 } } requirement def B :> A { subject t : W; }`, { W: 'inconsistent' }],
   ];
