@@ -335,9 +335,12 @@ export interface Obligation {
 const notForThat = (taken: readonly TakenForAnother[]): string =>
   taken.map((t) => `it takes in \`${t.name}\` for \`${t.subject}\`, and this tool judges \`${t.name}\` where it is written alone, not for \`${t.subject}\``).join('; ');
 
+/** Is `o` the row of a clause that is not read where it stands ({@link unreadClauses})? */
+const isUnread = (o: Obligation): boolean => o.node === null && o.encodable !== true && o.encodable.reason === 'unread-definition';
+
 /** One row for each requirement taken in for another subject by one that says something itself: that part of it is not judged. */
 function takenForAnotherRows(model: Model, contracts: readonly Contract[], out: readonly Obligation[], inScope: (el: ElementRecord) => boolean): Obligation[] {
-  const seen = new Set(out.map((o) => o.instance?.baseId));
+  const seen = new Set(out.filter((o) => !isUnread(o)).map((o) => o.instance?.baseId));
   return takenForAnother(model).flatMap((taken): Obligation[] => {
     const contract = contracts.find((c) => c.id === taken.by.id);
     if (taken.own || contract === undefined || seen.has(taken.clause.id) || !inScope(taken.clause)) return [];
@@ -1016,7 +1019,10 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
     held = instanceRelationRows(model, out, memo, opts.whole ?? []);
   }
   out.push(...held);
-  out.push(...takenForAnotherRows(model, contracts.filter((c) => withClause.has(c.id)), out, inScope));
+  // It says for whom the clause is not judged, which the row of a clause not read does not: one of them stands.
+  const forAnother = new Map(takenForAnotherRows(model, contracts.filter((c) => withClause.has(c.id)), out, inScope).map((o) => [o.element.id, o]));
+  out = out.filter((o) => !(isUnread(o) && o.instance !== undefined && forAnother.get(o.instance.baseId)?.requirement?.id === o.instance.contextId));
+  out.push(...forAnother.values());
   out = withoutUnreadParameters(model, out, opts.measured === undefined ? [] : [opts.measured]);
 
   for (const contract of contracts) {

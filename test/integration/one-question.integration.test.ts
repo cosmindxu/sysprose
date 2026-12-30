@@ -28,12 +28,20 @@ describe('a value given with `=` and given again', () => {
   it.each([
     ['in a constraint of the type', boat('12.0', '10.0').replace('} part slow', 'constraint lit { v >= 9.0 } } part slow')],
     ['in a requirement', `${boat('12.0', '10.0')} ${ASK}`],
-    ['in a requirement that a part satisfies', `${boat('12.0', '10.0')} ${ASK} satisfy lit by slow;`],
   ])('%s: both engines say that the model contradicts itself', async (_name, body) => {
     for (const engine of ENGINES) {
       const r = await run(body, engine);
       const about = Object.entries(claims(r)).filter(([n]) => /lit$/.test(n)).map(([, c]) => c);
       expect(about, engine).toEqual([VOID]);
+      expect(r.exitCode, engine).toBe(2);
+    }
+  });
+
+  it('in a requirement that a part satisfies: it is asked of that part, and neither of its two values is read', async () => {
+    for (const engine of ENGINES) {
+      const r = await run(`${boat('12.0', '10.0')} ${ASK} satisfy lit by slow;`, engine);
+      expect(Object.entries(claims(r)).filter(([n]) => /\blit\b/.test(n)), engine).toEqual([['lit in slow', 'inconclusive not-evaluable']]);
+      expect(r.results.find((x) => / in P::slow$/.test(x.clause.qualifiedName))!.detail, engine).toContain('the model states both values and neither is read');
       expect(r.exitCode, engine).toBe(2);
     }
   });
