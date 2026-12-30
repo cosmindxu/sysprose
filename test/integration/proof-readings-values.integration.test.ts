@@ -80,7 +80,7 @@ describe('a value released', () => {
   const RELEASED: [string, string, string, string][] = [
     ['of a special, asked of any', `${H} part def H2 :> H { assert constraint { x >= 1.0 } } ${r(': H')}`, 'P::H::x', 'design-admitted'],
     ['of a special, asked of it', `${H} part def H2 :> H { assert constraint { x >= 1.0 } } ${r(': H2')}`, 'P::H::x', 'proved'],
-    ['of a part, asked of any', `${H} part h : H { assert constraint { x >= 1.0 } } ${r(': H')}`, 'P::H::x', 'design-admitted'],
+    ['of a part, asked of any', `${H} part h : H { assert constraint { x >= 1.0 } } ${r(': H')}`, 'P::H::x', 'design-admitted, and of h proved'],
     ['of a part, asked of it', `${H} part h : H { assert constraint { x >= 1.0 } } ${r('= h')}`, 'P::H::x', 'proved'],
     ['of a part, asked of another', `${H} part h : H { assert constraint { x >= 1.0 } } part k : H; ${r('= k')}`, 'P::H::x', 'design-admitted'],
     ['of one of two parts, asked of the other', `${H} ${TWO} ${r(': S', 's.b.x >= 0.5')}`, 'P::H::x', 'design-admitted'],
@@ -98,7 +98,7 @@ describe('a value released', () => {
     return texts.map((t) => results.filter((x) => t.owns(x.requirement?.qualifiedName)));
   });
   it.each(RELEASED)('%s', async (_, body, free, want) => {
-    expect((await released(`${body} // ${free}`)).map((x) => x.claim)).toEqual([want]);
+    expect((await released(`${body} // ${free}`)).map((x) => x.claim).join(', and of h ')).toBe(want);
   }, 60_000);
 
   it('bounds each instance by what is said of it', async () => {

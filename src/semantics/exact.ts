@@ -635,6 +635,8 @@ function arithmetic(
   // A remainder of rounded operands may be a whole divisor off ({@link remainderOf}): the exact one is taken where there is one.
   const value = f === remainderOf && e !== undefined ? rationalValue(e) : f(a, b);
   if (!Number.isFinite(value)) return UNKNOWN;
+  // A product or a quotient too small to be kept is no zero.
+  if (value === 0 && a !== 0 && b !== 0 && e === undefined && g !== addRationals && g !== subtractRationals && g !== remainderRational) return UNKNOWN;
   return e ? { value, exact: e } : { value, error: errorAfter(op, a, b, value, l.error, r.error) };
 }
 

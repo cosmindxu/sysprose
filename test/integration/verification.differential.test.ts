@@ -62,6 +62,7 @@ import {
   verifyModel,
   type ObligationVerdict,
 } from '@api/index';
+import { ModelApi } from '@api/sdk';
 import {
   checkConstraints,
   checksByRow,
@@ -1120,7 +1121,7 @@ async function verifyOne(
 ): Promise<{ by: (expression: string) => ObligationVerdict; exitCode: number }> {
   const m = await contextModel(text, 'case');
   const report = await verifyModel(m, { sourceText: text, ...opts });
-  const rows = new Map(report.results.map((r) => [r.expression.replace(/\s+/g, ' ').trim(), r]));
+  const rows = new Map(report.results.map((r) => [(r.written ?? r.expression).replace(/\s+/g, ' ').trim(), r]));
   return {
     by: (expression) => {
       const row = rows.get(expression);
@@ -2327,9 +2328,9 @@ describe('0.1 + 0.2 is 0.3 over plain numbers, on every command', () => {
 });
 
 /*
- * A NUMERAL WRITTEN PAST 15 SIGNIFICANT DIGITS IS THE DOUBLE IT PARSES TO, on
- * every SMT command: the double does not determine the decimal written there,
- * and it is the number every binary64 surface holds. Read as the shorter
+ * A NUMERAL WRITTEN PAST 15 SIGNIFICANT DIGITS IS THE NUMBER WRITTEN, on every
+ * command: a Real of the language has no 64 bits. It was once read as the
+ * double it parses to, which PROVED `0.1 + 0.2 >= 0.30000000000000001`. Read as the shorter
  * decimal that double prints as (`0.29999999999999999` as three tenths), it
  * was neither, and beside decimals it PROVED `0.1 + 0.2 <= 0.29999999999999999`,
  * proved `f + 0.2 <= 0.3` at `f = 0.10000000000000001`, called `f + 0.2 > 0.3`
@@ -2338,7 +2339,7 @@ describe('0.1 + 0.2 is 0.3 over plain numbers, on every command', () => {
  * `[unit]` literal read its text, so `m == 0.30000000000000001 [kg]` was
  * inconsistent with the very value that states it.
  */
-describe('a numeral past 15 significant digits is its double, on every command', () => {
+describe('a numeral past 15 significant digits is the number written, on every command', () => {
   const plain = (pkg: string, attrs: string, goal: string) => `package ${pkg} {
     part def P { ${attrs} }
     part p : P;
@@ -2351,8 +2352,8 @@ describe('a numeral past 15 significant digits is its double, on every command',
     [`${F} = 0.1;`, 'p.f + 0.2 <= 0.29999999999999999', 'refuted', 1, 'inconsistent'],
     [`${F} = 0.10000000000000001;`, 'p.f + 0.2 <= 0.3', 'refuted', 1, 'inconsistent'],
     [`${F} = 0.10000000000000001;`, 'p.f + 0.2 > 0.3', 'proved', 0, 'consistent'],
-    // 0.30000000000000001 parses to 0.299999999999999988897…, below three tenths.
-    [`${F} = 0.1;`, 'p.f + 0.2 >= 0.30000000000000001', 'proved', 0, 'consistent'],
+    // Three tenths are less, though the double of 0.30000000000000001 is not above that of 0.3.
+    [`${F} = 0.1;`, 'p.f + 0.2 >= 0.30000000000000001', 'refuted', 1, 'inconsistent'],
     [M, 'p.m == 0.30000000000000001 [kg]', 'proved', 0, 'consistent'],
     [M, 'p.m != 0.30000000000000001 [kg]', 'refuted', 1, 'inconsistent'],
   ];
@@ -2363,7 +2364,7 @@ describe('a numeral past 15 significant digits is its double, on every command',
       const row = r.by(goal);
       expect([row.claim, r.exitCode], `${goal}: ${row.detail}`).toEqual([claim, exitCode]);
       const model = await contextModel(text, `LD${i}`);
-      const check = checkConstraints(model).find((c) => c.expression.replace(/\s+/g, ' ').trim() === goal);
+      const check = new ModelApi(model).checkConstraints().find((c) => (c.written ?? c.expression).replace(/\s+/g, ' ').trim() === goal);
       if (claim === 'proved') expect(check?.result, goal).toBe('satisfied');
       if (claim === 'refuted') expect(check?.result, goal).toBe('violated');
       const c = await consistencyReport(model, { withValues: true, sourceText: text });
@@ -5584,7 +5585,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'CI1::P::c': ['T/T/T/T', 'T'],
       'CI1::P::c in CI1::P2': ['F/F/F/F', 'F'],
-      // Q2's p is a P2 and nothing in Q changes what c reads of one: the row of P2 is its row.
+      // Asked in Q, whose binding gives p's extra the 0.0 of X, and in Q2, where p is a P2: 1.0 + 9.5.
+      'CI1::P::c in CI1::Q::p': ['-/T/-/?', 'T'],
+      'CI1::P::c in CI1::Q2::p': ['-/F/-/F', 'F'],
       'CI1::topF': ['F/F/F/F', 'F'],
     }),
     'CI2-clash-onegroup': probe(`package CI2 {
@@ -6686,8 +6689,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     // known by gives the two rows above (the file keeps `:>> M` on Q's M beside `M2`, which Save writes as `:>> M`).
     // Renamed AWAY from it (`Z`), written by hand, the join is gone and `:>> M` is R's M2 again (vM25 T, vM22 F). The
     // editor keeps the redefinition on Q's M it had, and Save writes that feature by its path: the `-q` rows read as
-    // the page does after the rename (vM25 F, vM22 T), a redefinition of Q's M named in full, which the rule takes as
-    // written. The page and the file agree either way.
+    // the page does after the rename, a redefinition of Q's M named in full. R's M2 redefines that M as well, so in v the
+    // two are one feature, with 5.0 and the default 2.0: verify decides neither. The page and the file agree either way.
     'redef-target-renamed-away': probe(`package RA {
         part def Q { attribute M default = 1.0; }
         part def R :> Q { attribute M2 redefines M default = 2.0; }
@@ -6725,8 +6728,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { v.M2 == 5.0 }
         constraint vM22 { v.M2 == 2.0 }
       }`, {
-      'RAQ::vM22': ['T/T/T/T', 'T'],
-      'RAQ::vM25': ['F/F/F/F', 'F'],
+      'RAQ::vM22': ['T/?/T/?', null],
+      'RAQ::vM25': ['F/?/F/?', null],
       'RAQ::vM5': ['T/T/T/T', 'T'],
       'RAQ::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -6739,8 +6742,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint vM25 { 5.0 == v.M2 }
         constraint vM22 { 2.0 == v.M2 }
       }`, {
-      'RAQR::vM22': ['T/T/T/T', 'T'],
-      'RAQR::vM25': ['F/F/F/F', 'F'],
+      'RAQR::vM22': ['T/?/T/?', null],
+      'RAQR::vM25': ['F/?/F/?', null],
       'RAQR::vM5': ['T/T/T/T', 'T'],
       'RAQR::vZ9': ['T/T/T/T', 'T'],
     }),
@@ -7689,6 +7692,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'H2P0::P::c': ['T/T/T/T', 'T'],
       'H2P0::P::c in H2P0::Q::p': ['?/?/?/?', 'T'],
+      'H2P0::P::c in H2P0::q::p': ['-/?/-/?', 'F'],
     }),
     h2c0: probe(`package H2C0 {
         part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
@@ -7984,6 +7988,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top { q1.p.x <= 10.0 }
       }`, {
       'S4::P::c': ['?/?/?/?', '?'],
+      'S4::P::c in S4::Q::p': ['-/-/-/T', 'T'],
+      'S4::P::c in S4::q1::p': ['-/-/-/?', 'F'],
       'S4::Q::tie': ['?/-/T/-', null],
       'S4::Q::tie in S4::q1': ['?/-/?/-', null],
       'S4::top': ['?/?/F/?', 'F'],
@@ -7998,6 +8004,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part q1 : Q { attribute :>> L = 50.0; }
       }`, {
       'S5::P::c': ['?/?/?/?', '?'],
+      'S5::P::c in S5::Q::p': ['-/-/-/T', 'T'],
+      'S5::P::c in S5::q1::p': ['-/-/-/?', 'F'],
       'S5::Q::tie': ['?/-/T/-', null],
       'S5::Q::tie in S5::q1': ['?/-/?/-', null],
     }),
@@ -9110,7 +9118,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     }),
     // The pair on the two ends of P's binding met in a usage (contradictory-models S3's c6-use): p's L and K read
     // nothing, and p2's, which only P's equation defines, read it — T, and F with the two exchanged, on the check
-    // (contradicted-pair-meet; they read ? in every instance before) and the literal engine (literal-reach).
+    // (contradicted-pair-meet; they read ? in every instance before). verify decides neither: what it would rest on holds
+    // p's `K` too, by the symbol of every P (rule A3 of the account).
     ...exchanged('cv-bnd-use', (x, y) => `package BU {
         part def P { attribute L : ScalarValues::Real; attribute K : ScalarValues::Real; bind L = K; assert constraint cl { L == ${x} } }
         part p : P { assert constraint ck { K == ${y} } }
@@ -9127,11 +9136,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'BU::p::ck': ['?/-/?/-', null],
       'BU::k50': ['?/?/?/X', null],
       'BU::t50': ['?/?/?/X', null],
-      'BU::u50': ['T/T/?/X', 'T'],
-      'BU::v50': ['T/T/?/X', 'T'],
+      'BU::u50': ['T/?/?/?', 'T'],
+      'BU::v50': ['T/?/?/?', 'T'],
     }, {
-      'BU::u50': ['F/F/?/X', 'F'],
-      'BU::v50': ['F/F/?/X', 'F'],
+      'BU::u50': ['F/?/?/?', 'F'],
+      'BU::v50': ['F/?/?/?', 'F'],
     }),
     // An equation written in a usage (or a specialising definition, or a part nested in another definition) defines
     // a feature of the definition in that context's instances only (265's c6, closing-readings P-pin): a's `L == 50.0`
@@ -9355,6 +9364,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part def P { attribute load : ScalarValues::Real; constraint ck { load == 50.0 } }
       }`, {
       'X8::P::ck': ['?/?/t/?', '?'],
+      'X8::P::ck in X8::Q::p': ['-/?/-/?', '?'],
       'X8::P::ck in X8::Q2::p': ['-/T/-/T', 'T'],
       'X8::P::ck in X8::Q2::«PartUsage»': ['T/-/T/-', 'T'],
       'X8::Q2::«PartUsage»::a2': ['T/-/T/-', 'T'],
@@ -9805,6 +9815,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part p2 : P;
       }`, {
       'X3::P::c': ['T/T/T/T', 'T'],
+      'X3::P::c in X3::Q::p': ['-/?/-/T', 'T'],
+      'X3::P::c in X3::p2': ['-/-/-/T', 'T'],
       'X3::Q::a': ['T/-/T/-', 'T'],
     }),
     'stand-x3f': probe(`package X3F {
@@ -10642,7 +10654,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint t2 { q2.p.x <= 3.5 }
       }`, {
       'RBL4::P::c': ['?/?/?/X', null],
-      'RBL4::P::c in RBL4::Q::p': ['F/X/F/X', 'F'],
+      'RBL4::P::c in RBL4::Q::p': ['F/?/F/?', 'F'],
       'RBL4::P::c in RBL4::q1::p': ['-/?/-/X', null],
       'RBL4::P::c in RBL4::q1::«PartUsage»': ['?/-/?/-', null],
       'RBL4::Q::«BindingConnectorAsUsage» in RBL4::q1#bind': ['F/-/F/-', 'F'],
@@ -11512,6 +11524,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'P5G::P::c': ['T/T/T/T', 'T'],
       'P5G::P::c in P5G::Q::p': ['?/?/?/?', '?'],
+      'P5G::P::c in P5G::q1::p': ['-/?/-/?', '?'],
       'P5G::Q::ldef': ['?/-/?/-', null],
       'P5G::Q::ldef in P5G::q1': ['?/-/?/-', null],
     }),
@@ -13199,6 +13212,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top2 { q.p.w <= 10.0 }
       }`, {
       'A5::P::c': ['T/T/T/T', 'T'],
+      'A5::P::c in A5::Q::p': ['-/T/-/T', 'T'],
       'A5::P::c in A5::other': ['?/?/?/?', 'T'],
       'A5::P::c in A5::q::p': ['-/?/-/?', 'T'],
       'A5::P::c in A5::q::«PartUsage»': ['?/-/?/-', 'T'],
@@ -13217,6 +13231,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top2 { q.p.x <= 10.0 }
       }`, {
       'J3::P::c': ['T/X/T/X', 'T'],
+      'J3::P::c in J3::Q::p': ['-/X/-/-', null],
       'J3::P::c in J3::other': ['F/F/F/X', 'F'],
       'J3::Q::tie': ['F/-/F/-', null],
       'J3::Q::tie in J3::q': ['F/-/F/-', null],
@@ -13267,6 +13282,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'X17NB::P::c': ['T/T/T/T', 'T'],
       'X17NB::P::c in X17NB::Q::p': ['?/?/?/?', 'T'],
+      'X17NB::P::c in X17NB::q2::p': ['-/?/-/?', 'F'],
     }),
     // The same shapes read through a value or a binding (the review of per-instance-rest S1): each was T on all
     // four surfaces where w breaks the relation. A requirement that reads its satisfier through a feature of its
@@ -13924,7 +13940,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part p50 : T0 { attribute :>> load = 50.0; }
         satisfy R by p50;
       }`, {
-      'SA3S::R::«ConstraintUsage»': ['?/?/?/?', 'F'],
+      'SA3S::R::«ConstraintUsage»': ['?/-/?/-', 'F'],
+      'SA3S::R::«ConstraintUsage» in SA3S::p50': ['-/?/-/?', 'F'],
     }),
     // Two such `satisfy`s in a package (RE3): listing the subsetting usages asks each, and the second asks the
     // listing again, which refuses it and lists that `satisfy` (the re-entry guard). R's own row abstains; its ref is
@@ -13937,7 +13954,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         satisfy R by p50;
         satisfy R by p1;
       }`, {
-      'RE3::R::«ConstraintUsage»': ['?/?/?/?', 'F'],
+      'RE3::R::«ConstraintUsage»': ['?/-/?/-', 'F'],
+      'RE3::R::«ConstraintUsage» in RE3::p50': ['-/?/-/?', 'F'],
     }),
     // A `satisfy`, or a subject's value, written in a package and read through p2 (the review of subsetting-pass S1):
     // a package is one instance, so neither was asked. Both filed no row of their own, RF's own row (T) stood for
@@ -14186,6 +14204,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
             'TC3::T1::tc': [own === 'T' ? 'T/T/T/T' : 'F/F/F/F', own],
             'TC3::T1::tc in TC3::W::p2': ['?/?/?/?', ref],
+            'TC3::T1::tc in TC3::w::p2': ['-/?/-/?', ref],
           }),
         ],
         [
@@ -19099,6 +19118,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
     // passed over its violation. A scope held for a copy over a diamond of overrides (defs, a definition holds it), for
     // twins in a usage (own), and for twins beside a value over a `default` (twins-default). Each instance is F by hand
     // (load = 50 or 60 > 10).
+    // In defs, S has L = 50 and 60, and its binding ties L to P's load: the literal engine reads neither, as the SMT engine.
     'withheld-instance-defs': probe(`package WID {
         part def P { attribute load default = 1.0; attribute m2 = 10.0 - load; constraint c { m2 >= 0.0 } }
         part def Q { attribute L; part p : P; }
@@ -19107,10 +19127,10 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
         part def S :> Q2, Q3 { bind p.load = L; }
         part s : S;
       }`, {
-      'WID::P::c': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q::p': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q2::p': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q3::p': ['T/T/T/X', 'T'],
+      'WID::P::c': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q::p': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q2::p': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q3::p': ['T/X/T/X', 'T'],
       'WID::P::c in WID::S::p': ['?/?/?/?', 'F'],
       'WID::P::c in WID::s::p': ['?/?/?/?', 'F'],
       'WID::Q3::«AttributeUsage» in WID::S#clash': ['F/-/F/-', 'F'],
@@ -19429,8 +19449,8 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
     // r16, the genericity-audit context order, YIELDS TO HD2 CONDITIONALLY (2026-11-15): the per-instance satisfy row
     // cannot be read on all four surfaces, so the satisfy path is untouched and these are the rows it leaves, pinned as
     // single probes (NOT in STAND_ALIKE: the twins differ by member order, which is exactly what cannot be read).
-    // default twin (`load default = 1.0`), file order: R's row decides in r and abstains on p's; reversed, the deciding
-    // row is filed under «Satisfy» while R in r abstains.
+    // default twin (`load default = 1.0`): R is refuted of p and in r, in either order (10.0 - 50.0); the one the check has no
+    // row of reads what the other does.
     'a5-hd2-r16-dflt': probe(`package R16 {
   part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
   part p : P { attribute :>> load = 50.0; }
@@ -19439,7 +19459,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   satisfy R by p;
 }`, {
       'R16::R::«ConstraintUsage»': ['T/-/T/-', 'T'],
-      'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/?', '?'],
+      'R16::R::«ConstraintUsage» in R16::p': ['-/F/-/F', 'F'],
       'R16::R::«ConstraintUsage» in R16::r': ['F/F/F/F', 'F'],
     }),
     'a5-hd2-r16-dflt-rev': probe(`package R16 {
@@ -19452,10 +19472,11 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
       'R16::R::«ConstraintUsage»': ['T/-/T/-', 'T'],
       'R16::R::«ConstraintUsage» in R16::«Satisfy»': ['F/-/F/-', 'F'],
       'R16::R::«ConstraintUsage» in R16::p': ['-/F/-/F', 'F'],
-      'R16::R::«ConstraintUsage» in R16::r': ['-/?/-/?', null],
+      'R16::R::«ConstraintUsage» in R16::r': ['-/F/-/F', 'F'],
     }),
     // no-default twin (`load = 1.0`): its contradiction and SMT X land on the satisfy's row in one order and on r's in
     // the other, so no ref is pinned on the rows the two orders disagree over.
+    // P says load = 1.0 and p says 50.0: the literal engine judges nothing that reads it.
     'a5-hd2-r16': probe(`package R16 {
   part def P { attribute load : ScalarValues::Real = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
   part p : P { attribute :>> load = 50.0; }
@@ -20421,7 +20442,7 @@ assert constraint t0 { x - x == 0.0 }
           'P’s asserted `x == 3.0` against q’s plain `L = 4.0`, bound to q’s p’s x: the contradiction of decision 1, as RBL2; no surface decides a row over q’s p; P’s own x and q2’s p’s, which nothing binds, are P’s 3, true there on the check and the numeric surface (the literal engine reports the axioms inconsistent on P’s own c too, which stands for q’s p, D1: the binding the check reports violated joins the x they share a symbol with; q2’s top2, read where no axiom carries that contradiction, it reads at P’s 3, literal-reach)',
         ] as const,
     ),
-    ...['RBL4::t2', 'RBL4::P::c in RBL4::Q::p'].map(
+    ...['RBL4::t2'].map(
       (row) =>
         [
           `h5-rbl4 | ${row}`,
@@ -21102,7 +21123,7 @@ assert constraint t0 { x - x == 0.0 }
     ),
     // contradicted-pair-meet: two asserted equations that meet in a usage give its feature two values there alone, so
     // another instance of the type reads the one that holds in it.
-    ...['q5-f1-ab | Q5F1::u50', 'q5-f1-ba | Q5F1::u50', 'q5-def-rows-ab | DR::u50', 'q5-def-rows-ba | DR::u50', 'cv-bnd-use-ab | BU::u50', 'cv-bnd-use-ab | BU::v50', 'cv-bnd-use-ba | BU::u50', 'cv-bnd-use-ba | BU::v50'].map(
+    ...['q5-f1-ab | Q5F1::u50', 'q5-f1-ba | Q5F1::u50', 'q5-def-rows-ab | DR::u50', 'q5-def-rows-ba | DR::u50'].map(
       (key) =>
         [
           key,

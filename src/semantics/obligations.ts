@@ -66,7 +66,7 @@
  * arguments.
  */
 
-import { type ElementId, type ElementRecord, type Model, isDefinition, isRequirement, isUsage } from '@core/index';
+import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isRequirement, isUsage } from '@core/index';
 import { isBindingEdge } from './connectors';
 import {
   cacheReadings,
@@ -134,6 +134,7 @@ import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, s
 import { isConstraint } from './constraint-generals';
 import { standInsFor } from './other-values';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { takenForAnother, type TakenForAnother } from './requirement-clauses';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import type { ConstraintCheck } from './evaluate-model';
@@ -330,6 +331,42 @@ export interface Obligation {
   };
 }
 
+/** What is said of requirements taken in for a subject of their own: they are not judged for it, and nobody may read that they are. */
+const notForThat = (taken: readonly TakenForAnother[]): string =>
+  taken.map((t) => `it takes in \`${t.name}\` for \`${t.subject}\`, and this tool judges \`${t.name}\` where it is written alone, not for \`${t.subject}\``).join('; ');
+
+/** Is `o` the row of a clause that is not read where it stands ({@link unreadClauses})? */
+const isUnread = (o: Obligation): boolean => o.node === null && o.encodable !== true && o.encodable.reason === 'unread-definition';
+
+/** One row for each requirement taken in for another subject by one that says something itself: that part of it is not judged. */
+function takenForAnotherRows(model: Model, contracts: readonly Contract[], out: readonly Obligation[], inScope: (el: ElementRecord) => boolean): Obligation[] {
+  const seen = new Set(out.filter((o) => !isUnread(o)).map((o) => o.instance?.baseId));
+  return takenForAnother(model).flatMap((taken): Obligation[] => {
+    const contract = contracts.find((c) => c.id === taken.by.id);
+    if (taken.own || contract === undefined || seen.has(taken.clause.id) || !inScope(taken.clause)) return [];
+    return [{
+      requirement: contractRef(contract),
+      shortId: contract.shortId,
+      subject: contract.subject,
+      role: taken.clause.attrs.requirementRole === 'assume' ? 'premise' : 'obligation',
+      source: 'none',
+      element: ref(model, taken.clause),
+      expression: taken.name,
+      node: null,
+      vars: [],
+      sortPerVar: {},
+      scaled: false,
+      encodable: { reason: 'unread-definition', detail: notForThat([taken]) },
+      nonlinear: false,
+      verifiedBy: contract.verifiedBy,
+      method: methodOf(model, contract.id),
+      evidence: [],
+      status: statusOf({ reason: 'unread-definition', detail: '' }),
+      ...claimed(model, contract),
+    }];
+  });
+}
+
 /**
  * Why a requirement that states no `require` or `assume` clause has nothing to encode.
  *
@@ -368,6 +405,8 @@ function noFormalClauseDetail(model: Model, requirementId: ElementId, axioms: re
     const named = own.flatMap((id) => model.children(id)).filter((c) => (c.attrs.requirementRole === 'require' || c.attrs.requirementRole === 'assume') && c.attrs.expression === undefined);
     const names = [...new Set(named.map((c) => effectiveNameOf(model, c)).filter((n): n is string => n !== undefined))];
     if (names.length > 0) {
+      const others = takenForAnother(model).filter((t) => !t.own && owners.has(t.by.id));
+      if (others.length > 0) return `the requirement writes no formula of its own: ${notForThat(others)}, so there is nothing to encode here`;
       return `the requirement writes no formula of its own: it takes in ${names.map((n) => `\`${n}\``).join(', ')}, and what ${names.length === 1 ? 'that states' : 'those state'} is judged where it is written, so there is nothing to encode here`;
     }
     const text = own.some((id) => (typeof model.get(id)?.attrs.text === 'string' && model.get(id)!.attrs.text !== '') || model.children(id).some((c) => c.eClass === 'Documentation' || c.eClass === 'TextualRepresentation'));
@@ -770,6 +809,11 @@ function statusOf(encodable: Encodable): ObligationStatus {
  * measure.
  */
 export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefused = false): Obligation[] {
+  return drain(obligationsSteps(model, opts, unrefused));
+}
+
+/** The same in steps, for a page that goes on meanwhile. */
+export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, unrefused = false): Steps<Obligation[]> {
   const inScope = scopeFilter(model, opts.scopeId);
   const memo: DerivationMemo = new Map();
   // A relation read for several instances is kept from its second read on, and copied per instance.
@@ -791,6 +835,9 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   }
   const goalBudget = { left: opts.maxInstanceGoals ?? MAX_INSTANCE_GOALS, max: opts.maxInstanceGoals ?? MAX_INSTANCE_GOALS };
 
+  // A step is of so many: each alone is far below what a page notices.
+  let done = 0;
+  const isDue = (): boolean => (done = (done + 1) % 16) === 0;
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (!RELATION_KINDS.has(el.eClass)) continue;
@@ -799,6 +846,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     // readings have to agree with `contractsOf`, which drops the whole
     // requirement.
     if (isNonNormativeStatement(model, el.id) || underNonNormativeStatement(model, el)) continue;
+    if (isDue()) yield;
     const raw = el.attrs.expression;
     if (typeof raw !== 'string' || raw.trim() === '') {
       // Its body is written elsewhere, and this model is no reading that has it put in: an assert is then an axiom this
@@ -930,6 +978,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
 
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
+    if (isDue()) yield;
     const row = featureValueAxiom(model, el, memo);
     if (row) out.push(row);
     out.push(...bindingRows(model, el, memo));
@@ -938,32 +987,46 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   // included — reads the value it redefines in its own context.
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || !inScope(el)) continue;
+    if (isDue()) yield;
     const row = redefinedValueAxiom(model, el, memo);
     if (row) out.push(row);
   }
+  yield;
   out.push(...clashRows(model, memo, inScope));
+  yield;
 
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (!isBindingEdge(el)) continue;
+    if (isDue()) yield;
     const row = bindAxiom(model, el, memo);
     if (row) out.push(row);
     out.push(...bindingInstanceRows(model, el, memo));
   }
+  yield;
   out.push(...wholeRequirementRows(model, out, read, byId, memo, inScope));
+  yield;
   // What is asked of an instance may be asked of another in turn, by what holds there.
+  yield;
   let held = instanceRelationRows(model, out, memo, opts.whole ?? []);
+  yield;
   const placeBudget = { left: opts.places === true ? goalBudget.max : -1, max: goalBudget.max };
   for (;;) {
+    yield;
     const more = rowsElsewhere(model, out, held, read, byId, memo, placeBudget);
     if (more.length === 0) break;
     out = besideTheirOwn(out, more);
     held = instanceRelationRows(model, out, memo, opts.whole ?? []);
   }
   out.push(...held);
+  // It says for whom the clause is not judged, which the row of a clause not read does not: one of them stands.
+  const forAnother = new Map(takenForAnotherRows(model, contracts.filter((c) => withClause.has(c.id)), out, inScope).map((o) => [o.element.id, o]));
+  out = out.filter((o) => !(isUnread(o) && o.instance !== undefined && forAnother.get(o.instance.baseId)?.requirement?.id === o.instance.contextId));
+  out.push(...forAnother.values());
   out = withoutUnreadParameters(model, out, opts.measured === undefined ? [] : [opts.measured]);
 
   for (const contract of contracts) {
+    if (isDue()) yield;
     if (withClause.has(contract.id)) continue;
     // A usage whose DEFINITION carries the clauses has a body; it simply does
     // not own it. Filing it as `no-formal-clause` would say something false
@@ -1004,6 +1067,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   // this tool, not a defect in the relation (`unread-binding`). Axioms stay
   // facts.
   for (const o of out) {
+    if (isDue()) yield;
     if (o.role === 'axiom' || o.encodable !== true) continue;
     const equated = equatedPartsRefusal(model, o.instance?.baseId ?? o.element.id, o.expression, o.instance);
     if (equated === undefined) continue;
@@ -1012,6 +1076,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   }
   // But for what is asserted over an end or a reference: nothing that reads the other end is refused for the part this one stands for.
   for (const o of out) {
+    if (isDue()) yield;
     if (o.role !== 'axiom' || o.encodable !== true || o.instance === undefined || o.instance.text !== undefined) continue;
     const beside = besideRefusal(model, o);
     const usage = beside === undefined ? model.get(o.instance.contextId) : undefined;
@@ -1024,6 +1089,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   // would limit nothing in the parts, nor what the constraints say. So would a value that is a constraint, `ok = levelOk`, and what is
   // required so: a design is found beside it that has none of it.
   for (const o of out) {
+    if (isDue()) yield;
     if (o.encodable !== true) continue;
     const isValue = o.source === 'feature-value' || o.source === 'bind';
     if (isValue && !o.vars.some((v) => v.featureId !== o.element.id && isConstraintUsage(model, v.featureId))) continue;
@@ -1033,7 +1099,9 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     o.encodable = refused;
     o.status = statusOf(o.encodable);
   }
+  yield;
   tellWhatIsUnread(model, out, opts.scopeId === undefined);
+  yield;
   // The meeting facts come from the whole model: a scoped worklist sees only its own axiom rows, and would carry a
   // bound the whole-model verify refuses as meeting a partner outside the scope.
   if (!unrefused) {
@@ -2317,7 +2385,9 @@ function rowsElsewhere(
   const relationOf = (c: ReadClause): FiledRelation | undefined => (c.said.within === c.el.ownerId ? relationOfClause(c, read, contracts) : undefined);
   for (const { row, context, path } of asked) {
     if (row.requirement !== null) {
-      const clauses = definitions.clausesAt(context.id).flatMap((c) => relationOf(c) ?? []).map((f) => ({ f, rows: rowsOfRelation(model, f, memo, [context]) }));
+      // What the requirement says itself has its row where it is written.
+      const isItsOwn = (f: FiledRelation): boolean => f.el.ownerId === context.id && (f.clause?.said.through.length ?? 0) === 0 && filed.has(f.el.id);
+      const clauses = definitions.clausesAt(context.id).flatMap((c) => relationOf(c) ?? []).filter((f) => !isItsOwn(f)).map((f) => ({ f, rows: rowsOfRelation(model, f, memo, [context]) }));
       for (const c of clauses) for (const r of c.rows) add(r, asIn(c.f, context));
       for (const r of inheritedPremises(model, clauses.flatMap((c) => c.rows), relationOf, memo)) add(r);
       continue;
@@ -3301,6 +3371,7 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     }
     hold(definitions.instanceNameOf(id), id);
   }
+  const again: ReadValue[] = [];
   while ((pending.length > 0 || owned.length > 0) && budget > 0) {
     // A usage whose own feature a row reads by its own symbol (`r2.q.p.load`
     // over r2's q's p's `:>> load = 3.0`; p4's `:>> load = 7.0 [kg]`): the
@@ -3329,6 +3400,13 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     const context = model.get(reader);
     const target = model.get(v.featureId);
     if (!context || !target) continue;
+    // Two types that refer to each other are in one another without end: an instance that is reached through a usage it has
+    // passed is not read again, and what reads it is not known.
+    const way = [...(definitions.framesAbove(path) ?? enclosing), { instance: path, reader }];
+    if (new Map(way.map((e) => [e.instance, e.reader])).size !== new Set(way.map((e) => e.reader)).size) {
+      again.push(v);
+      continue;
+    }
     const valueKey = `value ${v.qualifiedName}`;
     if (!done.has(valueKey)) {
       done.add(valueKey);
@@ -3347,6 +3425,7 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     hold(path, reader);
   }
   const unfiled = beyond.filter((b) => !done.has(b.key));
+  pending.push(...again);
   if (pending.length > 0 || owned.length > 0 || unfiled.length > 0) {
     // The budget ran out: every row that reads an instance left unread — or an
     // own feature of a usage whose bindings were not filed — is refused. So is
@@ -3628,8 +3707,9 @@ function instanceBindRow(
   } else {
     const own = left ?? right;
     const one = carriedEnd(model, (left === undefined ? el.source : el.target)?.[0], null);
-    // A feature of the package, or of a part in one, is one thing: the binding as it is written says it already.
-    if (own === undefined || one === undefined || (!byType && !isInDefinition(model, one))) return undefined;
+    // A feature of the package, or of a part in one, is one thing: the binding as it is written says it already. And one an edit left
+    // without a name is none of a type: no name reaches it, and no text says such a binding.
+    if (own === undefined || one === undefined || (!byType && (!isInDefinition(model, one) || effectiveNameOf(model, model.require(one)) === undefined))) return undefined;
     const spelled = spelledIn(definitions, context.id, own);
     const id = definitions.scope(context.id, 'all').get(spelled);
     if (id === undefined) return undefined;

@@ -57,7 +57,8 @@ describe('a call by position', () => {
   it.each(['3.0', '3 [kg]', '-3', 'true', '"a"', '0.12345678901234567890'])('a call whose result is %s gives the feature what the literal gives it', async (literal) => {
     const [called, written] = await Promise.all(['K()', literal].map((v) => modelOf(`calc def K { return r = ${literal}; } attribute k = ${v};`)));
     const { line: _a, ...got } = named(pathValuesNested(called!), 'k').attrs as Record<string, unknown>;
-    const { line: _b, ...want } = named(written!, 'k').attrs as Record<string, unknown>;
+    // A number the author wrote there is kept beside its value, for a budget; a call has none.
+    const { line: _b, numberWritten: _n, ...want } = named(pathValuesNested(written!), 'k').attrs as Record<string, unknown>;
     expect(got).toEqual(want);
   });
 });

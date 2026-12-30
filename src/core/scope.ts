@@ -38,7 +38,7 @@
 
 import type { ElementId, ElementRecord } from './metamodel';
 import { isRelationship } from './metamodel';
-import { globalName } from './names';
+import { globalName, qualifiedSegments } from './names';
 import type { Model } from './model';
 
 /** Does this element answer to `name`, by declared name or short name? */
@@ -178,7 +178,7 @@ export function findLibraryType(model: Model, name: string): ElementRecord | und
   //    doc comment). Backed by a per-revision index so this is O(1) instead of
   //    an O(n) scan over the full ~38k-element library on every unresolved
   //    reference.
-  if (global !== undefined || query.includes('::')) return undefined;
+  if (global !== undefined || query.includes('::')) return undefined; // a quoted name with `::` is none of the library's
   return libraryNameIndex(model).get(query);
 }
 
@@ -191,10 +191,7 @@ export function findLibraryType(model: Model, name: string): ElementRecord | und
  * path and the walk cannot back out of it (see the doc comment above).
  */
 function resolveLibraryPath(model: Model, query: string): ElementRecord | undefined {
-  const segs = query
-    .split('::')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const segs = qualifiedSegments(query);
   if (segs.length === 0) return undefined;
   let candidates = model.roots().filter((r) => r.attrs.isLibrary === true);
   let found: ElementRecord | undefined;

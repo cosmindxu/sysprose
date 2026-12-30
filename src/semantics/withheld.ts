@@ -3,11 +3,12 @@
  * something that has another value there, a part that is another one as well or a port of a special, the word would be of the wrong
  * number. The account of the worklist finds these ({@link ./account}, rule A3); `verify` leaves them undecided, and so does a check.
  * And where a flow carries a value to one that is read, a word may be right before it does and wrong after ({@link ./value-flows}).
+ * Where a relation is asked in a place for what is said there alone (rule A2), and no value of it is worked out there, one line says so.
  */
-import { drain, type Model, type Steps } from '@core/index';
+import { drain, type ElementId, type Model, type Steps } from '@core/index';
 import { misreadSteps } from './account';
 import { checkConstraintsSteps, checkRowId, checksByRow, type ConstraintCheck } from './evaluate-model';
-import { obligationsOf, type Obligation } from './obligations';
+import { obligationsOf, obligationsSteps, type Obligation } from './obligations';
 import { flowSentence, flowsAsEqualities } from './value-flows';
 
 type Reading = NonNullable<ConstraintCheck['instances']>[number];
@@ -32,13 +33,13 @@ export function* withheldChecksSteps(model: Model, checks: ConstraintCheck[]): S
 
 function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
   yield;
-  const rows = obligationsOf(model, {}, true);
+  const rows = yield* obligationsSteps(model, { places: true }, true);
   yield;
   const why = yield* misreadSteps(model, rows, true);
   yield;
   const its = why.size === 0 ? checks : left(model, checks, (c) => why.get(c.id), (c, i) => why.get(checkRowId(c, i)) ?? (i.elementId === undefined ? undefined : why.get(`${c.id}@${i.elementId}`)));
   const equal = flowsAsEqualities(model);
-  if (equal === undefined) return its;
+  if (equal === undefined) return withPlaces(its, rows);
   const others = checksByRow(yield* checkConstraintsSteps(equal));
   let all: readonly Obligation[] | undefined;
   const differs = (id: string, c: Pick<ConstraintCheck, 'result'>): string | undefined => {
@@ -46,7 +47,31 @@ function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintChe
     all ??= obligationsOf(equal);
     return flowSentence(model, { all, rows: all.filter((r) => r.element.id === id) });
   };
-  return left(model, its, (c) => (c.conflict === undefined ? differs(c.id, c) : undefined), (c, i) => differs(checkRowId(c, i), i));
+  return withPlaces(left(model, its, (c) => (c.conflict === undefined ? differs(c.id, c) : undefined), (c, i) => differs(checkRowId(c, i), i)), rows);
+}
+
+/** `checks`, and with each that is decided the places it is asked in and not worked out: in one line, however many. A place that reads as another one does is said there. */
+function withPlaces(checks: ConstraintCheck[], rows: readonly Obligation[]): ConstraintCheck[] {
+  const has = checksByRow(checks);
+  const open = new Map<ElementId, Obligation[]>();
+  for (const r of rows) {
+    if (r.ofPlace !== true || r.instance === undefined || has.has(r.element.id) || has.has(r.instance.sameAs ?? '')) continue;
+    open.set(r.instance.baseId, [...(open.get(r.instance.baseId) ?? []), r]);
+  }
+  if (open.size === 0) return checks;
+  return checks.map((c) => {
+    const its = c.conflict === undefined && isDecided(c) ? open.get(c.id) : undefined;
+    if (its === undefined) return c;
+    const places = [...new Set(its.map((r) => r.element.qualifiedName.slice(r.element.qualifiedName.lastIndexOf(' in ') + 4)))];
+    const first = its[0]!;
+    const why = first.encodable === true ? 'no value of what it reads is worked out there' : first.encodable.detail;
+    const more = places.length === 1 ? '' : `. The same is so in ${places.length - 1} more place${places.length > 2 ? 's' : ''}: ${places.slice(1, 6).join(', ')}${places.length > 6 ? ', …' : ''}`;
+    const { contextId } = first.instance!;
+    return {
+      ...c,
+      instances: [...(c.instances ?? []), { contextId, context: places[0]!, featureId: contextId, qualifiedName: places[0]!, bindings: [], result: 'unknown', message: `Could not evaluate: ${why}${more}`, instance: places[0]! }],
+    };
+  });
 }
 
 /** `checks` with no word where `own`, or for one thing it is read in `there`, says why not. */

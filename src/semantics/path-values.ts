@@ -35,6 +35,10 @@ import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, ta
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
+import { askedOf, namesBack, namesOfOnePiece } from './reading-names';
+import { fileRead } from './file-read';
+import { namesPutIn } from './names-put-in';
+import { numbersPutIn } from './numbers-put-in';
 import { ownUnitsPutIn } from './own-units';
 import { listsPutIn } from './written-lists';
 
@@ -49,6 +53,12 @@ const isLeaf = (e: ElementRecord): boolean => e.eClass === 'AttributeUsage' || (
 const readings = new WeakMap<Model, { rev: number; reading: Model }>();
 const families = new WeakMap<Model, { rev: number; reading: Model }>();
 const written = new WeakMap<Model, Model>();
+
+/** What `run` says of the reading of a model with dots in its names, with the dots ({@link ./reading-names}); `asked` is what it is asked. */
+export function inItsNames<A extends unknown[], T>(model: Model, run: (reading: Model, ...asked: A) => T, ...asked: A): T {
+  const reading = pathValuesNested(model);
+  return namesBack(reading, run(reading, ...askedOf(reading, asked)));
+}
 
 /** The model `m` is a reading of, or `m` itself. */
 export function writtenModel(m: Model): Model {
@@ -92,8 +102,7 @@ export function satisfiedReading(model: Model): Model {
   const from = pathValuesNested(model);
   const hit = satisfieds.get(from);
   if (hit !== undefined && hit.rev === from.rev) return hit.reading;
-  const byType = satisfiesByType(from);
-  const reading = byType.length === 0 ? from : readingFrom(from, (copy) => { for (const s of byType) satisfyByUsages(copy, s.id, s.source![0]!); });
+  const reading = readingBeside(from, satisfiesByType(from));
   satisfieds.set(from, { rev: from.rev, reading });
   if (reading !== from) satisfieds.set(reading, { rev: reading.rev, reading });
   return reading;
@@ -105,9 +114,12 @@ export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
   const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  // A unit the model declares first, in the place it is written in, for a text may be put in elsewhere. Then the ends: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
-  // those of the place it is put in.
-  const ends = connectedEndsPutIn(read(ownUnitsPutIn(model)));
+  // First what means what it means where it is written, for a text may be put in elsewhere: the file, a unit the model declares, a
+  // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
+  // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
+  const named = namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model)))));
+  const ends = connectedEndsPutIn(read(named));
+  if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
@@ -362,12 +374,26 @@ function satisfiesHeld(model: Model): ElementRecord[] {
     .filter((s) => holdsFeatures(s.ownerId === null ? undefined : model.get(s.ownerId)));
 }
 
-/** Each `satisfy r by D;` of a definition D that a usage is of: said of each of its own, as `satisfy r;` in it is. */
+/** What each `satisfy r by D;` of a definition D says of each usage of it, as `satisfy r;` in it does. */
 function satisfiesByType(model: Model): ElementRecord[] {
   const types = model.ofKind('Satisfy').filter((s) => s.attrs.isLibrary !== true && (s.target ?? []).length > 0 && s.source?.length === 1 && !isUsage(model.get(s.source[0]!)?.eClass ?? 'Usage') && holdsFeatures(model.get(s.source[0]!)));
   if (types.length === 0) return [];
-  const used = new Set(model.all().flatMap((u) => (isUsage(u.eClass) && u.attrs.isLibrary !== true ? generalizationsOf(model, u.id).map((g) => g.id) : [])));
-  return types.filter((s) => used.has(s.source![0]!));
+  const of = new Map<ElementId, ElementRecord[]>(types.map((s) => [s.source![0]!, []]));
+  for (const u of model.all()) {
+    if (!isUsage(u.eClass) || u.attrs.isLibrary === true || u.ownerId === null) continue;
+    const its = generalizationsOf(model, u.id).filter((g) => of.has(g.id));
+    if (its.length > 0 && !isParameterOfBody(model, u)) for (const g of its) of.get(g.id)!.push(u);
+  }
+  const said = new Set<string>();
+  return types.flatMap((s) => {
+    const satisfied = s.target![0]!;
+    const already = new Set(model.relationshipsTo(satisfied).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
+    return of.get(s.source![0]!)!.flatMap((u): ElementRecord[] => {
+      if (already.has(u.id) || said.has(`${satisfied} ${u.id}`)) return [];
+      said.add(`${satisfied} ${u.id}`);
+      return [satisfactionOf(s, u)];
+    });
+  });
 }
 
 const holdsFeatures = (e: ElementRecord | undefined): boolean => e !== undefined && (isUsage(e.eClass) || (isDefinition(e.eClass) && !e.eClass.endsWith('Package')));
@@ -385,14 +411,20 @@ function satisfyByHolder(m: Model, id: ElementId, holderId: ElementId): void {
 
 /** What the satisfaction `id` says of `holderId`, said of each usage of it, at its own values. */
 function satisfyByUsages(m: Model, id: ElementId, holderId: ElementId): void {
-  const { target, attrs: { sourceSpelled: _spelled, sourceChain: _chain, ...attrs } } = m.require(id);
+  const satisfy = m.require(id);
   const holder = m.require(holderId);
-  const said = new Set(m.relationshipsTo(target![0]!).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
+  const said = new Set(m.relationshipsTo(satisfy.target![0]!).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
   for (const u of [...m.all()]) {
     if (!isUsage(u.eClass) || u.attrs.isLibrary === true || u.ownerId === null || said.has(u.id) || isParameterOfBody(m, u)) continue;
     if (!generalizationsOf(m, u.id).some((g) => g.id === holder.id)) continue;
-    m.create('Satisfy', { id: `${id}::by::${u.id}`, ownerId: u.ownerId, source: [u.id], target: [...target!], attrs: { ...attrs } });
+    const { eClass, ...its } = satisfactionOf(satisfy, u);
+    m.create(eClass, its);
   }
+}
+
+/** What `satisfy` says of what holds it, or of a type, said of the usage `u`. */
+function satisfactionOf({ id, target, attrs: { sourceSpelled: _spelled, sourceChain: _chain, ...attrs } }: ElementRecord, u: ElementRecord): ElementRecord {
+  return { id: `${id}::by::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [...target!], attrs: { ...attrs } } as ElementRecord;
 }
 
 /** A subject, a parameter, or what stands in a requirement, a constraint or a case: no part of the system. */

@@ -137,12 +137,12 @@ describe('the evidence schema discriminates v1 from v2 and still accepts old rec
     JSON.parse(readFileSync('docs/schemas/evidence-record.schema.json', 'utf8')) as object,
   );
 
-  it('a witness value that is no finite number is written in words, and the record validates', async () => {
+  it('a witness has no value for a number past the range, a text that says so stays a text, and the record validates', async () => {
     const { model } = await loadModelText('package P { private import ScalarValues::*; part def H { attribute x : Real = 1e400; attribute t : String = "not a number"; } requirement r { subject s : H; require constraint { s.x > 5.0 and s.t == "not a number" } } }');
     const run = await verifyModel(model!, { engine: 'literal' });
     const [record] = JSON.parse(JSON.stringify(run.records)) as Array<{ witness: { values: Array<{ value: unknown; notFinite?: boolean }> } }>;
     expect(validate(record), JSON.stringify(validate.errors)).toBe(true);
-    expect(record!.witness.values.map((v) => [v.value, v.notFinite])).toEqual([['infinite, or past the largest number this tool holds', true], ['not a number', undefined]]);
+    expect(record!.witness.values.map((v) => [v.value, v.notFinite])).toEqual([[null, undefined], ['not a number', undefined]]);
     expect(run.results[0]!.bindings.map((b) => b.value)).toEqual(record!.witness.values.map((v) => v.value));
   });
 
@@ -606,7 +606,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     const model = await parse(PER_INSTANCE);
     const { records } = await verifyModel(model, { engine: 'literal' });
     const [refuted, met] = records;
-    // The row of a requirement that is asked of every one of the type.
+    // The row of what a `satisfy` names, filed as the requirement's own.
     const { instance: _none, ...own } = { ...met, schema: 'sysprose-evidence/1' as const };
     const empty: EvidenceRecord = {
       ...refuted,

@@ -147,7 +147,9 @@ describe('redefinitions and two general machines equal their flattened twin (T-1
       const baseBody = `attribute n : Integer = ${rnd(3)};\n${states.map((s) => `state ${s};`).join('\n')}\n${baseSteps.map(stepText).join('\n')}`;
       const mapName = (s: string): string => (s === 'q' ? target : s);
       const typed = i % 2 === 1;
-      const own = `state q :>> ${target};\n${stepText({ ...ownStep, from: 'q' })}\n${stepText({ ...ownRef, to: 'q' })}`;
+      // What q redefines has that name here, and no longer its own (KerML 7.3.4.5).
+      const here = (s: string): string => (s === target ? 'q' : s);
+      const own = `state q :>> ${target};\n${stepText({ ...ownStep, from: 'q', to: here(ownStep.to) })}\n${stepText({ ...ownRef, from: here(ownRef.from), to: 'q' })}`;
       const text = `package G {\nstate def Base {\n${baseBody}\n}\n${typed ? `part def H { exhibit state m : Base {\n${own}\n} }` : `state def Derived :> Base {\n${own}\n}`}\n}`;
       const flat = `package G { state def Flat {\n${baseBody}\n${stepText({ ...ownStep, from: mapName('q') })}\n${stepText({ ...ownRef, to: mapName('q') })}\n} }`;
       await same(text, typed ? 'G::H::m' : 'G::Derived', flat, [...baseSteps, ownStep, ownRef], `#${i}\n${text}`);

@@ -1832,7 +1832,8 @@ export const inheritedNameConflict: ValidationRule = {
       if (generals.length === 0) continue;
       const own = model.children(el.id).filter((c) => isUserElement(c) && !isRelationship(c.eClass) && isKindOf(c.eClass, 'Usage'));
       const inherited = new Map<ElementId, ElementRecord>();
-      for (const g of generals) for (const c of model.children(g.id)) if (named(c) && !isEnumeratedValue(c, g)) inherited.set(c.id, c);
+      // A private feature is the general's own, and is not inherited (KerML 8.3.3.1.10): one of that name here is another.
+      for (const g of generals) for (const c of model.children(g.id)) if (named(c) && c.attrs.visibility !== 'private' && !isEnumeratedValue(c, g)) inherited.set(c.id, c);
       if (inherited.size === 0) continue;
       const redefined = new Set<ElementId>();
       for (const f of [...own, ...inherited.values()]) for (const r of redefinedClosure(model, f)) redefined.add(r.id);

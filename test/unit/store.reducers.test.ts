@@ -2648,7 +2648,8 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
   constraint a { r0.L == 14.0 }
   constraint b { r0.p.load == 14.0 }
 }`);
-        st().updateElement(st().model.children(byName('Q').id).find((c) => c.declaredName === 'L')!.id, { declaredName: 'Zz' });
+        // A raw call: the command writes the new name where the old one was said (names-follow-an-edit.test.ts).
+        st().model.update(st().model.children(byName('Q').id).find((c) => c.declaredName === 'L')!.id, { declaredName: 'Zz' });
         const renamed = await surfaces(st().model);
         const reopenedFile = await surfaces(reopened(st().model));
         expect(renamed['RN::a'], 'page: imposed (t) through the stale copy').toBe('?/?/t/?');
@@ -2947,7 +2948,8 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
 }`);
         const sub = st().model.all().find((e) => e.eClass === 'Subclassification' && e.source![0] === byName('D2').id)!;
         st().updateElement(sub.id, { target: [byName('Q0').id] });
-        st().updateElement(byName('K').id, { declaredName: 'N' });
+        // A raw call, which leaves the K of c3 as it was.
+        st().model.update(byName('K').id, { declaredName: 'N' });
         const page = await surfaces(st().model);
         const file = await surfaces(reopened(st().model));
         expect(file['G::c3'], 'file: K names nothing').toBe('?/?/?/?');
@@ -3838,6 +3840,7 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         // Weaker only: the page abstains where the file decides, never the other way (`X`: the file's SMT axioms are
         // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named. 32180 c4 (`u1.M == 21.0`): what D2 has of M is
         // the copy its binding made, which says nothing, so u1 has D3's `:>> M default = 14.0`, and the file reads that.
+        // 32180 c5 (`u1.N == …`): the rename writes the new name in it, so the file decides nothing of it and says only that its axioms are.
         // 42267 c2 and c6 (`u0.N2 == 13.0`, `u1.N2 == 14.0`): once Q0's M is named N2, D1's `X :>> Q0::N2` answers to that name too, but
         // D2 has an N2 of its own, 17, and that is what the name means (KerML 7.3.4.5). The file reads it.
         const F = 'F/F/F/X';
@@ -3846,7 +3849,7 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         // file reads it (closing-readings RN-1): the page no longer abstains there.
         const { 'G::c1': _c1, ...renamedN42267 } = weaker42267;
         expect(out).toEqual([
-          { rename: { 'G::c4': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
+          { rename: { 'G::c4': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', '?/?/?/X'], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
           { delete: {}, rename: weaker42267, 'raw remove': weaker42267, 'rename N': renamedN42267 },
           { retarget: {}, delete: {}, 'raw rename': {}, 'retarget D2': {} },
           { rename: {}, delete: {}, 'rename Zd2': {} },
@@ -4457,7 +4460,7 @@ describe('google drive — the boot, and opening a file’s text', () => {
     });
 
     it('gives the text and the results a task each once its task has run 10 ms, though under 40', () => {
-      vi.mocked(performance.now).mockImplementation(() => (clock += 0.5)); // the rules take about half a millisecond each: 25 ms in all, past 10 and under 40, however many rules there are
+      vi.mocked(performance.now).mockImplementation(() => (clock += 0.3)); // the rules take about a third of a millisecond each: some 28 ms in all with 91 of them, past 10 and under 40
       const write = textApi.serializeUserModelSignals;
       vi.spyOn(textApi, 'serializeUserModelSignals').mockImplementation((...args) => {
         clock += 20; // the text: 20 ms
@@ -4706,6 +4709,9 @@ describe('google drive — the boot, and opening a file’s text', () => {
       );
 
       it('a second click changes nothing, and another command takes the place of the one under way', () => {
+        // The first one makes the reading of the model, which is kept for the next.
+        CLICK.check();
+        runOut();
         CLICK.check();
         const whole = runOut();
         CLICK.check();
@@ -10010,8 +10016,9 @@ describe('the load health never vouches for a text that does not load (review 20
     expect(serializeUserModelSignals(st().model).faults, 'the comment holds the faulty line').toBe(0);
     let h = loadHealth();
     let r = await terminal(withFinalNewline(st().textBuffer));
-    expect(h.saved).toMatchObject({ basis: 'parse', parseErrors: parseErrorsIn(r) });
-    expect(h.errors === 0).toBe(r.ok);
+    // The comment, read as a note in the middle of a value, leaves a text that loads: `attribute r1 = 1;`, which is another model.
+    expect(r.ok).toBe(true);
+    expect(h.saved).toMatchObject({ basis: 'parse', parseErrors: 0, otherModel: true });
     // A line note in the type before the value: the line reads `attribute r2 : Real`, which parses — to another model.
     reset();
     await apply(PUMP);

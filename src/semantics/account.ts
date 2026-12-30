@@ -723,7 +723,8 @@ function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolea
     for (const s of told) {
       // Two fixed values hold both, and contradict each other: only a default gives way.
       if (ofIt(s) && s.value!.attrs.defaultValue === true) {
-        const nearer = values.find((o) => o.id !== s.id && isNearer(things, o.value!, s.value!));
+        const all = values.filter((o) => o.id !== s.id && isNearer(things, o.value!, s.value!));
+        const nearer = all.find((o) => !all.some((x) => x.id !== o.id && isNearer(things, x.value!, o.value!))) ?? all[0];
         if (nearer !== undefined) { givenWay.set(s.id, nearer.id); continue; }
         if (bound) either.add(s.id);
       }
@@ -984,7 +985,10 @@ function statedIn(reading: Model): Model {
   const hit = stated.get(reading);
   if (hit?.rev === reading.rev) return hit.model;
   const written = writtenModel(reading);
-  const asked = reading.ofKind('Satisfy').filter((s) => !written.has(s.id) && [s.ownerId, ...(s.source ?? []), ...(s.target ?? [])].every((id) => id !== null && written.has(id)));
+  // A reading has what stands at the root of a file in an element for the file; as it is written, it is in none.
+  const owner = (s: ElementRecord): ElementId | null => (s.ownerId !== null && reading.get(s.ownerId)?.attrs.isFile === true ? null : s.ownerId);
+  const asked = reading.ofKind('Satisfy').filter((s) => !written.has(s.id) && [owner(s), ...(s.source ?? []), ...(s.target ?? [])].every((id) => id === null || written.has(id)))
+    .map((s) => (owner(s) === s.ownerId ? s : { ...s, ownerId: owner(s) }));
   const model = asked.length === 0 ? written : written.readingWith(new Map(), new Map(), asked);
   stated.set(reading, { rev: reading.rev, model });
   return model;
@@ -1017,8 +1021,9 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
     yield;
     const el = model.get(goal);
     const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
-    if (el === undefined || owner === undefined) continue;
-    const isOfPackage = owner.eClass.endsWith('Package');
+    if (el === undefined) continue;
+    // What stands at the root of a file is of the file, as of a package.
+    const isOfPackage = owner === undefined || owner.eClass.endsWith('Package');
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) continue;
     const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation): void => {
@@ -1081,9 +1086,9 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
       const isTold = (id: ElementId): boolean => { const v = model.get(id); return v !== undefined && isPlainNumber(v) && told.has(`${things.lineOf(id)} ${numberOf(v)}`); };
       for (const id of a.bearing.facts) if (isTold(id)) read.add(id);
       for (const id of notReached(a.bearing, read, named, new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
-        const stands = [...a.bearing.givenWay].find(([, by]) => by === id);
+        const stands = [...a.bearing.givenWay].find(([of, by]) => by === id && read.has(of));
         if (!filed.has(id)) say('A1', a.place, id, 'adds', `${name(id)} has no row`);
-        else if (stands !== undefined && read.has(stands[0])) say('A3', a.place, id, 'replaces', inPlaceOf(model, stands[0], id), r);
+        else if (stands !== undefined) say('A3', a.place, id, 'replaces', inPlaceOf(model, stands[0], id), r);
         else say('A1', a.place, id, model.get(id) !== undefined && isBindingEdge(model.require(id)) ? 'replaces' : 'adds', `no row the question reaches says ${name(id)}`);
       }
       for (const id of read) {
@@ -1129,7 +1134,8 @@ function placeOfRow(things: Things, reading: Model, r: Obligation): Thing | unde
   if (r.instance === undefined) return undefined;
   const { contextId, path, through } = r.instance;
   let at: Thing | undefined;
-  if (path !== undefined) at = thingAt(things, path);
+  const file = path === undefined ? undefined : reading.roots().find((e) => e.attrs.isFile === true)?.declaredName;
+  if (path !== undefined) at = thingAt(things, file !== undefined && path.startsWith(`${file}::`) ? path.slice(file.length + 2) : path);
   if (at === undefined) { const id = model.has(contextId) ? contextId : originOf(reading, contextId); const e = model.get(id); at = e === undefined ? undefined : things.thingOf(e); }
   for (const id of through ?? []) { const next: Thing | undefined = at === undefined ? undefined : things.step(at, things.lineOf(id)); at = next ?? at; }
   return at;
@@ -1210,8 +1216,8 @@ export function bearingsOf(reading: Model, relations: readonly ElementId[], set:
   return relations.flatMap((goal) => {
     const el = model.get(goal);
     const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
-    if (el === undefined || owner === undefined) return [];
-    const isOfPackage = owner.eClass.endsWith('Package');
+    if (el === undefined) return [];
+    const isOfPackage = owner === undefined || owner.eClass.endsWith('Package');
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) return [];
     const places = isOfPackage ? [inPackage(home)] : [home, ...placesOf(things, home, el, new Map()).places];

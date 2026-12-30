@@ -12,7 +12,9 @@ import { fmiVariablesOf } from '@interop/index';
 import { verifyModel, type ObligationVerdict } from '@api/index';
 import { anchorFor, checkConstraints, withEveryInstanceJudged, type ConstraintCheck, type SpecialisationInstance } from '@semantics/evaluate-model';
 import { contradictedDefinitions, readsContradictedDefinition } from '@semantics/defining-equation';
+import { askedReading } from '@semantics/asked-of';
 import { effectiveQualifiedName } from '@semantics/inheritance';
+import { obligationsOf } from '@semantics/obligations';
 import { checkConstraintsNumeric, evaluateMoEs } from '@semantics/solver';
 import { resolveUnit } from '@semantics/units';
 import { pathValuesNested } from '@semantics/path-values';
@@ -278,7 +280,8 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   //  - a group's row (an instance's, or the usage's own generic one) also: the group's roll-up listing
   //    it, or counting it among the violations it lists no path of — one row per such violation;
   //  - a context's row that met no binding also: a target-by-specialisation miss of the relation at the
-  //    element that rule anchors that row's finding at — one row per such miss.
+  //    element that rule anchors that row's finding at — one row per such miss;
+  //  - a row of a place that reads what another row reads (`sameAs`) also: the finding of that one.
   // A fold of more than 20 contexts names none, and is matched by nobody: such a probe fails here until
   // it is read.
   const warned = report.diagnostics.filter((d) => d.severity === 'warning' || d.severity === 'error');
@@ -335,6 +338,11 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
       }
     }
     silent.push(k);
+  }
+  if (silent.length > 0) {
+    const like = new Map(obligationsOf(askedReading(m), { places: true }).flatMap((r) => (r.instance?.sameAs === undefined ? [] : [[r.element.id as string, r.instance.sameAs as string] as const])));
+    const isSaid = (id: string | undefined): boolean => id !== undefined && [...rows].some(([k, r]) => r.ids.has(id) && (r.verdicts[1] === 'F' || r.verdicts[3] === 'F') && !silent.includes(k));
+    silent.splice(0, silent.length, ...silent.filter((k) => ![...rows.get(k)!.ids].some((id) => isSaid(like.get(id)))));
   }
   const refuted = [...rows.values()].some((r) => r.verdicts[1] === 'F' || r.verdicts[3] === 'F');
   if (refuted && report.ok) silent.push('sysml-check --strict passes (exit 0)');
