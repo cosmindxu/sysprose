@@ -254,7 +254,7 @@ export function drawStated(seed: number, more = false, specials = false): { text
     `part def T${i} :> S { ${says(c)} }`, `part def T${i} :> S { ${says(c)} } part x${i} : T${i};`, `part x${i} : S { ${says(c)} }`, `part def T${i} :> S0 { ${says('c')} }`, `part def T${i} { part p : S { ${says(c)} } }`,
   ])).join(' ');
   const names = ['S', 'w', ...(both ? ['S0'] : [])];
-  const text = `${component} ${s0} } ${s} } ${others} part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } ${specials ? 'require constraint { s.c.m9 <= 100.0 }' : ''} } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
+  const text = `${component} ${s0} } ${s} } ${others} part w : S; requirement ${specials ? 'def TopD' : 'Top'} { subject s : S0; require constraint { ${owed.text(ofS)} } ${specials ? 'require constraint { s.c.m9 <= 100.0 }' : ''} } ${specials ? 'requirement Top : TopD; ' : ''}${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
   const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } ${others} requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
   return { text, need: need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
 }

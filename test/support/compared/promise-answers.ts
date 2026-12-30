@@ -97,6 +97,7 @@ export async function compareStated(seeds: Seeds, more = false, specials = false
     if (c.unread.length > 0) tally.bump(`${name}: beside an unread assertion ${TRUE.has(outcome) ? 'proved' : FALSE.has(outcome) ? 'refuted' : 'open'}, ${right === 'no' ? 'and there is a counterexample' : 'and there is none'}`);
     if (!TRUE.has(outcome) && !FALSE.has(outcome)) {
       tally.open(`${name}: ${outcome}`);
+      if (outcome === 'vacuous' && pointOf(c, { broken: false, byDefault: true })) tally.wrong(seed, 'NOT VACUOUS', `${name} says vacuous, and a system can be`, text);
       // A contradiction, a name that is gone, and what only a part's own assert or a default gives are rightly left open.
       if (gone) tally.bump(`${name}: left open, for a name that is gone`);
       // So is a tree of what nothing breaks, whatever promise fails, by what the parts assert alone.

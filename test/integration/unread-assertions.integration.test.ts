@@ -37,6 +37,9 @@ describe('an assertion that calls a function nobody reads', () => {
     ['by another function', { ofD: 'assert constraint { RealFunctions::sqrt(q) <= 1.0 }' }],
     ['in the system', { inS: abs('d.q') }],
     ['in the package', { beside: abs('s1.d.q') }],
+    ['in another part of the package', { beside: `part w { ${abs('s1.d.q')} }` }],
+    ['in the package, beside a name that is nowhere', { beside: 'assert constraint { NumericalFunctions::abs(s1.d.q) <= 1.0 + foo.bar }' }],
+    ['in another part, beside a name that is nowhere', { beside: 'part w { assert constraint { NumericalFunctions::abs(s1.d.q) <= 1.0 + foo.bar } }' }],
     ['by a constraint definition', { inS: 'assert constraint : Lim { in v = d.q; }', beside: 'constraint def Lim { in v : Real; NumericalFunctions::abs(v) <= 1.0 }' }],
     ['by the name of a constraint', { ofD: 'constraint ok { NumericalFunctions::abs(q) <= 1.0 }', inS: 'assert d.ok;' }],
     ['in the place of another one', { ofD: 'assert constraint lim { q <= 9.0 }', d: ' { constraint :>> lim { NumericalFunctions::abs(q) <= 1.0 } }' }],
@@ -55,6 +58,7 @@ describe('an assertion that calls a function nobody reads', () => {
     expect((await answers({ ofD: `attribute u : Real; ${abs('u')}` })).words).toEqual(REFUTED);
   });
   it('of a part of no such system changes nothing', async () => {
+    expect((await answers({ beside: 'part w { attribute k : Real; assert constraint { NumericalFunctions::abs(k) <= 1.0 + foo.bar } }' })).words).toEqual(REFUTED);
     expect((await answers({ beside: `part def E { attribute u : Real; ${abs('u')} } part e : E;` })).words).toEqual(REFUTED);
   });
   it('of a value something else limits may leave no such part, and so no counterexample', async () => {
@@ -62,6 +66,14 @@ describe('an assertion that calls a function nobody reads', () => {
     const { words, said } = await answers({ ofD: `attribute u : Real; ${abs('u')} assert constraint { u >= 5.0 }` });
     expect(words).toEqual(OPEN);
     expect(said[0]).toContain('whether such a system can be is not known');
+  });
+});
+
+describe('two assertions of a value nothing asks about', () => {
+  it.each(['4.0', 'L'])('leave no such system where they cannot both be: u < 4.0 and u >= %s, with L = 4.0', async (low) => {
+    const { words } = await answers({ rd: 'v.q <= 2.0', ofD: `attribute u : Real; assert constraint { u < 4.0 } assert constraint { u >= ${low} }`, beside: 'attribute L : Real = 4.0;' });
+    expect(words[2]).toBe('undecided');
+    expect(words[0]).toBe('vacuous');
   });
 });
 

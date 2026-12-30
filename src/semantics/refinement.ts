@@ -156,7 +156,9 @@ import { askedBack, counts, type Back } from './asked-back';
 import { flowsCounted } from './value-flows';
 import { asOne, doubted, featureAt, isOf, mayBeAbsent, partsMissing, promisedBeside, severalAmong, twoVariants, variantsRead, variationsIn, type Missing, type Several } from './whole-system';
 import { unreadOf, unreadSentence } from './there-is';
-import { FactIndex, meeting, type Fact, type ReadName, type Says, type Stated } from './system-facts';
+import { placeNamed } from './asked-thing';
+import { unsaidOf } from './account';
+import { CALLS_UNREAD, FactIndex, meeting, type Fact, type ReadName, type Says, type Stated } from './system-facts';
 import {
   declaredDefinitions,
   definitionEndsFor,
@@ -1294,17 +1296,25 @@ async function askGroup(model: Model, run: RunWith, { system, components, gamma,
   });
 }
 
-/** Why it is not told that there is such a system as a counterexample needs: what is said of it, or of anything in it, and not read ({@link unreadOf}), and that no fact is of: one that has a fact is in the question where it says something of what that reads ({@link askWith}). */
+/**
+ * Why it is not told that there is such a system as a counterexample needs: what is said of it and has no row ({@link unreadOf},
+ * {@link FactIndex.knows}). One that has a row and is not read holds a counterexample back where it says something of what that rests on
+ * ({@link askWith}), and never where it is only nearby.
+ */
 const UNTOLD = new WeakMap<FactIndex, Map<string, string>>();
 function untold(model: Model, facts: FactIndex, at: string): string | undefined {
   let of = UNTOLD.get(facts);
   if (of === undefined) UNTOLD.set(facts, (of = new Map()));
   let said = of.get(at);
   if (said === undefined) {
-    const { unread, why } = unreadOf(model, { name: at }, { freeAll: true });
-    // One that is read in a part and has no row where it is written is one statement.
-    const each = unread.filter((r) => !facts.hasMet(r.id) && !unread.some((o) => o !== r && o.qualifiedName.startsWith(`${r.qualifiedName} in `)));
-    said = each.length > 0 ? unreadSentence(at, each) : why === undefined ? '' : `whether there can be such a \`${at}\` is not known: ${why}`;
+    // Asked first of the rows there are: {@link unreadOf} reads the whole model again for each system.
+    const id = placeNamed(model, at)?.feature.id ?? model.resolveQualifiedName(at)?.id;
+    const unsaid = id === undefined ? null : unsaidOf(model, facts.worklist, [id]);
+    // What it says of a value that no row and no equality reads is nothing a counterexample rests on: a name, a note.
+    const nearby = new Set(unsaid?.filter((u) => !facts.isRead(u.of)).map((u) => u.statement.id));
+    const isMore = unsaid === null || unsaid.some((u) => !facts.knows(u.statement.id) && !nearby.has(u.statement.id));
+    const unread = isMore ? unreadOf(model, { name: at }, { freeAll: true }).unread.filter((r) => !facts.knows(r.id) && !nearby.has(r.id)) : [];
+    said = unread.length > 0 ? unreadSentence(at, unread) : '';
     of.set(at, said);
   }
   return said === '' ? undefined : `a counterexample was found, and ${said}`;
@@ -1407,10 +1417,13 @@ function gammaAround(model: Model, prepared: Prepared, stated: Stated, except?: 
  *    for one, it would make the promise the model lacks look unneeded. So where it alone excludes every counterexample, nothing is said,
  *    and it is named.
  *  - A DESIGN POINT, and not read at all: a number a part states for a feature of its own, by `=` or by `default`, written out or
- *    worked out from numbers with `=` of that part alone (`y = k * 1.0` with `k = 3.0`), unless it is a parameter: one that a formula beside it reads, or any
- *    formula where nobody promises anything of the part ({@link isReplaced}), and no promise, wiring or what is owed speaks of. The question is about every part that keeps its promises, and not about the one the file holds:
+ *    worked out from numbers with `=` of that part alone (`y = k * 1.0` with `k = 3.0`), unless it is a parameter: one that a formula beside it reads, or a
+ *    formula of what the part is in where nobody promises anything of the part ({@link isReplaced}), and no promise, wiring or what is
+ *    owed speaks of. The question is about every part that keeps its promises, and not about the one the file holds:
  *    one that promises `y <= 3` may have 3, whatever stands there today. So it neither proves nor stands against a counterexample.
- *  - What is UNREAD may exclude a counterexample as well, and is named.
+ *  - What is UNREAD may exclude a counterexample as well, and is named: where it is about a value in question ({@link askWith}), or about
+ *    one that something else of the same system speaks of, so that there may be no such system. One that is only nearby holds nothing
+ *    back. A proof stands beside an assertion that calls a function, and names it; beside another it waits, as what it says is not known.
  *
  * It counts wherever it stands in the system, in a part beside those asked about or in an interface between them, where it is about a
  * value in question, or about one that such a statement is about, and so on ({@link meeting}).
@@ -1660,7 +1673,9 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // One that a formula or an assert beside it reads, and nobody else speaks of, is a parameter of that, whether or not anything reads
   // the formula.
   const partOf = (f: Fact): string => f.part ?? f.place;
-  const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && (partOf(g) === partOf(f) || !isReplaced(of.promised, f.place)) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
+  /** Is `g` a value worked out in the thing the part of `f` is in, where nobody promises anything of that part? */
+  const isWorkedFrom = (g: Fact, f: Fact): boolean => g.kind === 'value' && f.place.startsWith(`${g.place}::`) && !isReplaced(of.promised, f.place);
+  const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && (partOf(g) === partOf(f) || isWorkedFrom(g, f)) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
   // Worked out from numbers that stand: what reads a `default` is a formula of what another part may give anew.
   const mayDiffer = new Set(read.facts.filter((f) => f.soft && f.of !== undefined).map((f) => f.of!));
   for (let grew = true; grew; ) {
@@ -1685,7 +1700,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const every = rows.filter((r) => r.row.encoded !== undefined);
   const fixed = every.filter((r) => !r.fact.soft);
   const encoded = every.filter((r) => !isDesign(r.fact));
-  /** `these` with the numbers they read: those of a package, of the system and of a part nobody promises anything of, and with `parts` those a part gives what it computes and asserts. */
+  /** `these` with the numbers they read: those of a package, of the system and, where a value is worked out from them, of a part nobody promises anything of, and with `parts` those a part gives what it computes and asserts. */
   const withNumbers = (these: readonly FactRow[], parts: boolean): Set<FactRow> => {
     const out = new Set(these);
     for (let grew = true; grew; ) {
@@ -1693,7 +1708,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
       for (const r of encoded) {
         const f = r.fact;
         if (out.has(r) || f.soft || !r.plain || isChosen(f)) continue;
-        if ([...out].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && ((parts && partOf(s.fact) === partOf(f)) || f.place === '' || of.isSystem(f.place) || (of.isMade(f.place) && !isReplaced(of.promised, f.place))))) grew = out.add(r) !== undefined;
+        if ([...out].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && ((parts && partOf(s.fact) === partOf(f)) || f.place === '' || of.isSystem(f.place) || (of.isMade(f.place) && isWorkedFrom(s.fact, f))))) grew = out.add(r) !== undefined;
       }
     }
     return out;
@@ -1742,7 +1757,8 @@ function factsFor(prepared: Prepared, all: FactReading | undefined, gamma: reado
   const within = systemsOf(systems, contracts);
   const asserted = new Set(contracts.flatMap((c) => prepared.facts.inRequirement(c.contract.id)));
   const sure = joined.flatMap((g) => g.fact ?? []);
-  const near = (f: FactRow): boolean => within.has(systemOf(systems, f.fact.place) ?? f.fact.place);
+  // By where it is written, or by what it names: `part w { assert constraint { s1.c.y <= 1.0 } }` is said of s1.
+  const near = (f: FactRow): boolean => within.has(systemOf(systems, f.fact.place) ?? f.fact.place) || [...f.gives, ...(f.reads ?? f.fact.names ?? [])].some((n) => within.has(systemOf(systems, n) ?? n));
   const stated = [...all.sure, ...all.known, ...all.design, ...all.unread, ...all.rest.facts];
   const edges = [...gamma, ...all.rest.gamma];
   const { met, beside } = meeting([...seeds, ...sure.flatMap((f) => readsOf(f.row)), ...joined.flatMap((g) => readsOf(g.row))], [
@@ -1759,10 +1775,11 @@ function factsFor(prepared: Prepared, all: FactReading | undefined, gamma: reado
     design,
     firm: known.filter((f) => !f.plain || all.firm.includes(f)),
     fixed: fixed.some((f) => f.plain) ? fixed : [],
-    unread: here.filter((f) => f.row.encoded === undefined && (f.fact.row.role !== 'axiom' || f.reads !== undefined || f.fact.place !== '' || asserted.has(f.fact.row)) && (f.reads !== undefined || f.fact.place === '' || near(f))),
+    unread: here.filter((f) => f.row.encoded === undefined && (f.fact.row.role !== 'axiom' || f.reads !== undefined || asserted.has(f.fact.row) || near(f))),
     gamma: edges.filter((g, i) => met.has(stated.length + i) && !joined.includes(g)),
     aloof: [...all.aloof, ...all.unread.filter((f) => beside.has(stated.indexOf(f)))].filter(near),
-    rest: { facts: stated.filter((f, i) => beside.has(i) && f.row.encoded !== undefined && near(f)), gamma: edges.filter((_, i) => beside.has(stated.length + i)) },
+    // With what a package gives: `c.u < 4.0` and `c.u >= L` cannot both be where L is 4.0.
+    rest: { facts: stated.filter((f, i) => beside.has(i) && f.row.encoded !== undefined && (near(f) || (f.fact.kind === 'value' && f.fact.place === ''))), gamma: edges.filter((_, i) => beside.has(stated.length + i)) },
   };
 }
 
@@ -1982,6 +1999,9 @@ async function askBeside(model: Model, run: RunWith, facts: FactReading | undefi
   const wider: Question = { ...q, premises: [...q.premises, ...promised] };
   const doubt = mayContradict(wider, facts, unread);
   if (first.status === 'unsat') {
+    // Of an assertion that calls a function all is known but what that gives: the proof stands beside it, and says so. Of what else is not
+    // read it is not known what it says at all.
+    if (doubt.some((f) => f.fact.refusal !== CALLS_UNREAD || f.fact.kind !== 'assert')) return { ...plainly, open: `whether all that is stated can hold together is not known without ${unreadNamed(doubt)}` };
     const beside = doubt.length === 0 ? {} : { unread: unreadNamed(doubt) };
     const absent = facts.sure.filter((f) => rests(first, f)).flatMap((f) => absentOf(model, f)).sort();
     return { ...plainly, ...beside, ...(absent.length === 0 ? {} : { open: `the proof stands on a value of ${[...new Set(absent)].map((p) => `\`${p}\``).join(', ')}, which may be absent` }) };
@@ -2417,7 +2437,9 @@ function saidOfOwn(model: Model, gamma: readonly EncodedGamma[], kinds: Readonly
     const by = model.has(g.row.row.baseId) ? model.ancestors(g.row.row.baseId).find((a) => isDefinition(a.eClass) || isUsage(a.eClass)) : undefined;
     if (by === undefined || kinds.has(by.id)) return g;
     if (!readings.has(by.id)) readings.set(by.id, inSystem(model, by, effectiveQualifiedName(model, by.id)));
-    return movedTo(model, g, (v) => readings.get(by.id)!(v.qualifiedName));
+    // What has no part to its name yet has it by where the row is read ({@link apartByPart}): its own where it is the writer's, or of an instance.
+    const placed = (v: ContractVariable): boolean => v.instance === undefined && (ofInstance(ORIGIN.get(g.row.row)) || refSegments(v.path).length === 1) && model.get(v.featureId)?.attrs.value !== undefined;
+    return movedTo(model, g, (v) => (placed(v) ? v.qualifiedName : readings.get(by.id)!(v.qualifiedName)));
   });
 }
 const kindsOf = (model: Model, part: ElementRecord): Set<ElementId> => new Set([part, ...generalizationsOf(model, part.id)].filter((g) => g.attrs.isLibrary !== true).map((g) => g.id));
@@ -3502,7 +3524,7 @@ function prepare(model: Model, connectionsAsEqualities: boolean, back?: Back): P
     rows,
     gamma,
     worklist,
-    facts: new FactIndex(model, worklist, gamma.encoded.flatMap((g) => model.get(g.row.row.baseId)?.ownerId ?? [])),
+    facts: new FactIndex(model, worklist, gamma.encoded.map((g) => g.row.row.baseId), [...gamma.refused, ...gamma.notEncoded].map((r) => r.id), gamma.encoded.flatMap((g) => g.row.row.vars.map((v) => v.featureId))),
     byType: usagesByType(model),
   };
 }
