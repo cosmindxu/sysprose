@@ -98,7 +98,7 @@ import {
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
 import { askedAmong, askedByName, type AskedByName } from './asked-of';
 import { askedReadings, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
-import { isPackage, isPlainName, Named, namesIn, spelledName } from './asked-names';
+import { isPackage, isPlainName, Named, namesIn, pathOf, spelledName, stepsOf } from './asked-names';
 import { isBindingEdge } from './connectors';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, joinedDefaultsOf, sharedDefinitions } from './defining-equation';
@@ -1003,9 +1003,10 @@ function gather(
     // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
     const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);
     // The one more of a type that is put there for the question is known to that reading alone.
-    // The same part by its path and by its name: `P::w.r.load` is `P::w::r::load`, and what one is read through the other is.
-    const spellings = opts.measureSpelling === undefined ? [undefined] : [...new Set([opts.measureSpelling, namesIn(opts.measureSpelling).join('::')])];
-    const carried = spellings.map((name) => equatedPartsMeasureRefusal(read.named === undefined ? model : read.model, measureId, measureName, name)).find((it) => it !== undefined);
+    // A path that starts with its package is the path in that package: `P::w.r.load` is read through what `w.r.load` is.
+    const asked = opts.measureSpelling?.includes('.') === true ? placeNamed(model, opts.measureSpelling) : undefined;
+    const spellings = [opts.measureSpelling, ...(asked === undefined || asked.path === '' ? [] : [pathOf([effectiveNameOf(model, asked.root) ?? '', ...stepsOf(asked.path)])])];
+    const carried = [...new Set(spellings)].map((name) => equatedPartsMeasureRefusal(read.named === undefined ? model : read.model, measureId, measureName, name)).find((it) => it !== undefined);
     const equated =
       carried?.why ??
       (value !== undefined ? refusalSentence(value.derivation, measureName, value.byDefinition) : undefined) ??

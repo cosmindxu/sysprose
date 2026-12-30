@@ -540,6 +540,8 @@ describe('a number it reads of another is what that one has, or nothing', () => 
   }, 120_000);
   it('and a type is found by its name with its package and without', () =>
     holds('part def D { attribute w : Real; assert constraint { w <= 3.0 } } part def G { part d : D; } part g : G;', ['P::D.w, P::D::w, D.w, D::w, G.d.w, G::d::w, P::G::d.w, g.d.w', ['none', 3]]), 60_000);
+  it('and by a path with its package it is what it is by the path alone, also where the name says less', () =>
+    holds('part def T { attribute load : Real default = 1.0; } part def W { part p1 : T; part p2 :> p1; } part w : W { part :>> p1 { attribute :>> load = 50.0; } }', ['w.p2.load, P::w.p2.load', [50, 50]]), 60_000);
   it('and by a path it is the same as by a name: what a redefined reference refers to is not read', async () => {
     const ALL = 'w2.r.y, P::w2.r.y, P::w2::r.y, P::w2::r::y';
     // `= a` is so of every W, and `= b` beside it says otherwise: only a default gives way.
