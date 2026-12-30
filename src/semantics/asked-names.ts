@@ -6,6 +6,7 @@ import { isDefinition, type ElementId, type ElementRecord, type Model } from '@c
 import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
+import { heldBack } from './connected-ends';
 import { isAsserted, isStructuredByType, type Denotation, type sharedDefinitions } from './defining-equation';
 import { exprRef, keySegment, parseExpr, refText, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, namedByVariant, variantGeneral } from './inheritance';
@@ -258,8 +259,11 @@ const isSaidIn = (model: Model, row: Obligation, id: ElementId): boolean => {
   return el !== undefined && (el.ownerId === id || model.ancestors(el.id).some((a) => a.id === id));
 };
 
-/** Is it the value of a reference? That says which thing it is, and nothing of it. */
-const isGivenThing = (model: Model, row: Obligation): boolean => STEP_KINDS.has(model.get(featureOfValue(row) ?? '')?.eClass ?? '');
+/** Is it the value of a reference, which says which thing it is and nothing of it, or one that the reading leaves unread where the text gives none ({@link heldBack})? */
+const isNothingSaid = (model: Model, row: Obligation): boolean => {
+  const f = model.get(featureOfValue(row) ?? '');
+  return f !== undefined && (STEP_KINDS.has(f.eClass) || (heldBack(f) !== undefined && f.attrs.writtenValue === undefined));
+};
 
 /** The references of others that may be given one of these. */
 function referencesTo(model: Model, named: Named, { roots, kinds, all }: Said): SecondName[] {
@@ -272,7 +276,9 @@ function referencesTo(model: Model, named: Named, { roots, kinds, all }: Said): 
     const of = node === undefined ? [] : refsIn(node, () => { calls = true; }).map((n) => named.start(namesOf(n), f.ownerId));
     const isKind = model.typesOf(f.id).some((t) => kinds.has(t.id));
     const mayBe = of.some((el) => el !== undefined && roots.has(named.above(el)?.id ?? '')) || (isKind && (node === undefined || calls || of.includes(undefined)));
-    if (!mayBe || !all.some((row) => !isGivenThing(model, row) && (named.mentions(row, f.id) || isSaidIn(model, row, f.id)))) return [];
+    // What a type of the thing asserts is said of the thing itself.
+    const isOfItsType = (row: Obligation): boolean => row.source === 'assert' && kinds.has(elementOf(model, row)?.ownerId ?? '');
+    if (!mayBe || !all.some((row) => !isNothingSaid(model, row) && !isOfItsType(row) && (named.mentions(row, f.id) || isSaidIn(model, row, f.id)))) return [];
     const name = effectiveQualifiedName(model, f.id);
     return [{ symbol: name, feature: f, name, why: `this tool does not read which thing \`${value}\` is, and what is said of it by \`${effectiveNameOf(model, f) ?? name}\` may be said here` }];
   });
@@ -284,7 +290,9 @@ function givenTwo(model: Model, named: Named, { roots }: Said): SecondName[] {
   return model.all().flatMap((f) => {
     if (f.attrs.isLibrary === true || !STEP_KINDS.has(f.eClass) || typeof f.attrs.value !== 'string') return [];
     const thing = thingOf(f);
-    const other = redefinedLine(model, f.id).slice(1).map((id) => model.require(id)).filter((g) => g.attrs.defaultValue !== true).map(thingOf).find((x) => x !== undefined && x.id !== thing?.id);
+    // The o of slow is the o of any Boat, as slow has it: by the same name it is no other.
+    const own = new Set(thing === undefined ? [] : redefinedLine(model, thing.id));
+    const other = redefinedLine(model, f.id).slice(1).map((id) => model.require(id)).filter((g) => g.attrs.defaultValue !== true).map(thingOf).find((x) => x !== undefined && !own.has(x.id));
     if (thing === undefined || other === undefined || ![thing, other].some((x) => roots.has(named.above(x)?.id ?? ''))) return [];
     const name = effectiveQualifiedName(model, f.id);
     return [{ symbol: name, feature: f, name, why: `\`${effectiveNameOf(model, f) ?? ''}\` is given both \`${effectiveNameOf(model, thing) ?? ''}\` and \`${effectiveNameOf(model, other) ?? ''}\`, which are one then, and what is said of each is not read of the other` }];

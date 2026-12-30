@@ -7274,8 +7274,9 @@ describe('a value, a reference and a binding that equate two parts or structured
       part w : W { ref part :>> top = t50; bind m = pp.load; }
       constraint k { w.m <= 5.0 }
     }`);
+    // `solve` reads the copy as the load of the a of t50, which is 50.
     const k = check(rbb!, 'RBB4K::k');
-    expect([k.result, numeric(rbb!, 'RBB4K::k'), goal(rbb!, 'RBB4K::k').encodable]).toMatchObject(['unknown', 'unknown', { reason: 'unread-binding' }]);
+    expect([k.result, numeric(rbb!, 'RBB4K::k'), goal(rbb!, 'RBB4K::k').encodable]).toMatchObject(['unknown', 'violated', { reason: 'unread-binding' }]);
     expect(k.message).toContain("the copy of RBB4K::W::pp (`= top.a`) that a binding's end makes in RBB4K::w as `pp` states no value of its own");
     // W's own m has no value; w's own binding gives w one (contradictory-models S1), so pF files a row of w's, which
     // abstains for the same reason as k.

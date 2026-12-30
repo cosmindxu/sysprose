@@ -11,7 +11,7 @@
 
 import { askedReading } from '@semantics/asked-of';
 import { withheldChecks } from '@semantics/withheld';
-import { withWritten } from '@semantics/written-text';
+import { asReported } from '@semantics/written-text';
 import { withTypedValue } from '../text/value-text';
 import {
   type AttrValue,
@@ -304,7 +304,7 @@ export class ModelApi {
    */
   checkConstraints(): ConstraintCheck[] {
     const reading = askedReading(this.model);
-    return withWritten(reading, withheldChecks(reading, semCheckConstraints(reading)));
+    return asReported(reading, withheldChecks(reading, semCheckConstraints(reading)));
   }
 
   /**

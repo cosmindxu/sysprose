@@ -67,7 +67,7 @@ import { evaluateFeatureValue } from '@semantics/evaluate-model';
 import { isBindingEdge, propagatedValue, propagateValues } from '@semantics/connectors';
 import { resolveFullName } from '@semantics/bind';
 import { valuesOf } from '@semantics/link-instances';
-import { pathValuesNested } from '@semantics/path-values';
+import { elementsBack, pathValuesNested } from '@semantics/path-values';
 import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
 import { endsThroughReferences, textReferencesTo } from '@semantics/text-references';
 import { withWritten } from '@semantics/written-text';
@@ -2441,7 +2441,7 @@ export function* constraintReportSteps(model: Model): Steps<ConstraintReport> {
   // Problems panel by the other door.
   const read = pathValuesNested(model);
   yield;
-  const checks = asAsked(read, yield* checkConstraintsSteps(read)).filter((c) => {
+  const checks = elementsBack(read, asAsked(read, yield* checkConstraintsSteps(read))).filter((c) => {
     const el = model.get(c.id);
     return el?.attrs.isLibrary !== true && !isNonNormativeStatement(model, c.id);
   });

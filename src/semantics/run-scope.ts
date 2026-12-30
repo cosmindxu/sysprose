@@ -16,6 +16,7 @@ import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure
 import { parseExpr } from './expr';
 import { evaluateHeld, rationalValue, statedRational, withinTolerance, type Rational } from './exact';
 import { errOf, exactOf, kept, plainOf, sameHeldValue } from './run-number';
+import { unreadHere } from './path-values';
 import { declaredFacetsOf, isRefusalReason, quantityIn, quantityRefsIn, readText, readingsIn, unitRefsIn, valueDerivation, type DerivationMemo, type Quantity, type Reading } from './units-eval';
 import { DIMENSIONLESS, dimEqual, dimensionOf, resolveUnit } from './units';
 
@@ -247,15 +248,18 @@ function subsetElsewise(model: Model, f: ElementRecord, at: ElementId | undefine
 
 /**
  * Does `f` rest on, or start from, another feature that has no one value in `at` for what subsets it there ({@link subsetElsewise})?
- * `attribute g = m;` is not the default of m in `part h : H { attribute c :> m = 2; }`.
+ * `attribute g = m;` is not the default of m in `part h : H { attribute c :> m = 2; }`. Nor where that is left unread in `at`.
  */
 function restsElsewise(model: Model, f: ElementRecord, at: ElementId, read: (name: string) => Reading | undefined): boolean {
   const { subsets } = restsOf(model);
-  if (subsets.size === 0) return false;
+  // The part may have one whose value is not read there, where the definition has a number.
+  const own = model.children(at).filter((g) => isUsage(g.eClass) && unreadHere(g) !== undefined);
+  if (subsets.size === 0 && own.length === 0) return false;
   const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
   for (const id of new Set([...restsOn(model, f.id).on, ...(startsFrom(model, f.id) ?? [])])) {
     const x = model.require(id);
     const name = effectiveNameOf(model, x);
+    if (id !== f.id && own.some((g) => redefinedClosure(model, g).includes(x))) return true;
     if (id === f.id || name === undefined || x.ownerId === null || !line.has(x.ownerId) || !(subsets.get(id) ?? []).some((s) => line.has(s.of))) continue;
     const r = read(name);
     if (r !== undefined && 'refused' in r && r.refused === 'contradiction') return true;

@@ -16,6 +16,9 @@
  * Any other value given by a path stays where it is, and the feature gets one no check can read ({@link UNREAD_PATH}) in the
  * nested place: read past, the type's own `mass default = 300` would answer for a car whose text says 100.
  *
+ * A thing that the text names more than once (a reference, a part that subsets another, a binding) has one value: one that a
+ * name does not lead to is unread there ({@link ./one-thing}).
+ *
  * A `satisfy r;` with no `by` is read by the part that holds it ({@link satisfyByHolder}), as the text's meaning has it.
  *
  * A subject under another name than the general's (`requirement def B :> A { subject t : H2; }`) redefines it, as a parameter
@@ -34,8 +37,9 @@ import { conforms } from './conformance';
 import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, takeEndBack } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
-import { askedOf, namesBack, namesOfOnePiece } from './reading-names';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
+import { AGAIN, plainNamesPutIn, readAsOneThing } from './one-thing';
+import { askedOf, inStrings, namesBack, namesOfOnePiece } from './reading-names';
 import { fileRead } from './file-read';
 import { namesPutIn } from './names-put-in';
 import { numbersPutIn } from './numbers-put-in';
@@ -71,6 +75,41 @@ export function writtenElement(reading: Model, id: ElementId): ElementId {
   let at: ElementRecord | undefined = reading.get(id);
   while (at !== undefined && !m.has(stoodInFor(at)) && at.ownerId !== null) at = reading.get(at.ownerId);
   return at === undefined ? id : stoodInFor(at);
+}
+
+/**
+ * The element of the written model that a row read in `id` stands at, and by which path where that is not `id`: a part that the reading
+ * alone writes again in the one that inherits it is no element that anybody can look up.
+ */
+export function writtenContext(reading: Model, id: ElementId): { contextId: ElementId; path?: string } {
+  const contextId = writtenElement(reading, id);
+  if (contextId === id || !reading.has(contextId)) return { contextId };
+  const names: string[] = [];
+  for (let e = reading.get(id); e !== undefined && stoodInFor(e) !== contextId && e.ownerId !== null; e = reading.get(e.ownerId)) names.unshift(effectiveNameOf(reading, e) ?? '');
+  return names.length === 0 ? { contextId } : { contextId, path: [effectiveQualifiedName(reading, contextId), ...names].join('::') };
+}
+
+/** The features that `reading` alone writes again, each that holds another after it. */
+function writtenAgain(reading: Model): RegExp | undefined {
+  const hit = again.get(reading);
+  if (hit !== undefined && hit.rev === reading.rev) return hit.ids;
+  const ids = reading.all().flatMap((e) => (e.id.includes(AGAIN) ? [e.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []));
+  const found = ids.length === 0 ? undefined : new RegExp(`(@?)(${ids.sort((a, b) => b.length - a.length).join('|')})`, 'g');
+  again.set(reading, { rev: reading.rev, ids: found });
+  return found;
+}
+const again = new WeakMap<Model, { rev: number; ids: RegExp | undefined }>();
+
+/**
+ * `report`, on `reading`, with elements of the written model only. A part that the reading alone writes again is no element that
+ * anybody can look up: after the `@` of a row's id it is given by its path, as an instance is, and elsewhere by the element
+ * that holds it ({@link writtenContext}).
+ */
+export function elementsBack<T>(reading: Model, report: T): T {
+  const ids = writtenAgain(reading);
+  if (ids === undefined) return report;
+  const back = (at: string, id: ElementId): string => (at === '' ? writtenElement(reading, id) : `@${writtenContext(reading, id).path ?? writtenElement(reading, id)}`);
+  return inStrings(report, (s) => (s.includes(AGAIN) ? s.replace(ids, (_all, at: string, id: ElementId) => back(at, id)) : s), new Map()) as T;
 }
 
 /**
@@ -118,9 +157,9 @@ export function familyReading(model: Model): Model {
   // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
   // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
   const named = namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model)))));
-  const ends = connectedEndsPutIn(read(named));
+  const ends = connectedEndsPutIn(plainNamesPutIn(read(named)));
   if (named !== model && ends !== named) callsNotedAs(named, ends);
-  const reading = endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends));
+  const reading = readAsOneThing(endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends)));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
   return reading;
@@ -493,6 +532,16 @@ export const unreadHere = (f: ElementRecord): string | undefined => (typeof f.at
 
 /** The attributes of a value that is not read: `text`, quoted, in its place. */
 const unread = (text: string): Record<string, AttrValue> => ({ value: text, unread: text.slice(1, -1) });
+
+/**
+ * `f` as the text writes it, where the reading leaves a value unread that is stated there ({@link ./connected-ends}'s `holdBack`): what
+ * another place says against it is still said against what the model states.
+ */
+export function asWritten(f: ElementRecord): ElementRecord {
+  const { writtenValue, writtenText, writtenUnit, unread: _, noOne: _n, defaultValue: _d, ...rest } = f.attrs;
+  if (writtenValue === undefined) return f;
+  return { ...f, attrs: { ...rest, value: writtenValue, ...(writtenText === undefined ? {} : { valueText: writtenText }), ...(writtenUnit === undefined ? {} : { unit: writtenUnit }) } };
+}
 
 function setUnread(m: Model, id: ElementId, chain: string): void {
   m.setAttrs(id, { ...unread(UNREAD_PATH(chain)), valueText: undefined, unit: undefined, defaultValue: undefined });

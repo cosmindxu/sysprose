@@ -417,13 +417,14 @@ it('a part of which there are as many as a number says has to be there where tha
 describe('what is said of it by a name that is not followed leaves it open', () => {
   const PUMPS = 'part def Pump { attribute flow : Real; assert constraint { flow <= 9.0 } } part left : Pump; part right : Pump;';
   it('a reference that is given a thing by more than a name', async () => {
-    for (const given of ['(left)', 'if a > 5.0 ? left else right', 'left ?? right']) {
+    // `(left)` is left, and `left ?? right` is left where there always is one; which of two a condition gives is not told.
+    for (const [given, end] of [['(left)', ['none', 4]], ['if a > 5.0 ? left else right', ['open', 'open']], ['left ?? right', ['none', 4]]] as const) {
       const ref = `attribute a : Real = 6.0; ref part r : Pump = ${given};`;
-      await holds(`${PUMPS} part other { attribute k : Real; assert constraint { k <= 3.0 } } part p { ${ref} assert constraint { r.flow <= 4.0 } }`, ['left.flow', ['open', 'open']], ['other.k', ['none', 3]]);
+      await holds(`${PUMPS} part other { attribute k : Real; assert constraint { k <= 3.0 } } part p { ${ref} assert constraint { r.flow <= 4.0 } }`, ['left.flow', [...end]], ['other.k', ['none', 3]]);
       // Nothing is said by r here: left has its own limit.
       await holds(`${PUMPS} part p { ${ref} }`, ['left.flow', ['none', 9]]);
     }
-    await holds('part def Pump { attribute flow : Real default = 1.0; } part left : Pump { attribute :>> flow = 3.0; } part right : Pump; part p { ref part r : Pump = (left); } part q { ref part r : Pump[2] = (left, right); }', ['p.r.flow, q.r.flow', ['open', 'open']], ['left.flow', [3, 3]]);
+    await holds('part def Pump { attribute flow : Real default = 1.0; } part left : Pump { attribute :>> flow = 3.0; } part right : Pump; part p { ref part r : Pump = (left); } part q { ref part r : Pump[2] = (left, right); }', ['q.r.flow', ['open', 'open']], ['p.r.flow, left.flow', [3, 3]]);
   }, 60_000);
   it('a requirement by such a reference, where requirements are asked', () =>
     holds(`${PUMPS} part def H { attribute a : Real = 6.0; ref part r : Pump = if a > 5.0 ? left else right; } part h : H; requirement q { subject x : H; require constraint { x.r.flow <= 4.0 } }`, ['left.flow', ['open', 'open'], REQ], ['left.flow', ['none', 9]]), 60_000);
@@ -443,7 +444,7 @@ describe('what is said of it by a name that is not followed leaves it open', () 
   }, 60_000);
   it('a default beside a binding of two references, which it gives way to', async () => {
     const W = 'part def W { attribute dia : Real default = 1.0; attribute x : Real; }';
-    await holds(`${W} part w : W; part v : W { attribute :>> dia = 5.0; } ref part r : W = w; ref part q : W = v; bind r.dia = q.dia;`, ['w.dia, v.dia', ['open', 'open']]);
+    await holds(`${W} part w : W; part v : W { attribute :>> dia = 5.0; } ref part r : W = w; ref part q : W = v; bind r.dia = q.dia;`, ['w.dia', ['open', 'open']], ['v.dia', [5, 5]]);
     await holds('part a { attribute x : Real default = 1.0; } part b { attribute y : Real; } bind a.x = b.y;', ['a.x, b.y', [1, 1]]);
     // And a fixed number, by the reference of another: no such w.
     await holds(`${W} part w : W { assert constraint { x <= 2.0 } } part p { ref part r : W = w; assert constraint { r.dia >= 3.0 } } part k { attribute y : Real; assert constraint { y <= 1.0 } }`, ['w.x', ['vacuous', 'vacuous']], ['k.y', ['none', 1]]);
@@ -604,7 +605,7 @@ describe('the reason a row gives is about the thing asked', () => {
   }, 60_000);
   it('a value left unread is one all the same, and not that of its type', async () => {
     const S = 'part def W { attribute dia : Real default = 1.0; } part def S { part w : W; ref part r : W = w; attribute g : Real = 5.0; } part s : S { bind r.dia = g; } part s2 : S;';
-    expect(await detail(S, 's.w.dia')).toContain('P::s::w::dia: unread-definition, `r` is `w`, and a binding of P::s gives its `dia` a value');
+    expect(await detail(S, 's.w.dia')).toContain('`r` is `w`, and a binding of P::s gives its `dia` a value');
     await holds(S, ['s.w.dia', ['open', 'open']], ['s2.w.dia, P::W::dia', [1, 1]]);
   }, 60_000);
 });

@@ -50,7 +50,7 @@
 
 import { askedOf, namesBack, hasOtherNames } from '@semantics/reading-names';
 import { pathValuesNested, writtenModel } from '@semantics/path-values';
-import { withWritten } from '@semantics/written-text';
+import { asReported } from '@semantics/written-text';
 import { putInTexts } from '@semantics/calculation-calls';
 import { clausePutIn } from '@semantics/written-lists';
 import type { ElementId, ElementRecord, Model } from '@core/index';
@@ -582,7 +582,7 @@ function skeletonText(fields: readonly FretishFieldRow[], response: string): str
  */
 export function propertyDraft(model: Model, requirementId: ElementId): PropertyDraftReport {
   const reading = pathValuesNested(model);
-  return withWritten(reading, draftOf(reading, requirementId));
+  return asReported(reading, draftOf(reading, requirementId));
 }
 
 function draftOf(model: Model, requirementId: ElementId): PropertyDraftReport {
