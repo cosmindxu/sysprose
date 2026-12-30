@@ -49,7 +49,8 @@ async function compareSets(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
       const listed = new Set(g.requirements.map((q) => q.qualifiedName));
       const members = d.asked.filter((r) => place.kinds.includes(r.of) && (r.by === undefined || listed.has(`${pkg}::${r.name}`)));
       for (const r of members) if (r.by !== undefined) inSet.add(`${pkg}::${r.name}`);
-      const parts = d.places.filter((p) => !p.name.startsWith('E') && !p.name.startsWith('F'));
+      // A definition is one of itself, and a part is not: `part def G :> F` is no part that has values of its own.
+      const parts = d.places.filter((p) => !p.kinds.includes(p.name));
       // One that a part is said to satisfy is asked of that part alone (SysML 7.21.4), and one that nobody is, of each.
       const of = (p: Place, some: readonly Asked[]): Asked[] => some.filter((r) => r.by === undefined || r.by === p.name);
       // At the values each part has its own, and what is asked of each is asked at these.
