@@ -997,8 +997,10 @@ function apartByPart(
   };
   const note = (row: RelationRow, ...where: [ContractRef | null, string | undefined, (name: string) => string]): void => {
     const parts = partsRead(row, ...where);
+    const [, at] = where;
     for (const v of row.vars) {
-      const p = parts.get(v);
+      // One a promise reads by the name it has at the part the promise is made of is that part's own already.
+      const p = parts.get(v) ?? (at !== undefined && v.qualifiedName.startsWith(`${at}::`) ? v.qualifiedName.split('::').slice(0, -1).join('::') : undefined);
       if (p === undefined) ofType.add(v.qualifiedName);
       else names.set(v.qualifiedName, (names.get(v.qualifiedName) ?? new Set()).add(p));
     }
@@ -1682,7 +1684,9 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     grew = false;
     for (const f of read.facts) if (f.of !== undefined && !mayDiffer.has(f.of) && f.vars.some((v) => v.qualifiedName !== f.of && mayDiffer.has(v.qualifiedName))) grew = mayDiffer.add(f.of) !== undefined;
   }
-  const isNumber = (f: Fact): boolean => prepared.facts.isPlain(f) || (isPlain(f) && !f.vars.some((v) => v.qualifiedName !== f.of && mayDiffer.has(v.qualifiedName)));
+  // One a promise speaks of keeps its formula: a part that promises `q <= 1.0` may have another number, and none that is not 2.0 * u.
+  const promisedOf = new Set(readNames(clausesOf(of.promised)).map((n) => n.name));
+  const isNumber = (f: Fact): boolean => prepared.facts.isPlain(f) || (isPlain(f) && !promisedOf.has(f.of!) && !f.vars.some((v) => v.qualifiedName !== f.of && mayDiffer.has(v.qualifiedName)));
   const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && isNumber(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
   const symbols = [...new Set([...readNames([...clausesOf(read.contracts), ...read.gamma.map((g) => g.row)]).map((n) => n.name), ...read.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName))])];
   const within = (names: readonly string[]): string[] => symbols.filter((x) => names.some((n) => x === n || x.startsWith(`${n}::`)));
@@ -2043,7 +2047,12 @@ async function askBeside(model: Model, run: RunWith, facts: FactReading | undefi
       for (const zero of dividing) {
         const rest = there.filter((f) => f !== zero);
         const by = new Set(zero.row.encoded!.sideConditions.flatMap((s) => s.variables));
-        const apart = apartFrom(wider, rest, facts.gamma, zero.fact.of !== undefined ? [zero.fact.of] : zero.fact.vars.map((v) => v.qualifiedName).filter((n) => !by.has(n)), []);
+        const given = zero.fact.of !== undefined ? [zero.fact.of] : zero.fact.vars.map((v) => v.qualifiedName).filter((n) => !by.has(n));
+        // Where something else is said of each value the quotient would give, or it gives none (`1.0 / u >= 1.0`), that may not be so of what
+        // has no value: whether there is such a system is not told, as beside what is not read.
+        const { of: symbol, bound } = saidIn(wider, rest, facts.gamma, []);
+        if (given.every((n) => bound.has(symbol(n)))) continue;
+        const apart = apartFrom(wider, rest, facts.gamma, given, []);
         const asked = apart === undefined ? undefined : await ask(apart.q, apart.facts, apart.gamma, zero);
         if (asked?.outcome.status === 'sat') return asked;
       }
@@ -2410,7 +2419,10 @@ function gammaIn(model: Model, gamma: readonly EncodedGamma[], part: ElementReco
       }
     }
   }
-  return [...new Map(out.map((s) => [keyOfGamma(s.g), s] as const).reverse()).values()].reverse();
+  // One that has no part to its names yet is another at each place it is read ({@link apartByPart}).
+  const places = [...new Set(out.map((s) => s.rebase))];
+  const keyOf = (s: StatedGamma): string => (s.g.row.row.vars.every((v) => v.instance !== undefined) ? keyOfGamma(s.g) : `${keyOfGamma(s.g)}\n${places.indexOf(s.rebase)}`);
+  return [...new Map(out.map((s) => [keyOf(s), s] as const).reverse()).values()].reverse();
 }
 
 /** One equality at one place is one, however it was come to. */
@@ -2437,9 +2449,16 @@ function saidOfOwn(model: Model, gamma: readonly EncodedGamma[], kinds: Readonly
     const by = model.has(g.row.row.baseId) ? model.ancestors(g.row.row.baseId).find((a) => isDefinition(a.eClass) || isUsage(a.eClass)) : undefined;
     if (by === undefined || kinds.has(by.id)) return g;
     if (!readings.has(by.id)) readings.set(by.id, inSystem(model, by, effectiveQualifiedName(model, by.id)));
-    // What has no part to its name yet has it by where the row is read ({@link apartByPart}): its own where it is the writer's, or of an instance.
-    const placed = (v: ContractVariable): boolean => v.instance === undefined && (ofInstance(ORIGIN.get(g.row.row)) || refSegments(v.path).length === 1) && model.get(v.featureId)?.attrs.value !== undefined;
-    return movedTo(model, g, (v) => (placed(v) ? v.qualifiedName : readings.get(by.id)!(v.qualifiedName)));
+    // A number has no part to its name yet: read for an instance it is of that one, and the writer's own has it by where the row is read ({@link apartByPart}).
+    const from = ORIGIN.get(g.row.row);
+    const el = from === undefined ? undefined : rowElement(model, from);
+    const there = el === undefined || !ofInstance(from) ? undefined : sharedDefinitions(model).instancesRead(el, g.row.row.vars.map((v) => v.path), from!.instance!.path);
+    return movedTo(model, g, (v) => {
+      const f = model.get(v.featureId);
+      if (v.instance !== undefined || f?.attrs.value === undefined || (there === undefined && refSegments(v.path).length > 1)) return readings.get(by.id)!(v.qualifiedName);
+      const place = there?.get(v.path);
+      return place === undefined ? v.qualifiedName : `${place}::${effectiveNameOf(model, f) ?? v.path.split('.').pop()!}`;
+    });
   });
 }
 const kindsOf = (model: Model, part: ElementRecord): Set<ElementId> => new Set([part, ...generalizationsOf(model, part.id)].filter((g) => g.attrs.isLibrary !== true).map((g) => g.id));

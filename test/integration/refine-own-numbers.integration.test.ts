@@ -29,6 +29,12 @@ describe('a number a part states for itself', { timeout: 60_000 }, () => {
     expect([r.refine, r.tree]).toEqual(['not-refined', 'top-event-open']);
     expect(r.aside).toContain(said);
   });
+  it('keeps the formula it is worked out by where a promise speaks of it', async () => {
+    // y is 2 * k and k is 2.0: no such c promises y <= 1.0, and a y of 0 beside a k of 2.0 is no counterexample.
+    const text = (y: string): string => design(`attribute k : Real = 2.0; attribute y : Real = ${y};`, '', 'c.y <= 1.0', 'x.d.u <= 4.0');
+    expect((await asked(text('2.0 * k'))).refine).toBe('inconclusive');
+    expect((await asked(text('0.5 * k'))).refine).toBe('not-refined');
+  });
   it('is not said to be left aside where the counterexample keeps it, or where it is a default', async () => {
     for (const ofC of ['attribute y : Real = 5.0;', 'attribute y : Real default = 3.0;']) {
       const r = await asked(design(ofC, '', 'c.y <= 9.0', 'x.c.y <= 4.0'));

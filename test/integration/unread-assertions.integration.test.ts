@@ -160,6 +160,19 @@ describe('what a special of the system, or one part that is such a one, says of 
   it('and is said of that one', async () => {
     expect(await of('part def S2 :> S { bind d.u = c.m; }', 'S2')).toEqual(['vacuous', 'vacuous']);
   });
+  it.each([
+    ['nothing', ''],
+    ['a type and a part of it', 'part def S2 :> S { bind d.y = c.m; } part s1 : S2;'],
+    ['one part', 'part s1 : S { bind d.y = c.m; }'],
+  ])('nor in a composition, where a promise speaks of the value: %s', async (_name, more) => {
+    // d's y is 5 or more, and c's m is 4: there is no such s1. In S, t is at least 10.
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; part def C { attribute m : Real; attribute y : Real; assert constraint { y >= 5.0 } } part def N { attribute p : Real; }
+      part def S0 { part c : C; part d : C; attribute t : Real; part n : N; bind n.p = t; } part def S :> S0 { part :>> c { attribute :>> m = 4.0; } assert constraint { t == c.y + d.y } } ${more}
+      requirement Need { subject x : N; assume constraint { x.p >= 2.5 } require constraint { x.p == x.p } } satisfy Need by S::n; requirement A { subject x : C; require constraint { x.y >= 3.0 } } satisfy A by S::c;
+      requirement B { subject x : C; require constraint { x.y >= 0.0 } } satisfy B by S0::d; requirement M { subject x : C; require constraint { x.m <= 90.0 } } satisfy M by S0::c; }`, { fileName: 'p.sysml' });
+    const rows = (await composeReport(model!)).result!.rows.filter((r) => r.part?.qualifiedName === 'P::S::n');
+    expect(rows.map((r) => r.outcome)).toEqual(['discharged']);
+  });
   it('and in a derived requirement too', async () => {
     const derived = async (on: string): Promise<string> => {
       const { model } = await loadModelText(`package P { private import ScalarValues::*; part def C { attribute y : Real; } part def S0 { part c : C; part d : C; } part def S :> S0 { part :>> c { attribute z : Real; } } part def S2 :> S { bind d.y = c.y; }
@@ -167,5 +180,25 @@ describe('what a special of the system, or one part that is such a one, says of 
       return (await refinementReport(model!, { via: 'derive' })).groups[0]!.outcome;
     };
     expect([await derived('S'), await derived('S2')]).toEqual(['not-refined', 'refined']);
+  });
+});
+
+describe('what is asserted of a value divided by 0', () => {
+  // u is 0, so 1.0 / u has no value: whether a part can be of which it is asserted is not told. c.y may be 3.0, which breaks what is owed.
+  const of = async (more: string): Promise<string[]> => {
+    const parts = `part def C { attribute y : Real; attribute u : Real; assert constraint { u <= y } assert constraint { u == 0.0 } ${more} } part def N { attribute g : Real; }
+      part def S { part c : C; part n : N; bind n.g = c.y; } requirement R { subject x : C; require constraint { x.y <= 3.0 } } satisfy R by S::c;`;
+    const load = async (top: string) => (await loadModelText(`package P { private import ScalarValues::*; ${parts} ${top} }`, { fileName: 'p.sysml' })).model!;
+    const whole = await load('requirement T { subject x : S; require constraint { x.c.y <= 2.0 } } satisfy T by S;');
+    const linked = await load('requirement T { subject x : N; assume constraint { x.g <= 2.0 } require constraint { x.g == x.g } } satisfy T by S::n;');
+    return [(await refinementReport(whole)).groups[0]!.outcome, (await faultTreeReport(whole)).groups[0]!.outcome, (await composeReport(linked)).result!.rows[0]!.outcome];
+  };
+  it.each([
+    ['by its name', 'attribute z : Real = 1.0 / u; assert constraint { z >= 1.0 }', ['inconclusive', 'inconclusive', 'undecided']],
+    ['written out', 'assert constraint { 1.0 / u >= 1.0 }', ['inconclusive', 'inconclusive', 'undecided']],
+    ['where nothing is said of it', 'attribute z : Real = 1.0 / u;', ['not-refined', 'top-event-open', 'refuted']],
+    ['where it is said beside `u == 0.0 or`', 'assert constraint { u == 0.0 or 1.0 / u >= 1.0 }', ['not-refined', 'top-event-open', 'refuted']],
+  ])('%s', async (_name, more, outcomes) => {
+    expect(await of(more)).toEqual(outcomes);
   });
 });
