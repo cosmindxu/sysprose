@@ -1090,15 +1090,26 @@ function distinctProseOnly(groups: readonly ConsistencyGroup[]): number {
   return prose.size;
 }
 
+/** Does something other than a value say something of what is not any one of the type `g` is about? Of a part of it, then, that may say more than the type. */
+function saysOfAnother(model: Model, g: ConsistencyGroup, { rows, free }: Prepared): boolean {
+  const type = g.subject?.typeId;
+  if (type == null) return false;
+  const own = [type, ...generalizationsOf(model, type).map((t) => t.id)].map((id) => `${effectiveQualifiedName(model, id)}::`);
+  return rows.some((r) => r.role === 'axiom' && !(r.source === 'feature-value' && isFreedValueAxiom(r, free)) && r.vars.some((v) => !own.some((name) => v.qualifiedName.startsWith(name))));
+}
+
 export async function checkConsistency(
   stated: Model,
   opts: ConsistencyOptions,
-  /** `needed`: of the parts of a type, those only are asked of which there has to be one. `among`: these requirements alone are asked, of any one of their type alone. */
-  { needed = false, among }: { needed?: boolean; among?: ReadonlySet<ElementId> } = {},
+  /**
+   * `needed`: of the parts of a type, those only are asked of which there has to be one. `among`: these requirements alone are asked, of any
+   * one of their type alone. `each`: with the values released too, a requirement on every one of a type is asked of each part.
+   */
+  { needed = false, among, each = false }: { needed?: boolean; among?: ReadonlySet<ElementId>; each?: boolean } = {},
 ): Promise<ConsistencyResult> {
   const withValues = opts.withValues === true;
   // At the values of the model a requirement on every one of a type is asked of each at its own.
-  const model = withValues && among === undefined ? askedOfEach(stated, needed) : stated;
+  const model = (withValues || each) && among === undefined ? askedOfEach(stated, needed) : stated;
   const minimize = opts.minimize === true;
   const maxCore = opts.maxCore ?? DEFAULT_MAX_CORE;
   const timeoutMs = opts.timeoutMs;
@@ -1217,6 +1228,11 @@ export async function checkConsistency(
     }
   }
 
+  const spareIn = (g: ConsistencyGroup): string[] => {
+    const reading = withValues ? model : askedOfEach(stated);
+    return [...new Set(g.core.flatMap((c) => askedOfSpare(reading, c.id) ?? []))].map((part) => `\`${effectiveQualifiedName(reading, part.id)}\``);
+  };
+  const spareUnmet = (g: ConsistencyGroup): string => `${spareIn(g).join(', ')} does not meet what is asked of it, and there need not be one: whether the design has it is not said`;
   const keyOf = (g: ConsistencyGroup): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
   // A set that holds, or does not, only while a flow has carried nothing: the same is asked with it as an equality.
   const equal = out.some((g) => g.outcome !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
@@ -1243,17 +1259,39 @@ export async function checkConsistency(
     }
   }
 
+  // What any one of a type can meet, the parts of that type may not be able to meet in one design: an assertion can join two of them, `c.y ==
+  // d.y + 1.0`, or say more of one.
+  if (!withValues && !needed && !each && among === undefined && out.some((g) => g.outcome === 'consistent' && g.subject?.typeId != null)) {
+    const joined = out.flatMap((g, i) => (g.outcome === 'consistent' && saysOfAnother(model, g, prepared) ? [i] : []));
+    const inOne = async (needed: boolean): Promise<Map<string, ConsistencyGroup>> => {
+      const again = await checkConsistency(stated, opts, { needed, each: true });
+      checks += again.checks;
+      return new Map(again.groups.map((g) => [keyOf(g), g]));
+    };
+    const all = joined.length === 0 ? undefined : await inOne(false);
+    const open = joined.filter((i) => all!.get(keyOf(out[i]!))?.outcome !== 'consistent');
+    const has = open.length === 0 ? undefined : await inOne(true);
+    for (const i of open) {
+      const [g, some, sure] = [out[i]!, all!.get(keyOf(out[i]!)), has!.get(keyOf(out[i]!))];
+      const unsaid = [sure, some].find((x) => x?.outcome === 'inconclusive');
+      const anyCan = `any one \`${g.subject?.typeRef ?? ''}\` can meet it, and whether all of them in the design can is not decided`;
+      if (sure?.outcome === 'inconsistent') out[i] = sure;
+      else if (unsaid !== undefined) out[i] = { ...unsaid, detail: `${anyCan}: ${unsaid.detail}` };
+      else if (some?.outcome === 'inconsistent') out[i] = undecided(g, spareUnmet(some));
+      else out[i] = undecided(g, anyCan);
+    }
+  }
+
   // A part there may be none of, or a variant that may not be the one chosen, can break what is asked of each while the design without it
   // does not: the set is asked again of those only that have to be there.
   if (withValues && !needed) {
-    const spareIn = (g: ConsistencyGroup): string[] => [...new Set(g.core.flatMap((c) => askedOfSpare(model, c.id) ?? []))].map((part) => `\`${effectiveQualifiedName(model, part.id)}\``);
     const broken = out.flatMap((g, i) => (g.outcome === 'inconsistent' && spareIn(g).length > 0 ? [i] : []));
     const again = broken.length === 0 ? undefined : await checkConsistency(stated, opts, { needed: true, among });
     checks += again?.checks ?? 0;
     for (const i of broken) {
       const g = out[i]!;
       const its = again!.groups.find((x) => keyOf(x) === keyOf(g));
-      out[i] = its?.outcome === 'inconsistent' ? its : undecided(g, `${spareIn(g).join(', ')} does not meet what is asked of it, and there need not be one: whether the design has it is not said`);
+      out[i] = its?.outcome === 'inconsistent' ? its : undecided(g, spareUnmet(g));
     }
   }
 
