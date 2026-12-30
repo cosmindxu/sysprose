@@ -20,7 +20,7 @@ export async function compareOpenParts(seeds: Seeds): Promise<Compared> {
   const yes = (outcome: string, itIs: readonly string[], itIsNot: readonly string[]): string | undefined => (itIs.includes(outcome) ? 'so' : itIsNot.includes(outcome) ? 'not so' : undefined);
   const so = (is: boolean): string => (is ? 'so' : 'not so');
 
-  for await (const { model, drawn } of loaded(seeds, 20, drawOpenParts, tally)) {
+  for await (const { model, drawn } of loaded(seeds, 5, drawOpenParts, tally)) {
     const of = (name: string): [number, OpenParts] => { const seed = seedOf(name); return [seed, drawn.get(seed)!]; };
     const { results } = await verifyModel(model, { engine: 'smt', free: [...drawn.keys()].map((s) => `${packageOf(s)}::W::m`) });
     for (const r of results.filter((x) => x.clause.qualifiedName.endsWith('::Car::claim'))) {

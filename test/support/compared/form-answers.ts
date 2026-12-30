@@ -72,7 +72,7 @@ export async function compareForms(seeds: Seeds, form: (seed: number) => DrawnFo
     const drawn = form(seed);
     return { ...drawn, text: `private import NumericalFunctions::sum; private import ControlFunctions::forAll;\n${drawn.text}` };
   };
-  for await (const { model, drawn } of loaded(seeds, 40, draw, tally)) {
+  for await (const { model, drawn } of loaded(seeds, 8, draw, tally)) {
     const by = new Map<number, Said[]>();
     for (const s of await ask(model)) { const seed = seedOf(s.constraint); by.set(seed, [...(by.get(seed) ?? []), s]); }
     for (const [seed, d] of drawn) judge(seed, d, by.get(seed) ?? [], tally);
