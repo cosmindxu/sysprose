@@ -22,7 +22,7 @@ import { resolveFullName } from './bind';
 import { holdsOne } from './calculation-kinds';
 import type { Contract } from './contracts';
 import { isBindingEdge } from './connectors';
-import { constantText } from './defining-equation';
+import { constantText, sharedDefinitions } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Apart } from './asked-back';
@@ -297,6 +297,20 @@ class Things {
     const part = found.length === 0 ? undefined : this.make(`${at.key}/${line}`, at, line, found, here.flatMap((g) => (g.way.length > 1 ? [{ way: g.way.slice(1), f: g.f }] : [])));
     at.parts.set(line, part);
     return part;
+  }
+
+  /** `at`, and all that is in it; nothing where that is more than `most`. */
+  allIn(at: Thing, most: number): readonly Thing[] | undefined {
+    const out = [at];
+    for (const x of out) {
+      const lines = new Set([...x.given.map((g) => g.way[0]!), ...x.is.flatMap((t) => [...this.membersOf(t.id).keys()])]);
+      for (const line of lines) {
+        const part = this.step(x, line);
+        if (part === undefined || part.is.some((e) => isRelation(e) || e.eClass === 'Satisfy' || isDefinition(e.eClass))) continue;
+        if (out.push(part) > most) return undefined;
+      }
+    }
+    return out;
   }
 
   /** The thing the element `el` is, in what it is written in. */
@@ -696,18 +710,20 @@ export interface Bearing {
 
 const isAsking = (e: ElementRecord): boolean => /^(?:Satisfy|(?:Requirement|Concern|Viewpoint)(?:Usage|Definition))$/.test(e.eClass);
 
-function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolean): Bearing {
+/** What bears on the relation `asked` in `place`, or, where `asked` is a list of things in it, on each of these. */
+function bearing(things: Things, asked: ElementRecord | readonly Thing[], place: Thing, set: boolean): Bearing {
+  const relation = 'eClass' in asked ? asked : undefined;
   const facts = new Set<ElementId>();
   const via = new Set<ElementId>();
   const givenWay = new Map<ElementId, ElementId>();
   const either = new Set<ElementId>();
   const past = new Set<ElementId>();
   const premises = new Set<ElementId>();
-  const about = new Set<ElementId>([asked.id]);
+  const about = new Set<ElementId>(relation === undefined ? [] : [relation.id]);
   const seen = new Set<string>();
   const isAbout = (at: Thing | undefined): void => { for (let t = at; t !== undefined && !seen.has(t.key); t = t.up) { seen.add(t.key); for (const x of t.is) about.add(x.id); } };
   isAbout(place);
-  isAbout(things.step(place, things.lineOf(asked.id)));
+  if (relation !== undefined) isAbout(things.step(place, things.lineOf(relation.id)));
   const said = new Map<string, Said[]>();
   const queue: Thing[] = [];
   const reach = (w: Way): string => {
@@ -723,11 +739,11 @@ function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolea
   // And so is one in another requirement: under what that one assumes as well.
   const askedBy = [place];
   for (let t = place.up; t !== undefined && askedBy.at(-1)!.is.some(isAsking) && t.is.some(isAsking); t = t.up) askedBy.push(t);
-  const assumed = askedBy.flatMap((at) => at.is.flatMap((x) => things.model.children(x.id)).filter((x) => x.attrs.requirementRole === 'assume' && isRelation(x) && x.id !== asked.id).map((x) => ({ x, at })));
+  const assumed = askedBy.flatMap((at) => at.is.flatMap((x) => things.model.children(x.id)).filter((x) => x.attrs.requirementRole === 'assume' && isRelation(x) && x.id !== relation?.id).map((x) => ({ x, at })));
   for (const { x } of assumed) { facts.add(x.id); premises.add(x.id); about.add(x.id); }
-  const names = [{ x: asked, at: place }, ...assumed].flatMap(({ x, at }) => things.namesIn(x, at).map(reach));
+  const names = [...('eClass' in asked ? things.namesIn(asked, place) : asked.map((at) => ({ at, via: [] }))), ...assumed.flatMap(({ x, at }) => things.namesIn(x, at))].map(reach);
   const requirements = new Set(askedBy.flatMap((t) => t.is.map((x) => x.id)));
-  const holds = (s: Fact): boolean => s.id !== asked.id && (s.under === undefined || (requirements.has(s.under) && (set || things.model.get(s.id)?.attrs.requirementRole === 'assume')));
+  const holds = (s: Fact): boolean => s.id !== relation?.id && (s.under === undefined || (requirements.has(s.under) && (set || things.model.get(s.id)?.attrs.requirementRole === 'assume')));
   for (let c = queue.shift(); c !== undefined; c = queue.shift()) {
     const here = c;
     const its = said.get(c.key)!;
@@ -1007,16 +1023,20 @@ class Reached {
     return found;
   }
 
-  of(goal: Obligation, premises: readonly Obligation[]): { read: Set<ElementId>; named: Set<ElementId>; rests: Set<ElementId>; features: Set<ElementId>; refused: Set<Obligation> } {
-    const all = this.rowsFrom(goal, premises, false);
-    const base = (from: Iterable<Obligation>, read: boolean): Set<ElementId> => new Set([...from].filter((r) => isRead(r) === read).map(baseOf));
-    const read = base(all, true);
-    const named = base([...all, ...this.anything], false);
-    const features = new Set([goal, ...all].flatMap((r) => r.vars.map((v) => v.featureId)));
+  /** What the rows `all` read, and what the refused ones they reach are about. */
+  private foundIn(all: ReadonlySet<Obligation>, more: readonly Obligation[]): { read: Set<ElementId>; named: Set<ElementId>; features: Set<ElementId>; refused: Set<Obligation> } {
+    const read = new Set([...all].filter(isRead).map(baseOf));
     const refused = new Set([...all, ...this.anything].filter((r) => !isRead(r)));
-    for (const r of this.anything) named.add(baseOf(r));
-    for (const f of features) for (const r of this.byFeature.get(f) ?? []) { named.add(baseOf(r)); refused.add(r); }
-    return { read, named, rests: base(this.rowsFrom(goal, premises, true), true), features, refused };
+    const features = new Set([...more, ...all].flatMap((r) => r.vars.map((v) => v.featureId)));
+    for (const f of features) for (const r of this.byFeature.get(f) ?? []) refused.add(r);
+    return { read, named: new Set([...refused, ...this.anything].map(baseOf)), features, refused };
+  }
+  of(goal: Obligation, premises: readonly Obligation[]): { read: Set<ElementId>; named: Set<ElementId>; rests: Set<ElementId>; features: Set<ElementId>; refused: Set<Obligation> } {
+    return { ...this.foundIn(this.rowsFrom(goal, premises, false), [goal]), rests: new Set([...this.rowsFrom(goal, premises, true)].filter(isRead).map(baseOf)) };
+  }
+  /** The same of the values `symbols`. */
+  ofSymbols(symbols: ReadonlySet<string>): { read: Set<ElementId>; named: Set<ElementId>; features: Set<ElementId> } {
+    return this.foundIn(new Set([...symbols].flatMap((s) => [...this.from(s, false)])), []);
   }
 }
 
@@ -1280,6 +1300,51 @@ function standsAt(things: Things, at: Thing): { context: ElementId; below: strin
     below.unshift(n);
   }
   return undefined;
+}
+
+/** So many things in one are looked at. */
+const MOST_PARTS = 2000;
+
+export interface Unsaid {
+  statement: ElementRecord;
+  /** The features it names, as they are written. */
+  of: readonly ElementId[];
+  /** A row of it is refused, of these or of others. */
+  isRefused: boolean;
+  why: string;
+}
+/**
+ * What is said of the things `of` of `reading`, and of all that is in them, and is read by no row of `rows`: nobody who asks these rows
+ * whether there can be such a thing knows of it. The statements `released` are left out by who asks. `null`: there is more in them than is
+ * looked at.
+ */
+export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readonly ElementId[], released: ReadonlySet<ElementId> = new Set()): readonly Unsaid[] | null {
+  const model = statedIn(reading);
+  const things = thingsOf(model);
+  const definitions = sharedDefinitions(reading);
+  const written = (id: ElementId): ElementId => writtenAs(model, reading, id);
+  const reached = new Reached(rows);
+  const filed = new Set(rows.flatMap((r) => [baseOf(r), r.instance?.featureId, r.instance?.contextId, ...(r.instance?.through ?? [])].flatMap((id) => (id === undefined ? [] : [written(id)]))));
+  const out = new Map<ElementId, Unsaid>();
+  for (const id of of) {
+    // The one more of a type that a question puts there is written nowhere: the type says what is said of it.
+    const el = model.get(id) ?? model.get(reading.typesOf(id)[0]?.id ?? '');
+    const at = el === undefined ? undefined : things.thingOf(el);
+    if (at === undefined) continue;
+    const all = things.allIn(at, MOST_PARTS);
+    if (all === undefined) return null;
+    const bears = bearing(things, all, at, false);
+    const got = reached.ofSymbols(new Set([...definitions.denote(id).values()].map((d) => definitions.symbolOf(d))));
+    const [read, named] = [got.read, got.named].map((s) => new Set([...s].map(written))) as [Set<ElementId>, Set<ElementId>];
+    for (const id of released) read.add(id);
+    for (const x of notReached(bears, read, new Set(), new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
+      const statement = model.get(x);
+      if (statement === undefined || out.has(x)) continue;
+      const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
+      out.set(x, { statement, of: [...new Set(ends.map(lineOfKey))], isRefused: named.has(x), why: `${model.qualifiedName(x) || x} ${filed.has(x) ? 'is not read there' : 'has no row'}` });
+    }
+  }
+  return [...out.values()];
 }
 
 /** The nearest place with a row that `at` is one of. */

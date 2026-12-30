@@ -875,7 +875,13 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   };
   /** Does a type of these say it, read again by the name another has for one of them, `s.p.q.v <= 5.0`? It says it here already, and nothing of that other. */
   const isSaidAgain = (st: Statement): boolean => st.contract === undefined && featureOfValue(st.rows[0]!) === undefined && kinds.has(elementOf(model, st.rows[0]!)?.ownerId ?? '') && symbolsIn(st.rows).every((x) => isOfThing(x) || isConstant(x));
-  const isMadeOfThese = (st: Statement, of = definedBy(st.rows[0]!)): boolean => of !== undefined && !isOfThing(of) && (namesOne(st) || symbolsIn(st.rows).some((s) => s !== of && (isOfThing(s) || made.has(s))));
+  /** Does the row give a value to one thing, by the symbol all of its type share? `bind p1.x = p0.x` says nothing of the x of every C, nor does the x it gives p1. */
+  const isOfOneNamed = (row: Obligation, of: string): boolean => {
+    if (!isOfType(of)) return false;
+    const holders = [tops.of(placeOf(model, row)), ...row.vars.map((v) => (v.qualifiedName === of ? holderOf(row, v) : undefined))];
+    return holders.some((el) => el !== undefined && isThing(el));
+  };
+  const isMadeOfThese = (st: Statement, of = definedBy(st.rows[0]!)): boolean => of !== undefined && !isOfThing(of) && !isOfOneNamed(st.rows[0]!, of) && (namesOne(st) || symbolsIn(st.rows).some((s) => s !== of && (isOfThing(s) || made.has(s))));
   const held = new Set<S>(near?.held);
   // The numbers `near` reads of others, and what is said with these, by symbol and by feature.
   const tied = new Set<string>();
@@ -993,6 +999,9 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   /** Is it a value of a variation, given by its variants, where the one asked for is in one of these and has its own? */
   const isOfUnchosen = (name: string | undefined): boolean => name !== undefined && variations.some((v) => v.chosen !== undefined && isIn(name, v.name) && !isIn(name, v.chosen));
   const concerns = (st: S, reach: RefusalReach): boolean => !isOfUnchosen(definedBy(st.rows[0]!)) && (near === undefined ? isAbout(st, reach) : near.concerns(st, reach) || (isTied(st, reach) && isAbout(st, reach)));
+  /** The relations that have a row of their own in one of these, by the element they are written as. */
+  let its: ReadonlySet<ElementId> | undefined;
+  const readForThese = (): ReadonlySet<ElementId> => (its ??= new Set([...statements, ...unread.map(({ s: st }) => st)].flatMap(({ rows }) => rows.flatMap((row) => (row.instance !== undefined && isOfThing(placeOf(model, row)) ? [row.instance.baseId] : [])))));
   const isAbout = (st: S, reach: RefusalReach): boolean => {
     const row = st.rows[0]!;
     const place = placeOf(model, row);
@@ -1000,9 +1009,12 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     if (reachesAnything(reach) || isFact(st) || named.types(st).some((t) => kinds.has(t.id))) return true;
     // It reads what a held value of no thing is worked out for: the v a requirement gives a value of this one, in the definition it is of.
     if ([...reach.features, ...(reach.extraDeps ?? [])].some((f) => outside.has(f))) return true;
-    // An assertion with its body elsewhere is read for no instance.
-    const holder = elementOf(model, row)?.ownerId;
-    if (row.source === 'assert' && row.instance === undefined && row.expression === '' && holder != null && kinds.has(holder)) return true;
+    // One written in what the type of these has, `attribute load : Real { assert constraint { load <= 10.0 } }`, that is read for none of
+    // them says it of each; and one that names no value may be about these, where the names are of one of them or are not told: `assert b2.ok;`.
+    if (row.source === 'assert' && row.instance === undefined && !readForThese().has(row.element.id)) {
+      if (model.ancestors(row.element.id).some((a) => kinds.has(a.id))) return true;
+      if (reach.features.length + reach.symbols.length === 0 && (namesOne(st) || !named.written(row).isAll || (reach.extraDeps ?? []).length === 0)) return true;
+    }
     // What a requirement asks of any one of a type it asks of these where it is read for them: as it is written it is of others.
     const isOfAny = st.contract !== undefined && isMade && r.onEvery.has(st.contract.id) && st.rows.every((x) => x.instance === undefined);
     if (isOfAny || isSaidElsewhere(st)) return !isOfAnother(st) && isAboutThese(st, reach);

@@ -34,6 +34,7 @@ import type { AttrValue, ElementId, ElementRecord } from '@core/index';
 import { isDefinition, isTypingSpecialization, isUsage, Model } from '@core/index';
 import { callsNotedAs, callsPutIn, noted, putInTexts, unreadText, type Need } from './calculation-calls';
 import { bodiesPutIn } from './constraint-bodies';
+import { assertedWithTheirGenerals } from './constraint-generals';
 import { conforms } from './conformance';
 import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, takeEndBack } from './connected-ends';
 import { isBindingEdge } from './connectors';
@@ -158,7 +159,7 @@ export function familyReading(model: Model): Model {
   // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
   // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
   const named = namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model)))));
-  const ends = connectedEndsPutIn(plainNamesPutIn(read(named)));
+  const ends = assertedWithTheirGenerals(connectedEndsPutIn(plainNamesPutIn(read(named))));
   if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = readAsOneThing(endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends)));
   families.set(model, { rev: model.rev, reading });
@@ -305,6 +306,17 @@ export function readingBeside(model: Model, more: readonly ElementRecord[]): Mod
   written.set(reading, writtenModel(model));
   callsNotedAs(model, reading);
   return reading;
+}
+
+/**
+ * The reading `reading` made again of `text`, which is what it is a reading of with something more written in it. What is put into a
+ * finished reading is not read as it is where it is written: an end is not followed there, and what is known of a binding of two wholes
+ * is not asked. What the reading has beside its own, for who asks ({@link readingBeside}), it has again.
+ */
+export function readAgain(reading: Model, text: Model): Model {
+  const how = isFamilyReading(reading) ? familyReading : pathValuesNested;
+  const own = how(writtenModel(reading));
+  return readingBeside(how(text), own === reading ? [] : reading.all().filter((e) => !own.has(e.id)));
 }
 
 /** Is the value of the feature `id` released in the reading `model`? It is then no one value, whatever it redefines says. */

@@ -26,6 +26,8 @@
  * redefinition under another name, and what a binding holds equal.
  */
 import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
+import { namesIn } from '../asked-names';
+import { resolveFullName } from '../bind';
 import { itemFlowsOf } from '../connectors';
 import { exploreMachine, type StepActs } from './explore';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isParameter, redefinedBy, redefinedClosure } from '../inheritance';
@@ -403,6 +405,11 @@ function otherInstance(model: Model, machine: ElementRecord, far: ReadonlySet<El
   return ids.size === 0 ? undefined : { ...w, ...(again ? { again } : { label: `another instance of ${w.label}` }), ids, early: new Set([...w.early].filter((id) => ids.has(id))), names: new Set() };
 }
 
+/** The last name of a path, whether its steps are parted by `.` or by `::`. */
+const lastName = (path: string): string => namesIn(path).at(-1) ?? path;
+/** The feature `Tank::level` is, or `tank::level`: a chain may begin with a qualified name (SysML v2 grammar, FeatureChainMember). */
+const byFullName = (model: Model, path: string, scope: ElementId): ElementRecord | undefined => (path.includes('::') && !path.includes('.') ? resolveFullName(model, path, scope) : undefined);
+
 /** The features `touches` change, read in the scope they were made in, and the names no feature was found for. */
 class Changes {
   readonly ids = new Set<ElementId>();
@@ -413,16 +420,16 @@ class Changes {
     for (const id of touch.writeIds) this.feature(id);
     for (const n of touch.writes) {
       if (n === '*') continue;
-      const f = scope.denoted(n) ?? scope.feature(n);
-      if (f === undefined) this.names.add(n.split('.').at(-1)!);
+      const f = scope.denoted(n) ?? scope.feature(n) ?? byFullName(this.model, n, owner);
+      if (f === undefined) this.names.add(lastName(n));
       else this.feature(f.id);
     }
     for (const a of acts) {
       const path = assignedPath(a);
       if (path !== undefined) {
         const from = regionScope(this.model, a.ownerId ?? owner);
-        const f = from.denoted(path) ?? scope.denoted(path);
-        if (f === undefined) this.names.add(path.split('.').at(-1)!);
+        const f = from.denoted(path) ?? scope.denoted(path) ?? byFullName(this.model, path, a.ownerId ?? owner);
+        if (f === undefined) this.names.add(lastName(path));
         else this.feature(f.id);
       } else if (strAttr(a, 'effect') !== undefined || strAttr(a, 'body') !== undefined) this.names.add('*');
     }
@@ -560,20 +567,34 @@ function writersOf(model: Model): Writer[] {
  * A value among `read`, or one it is worked out from, that is only what the feature starts with (`:=`, SysML v2 §7.13.4) and that a
  * behaviour of the model gives another while it runs. What holds with the value of the text is then no more than true at the start:
  * `n <= 1` over `attribute n : Integer := 0;` was "proved" beside `do assign n := 5`.
+ *
+ * A name of several steps, one of `ways`, reads another value as well where another thing takes the place of one of them: `v.x` after
+ * `assign v := w;`, and `r.load` of a reference that starts as l1 after `assign r := l2;`.
  */
-export function onlyAtTheStart(model: Model, read: Iterable<ElementId>): { value: string; by: string } | undefined {
+export function onlyAtTheStart(model: Model, read: Iterable<ElementId>, ways: () => Iterable<readonly ElementId[]> = () => []): { value: string; by: string } | undefined {
   const starts = (id: ElementId): boolean => [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)].map((g) => model.get(g)!).find((g) => g.attrs.value !== undefined)?.attrs.initialValue === true;
   const writers = writersOf(model);
   if (writers.length === 0) return undefined;
+  /** What gives `on` another value; a path that leads to no feature found may lead to it. */
+  const writerOf = (on: ElementId): Writer | undefined => {
+    const name = effectiveNameOf(model, model.require(on)) ?? '';
+    return writers.find((x) => x.ids.has(on)) ?? writers.find((x) => x.names.has('*') || x.names.has(name));
+  };
+  const found = (value: ElementId, w: Writer | undefined): { value: string; by: string } | undefined => (w === undefined ? undefined : { value: effectiveQualifiedName(model, value) || value, by: w.label });
   for (const id of read) {
     const f = model.get(id);
     if (f === undefined || f.ownerId === null) continue;
     for (const on of new Set([id, ...runScope(model, f.ownerId).rests(f).on])) {
-      if (model.get(on) === undefined || !starts(on)) continue;
-      const name = effectiveNameOf(model, model.require(on)) ?? '';
-      // A path that leads to no feature found may lead to this one.
-      const w = writers.find((x) => x.ids.has(on)) ?? writers.find((x) => x.names.has('*') || x.names.has(name));
-      if (w !== undefined) return { value: effectiveQualifiedName(model, on) || on, by: w.label };
+      const hit = model.get(on) === undefined || !starts(on) ? undefined : found(on, writerOf(on));
+      if (hit !== undefined) return hit;
+    }
+  }
+  for (const way of ways()) {
+    const steps = way.filter((id) => model.has(id));
+    const own = steps.at(-1);
+    for (const step of steps.slice(0, -1)) {
+      const w = starts(step) || (own !== undefined && starts(own)) ? writerOf(step) : undefined;
+      if (w !== undefined) return found(starts(step) ? step : own!, w);
     }
   }
   return undefined;

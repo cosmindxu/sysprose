@@ -41,7 +41,7 @@ import { relationScope } from './relations';
 import { propagateValues } from './connectors';
 import { evaluate, mapExpr, parseExpr, refText, type ExprNode } from './expr';
 import { parseRelationBody } from './unit-literals';
-import { misread } from './account';
+import { misreadNames } from './misread-names';
 import { obligationsOf, type Obligation } from './obligations';
 import { flowSentence, flowsAsEqualities } from './value-flows';
 import { judgeBySmt, type SmtJudgement } from './engines/smt';
@@ -916,16 +916,8 @@ function buildSymbolic(
   return { row, symbolic: { carrier, obligation, check, cells: [{ of: link, text: capacityExpr }, ...demandSides.map((s) => ({ of: s.flow, text: s.expression }))] }, negative };
 }
 
-/** Why a cell of a budget is read otherwise than what it names is ({@link misread}): asked as a relation where the link or the exchange stands. */
-function misreadCell(model: Model, cells: SymbolicBudget['cells']): string | undefined {
-  // A model of its own: what is asked is a statement of it.
-  const reading = model.clone();
-  for (const [i, { of, text }] of cells.entries()) reading.create('ConstraintUsage', { ownerId: of.ownerId, declaredName: `the cell ${i}`, attrs: { declares: 'constraint', expression: `(${text}) == (${text})` } });
-  const isNew = (r: Obligation): boolean => !model.has(r.instance?.baseId ?? r.element.id);
-  const its = obligationsOf(reading, {}, true);
-  const why = misread(reading, its);
-  return its.filter(isNew).map((r) => why.get(r.element.id)).find((w) => w !== undefined);
-}
+/** Why a cell of a budget is read otherwise than what it names is: asked as a relation where the link or the exchange stands. */
+const misreadCell = (model: Model, cells: SymbolicBudget['cells']): string | undefined => misreadNames(model, cells.map(({ of, text }) => ({ at: of.ownerId, text })));
 
 function symbolicRow(row: LinkBudgetRow, judgement: SmtJudgement, timeoutMs: number): LinkBudgetRow {
   const { outcome, detail } = judgement;
