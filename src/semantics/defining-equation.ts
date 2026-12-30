@@ -15366,6 +15366,15 @@ export function unfixedDefaultsDifferAt(model: Model, contextId: ElementId, name
 }
 
 /**
+ * Why `symbol` has no value where a binding, whoever holds it, joins it to defaults that differ or are no constants: each gives way,
+ * and which one holds the text does not say. For who asks between which ends it lies ({@link ./bounds}).
+ */
+export function joinedDefaultsOf(model: Model, symbol: string): string | undefined {
+  const source = hasUserBindings(model) ? boundSourceIn(model, symbol) : undefined;
+  return source !== undefined && 'abstain' in source && source.abstain === 'defaults-differ' && source.fixedHead !== true ? source.sentence : undefined;
+}
+
+/**
  * The path among `valued` (the valued members of a binding component read in `root`, {@link classified}) to read
  * their one value from, or `undefined` where they do not state exactly one: a member is a value written with `=`
  * (or a `default` that stands) or an asserted equation of its owner, of a feature it redefines or of the

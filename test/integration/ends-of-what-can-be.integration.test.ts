@@ -18,7 +18,7 @@ async function holds(body: string, ...asked: readonly Asked[]): Promise<void> {
   const model = (await loadModelText(`package P { private import ScalarValues::*; ${body} }`)).model!;
   const found: Asked[] = [];
   for (const [measure, , free] of asked) {
-    const { bounds } = await boundsReport(model, { measure, sense: 'both', timeoutMs: 5_000, ...(free === undefined ? {} : { free: [free] }) });
+    const { bounds } = await boundsReport(model, { measure, sense: 'both', timeoutMs: 5_000, ...(free === undefined ? {} : { free: free.split(',') }) });
     const ends = bounds.map((b): End => (b.outcome === 'unbounded' ? 'none' : b.outcome === 'vacuous' ? 'vacuous' : b.outcome === 'inconclusive' ? 'open' : b.value!));
     found.push([measure, [ends[0]!, ends[1]!], ...(free === undefined ? [] : [free])] as unknown as Asked);
   }
@@ -146,4 +146,22 @@ describe('that another cannot be is no matter of this one, and that this one can
   it('where neither can be', () => holds(both(HIGH, ''), ['k.a', NEVER], ['l.a', NEVER]));
   it('and where the other alone cannot, that is not told', () => holds(both('', HIGH), ['k.a', OPEN], ['k.b', OPEN], ['l.b', NEVER]));
   it('and where both can be there are ends', () => holds(both('', ''), ['k.b', to(1.5)]));
+});
+
+describe('two defaults that a binding joins', () => {
+  const boat = (g: string, v: string, more = ''): string => `part def Boat { attribute g : Real${g}; attribute v : Real${v}; bind v = g; attribute w : Real = 2.0 * v; attribute z : Real; assert constraint { z <= 5.0 } ${more} } part b : Boat;`;
+  // One of them holds, and the text does not say which: "no limit" was claimed with neither of them read.
+  it('and that differ give no end, by themselves or in what is worked out', async () => {
+    await holds(boat(' default = 24.0', ' default = 12.0'), ['b.v', OPEN], ['b.g', OPEN], ['b.w', OPEN], ['b.z', to(5)]);
+    await holds(boat(' default = 24.0', ' default = 12.0', 'assert constraint { v <= 30.0 }'), ['b.v', OPEN]);
+  });
+  it('and where one is given, is a value, or they agree, there are ends', async () => {
+    await holds(`${boat(' default = 24.0', ' default = 12.0')} part c : Boat { attribute :>> v = 26.0; }`, ['c.v', [26, 26]], ['c.g', [26, 26]]);
+    await holds(boat(' = 24.0', ' default = 12.0'), ['b.v', [24, 24]]);
+    await holds(boat(' default = 12.0', ' default = 12.0'), ['b.v', [12, 12]]);
+    await holds(boat(' default = 24.0', ''), ['b.v', [24, 24]]);
+  });
+  it('and where one is released the other holds, and with both there is no limit', () =>
+    holds(boat(' default = 24.0', ' default = 12.0'), ['b.v', [12, 12], 'P::Boat::g'], ['b.v', [24, 24], 'P::Boat::v'], ['b.v', FREE, 'P::Boat::g,P::Boat::v'], ['b.v', OPEN, 'P::Boat::w']));
+  it('and two values that differ leave no such part', () => holds(boat(' = 24.0', ' = 12.0'), ['b.v', NEVER], ['b.g', NEVER]));
 });
