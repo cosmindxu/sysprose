@@ -57,8 +57,8 @@ describe('a reference whose value is no plain name', () => {
     ['the first of one', `${PUMPS} ref part r : Pump = left#(1);`, { 'r.flow': open }],
     ['what a calculation gives', `${PUMPS} calc def Pick { in part a : Pump; return part p : Pump = a; } ref part r : Pump = Pick(left);`, { 'r.flow': open }],
     ['a number, which no part is', `part def W { attribute dia : Real default = 1.0; } part w : W; ref part six : W = w.dia;`, { 'six.dia': open, 'w.dia': 1 }],
-    ['of a port', `${PORTS} ref port z : Sock = (lamp.in1); ref port y : Sock = if true ? lamp.in1 else lamp.in1;`, { 'z.v': 3, 'y.v': open }],
-    ['in the parts of a definition', `${PUMPS} part def Plant { ref part r : Pump = (left); ref part q : Pump = if true ? left else right; attribute t : Real = q.flow; } part a : Plant; part def P2 :> Plant; part b : P2;`, { 'a.r.flow': 3, 'b.r.flow': 3, 'b.q.flow': open, 'b.t': open }],
+    ['of a port', `${PORTS} ref port z : Sock = (lamp.in1); ref port y : Sock = if true ? lamp.in1 else lamp.in1;`, { 'z.v': 3, 'y.v': 3 }],
+    ['in the parts of a definition', `${PUMPS} part def Plant { ref part r : Pump = (left); ref part q : Pump = if true ? left else right; attribute t : Real = q.flow; } part a : Plant; part def P2 :> Plant; part b : P2;`, { 'a.r.flow': 3, 'b.r.flow': 3, 'b.q.flow': 3, 'b.t': open }],
     ['whose value a binding or its own body gives', `${PUMPS} attribute g : Real = 4.0; part def W { part w : Pump; part u : Pump; } part a : W { ref part r : Pump = if true ? w else u; bind r.flow = g; } part b : W { ref part r : Pump = if true ? w else u { attribute :>> flow = 5.0; } }`,
       { 'a.w.flow': open, 'b.w.flow': open, 'b.u.flow': open, 'b.r.flow': 5 }],
   ]);
@@ -74,6 +74,64 @@ describe('a reference whose value is no plain name', () => {
     const { rows, why } = await read(`${PUMPS} part s { ref part r : Pump = if true ? left else right; constraint k { r.flow == 1.0 } }`);
     expect([rows.get('s::k')?.slice(0, 4), why.get('s::k')]).toEqual([EVERY['-'], expect.stringContaining('`r` is what `if true ? left else right` gives, and this tool does not read which one that is')]);
   }, 30_000);
+});
+
+/**
+ * A boat with an amp of 1 unless it says more, a lamp of 7 and a second one of 9, and a lamp of 5 beside it. With `amp > 2.0` a boat that
+ * says `amp = 3.0` has the lamp, and any other the second one. A default is one number in each boat, and none that every boat has.
+ */
+describe('a reference that a condition chooses', () => {
+  const LAMPS = 'part def L { attribute v : Real default = 1.0; } part lamp : L { attribute :>> v = 5.0; }';
+  const HAS = 'attribute amp : Real default = 1.0; part lamp : L { attribute :>> v = 7.0; } part two : L { attribute :>> v = 9.0; }';
+  const BOAT = `${LAMPS} part def Boat { ${HAS} ref part r : L = if amp > 2.0 ? lamp else two; }`;
+  each([
+    ['in each part that has it', `${BOAT} part b1 : Boat; part b2 : Boat { attribute :>> amp = 3.0; } part f { part b3 : Boat; }`, { 'b1.r.v': 9, 'b2.r.v': 7, 'f.b3.r.v': 9 }],
+    ['by a definition that states the number', `${BOAT} part def Big :> Boat { attribute :>> amp = 3.0; } part b : Big;`, { 'b.r.v': 7 }],
+    ['in the parts of another definition', `${BOAT} part def Fleet { part b : Boat; part c : Boat { attribute :>> amp = 3.0; } } part f1 : Fleet; part f2 : Fleet { part :>> b { attribute :>> amp = 4.0; } }`, { 'f1.b.r.v': 9, 'f1.c.r.v': 7, 'f2.b.r.v': 7, 'f2.c.r.v': 7 }],
+    ['in a part inside, by what is nearest there', `${LAMPS} part def Boat { ${HAS} part inner { ref part z : L = if amp > 2.0 ? lamp else two; } part own { attribute amp : Real = 5.0; part two : L { attribute :>> v = 11.0; } ref part z : L = if amp > 2.0 ? two else lamp; } } part b1 : Boat; part b2 : Boat { attribute :>> amp = 3.0; }`, { 'b1.inner.z.v': 9, 'b2.inner.z.v': 7, 'b1.own.z.v': 11 }],
+    ['of a boat by another name', `${BOAT} part b1 : Boat; part b2 : Boat { attribute :>> amp = 3.0; } ref part x : Boat = b2; part y : Boat = b2; part def Dock { attribute k : Real default = 1.0; ref part s : Boat = if k > 2.0 ? b1 else b2; } part d1 : Dock; part d2 : Dock { attribute :>> k = 5.0; }`, { 'x.r.v': 7, 'y.r.v': 7, 'd1.s.r.v': 7, 'd2.s.r.v': 9 }],
+    ['by a number of what it may be', `${LAMPS} part def Boat { ${HAS} ref part r : L = if lamp.v > 6.0 ? lamp else two; ref part s : L = r; } part b : Boat;`, { 'b.r.v': 7, 'b.s.v': 7 }],
+    ['in a boat that gives it as another one', `${LAMPS} part def Boat { ${HAS} ref part r : L default = if amp > 2.0 ? lamp else two; } part b1 : Boat; part b2 : Boat { ref part :>> r = lamp; }`, { 'b1.r.v': 9, 'b2.r.v': 7 }],
+    ['which may be the same either way', `${LAMPS} part def Boat { ${HAS} ref part r : L = if amp > 2.0 ? two else two; assert constraint { amp <= 9.0 } } part b : Boat;`, { 'b.r.v': 9 }],
+    // What the number is hangs on more than the default: something is asserted of it, binds it, starts it, or says it of the boat by another name.
+    ['not where the default may give way', `${BOAT} part b1 : Boat; part b2 : Boat { assert constraint { amp == 3.0 } }`, { 'b1.r.v': open, 'b2.r.v': open }],
+    ['not where a binding gives the number', `${BOAT} part b : Boat { attribute q : Real = 3.0; bind amp = q; }`, { 'b.r.v': open }],
+    ['not where the number is what a run starts with', `${BOAT} part b : Boat { attribute :>> amp := 5.0; }`, { 'b.r.v': open }],
+    ['not where another name of the boat says the number', `${BOAT} part b1 : Boat; ref part w : Boat = b1 { attribute :>> amp = 3.0; }`, { 'b1.r.v': open, 'w.r.v': open }],
+    // No number at all: the model says two, or leaves it to a variant.
+    ['not where two numbers are stated', `${BOAT} part def Big :> Boat { attribute :>> amp = 3.0; } part b : Big { attribute :>> amp = 1.0; }`, { 'b.r.v': open }],
+    ['not where two types have a default each', `${LAMPS} part def A { attribute amp : Real default = 1.0; } part def B1 :> A { attribute :>> amp default = 1.0; } part def B2 :> A { attribute :>> amp default = 5.0; } part def Boat :> B1, B2 { part lamp : L { attribute :>> v = 7.0; } part two : L { attribute :>> v = 9.0; } ref part r : L = if amp > 2.0 ? lamp else two; } part b : Boat;`, { 'b.r.v': open }],
+    ['not where a variant gives the number', `${LAMPS} variation part def Eng { attribute amp : Real default = 1.0; variant part big { attribute :>> amp = 3.0; } variant part small { attribute :>> amp = 1.5; } } part def Boat { part e : Eng; ${HAS.replace(/^[^;]*; /, '')} ref part r : L = if e.amp > 2.0 ? lamp else two; } part b : Boat;`, { 'b.r.v': open }],
+    ['with what it says itself', `${LAMPS} part def Boat { ${HAS} part soft : L { attribute :>> v default = 3.0; } ref part r : L = if amp > 2.0 ? soft else two { attribute :>> v = 60.0; } } part b1 : Boat; part b2 : Boat { attribute :>> amp = 3.0; }`, { 'b1.two.v': open, 'b1.soft.v': 3, 'b2.soft.v': open }],
+  ]);
+
+  it('is what it is by the number that is stated, and not where that is left free', async () => {
+    const model = await load(`package M { private import ScalarValues::*; ${BOAT} part b1 : Boat; part asks { constraint k { b1.r.v >= 8.0 } constraint n { b1.r.v <= 8.0 } constraint t { b1.r.v >= 6.0 } } }`);
+    const claims = async (free: string[]): Promise<unknown[]> => (await verifyModel(model, { engine: 'smt', ...(free.length === 0 ? {} : { free }) })).results.map((r) => r.claim);
+    expect(await claims([])).toEqual(['proved', 'refuted', 'proved']);
+    // With an amp of 3 it is 7: neither holds for every amp, and what holds of both is not worked out.
+    expect((await claims(['M::Boat::amp'])).filter((c) => c === 'proved')).toEqual([]);
+  }, 60_000);
+});
+
+describe('a part of the package that a reference names in full', () => {
+  const LAMPS = 'part def L { attribute v : Real default = 1.0; } part lamp : L { attribute :>> v = 5.0; }';
+  const HAS = 'attribute amp : Real default = 1.0; part lamp : L { attribute :>> v = 7.0; }';
+  each([
+    ['beside a nearer one of its name', `${LAMPS} part def Boat { ${HAS} ref part r : L = M::lamp; ref part s : L = lamp; } part b1 : Boat; part b2 : Boat { part :>> lamp; }`, { 'b1.r.v': 5, 'b1.s.v': 7, 'b2.r.v': 5, 'b2.s.v': 7 }],
+    ['in brackets, as its type, or before another', `${LAMPS} part def Boat { ${HAS} ref part r : L = (M::lamp); ref part s : L = M::lamp as L; ref part t : L = M::lamp ?? lamp; } part b : Boat;`, { 'b.r.v': 5, 'b.s.v': 5, 'b.t.v': 5 }],
+    ['or a condition does', `${LAMPS} part def Boat { ${HAS} ref part r : L = if amp > 2.0 ? M::lamp else lamp; } part b1 : Boat; part b2 : Boat { attribute :>> amp = 3.0; }`, { 'b1.r.v': 7, 'b2.r.v': 5 }],
+    ['where a part that has the reference has one more of the name', `${LAMPS} part def Boat { ref part r : L = M::lamp; ref part s : L = lamp; } part b1 : Boat { part lamp : L { attribute :>> v = 7.0; } }`, { 'b1.r.v': 5, 'b1.s.v': 5 }],
+    ['of another package', `package Lib { private import ScalarValues::*; ${LAMPS} part def Boat { ${HAS} ref part r : L = Lib::lamp; } } private import Lib::*; part b : Boat;`, { 'b.r.v': 5 }],
+  ]);
+
+  it('is called so in every report', async () => {
+    const model = await load(`package M { private import ScalarValues::*; ${LAMPS} attribute M_lamp : Real = 2.0; part def Boat { ${HAS} ref part r : L = M::lamp; ref part w : L = M::lamp { attribute :>> v = 6.0; } } part b1 : Boat; constraint c { b1.r.v == 6.0 } constraint d { b1.w.v == 6.0 } constraint e { M_lamp == 2.0 } }`);
+    const said = [analysisReport(model), constraintReport(model), new ModelApi(model).checkConstraints(), checkConstraintsNumeric(model), solve(model), evaluateModel(model), await verifyModel(model, { engine: 'smt' }), await consistencyReport(model)];
+    const text = JSON.stringify(said, (_k, v: unknown) => (v instanceof Map ? [...(v as Map<unknown, unknown>)] : v instanceof Set ? [...(v as Set<unknown>)] : v));
+    expect([text.match(/M_lamp_\w*/g), text.includes('`M::lamp`')]).toEqual([null, true]);
+    expect(new ModelApi(model).checkConstraints().find((c) => model.qualifiedName(c.id) === 'M::e')?.result).toBe('satisfied');
+  }, 60_000);
 });
 
 describe('an attribute that has features of its own', () => {
@@ -154,7 +212,7 @@ describe('two things of one name', () => {
     ['the nearest is meant, or the one of the path', `part def Lamp { attribute v : Real default = 9.0; } part lamp : Lamp { attribute :>> v = 24.0; }
       part def Boat { part lamp : Lamp; ref part r : Lamp = lamp; ref part s : Lamp = M::lamp; part inner { ref part z : Lamp = lamp; } } part def Raft { ref part r : Lamp = lamp; }
       part b : Boat { part :>> lamp { attribute :>> v = 7.0; } } part raft : Raft { part lamp : Lamp { attribute :>> v = 5.0; } }`,
-      { 'lamp.v': 24, 'b.r.v': 7, 'b.inner.z.v': 7, 'raft.r.v': 24, 'b.s.v': open }],
+      { 'lamp.v': 24, 'b.r.v': 7, 'b.inner.z.v': 7, 'raft.r.v': 24, 'b.s.v': 24 }],
   ]);
 });
 
@@ -255,6 +313,39 @@ describe('a part that is written again for the reading alone', () => {
     expect(reports.map((r) => JSON.stringify(r).includes('::again::'))).toEqual(reports.map(() => false));
   }, 60_000);
 });
+
+describe('what is noted of one boat', () => {
+  const LAMPS = 'port def Socket { attribute voltage : Real default = 32.0; } part def Lamp { port in1 : Socket; }';
+  const lamp = (name: string, said: string): string => `part ${name} { port :>> in1 { attribute :>> voltage ${said}; } }`;
+
+  // b2 has z as its own lamp, so the reading writes z again there. Which port z is bounds no voltage of b1.
+  it('leaves no doubt of a number in another: a port that is another one is no relation over numbers', async () => {
+    const { rows } = await read(`${LAMPS} part def Boat { ${lamp('lamp : Lamp', 'default = 45.0')} ref port r0 : Socket = M::lamp.in1 as Socket; part inner { ref port z : Socket = lamp.in1; } } part lamp : Lamp;
+      part b1 : Boat; part b2 : Boat { ${lamp(':>> lamp', '= 39.0')} constraint q0 { inner.z.voltage >= 39.0 } }
+      part asks { attribute a2 : Real = b1.r0.voltage; constraint l0 { b1.lamp.in1.voltage <= 44.0 } constraint l1 { b1.lamp.in1.voltage <= 45.0 } }`);
+    expect([rows.get('asks::l0')?.slice(0, 4), rows.get('asks::l1')?.slice(0, 4)]).toEqual([EVERY.F, EVERY.T]);
+  }, 60_000);
+
+  // In b2 the second lamp is r as well, which a binding gives g, so what it has there is not carried to `two`. In b1 it is 9.
+  it('is not said of what is one of it in another', async () => {
+    const { rows } = await read(`${LAMPS} part def Boat { attribute g : Real default = 2.0; ${lamp('lamp : Lamp', 'default = 8.0')} ${lamp('two : Lamp', 'default = 9.0')} ref part r : Lamp default = lamp; part spare :> two; bind r.in1.voltage = g; }
+      part b1 : Boat; part b2 : Boat { ref part :>> r = two; }
+      part asks { constraint a { b1.two.in1.voltage == 9.0 } constraint b { b1.spare.in1.voltage == 9.0 } constraint c { b2.two.in1.voltage == 9.0 } constraint d { b2.spare.in1.voltage == 9.0 } }`);
+    expect(['a', 'b', 'c', 'd'].map((k) => rows.get(`asks::${k}`)?.slice(0, 4))).toEqual([EVERY.T, EVERY.T, EVERY['-'], EVERY['-']]);
+  }, 60_000);
+
+  each([
+    ['but what the text says of it in one is', `${LAMPS} part def Boat { ${lamp('two : Lamp', 'default = 9.0')} part spare :> two; } part b1 : Boat; part b2 : Boat { ${lamp(':>> spare', '= 5.0')} }`, { 'b2.spare.in1.voltage': 5, 'b2.two.in1.voltage': open }],
+    ['nor where there may be several of it', `${LAMPS} part def Boat { attribute g : Real default = 2.0; part two : Lamp[0..*] { port :>> in1 { attribute :>> voltage default = 9.0; } } part spare :> two[1]; bind spare.in1.voltage = g; } part b : Boat;`, { 'b.two.in1.voltage': open }],
+  ]);
+});
+
+// `q = p` is left unread in b, where p says 3 and q has nothing but the default of its type. That is noted of q, which says nothing itself.
+it.each([['', EVERY.T], ['part b2 : B { attribute :>> q { attribute :>> x = 5.0; } }', EVERY['-']]])('an attribute that another one is given is read by its other names, unless that one says something: %s', async (more, want) => {
+  const { rows } = await read(`attribute def V { attribute x : Real default = 0.0; } part def B { attribute p : V; attribute q : V = p; attribute s : V; bind s = p; }
+    part b : B { attribute :>> p { attribute :>> x = 3.0; } } ${more} part asks { constraint c { b.s.x == 3.0 } constraint p { b.p.x == 3.0 } }`);
+  expect([rows.get('asks::c')?.slice(0, 4), rows.get('asks::p')?.slice(0, 4)]).toEqual([want, want]);
+}, 60_000);
 
 describe('a sound model', () => {
   it('does not contradict itself where a special reads its own value through a reference', async () => {

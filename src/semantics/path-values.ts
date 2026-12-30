@@ -489,6 +489,8 @@ const unread = (text: string): Record<string, AttrValue> => ({ value: text, unre
  * another place says against it is still said against what the model states.
  */
 export function asWritten(f: ElementRecord): ElementRecord {
+  // A reference as what its condition chooses in one place (./one-thing) says what it says everywhere.
+  if (f.attrs.chosenBy !== undefined) return { ...f, attrs: { ...f.attrs, value: f.attrs.chosenBy } };
   const { writtenValue, writtenText, writtenUnit, unread: _, noOne: _n, defaultValue: _d, ...rest } = f.attrs;
   if (writtenValue === undefined) return f;
   return { ...f, attrs: { ...rest, value: writtenValue, ...(writtenText === undefined ? {} : { valueText: writtenText }), ...(writtenUnit === undefined ? {} : { unit: writtenUnit }) } };

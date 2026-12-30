@@ -10,6 +10,7 @@
  */
 import { isDefinition, isUsage, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { namesIn } from './asked-names';
+import { pathValuesNested } from './path-values';
 
 const DOT = '․';
 const COLON = '꞉';
@@ -64,8 +65,11 @@ function rename(copy: Model, id: ElementId, name: string | undefined, short: str
   copy.update(id, { ...(name === undefined ? {} : { declaredName: withoutDots(name) }), ...(short === undefined ? {} : { declaredShortName: withoutDots(short) }) });
 }
 
-/** Is a name of the model another in its reading, which names have the other sign, and what is the file called in it? */
-interface Known { rev: number; others: boolean; stand: ReadonlySet<string>; file: string | undefined }
+/**
+ * Is a name of the model another in its reading, which names have the other sign, does a value name anything in full,
+ * which names has the reading alone, each for one of these (`inFull`, ./one-thing), and what is the file called in it?
+ */
+interface Known { rev: number; others: boolean; isInFull: boolean; stand: ReadonlySet<string>; made: ReadonlyMap<string, string>; file: string | undefined }
 const KNOWN = new WeakMap<Model, Known>();
 function known(model: Model): Known {
   let hit = KNOWN.get(model);
@@ -74,20 +78,24 @@ function known(model: Model): Known {
     const top = model.roots().filter((el) => el.attrs.isLibrary !== true);
     const file = top.find((el) => el.attrs.isFile === true)?.declaredName;
     const isBare = file === undefined && top.some((el) => !el.eClass.endsWith('Package') && (isUsage(el.eClass) || isDefinition(el.eClass)));
-    KNOWN.set(model, (hit = { rev: model.rev, others: isBare || names.some((n) => PARTS.test(n)), stand: new Set(names.filter((n) => STANDS_IN.test(n))), file }));
+    const isInFull = model.all().some((el) => el.attrs.isLibrary !== true && (el.attrs.isRef === true || el.eClass !== 'AttributeUsage') && typeof el.attrs.value === 'string' && el.attrs.value.includes('::'));
+    const made = new Map(model.ofKind('Membership').flatMap((e) => (typeof e.attrs.inFull === 'string' ? [[e.declaredName!, e.attrs.inFull] as const] : [])));
+    KNOWN.set(model, (hit = { rev: model.rev, made, isInFull, others: isBare || names.some((n) => PARTS.test(n)), stand: new Set(names.filter((n) => STANDS_IN.test(n))), file }));
   }
   return hit;
 }
 /** Is `reading` one with names the model does not have? */
-const isChanged = (reading: Model): boolean => known(reading).stand.size > 0 || known(reading).file !== undefined;
+const isChanged = (reading: Model): boolean => known(reading).stand.size > 0 || known(reading).made.size > 0 || known(reading).file !== undefined;
 /** Has the reading of `model` such names, so that what is asked and answered goes through {@link askedOf} and {@link namesBack}? */
-export const hasOtherNames = (model: Model): boolean => known(model).others && !isChanged(model);
+export const hasOtherNames = (model: Model): boolean => !isChanged(model) && (known(model).others || (known(model).isInFull && isChanged(pathValuesNested(model))));
 
 /** `report`, on `reading`, with the names as the model has them. */
 export function namesBack<T>(reading: Model, report: T): T {
   if (!isChanged(reading)) return report;
-  const { file } = known(reading);
-  const outside = (text: string): string => (file === undefined || !text.includes(file) ? text : text.replaceAll(`${file}::`, '').replaceAll(file, 'the file'));
+  const { file, made } = known(reading);
+  const inFull = made.size === 0 ? undefined : new RegExp(`(?<!\\w)(?:${[...made.keys()].join('|')})(?!\\w)`, 'g');
+  const asSaid = (text: string): string => (inFull === undefined ? text : text.replace(inFull, (name) => made.get(name)!));
+  const outside = (said: string): string => { const text = asSaid(said); return file === undefined || !text.includes(file) ? text : text.replaceAll(`${file}::`, '').replaceAll(file, 'the file'); };
   // A name with `::` in it stands in quotes in a qualified name ({@link asSegment}).
   const quoted = [...known(reading).stand].filter((n) => n.includes(COLON + COLON)).sort((a, b) => b.length - a.length);
   const inPath = quoted.length === 0 ? undefined : new RegExp(quoted.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).map((n) => `(?<=::)${n}(?!')|(?<!')${n}(?=::)`).join('|'), 'g');
