@@ -889,6 +889,16 @@ function defineScalar(
   return { ...chosen, ...met };
 }
 
+/** Does `text` write an amount in a unit that is not the coherent one of its kind (`2 * 2.5 [km]`)? */
+const writesOtherUnit = (text: string): boolean => unitRefsIn(text).map((u) => resolveUnit(u)).some((u) => u !== undefined && (u.factorToSI !== 1 || (u.offsetSI ?? 0) !== 0));
+
+/** The unit of what a text with a `[unit]` in it comes to, the number `si`: SI where every amount in it is written so, and else a converted one. */
+function amountsIn(text: string, si: Stored, unitOf: (name: string) => Stored | undefined): Stored | undefined {
+  if (dimEqual(si.dimension, DIMENSIONLESS)) return undefined;
+  const other = writesOtherUnit(text) || (quantityRefsIn(text) ?? []).some((n) => ((u) => u !== undefined && !isCoherent(u))(unitOf(n)));
+  return other ? convertedNumber(si.dimension, si.name, si.offset) : si;
+}
+
 /** The value one defining equation gives `feature`, with the feature in flight through it. */
 function byEquation(
   model: Model,
@@ -917,7 +927,7 @@ function byEquation(
     if (d.reason === 'depth') return { value: undefined, depth, deep: true };
     const v = d.q ? siValue(d.q) : d.b;
     const exact = d.q ? siExact(d.q) : undefined;
-    return { value: v, ...(exact ? { exact } : {}), depth, ...(d.contact ? { contact: d.contact } : {}), unit: (d.q && convertedNumber(d.q.dimension, name, d.q.absolute ? 1 : 0)) ?? null };
+    return { value: v, ...(exact ? { exact } : {}), depth, ...(d.contact ? { contact: d.contact } : {}), unit: (d.q && amountsIn(equationText(equation), { dimension: d.q.dimension, factor: 1, offset: d.q.absolute ? 1 : 0, name }, decidedScopeWith(model, contextId, pass, { depth: 0 }).unit)) ?? null };
   }
   const reads: ScalarReads = { depth: 0 };
   let value: unknown;
@@ -1119,7 +1129,9 @@ function expressionAnswer(
       answer = 'value' in r ? settled(r.value, reads, r.exact, writtenIn(node, inner?.unit ?? (() => undefined)) ?? null) : settled(undefined, reads);
     } else {
       for (const ref of refs!) inner?.value(ref);
-      answer = settled(undefined, reads);
+      const own = storedAs(model, feat.id, effectiveNameOf(model, feat) ?? feat.id, pass.memo);
+      const unit = own && inner && isCoherent(own) ? amountsIn(s, own, inner.unit) : own;
+      answer = { ...settled(undefined, reads), ...(unit ? { unit } : {}) };
     }
   } catch {
     // The engine's own stack ran out: a depth limit, never settled.
@@ -3884,10 +3896,10 @@ function judgeConstraint(
   return defines ? { ...withReads, message: defines } : withReads;
 }
 
-type Checked = { rev: number; pass: ScalarPass; of: Map<string, CheckedRead> };
+type Checked = { rev: number; pass: ScalarPass; of: Map<string, CheckedRead>; units: Map<string, Stored | undefined> };
 function checkedOf(model: Model): Checked {
   let kept = CHECKED.get(model);
-  if (kept === undefined || kept.rev !== model.rev) CHECKED.set(model, (kept = { rev: model.rev, pass: newPass(model), of: new Map() }));
+  if (kept === undefined || kept.rev !== model.rev) CHECKED.set(model, (kept = { rev: model.rev, pass: newPass(model), of: new Map(), units: new Map() }));
   return kept;
 }
 
@@ -3920,6 +3932,18 @@ export function checkedRead(model: Model, contextId: ElementId, name: string): C
   }
   return hit;
 }
+
+/** The unit the number is written in that the check reads for `name` in `contextId` ({@link unitsRead}), for what runs a behaviour. */
+export function unitReadIn(model: Model, contextId: ElementId, name: string): Stored | undefined {
+  const { pass, units } = checkedOf(model);
+  const key = `${contextId} ${name}`;
+  if (!units.has(key)) {
+    const el: ElementRecord = { id: `${contextId}~read`, eClass: 'ConstraintUsage', ownerId: contextId, attrs: {} };
+    units.set(key, unitsRead(model, (n) => pass.definitions.scope(contextId, 'all').get(n), pass.memo, () => true, combinedAnswer(model, el, pass))(name));
+  }
+  return units.get(key);
+}
+
 interface CheckedRead {
   refused: boolean;
   /** For a name of a true or false: which it is there, where the check says. */
@@ -5444,7 +5468,6 @@ function tiedToOtherUnits(model: Model, memo: DerivationMemo): ReadonlySet<Eleme
   const tied = new Set<ElementId>();
   TIED.set(memo, tied);
   const { definitions } = passFor(model, memo);
-  const otherUnit = (text: string): boolean => unitRefsIn(text).map((u) => resolveUnit(u)).some((u) => u !== undefined && (u.factorToSI !== 1 || (u.offsetSI ?? 0) !== 0));
   let open = model
     .all()
     .filter((el) => isAsserted(el) && el.attrs.isLibrary !== true && el.ownerId != null && typeof el.attrs.expression === 'string' && el.attrs.expression.includes('=='))
@@ -5452,7 +5475,7 @@ function tiedToOtherUnits(model: Model, memo: DerivationMemo): ReadonlySet<Eleme
       const text = el.attrs.expression as string;
       const ids = definitions.scope(el.ownerId!, 'all');
       const reads = [...new Set(relationNamesOf(text).map((n) => ids.get(n)).filter((id) => id !== undefined))];
-      return { reads, other: otherUnit(text) || reads.some((id) => { const s = storedAs(model, id, id, memo); return s !== undefined && !isCoherent(s); }) };
+      return { reads, other: writesOtherUnit(text) || reads.some((id) => { const s = storedAs(model, id, id, memo); return s !== undefined && !isCoherent(s); }) };
     });
   for (let found = true; found; ) {
     const now = open.filter((e) => e.other || e.reads.some((id) => tied.has(id)));
@@ -5476,7 +5499,7 @@ function unitsRead(
 ): (name: string) => Stored | undefined {
   return (name) => {
     const read = asked(name) ? answer(name) : undefined;
-    if (read?.unit && (read.value !== undefined || read.abstention !== undefined)) return { ...read.unit, name };
+    if (read?.unit) return { ...read.unit, name };
     const own = storedAs(model, idOf(name), name, memo);
     if (own === undefined || !isCoherent(own)) return own;
     // A number of a quantity whose unit nothing says is in none: one the reading has, and one only a solver finds, in an equation over other units.

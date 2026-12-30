@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluateFeatureValue } from '../../src/semantics/evaluate-model';
 import { modelOf, named } from '../support/calc-calls';
 import { drawUnitModel } from '../support/independent/unit-models';
-import { askAllEverywhere, askApplied, askReports, type Truth } from '../support/one-reading';
+import { askAction, askAllEverywhere, askApplied, askMachine, askReports, type Truth } from '../support/one-reading';
 import { answersOf } from '../support/unit-answers';
 
 const CARS = `part def Car { attribute stop : LengthValue; attribute arm : LengthValue default 3 [m]; attribute twice : LengthValue = 2 * stop; attribute held : LengthValue; bind held = stop; }
@@ -79,6 +79,7 @@ describe('a stopping distance of 5 km, however the model gives it', () => {
     ['by a name', `${CAR} part car : Car { attribute :>> stop = u; }`],
     ['by a condition', `${CAR} part car : Car { attribute :>> stop = if b ? u else v; }`],
     ['by a sum', `${CAR} part car : Car { attribute :>> stop = u + v; }`],
+    ['by a product', `${CAR} part car : Car { attribute :>> stop = 2 * 2.5 [km]; }`],
     ['by a binding outside it', `${CAR} part car : Car; attribute w : LengthValue = 5 [km]; bind car.stop = w;`],
     ['by a more general part', 'part def Car { attribute stop : LengthValue = 5 [km]; } part cars : Car; part car :> cars;'],
     ['by a part it refers to', `${CAR} part one : Car { attribute :>> stop = 5 [km]; } ref part car : Car = one;`],
@@ -92,6 +93,11 @@ describe('a stopping distance of 5 km, however the model gives it', () => {
     const answers = (await answersOf(await modelOf(`${given} ${asked.join(' ')}`))).filter((a) => /^[abc]\d$/.test(a.name));
     expect(answers.length).toBeGreaterThanOrEqual(12);
     expect(answers.filter((a) => a.said !== '-')).toEqual([]);
+    // A machine that comes to a guard on it, and an action to an `if`.
+    for (const op of ['<=', '>=']) {
+      const way = { name: op, beside: given, relation: `car.stop ${op} 100`, truth: '-' as const };
+      for (const [reader, said] of Object.entries({ ...(await askMachine(way)), ...(await askAction(way)) })) expect(`${op} ${reader} ${said}`).toBe(`${op} ${reader} -`);
+    }
   }, 60_000);
 
   // The number a solver finds is 50 kg, of 2 times 25000 [g], in a feature that says no unit.

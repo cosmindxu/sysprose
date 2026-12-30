@@ -9137,6 +9137,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'BU::P::«BindingConnectorAsUsage» in BU::p#bind': ['?/-/?/-', null],
       'BU::P::«BindingConnectorAsUsage»#bind': ['?/-/?/-', null],
       'BU::P::cl': ['?/-/?/-', null],
+      'BU::P::cl in BU::p': ['?/-/?/-', null],
       'BU::p::ck': ['?/-/?/-', null],
       'BU::k50': ['?/?/?/X', null],
       'BU::t50': ['?/?/?/X', null],
@@ -9150,7 +9151,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     // a feature of the definition in that context's instances only (265's c6, closing-readings P-pin): a's `L == 50.0`
     // is not b's L, so C6B's ta and tb read every instance at its own value (inconsistent axioms on the SMT engine
     // before, from one symbol for every P's L and K), and with the two values exchanged both read F. P's own row
-    // abstains: no fact of P's own gives K a value.
+    // abstains: no fact of P's own gives K a value. a's row reads the K that P's binding makes a's L, though a says nothing of K.
     ...exchanged('c6-use', (x, y) => `package C6B {
         part def P { attribute L : ScalarValues::Real; attribute K : ScalarValues::Real; bind L = K; constraint ck { K >= 0.0 } }
         part a : P { assert constraint ea { L == ${x} } }
@@ -9159,7 +9160,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint tb { b.L == 60.0 }
       }`, {
       'C6B::P::ck': ['?/?/?/?', '?'],
-      'C6B::P::ck in C6B::a': ['-/?/-/T', 'T'],
+      'C6B::P::ck in C6B::a': ['T/T/T/T', 'T'],
       'C6B::P::ck in C6B::b': ['T/T/T/T', 'T'],
       'C6B::a::ea': ['T/-/T/-', 'T'],
       'C6B::b::eb': ['T/-/T/-', 'T'],
@@ -9375,7 +9376,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'X8::Q::qc': ['?/?/t/?', '?'],
       'X8::Q::qc in X8::Q2': ['T/T/T/T', 'T'],
       'X8::Q::ql': ['?/?/t/?', '?'],
-      'X8::Q::ql in X8::Q2': ['-/?/-/T', 'T'],
+      'X8::Q::ql in X8::Q2': ['T/T/T/T', 'T'],
       'X8::t': ['?/?/t/?', '?'],
     }),
     // P's asserted `K == 50.0` re-read by name in P2, which declares K anew without `:>>` (G8C; KerML calls the
