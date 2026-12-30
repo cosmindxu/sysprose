@@ -384,9 +384,10 @@ describe('a number that a formula or an assertion of the same part reads belongs
     const [r] = (await refinementReport(model)).groups;
     const [t] = (await faultTreeReport(model)).groups;
     expect([r!.outcome, t!.outcome]).toEqual(['inconclusive', 'inconclusive']);
-    expect(r!.obligations.map((o) => o.detail).join(' ')).toMatch(/y == 3/);
-    // One that leaves room for a counterexample is in nobody's way.
-    expect(await answers(asked(more, '1.0'))).toEqual(['not-refined', 'top-event-open']);
+    const isUnread = more.startsWith('assert') && more.includes('max(');
+    expect(r!.obligations.map((o) => o.detail).join(' ')).toMatch(isUnread ? /NumericalFunctions::max\(y, 1\.0\) >= 0\.0/ : /y == 3/);
+    // One that leaves room for a counterexample is in nobody's way, if it is read: else whether it does is not known.
+    expect(await answers(asked(more, '1.0'))).toEqual(isUnread ? ['inconclusive', 'inconclusive'] : ['not-refined', 'top-event-open']);
   });
   it('and one that none reads is of this design alone', async () => {
     expect(await answers(asked(''))).toEqual(['not-refined', 'top-event-open']);

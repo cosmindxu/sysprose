@@ -22,6 +22,17 @@ it('and where the model computes values and asserts, of the system and of the pa
   expect(Object.keys(tally).filter((k) => k.includes('lost'))).toEqual([]);
 }, 240_000);
 
+it('and where a special of the system, or one part that is such a one, says more of itself, a contradiction too: nothing of that is said of the system', async () => {
+  const { tally } = await holdTo('refinement', 40, (seeds) => compareStated(seeds, false, true), { comparisons: 150, definite: 70 });
+  expect(Object.keys(tally).filter((k) => k.includes('lost'))).toEqual([]);
+}, 240_000);
+
+it('and where one more thing is asserted that is not read, or in a way easily overlooked: no counterexample is made of it, and a proof stands', async () => {
+  const { tally } = await holdTo('refinement', 40, (seeds) => compareStated(seeds, true), { comparisons: 150, definite: 10 });
+  const beside = (word: string): number => Object.entries(tally).reduce((n, [k, of]) => (k.includes(`beside an unread assertion ${word}`) ? n + of : n), 0);
+  expect([beside('proved') > 0, beside('refuted'), beside('open') > 0]).toEqual([true, 0, true]);
+}, 240_000);
+
 it('and where anything in the system says something of its values: a part beside, an interface, a division, a number of a requirement or a package, and what is not read', async () => {
   const { tally } = await holdTo('refinement', 48, compareSystems, { comparisons: 200, definite: 95 });
   for (const claim of ['refine: refined', 'refine: not-refined', 'refine: vacuous', 'fault tree: a set cuts', 'fault tree: a set cuts not', 'compose: refuted']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);

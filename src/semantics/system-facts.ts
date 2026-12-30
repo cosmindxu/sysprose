@@ -15,6 +15,7 @@
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage, refSegments } from '@core/index';
+import { isRead } from './account';
 import { resolveFullName } from './bind';
 import { isConnectedEnd, usagesWithEnds, type UsageWithEnds } from './connected-ends';
 import type { ContractVariable } from './contracts';
@@ -100,16 +101,30 @@ const levelsOf = (at: Place): Place[] => at.chain.map((_, up) => ({ name: up ===
 const NAME = String.raw`(?:'(?:\\.|[^'\\])*'|[\p{L}_][\p{L}\p{N}_]*)`;
 const PATH = new RegExp(String.raw`^\s*${NAME}(?:\s*\.\s*${NAME})*\s*$`, 'u');
 const PATHS = new RegExp(String.raw`(?<![\p{L}\p{N}_.:'])${NAME}(?:\s*(?:\.|::)\s*${NAME})*`, 'gu');
+/** Of an assertion that is a relation of what it names, as each reader sees, but by a function none of them works out. */
+export const CALLS_UNREAD: Exclude<Obligation['encodable'], true> = { reason: 'unread-definition', detail: 'it calls a function that is not read here' };
+/** What a relation is written with and names nothing. */
+const WORDS: ReadonlySet<string> = new Set(['and', 'or', 'xor', 'not', 'implies', 'true', 'false', 'if', 'else']);
 /** The most parts of one system that are gone into. */
 const MOST = 5000;
 
 const keyOf = (f: Fact): string => [f.row.element.id, f.place, f.of ?? '', ...f.vars.map((v) => v.qualifiedName)].join('\n');
+
+/** The element a row's id begins with: `x@P::s1` and `x#2` are of x. */
+const baseOf = (id: ElementId): ElementId => id.replace(/[#@].*$/, '') as ElementId;
 
 export class FactIndex {
   private readonly asserts = new Map<ElementId, Obligation[]>();
   private readonly values = new Map<ElementId, Obligation[]>();
   /** What a package asserts, of the parts it names. */
   private readonly loose: Obligation[] = [];
+  /** What `assert s1.c.ok;` asserts, by what that stands in: a constraint of another, which has its rows where it is written. */
+  private readonly naming = new Map<ElementId, { el: ElementRecord; path: string[] }[]>();
+  private readonly looseNaming: { el: ElementRecord; path: string[] }[] = [];
+  /** Each statement that has a row here, read or not, by the element's id. */
+  private readonly known = new Set<ElementId>();
+  /** The rows of each constraint, asserted or not. */
+  private readonly bodies = new Map<ElementId, Obligation[]>();
   private readonly roots = new Map<string, ElementRecord>();
   /** Each requirement something satisfies, by the name of its usage there ({@link DefiningEquations.usageNameOf}). */
   private readonly satisfied = new Map<string, ElementRecord>();
@@ -118,20 +133,40 @@ export class FactIndex {
   private readonly others = new Map<string, Place | 'unread' | undefined>();
   private withEnds: ReadonlyMap<ElementId, UsageWithEnds> | undefined;
   private leading: ReadonlySet<ElementId> | undefined;
+  private crossing: Map<string, Fact[]> | undefined;
 
   constructor(
     private readonly model: Model,
-    worklist: readonly Obligation[],
-    /** The elements that hold a binding or a flow. */
-    joining: Iterable<ElementId>,
+    readonly worklist: readonly Obligation[],
+    /** The bindings and the flows that are equalities, and those that are none for a reason of their own. */
+    joins: readonly ElementId[],
+    refused: readonly ElementId[] = [],
+    /** What the equalities read. */
+    private readonly joined: readonly ElementId[] = [],
   ) {
-    this.joining = new Set(joining);
+    this.joining = new Set(joins.flatMap((id) => model.get(id)?.ownerId ?? []));
+    for (const id of [...joins, ...refused, ...worklist.flatMap((o) => (o.role === 'axiom' ? [o.element.id] : []))]) this.known.add(baseOf(id));
     const put = (map: Map<ElementId, Obligation[]>, id: ElementId, o: Obligation): void => void map.set(id, [...(map.get(id) ?? []), o]);
+    const naming = new Set<ElementId>();
+    for (const el of model.ofKind('ConstraintUsage')) {
+      if (el.attrs.isLibrary === true || el.attrs.requirementRole !== 'assert') continue;
+      const path = model.relationshipsFrom(el.id).map((r) => r.attrs.chain).find((c): c is string => typeof c === 'string');
+      const names = path === undefined ? [] : refSegments(path);
+      if (names.length < 2) continue;
+      naming.add(el.id);
+      this.known.add(el.id);
+      const owner = this.ownerOf(el);
+      if (owner === undefined || isPackage(owner)) this.looseNaming.push({ el, path: names });
+      else this.naming.set(owner.id, [...(this.naming.get(owner.id) ?? []), { el, path: names }]);
+    }
     for (const o of worklist) {
+      const isOwn = o.instance === undefined;
+      const el = o.source === 'assert' || o.source === 'constraint' ? rowElement(model, o) : undefined;
+      if (el !== undefined && isOwn) put(this.bodies, el.id, o);
+      if (el !== undefined && naming.has(el.id)) continue;
       if (o.role !== 'axiom') continue;
       if (o.source === 'feature-value') put(this.values, o.instance?.baseId ?? o.element.id, o);
-      else if (o.source === 'assert' && o.instance === undefined) {
-        const el = rowElement(model, o);
+      else if (el !== undefined && isOwn) {
         const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
         if (owner === undefined || isPackage(owner)) this.loose.push(o);
         else put(this.asserts, owner.id, o);
@@ -293,6 +328,16 @@ export class FactIndex {
     return { name: effectiveQualifiedName(this.model, el.id), chain: [el] };
   }
 
+  /** Is each name in `text` a value found from there, or a function of a library? */
+  private isNamedWhole(at: Levels, by: ElementRecord, text: string): boolean {
+    return (text.match(PATHS) ?? []).every((path) => {
+      if (WORDS.has(path)) return true;
+      const el = path.includes('::') ? resolveFullName(this.model, path, by.ownerId) : undefined;
+      if (el !== undefined) return el.attrs.isLibrary === true || this.packaged(el) !== undefined;
+      return !path.includes('::') && this.reach(at, by, refSegments(path)) !== undefined;
+    });
+  }
+
   /** What the text `text`, written beside `by`, names of the system; `undefined` where that is not told. */
   private namedIn(at: Levels, by: ElementRecord, text: string): string[] | undefined {
     const out: string[] = [];
@@ -396,6 +441,7 @@ export class FactIndex {
     const whole = o.vars.find((v) => this.model.get(v.featureId) !== undefined && this.isWhole(this.model.require(v.featureId)));
     const refusal =
       unreadRowRefusal(o) ??
+      (o.encodable === true && !isRead(o) ? CALLS_UNREAD : undefined) ??
       (o.encodable !== true ? o.encodable : whole === undefined ? undefined : { reason: 'unread-definition', detail: `\`${whole.path}\` is there with all it has, and what that says of each is not read` });
     const holder = at.find((p) => !['AttributeUsage', 'PortUsage'].includes(p.chain.at(-1)?.eClass ?? ''))?.name;
     const fact: Fact = { row: o, vars, place: at[0]?.name ?? '', ...(holder === undefined || holder === at[0]?.name ? {} : { part: holder }), kind, soft, through: [...through] };
@@ -404,7 +450,48 @@ export class FactIndex {
     const text = kind === 'value' ? written?.attrs.value : (written?.attrs.expression ?? o.expression);
     const names = el === undefined || typeof text !== 'string' ? undefined : this.namedIn(at, kind === 'value' ? el : { ...el, ownerId: owner.id }, text);
     if (refusal === undefined) return names === undefined || names.length === 0 ? fact : { ...fact, names };
-    return { ...fact, refusal, ...(names === undefined ? {} : { about: [...new Set([...vars.map((v) => v.qualifiedName), ...names])] }) };
+    const said = names === undefined ? undefined : [...new Set([...vars.map((v) => v.qualifiedName), ...names])];
+    const isTold = said !== undefined && this.isNamedWhole(at, { ...el!, ownerId: owner.id }, String(text));
+    // What it depends on and is not found among these, it is about all the same: then it may be about anything, unless each name in it is found.
+    const isAmong = (id: ElementId): boolean => {
+      const f = this.model.get(id);
+      const own = f && effectiveNameOf(this.model, f);
+      return own !== undefined && said!.some((n) => n.split('::').includes(own));
+    };
+    return { ...fact, refusal, ...(said === undefined || o.readsAnything === true || (!isTold && (o.unreadDeps ?? []).some((id) => !isAmong(id))) ? { names: said ?? [] } : { about: said }) };
+  }
+
+  /** Has the statement `id` a row here? Then it is a fact of each system it is about, read or not, and of no other. */
+  knows(id: ElementId): boolean {
+    if (this.known.has(baseOf(id))) return true;
+    // What an end is said to be is what its connection states over its ends, which is a fact of the thing the connection is in.
+    const above = this.model.has(baseOf(id)) ? this.model.ancestors(baseOf(id)) : [];
+    const at = above.findIndex((e) => typeof e.attrs.endUnread === 'string');
+    const holder = at < 0 ? undefined : above[at + 2];
+    return holder !== undefined && !isPackage(holder);
+  }
+
+  /** Is one of the features `of`, by any of its names, read by a row or an equality there is? Of what is not known to be about any, it may. */
+  isRead(of: readonly ElementId[]): boolean {
+    const line = (id: ElementId): ElementId[] => { const f = this.model.get(id); return f === undefined ? [id] : [id, ...redefinedClosure(this.model, f).map((g) => g.id)]; };
+    this.readIds ??= new Set([...this.joined, ...this.worklist.flatMap((o) => (o.encodable === true ? o.vars.map((v) => v.featureId) : []))].flatMap(line));
+    return of.length === 0 || of.some((id) => line(id).some((x) => this.readIds!.has(x)));
+  }
+  private readIds: Set<ElementId> | undefined;
+
+  /** What `assert s1.c.ok;` says, written in the part `at` begins with: what `ok` says, of the part that has it. */
+  private ofNamed(at: Levels, { el, path }: { el: ElementRecord; path: string[] }): Fact[] {
+    const to = this.reach(at, el, path);
+    const its = to?.chain.at(-1);
+    const words = `assert ${path.join('.')}`;
+    const unread = (about: readonly (string | undefined)[]): Fact[] => [this.unlisted(el, at[0] ?? { name: '', chain: [] }, words, 'it names a constraint that is not read here', about, { kind: 'assert' })];
+    if (to === undefined || its === undefined || to.chain.length < 2) return unread([undefined]);
+    const rows = [its, ...redefinedClosure(this.model, its)].map((g) => ({ g, rows: this.bodies.get(g.id) ?? [] })).find((x) => x.rows.length > 0);
+    const owner = rows && this.ownerOf(rows.g);
+    const has = levelsOf(to).slice(1);
+    if (rows === undefined || owner === undefined) return unread([has[0]?.name]);
+    const facts = rows.rows.map((o) => this.placed(o, owner, has, 'assert', false));
+    return facts;
   }
 
   /** What gives `f` a value: the nearest, and each fixed one that redefines away none of it. */
@@ -449,7 +536,8 @@ export class FactIndex {
   private assertFacts(at: Levels, as: ElementRecord): Fact[] {
     const kinds = this.kindsOf(as);
     const own = kinds.flatMap((g) => this.model.children(g.id));
-    return kinds.flatMap((g) =>
+    const named = kinds.flatMap((g) => (this.naming.get(g.id) ?? []).flatMap((n) => this.ofNamed(at, n)));
+    const written = kinds.flatMap((g) =>
       (this.asserts.get(g.id) ?? []).map((o) => {
         const id = rowElement(this.model, o)?.id;
         // One a more special type writes anew: what then holds of it is the other's to say.
@@ -457,6 +545,7 @@ export class FactIndex {
         return this.placed(o, g, at, 'assert', anew);
       }),
     );
+    return [...written, ...named];
   }
 
   /** A statement the worklist has no row for, or none that says what it does: `el` says `says` of `about`. */
@@ -486,14 +575,19 @@ export class FactIndex {
   /** The elements a statement stands in, or that have a part one stands in: no other is gone into. */
   private leads(): ReadonlySet<ElementId> {
     if (this.leading !== undefined) return this.leading;
-    const out = new Set<ElementId>([...this.asserts.keys(), ...this.joining]);
-    const mine: ElementRecord[] = [];
+    const out = new Set<ElementId>([...this.asserts.keys(), ...this.naming.keys(), ...this.joining]);
     for (const el of this.model.all()) {
       if (el.attrs.isLibrary === true || (!isType(el) && !isUsage(el.eClass))) continue;
-      mine.push(el);
       const owner = this.ownerOf(el);
       if (owner !== undefined && (stated(el) || this.subsettedBy(el, [el]).length > 0)) out.add(owner.id);
     }
+    return (this.leading = this.withAll(out));
+  }
+
+  /** `of`, and all that has one of them for a part or a general, on and on. */
+  private withAll(of: Iterable<ElementId>): ReadonlySet<ElementId> {
+    const out = new Set(of);
+    const mine = this.model.all().filter((el) => el.attrs.isLibrary !== true && (isType(el) || isUsage(el.eClass)));
     const above = new Map<ElementId, ElementId[]>();
     const under = (id: ElementId, of: ElementId): void => void above.set(id, [...(above.get(id) ?? []), of]);
     for (const el of mine) {
@@ -508,7 +602,35 @@ export class FactIndex {
         queue.push(up);
       }
     }
-    return (this.leading = out);
+    return out;
+  }
+
+  /**
+   * What is said of the system `root` in another one of a package, by its name: `part w { assert constraint { s1.c.y <= 1.0 } }`, or
+   * by a reference that is given a part of it. Only those are gone into in which something names another.
+   */
+  private saidElsewhere(root: string): readonly Fact[] {
+    if (this.crossing === undefined) {
+      const names = new Set([...[...this.roots.values()].filter((r) => isUsage(r.eClass)).map((r) => effectiveNameOf(this.model, r)), ...this.model.ofKind('Alias').map((a) => a.declaredName)]);
+      const pointing = new Set<ElementId>();
+      for (const el of this.model.all()) {
+        const owner = this.ownerOf(el);
+        if (el.attrs.isLibrary === true || owner === undefined || isPackage(owner)) continue;
+        const texts = [el.attrs.value, el.attrs.expression, el.attrs.chain, el.attrs.sourceChain, el.attrs.targetChain].filter((t) => typeof t === 'string');
+        const isNamed = texts.some((t) => (t.match(PATHS) ?? []).some((path) => refSegments(path).some((n) => names.has(n)))) || [...(el.source ?? []), ...(el.target ?? [])].some((id) => this.packaged(this.model.get(id)) !== undefined);
+        if (isNamed) for (let at: ElementRecord | undefined = el; at !== undefined && !isPackage(at); at = this.ownerOf(at)) if (isType(at) || isUsage(at.eClass)) pointing.add(at.id);
+      }
+      const from = pointing.size === 0 ? pointing : this.withAll(pointing);
+      this.crossing = new Map();
+      for (const [name, el] of this.roots) {
+        if (!isUsage(el.eClass) || !from.has(el.id) || isRequirementElement(el)) continue;
+        for (const f of this.treeOf(name, el, new Set()).facts) {
+          const of = new Set([...f.vars.map((v) => v.qualifiedName), ...(f.about ?? f.names ?? [])].map((n) => this.rootOf(n)?.at));
+          for (const at of of) if (at !== undefined && at !== name) this.crossing.set(at, [...(this.crossing.get(at) ?? []), f]);
+        }
+      }
+    }
+    return this.crossing.get(root) ?? [];
   }
 
   /** All that is stated of the type or usage `root` of a package, called `name`, and of what it has. */
@@ -632,6 +754,7 @@ export class FactIndex {
       }
     };
     take(this.loose.map((o) => { const el = rowElement(this.model, o)!; return this.placed(o, this.ownerOf(el) ?? el, [], 'assert', false); }));
+    take(this.looseNaming.flatMap((n) => this.ofNamed([], n)));
     for (const n of queue) {
       const key = n.featureId === '' ? `${n.name} ` : n.name;
       if (seen.has(key)) continue;
@@ -647,6 +770,7 @@ export class FactIndex {
         out.parts.push(...tree.parts.filter((p) => !out.parts.some((o) => o.name === p.name)));
         out.joining.push(...tree.joining.filter((j) => !out.joining.includes(j)));
         const ofNoPart = isRequirementElement(r.root) || standsOutright(this.model, r.root);
+        take(this.saidElsewhere(r.at).filter((f) => !had.has(keyOf(f))));
         take(tree.facts.filter((f) => !had.has(keyOf(f))).map((f) => (ofNoPart && f.kind === 'value' ? { ...f, said: true } : f)));
       }
       // What a package gives, and what a requirement gives to a feature of its own: of no part of a system.

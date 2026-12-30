@@ -156,14 +156,22 @@ export interface Stated {
   /** How the y of c is had from its a, by a value (or by an assert, which is among these); and t from the parts. */
   computed: { y?: Formula; t: Sum };
   owes: Formula;
+  /** What is asserted by a function the tool is not to know, `abs(y) <= 1.0`. It holds all the same. */
+  unread: Formula[];
 }
 const HALVES = [0, 1, 2, 3, 4, 5, 2.5, 1.5];
 /**
  * One component question with derived values, asserts and names that are gone, and what is so of each system asked. `asked` is by
  * name; `gone` says that a promise is made of a part by a name its type does not have (KerML 7.3.4.5: a redefined feature is not
  * inherited), so that what it is of cannot be told, and `need` is the text with a consumer beside c, in place of what is owed.
+ *
+ * With `more`, one thing is asserted in a way that is easily overlooked: by a function, by the name of a constraint of a part
+ * (`assert c.ok;`), or by a plain constraint in the place of an asserted one, which is that one (KerML 7.3.4.5) and so asserted.
+ *
+ * With `specials`, a type or a single part that is an S says more of its own things, and may contradict itself. That says nothing of S,
+ * of S0 or of w: not every S is one of these.
  */
-export function drawStated(seed: number): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
+export function drawStated(seed: number, more = false, specials = false): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
   const d = new Draw(seed * 32452843 + 11);
   const lit = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
   const rel = (of: Name, ops: Op[] = ['>=', '<=', '>', '<', '>=', '>=']): Relation => {
@@ -177,7 +185,17 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   const hasA = how !== '';
   const ofA = is(val('y'), '==', how === '= 2.0 * a' ? val('a', 2) : plus(val('a'), num(1)));
   const own = d.chance(0.35) ? rel('y') : undefined;
-  const component = `part def C { ${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} }`;
+  // Drawn apart, so that the rest of a seed is what it was.
+  const e = new Draw(seed * 15485863 + 29);
+  const way = more ? e.of(['function', 'function', 'named', 'in its place']) : '';
+  const [far, at0] = [e.of([0, 1, 2, 3, 5]), e.of<Name>(['y', 'y', hasA ? 'a' : 'y', 't'])];
+  const abs = (x: string): string => `assert constraint { NumericalFunctions::abs(${x}) <= ${lit(far)} }`;
+  const within = (x: Name): Formula[] => [is(val(x), '<=', num(far)), is(val(x), '>=', num(-far))];
+  const low = is(val('y'), '<=', num(far));
+  const inType = way === 'function' && at0 !== 't' ? abs(at0) : way === 'named' ? `constraint ok { y <= ${lit(far)} }` : way === 'in its place' ? 'assert constraint lim { y <= 9.0 }' : '';
+  const ofC = way === 'in its place' ? ` { constraint :>> lim { y <= ${lit(far)} } }` : ';';
+  const inS0 = way === 'function' && at0 === 't' ? abs('t') : way === 'named' ? 'assert c.ok;' : '';
+  const component = `part def C { ${specials ? 'attribute m9 : Real; attribute u9 : Real = 3.0; ' : ''}${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} ${inType} }`;
   // The system: S0 has the parts, and S is one, with c as it is, restated or under another name.
   const redefined = d.of(['', '', 'part :>> c;', 'part c2 :>> c;', 'part c2 :>> c;']);
   const c = redefined.includes('c2') ? 'c2' : 'c';
@@ -196,8 +214,10 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   const inSystem = { y: '', a: '', dy: '', t: 't', v: 'v' };
   const owed = rel(twice && d.chance(0.6) ? 'v' : 't');
   const ofS = { y: '', a: '', dy: '', t: 's.t', v: 's.v' };
-  const s0 = `part def S0 { part c : C; part d : C; attribute k : Real = ${lit(k)}; ${t0} ${twice ? 'attribute v : Real = 2.0 * t;' : ''} ${mine ? `assert constraint { ${mine.text(inSystem)} }` : ''}`;
-  const s = `part def S :> S0 { ${redefined} ${inS ? feature : ''}`;
+  const s0 = `part def S0 { part c : C${ofC} part d : C; ${inS0} attribute k : Real = ${lit(k)}; ${t0} ${twice ? 'attribute v : Real = 2.0 * t;' : ''} ${mine ? `assert constraint { ${mine.text(inSystem)} }` : ''}`;
+  // With specials c has features of its own in S, a number nothing asks for and y again: what binds them names what is written in S.
+  const again = specials ? redefined.replace(';', ` { attribute :>> m9 = 4.0; ${how.startsWith('=') ? '' : 'attribute :>> y;'} }`) : redefined;
+  const s = `part def S :> S0 { ${again} ${inS ? feature : ''}`;
   // The promises, each of a part of S0 or of S; or of one by the name S does not have.
   const promises: { of: 'c' | 'd'; r: Relation; by: string; lost: boolean }[] = [];
   let gone = false;
@@ -210,32 +230,43 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   if (d.chance(0.85)) promise('c');
   if (d.chance(0.8)) promise('d');
   if (promises.length === 0 || d.chance(0.2)) promise(d.of(['c', 'd']));
-  const subs = promises.map((p, i) => `requirement Sub${i} { subject c : C; require constraint { ${p.r.text(byC)} } } satisfy Sub${i} by ${p.by};`).join(' ');
+  const subs = promises.map((p, i) => `requirement Sub${i} { subject c : C; require constraint { ${p.r.text(byC)} } } satisfy Sub${i} by ${p.by};`).join(' ')
+    // Kept by every c, and owed: so the question reads the number a special may contradict.
+    + (specials ? ' requirement Sub9 { subject c : C; require constraint { c.m9 <= 90.0 } } satisfy Sub9 by S0::c;' : '');
   const statedOf = (name: string): Stated => {
     const general = name === 'S0';
     return {
       promises: promises.map((p, i) => ({ ...p, i })).filter((p) => !p.lost && (!general || p.by.startsWith('S0'))).map((p) => ({ of: p.of, holds: said(p.r), name: `Sub${p.i}` })),
-      asserts: [...(how === 'assert' ? [{ of: 'c' as const, holds: ofA }] : []), ...(own ? [{ of: 'c' as const, holds: said(own) }, { of: 'd' as const, holds: said(own, 'dy') }] : [])],
+      asserts: [...(how === 'assert' ? [{ of: 'c' as const, holds: ofA }] : []), ...(own ? [{ of: 'c' as const, holds: said(own) }, { of: 'd' as const, holds: said(own, 'dy') }] : []), ...(way === 'named' || way === 'in its place' ? [{ of: 'c' as const, holds: low }] : []), ...(way === 'in its place' ? [{ of: 'd' as const, holds: is(val('dy'), '<=', num(9)) }] : [])],
       system: mine ? [said(mine)] : [],
       loose: as === 'default',
       computed: { ...(how.startsWith('=') ? { y: ofA } : {}), t: total },
       owes: said(owed),
+      unread: way !== 'function' ? [] : at0 === 'y' ? [...within('y'), ...within('dy')] : within(at0),
     };
   };
   const both = !inS && d.chance(0.4);
+  const own9 = new Draw(seed * 49979687 + 7);
+  const says = (x: string): string => [...new Set(Array.from({ length: 1 + own9.upTo(3) }, () => own9.of([
+    `bind d.y = ${x}.y;`, `bind d.u9 = ${x}.m9;`, `bind d.y = ${x}.m9;`, `bind d.u9 = ${x}.m9;`, `assert constraint { ${x}.y >= 40.0 }`, `assert constraint { d.y <= -40.0 }`, 'assert constraint { t <= -50.0 }', `assert constraint { ${x}.y == d.y + 1.0 }`,
+  ])))].join(' ');
+  const others = !specials ? '' : Array.from({ length: 1 + own9.upTo(2) }, (_, i) => own9.of([
+    `part def T${i} :> S { ${says(c)} }`, `part def T${i} :> S { ${says(c)} } part x${i} : T${i};`, `part x${i} : S { ${says(c)} }`, `part def T${i} :> S0 { ${says('c')} }`, `part def T${i} { part p : S { ${says(c)} } }`,
+  ])).join(' ');
   const names = ['S', 'w', ...(both ? ['S0'] : [])];
-  const text = `${component} ${s0} } ${s} } part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
-  const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
+  const text = `${component} ${s0} } ${s} } ${others} part w : S; requirement ${specials ? 'def TopD' : 'Top'} { subject s : S0; require constraint { ${owed.text(ofS)} } ${specials ? 'require constraint { s.c.m9 <= 100.0 }' : ''} } ${specials ? 'requirement Top : TopD; ' : ''}${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
+  const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } ${others} requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
   return { text, need: need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
 }
 
 /** A point that keeps what `held` picks and, with `broken`, breaks what is owed. */
-export function pointOf(c: Stated, held: { promises?: (p: Stated['promises'][number]) => boolean; asserts?: (of: 'c' | 'd') => boolean; byDefault?: boolean; broken: boolean }): Point | undefined {
+export function pointOf(c: Stated, held: { promises?: (p: Stated['promises'][number]) => boolean; asserts?: (of: 'c' | 'd') => boolean; byDefault?: boolean; broken: boolean; withoutUnread?: boolean }): Point | undefined {
   const p = pointAt([
     ...c.promises.filter((x) => held.promises?.(x) ?? true).map((x) => x.holds),
     ...c.asserts.filter((x) => held.asserts?.(x.of) ?? true).map((x) => x.holds),
     ...(c.computed.y === undefined ? [] : [c.computed.y]),
     ...c.system,
+    ...(held.withoutUnread === true ? [] : c.unread),
     is(val('v'), '==', val('t', 2)),
     // A default may be given anew, and then nothing is said of it.
     ...(c.loose && held.byDefault !== true ? [] : [is(val('t'), '==', c.computed.t)]),
