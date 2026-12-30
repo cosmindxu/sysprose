@@ -4427,6 +4427,11 @@ export class DefiningEquations {
       // of a `satisfy` are the requirement's own, over the subject's type, and with `bind reach = rail.len` its `s.reach` was read
       // alike for every satisfier, whatever length one gives its rail.
       const bound = ownBound !== undefined ? bindingReadingIn(this.model, owner, x.id, reads) : undefined;
+      // And a binding the requirement writes itself, `bind m = s.load;`, is stated of each it is asked of: there is an `m` for each.
+      if (relationIsBinding && this.satisfaction(x.id) !== undefined) {
+        changed = true;
+        reading.push(`bound~${x.id}`);
+      }
       for (const n of ownBound !== undefined && bound === ownBound ? [...names, ...joined] : names) {
         const idT = ownAll.get(n);
         if (idT === undefined) continue;

@@ -24,5 +24,5 @@ it('an end is that of what may be, where a part need not be there or is one of s
 }, 300_000);
 
 it('a requirement is asked of the same parts, with the same limits and what its `satisfy` adds, by every command', async () => {
-  await holdTo('requirements asked', 12, compareAsked, { comparisons: 1, definite: 1 });
+  await holdTo('requirements asked', 12, compareAsked, { comparisons: 100, definite: 70 });
 }, 600_000);
