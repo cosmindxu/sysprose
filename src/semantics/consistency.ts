@@ -90,7 +90,7 @@
  * solver is `verification/tool-absent` rather than a fallback to anything.
  */
 
-import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { conforms } from './conformance';
 import {
   contractsOf,
@@ -104,6 +104,8 @@ import { askedOfAny, askedOfEach, askedOfSpare, askedRows, askedSets, requiredIn
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
+import { subjectOf } from './asked-names';
+import { placeNamed } from './asked-thing';
 import { sharedDefinitions } from './defining-equation';
 import { effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
@@ -1181,6 +1183,11 @@ export async function checkConsistency(
   };
   const keyOf = (g: { subject: ConsistencyGroup['subject']; requirements: readonly { id: ElementId }[] }): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
   const out: ConsistencyGroup[] = [];
+  /** The subject of the one requirement of a set, where it says more of it than its type, `subject s : P { :>> load = 50.0; }`: not any P is meant. */
+  const ofItsOwn = (contracts: readonly Contract[]): ElementId | undefined => {
+    const s = contracts.length === 1 ? subjectOf(model, contracts[0]!.id) : undefined;
+    return s !== undefined && model.children(s.id).some((c) => c.attrs.implicit !== true && isUsage(c.eClass)) ? s.id : undefined;
+  };
   /** By group, what each of its sets is asked of. */
   const askedAbout: { things: readonly Asked[]; requirements: ReadonlySet<ElementId> }[][] = [];
   /** The groups at `at` that are undecided for a clause not read in a part, and the sets asked there. */
@@ -1218,7 +1225,7 @@ export async function checkConsistency(
     out.push(judged);
     const type = group.subject?.typeId;
     askedAbout.push(sets.map((set) => ({
-      things: set.at !== undefined || whose !== undefined ? (set.at?.names ?? whose!).map((name) => ({ name })) : type == null ? [] : [{ id: type }],
+      things: set.at !== undefined || whose !== undefined ? (set.at?.names ?? whose!).map((name) => ({ name })) : type == null ? [] : [{ id: ofItsOwn(set.contracts) ?? type }],
       requirements: new Set(set.contracts.map((c) => c.id)),
     })));
     const mine = same ? sets : sets.filter((s) => s.at !== undefined);
@@ -1410,16 +1417,29 @@ export async function checkConsistency(
     let swept: ReadonlyMap<ElementId, ConstraintCheck> | undefined;
     let open: ReadonlySet<ElementId> | undefined;
     const filed = obligationsOf(stated);
+    const defs = sharedDefinitions(stated);
+    const readsAlike = (r: Obligation, place: string): boolean => {
+      const at = placeNamed(stated, place)?.feature.id ?? stated.resolveQualifiedName(place)?.id;
+      return at !== undefined && r.readsAnything !== true && (r.unreadDeps ?? []).length === 0 && r.vars.every((v) => { const d = defs.denote(at).get(v.path); return d !== undefined && defs.symbolOf(d) === v.qualifiedName; });
+    };
     /** The check holds it true at the values the model states, and none of those it reads is released here. */
     const isMet = (id: ElementId): boolean => {
+      // One conjunct, `c#1`, is met where all of them are; and one read at a place, `c@P::p`, that has no row of its own there, as it is
+      // written, where it reads the same values.
+      const [written, place] = [id.replace(/[#@].*$/, ''), id.includes('@') ? id.slice(id.indexOf('@') + 1) : undefined];
       // Which numbers a value of an enumeration may be, a set asserts itself.
-      const el = stated.get(id);
+      const el = stated.get(written);
       if (el !== undefined && isListedNumber(stated, el)) return true;
-      if ((swept ??= checksByRow(checkConstraints(stated))).get(id)?.result !== 'satisfied') return false;
+      swept ??= checksByRow(checkConstraints(stated));
+      const its = filed.filter((r) => r.element.id === id);
+      const own = swept.get(place === undefined ? written : `${written}@${place}`);
+      const asWritten = own !== undefined || its.length > 0 || place === undefined ? [] : filed.filter((r) => r.instance === undefined && r.element.id.replace(/#.*$/, '') === written);
+      const check = own ?? (asWritten.length > 0 && asWritten.every((r) => readsAlike(r, place!)) ? swept.get(written) : undefined);
+      if (check?.result !== 'satisfied') return false;
       if (withValues) return true;
       open ??= new Set(filed.filter((r) => isDesignValueAxiom(stated, r)).map((r) => r.instance?.baseId ?? r.element.id));
-      const its = filed.find((r) => r.element.id === id);
-      return its !== undefined && ![...its.vars.map((v) => v.featureId), ...(its.unreadDeps ?? [])].some((f) => [f, ...redefinedClosure(stated, stated.require(f)).map((g) => g.id)].some((g) => open!.has(g)));
+      const read = [...its, ...asWritten];
+      return read.length > 0 && !read.flatMap((r) => [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? [])]).some((f) => [f, ...redefinedClosure(stated, stated.require(f)).map((g) => g.id)].some((g) => open!.has(g)));
     };
     for (const [i, g] of out.entries()) {
       if (g.outcome !== 'consistent') continue;

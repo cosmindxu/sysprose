@@ -19,7 +19,8 @@
  *  - NAMES. A name is a slot of its level, or it is written as it has to be written in the owner of the usage to name the same
  *    feature. A slot with no value stays a name, `ok.most`.
  *  - KINDS. Each value is of the types its slot declares, and no plain number stands beside a quantity ({@link ./calculation-kinds}).
- * What is not put in is marked `bodyUnread` and keeps a text no reader parses, with the reason in {@link unreadCalls}.
+ * What is not put in is marked `bodyUnread` and keeps a text no reader parses, with the reason in {@link unreadCalls}. One that has none
+ * of its own is marked `bodyElsewhere` too.
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage, unquoteName } from '@core/index';
@@ -61,7 +62,7 @@ export function bodiesPutIn(reading: Model, model: Model): Model {
     } catch (e) {
       if (!(e instanceof Unread)) throw e;
       const words = own ?? bodies.written(el);
-      changes.set(el.id, { expression: unreadText(words), bodyUnread: true });
+      changes.set(el.id, { expression: unreadText(words), bodyUnread: true, ...(own === undefined ? { bodyElsewhere: true } : {}) });
       put.push({ id: el.id, field: 'expression', written: words, formula: unreadText(words) });
       unread.set(el.id, [e.message]);
     }

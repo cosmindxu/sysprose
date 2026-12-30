@@ -19,6 +19,7 @@
  */
 import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { isPackage, Named, namesIn } from './asked-names';
+import { keySegment } from './expr';
 import { compareWrittenValues, defaultGivesWayIn, equatedPartsRefusal, hasStatedValue, placesGivenWay, sharedDefinitions, spelledIn, type GivenWay } from './defining-equation';
 import { footprintOf, type Obligation } from './obligations';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
@@ -221,9 +222,14 @@ export class DefaultsRestedOn {
     return isLost || out.length === 0 ? all : out;
   }
 
-  /** Does `path`, a name in the relation `r`, start at a part of a package? */
+  /**
+   * Does `path`, a name in the relation `r`, start at a part of a package? Not where the thing `r` is read in has that name: `x.v` of an
+   * interface between o and i is `o.v` there, whatever else is called `o`.
+   */
   private isOfPackage(path: string, r: Obligation): boolean {
-    const top = this.named.start(namesIn(path), this.model.get(r.instance?.baseId ?? r.element.id)?.ownerId ?? null);
+    const names = namesIn(path);
+    if (r.instance !== undefined && sharedDefinitions(this.model).denote(r.instance.contextId).has(keySegment(names[0]!))) return false;
+    const top = this.named.start(names, this.model.get(r.instance?.baseId ?? r.element.id)?.ownerId ?? null);
     return top !== undefined && isUsage(top.eClass) && isPackage(this.model.get(top.ownerId ?? ''));
   }
 

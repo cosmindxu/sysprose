@@ -3,7 +3,7 @@
  * does not follow ({@link secondNames}): what is said by one of them is said of the thing, and is not read of it.
  */
 import { unescaped } from '@core/strings';
-import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
@@ -104,14 +104,28 @@ export class Named {
   written(row: Obligation): { at: ElementRecord[]; isAll: boolean } {
     const hit = this.texts.get(row);
     if (hit !== undefined) return hit;
-    const scope = elementOf(this.model, row)?.ownerId ?? null;
+    const el = elementOf(this.model, row);
     // One that is refused for a name it holds, `E::x` in a package, has its text alone.
-    const node = row.node ?? parsed(row.expression);
-    const starts = node === undefined ? [] : refsIn(node).map((n) => this.start(namesOf(n), scope));
-    const at = starts.filter((el) => el !== undefined);
-    const out = { at, isAll: node !== undefined && at.length === starts.length && !hasArrow(node) };
+    const texts = (row.node === null && el !== undefined ? this.textsElsewhere(el) : undefined) ?? [{ node: row.node ?? parsed(row.expression), scope: el?.ownerId ?? null }];
+    const starts = texts.flatMap(({ node, scope }) => (node === undefined ? [] : refsIn(node).map((n) => this.start(namesOf(n), scope))));
+    const at = starts.filter((x) => x !== undefined);
+    const out = { at, isAll: at.length === starts.length && texts.every(({ node }) => node !== undefined && !hasArrow(node)) };
     this.texts.set(row, out);
     return out;
+  }
+  /**
+   * `assert constraint k : K { in u = sum(w.m); }` has its body from `K` ({@link ./constraint-bodies}): it names what its parameters are
+   * given, and what the body of `K` names beside them.
+   */
+  private textsElsewhere(el: ElementRecord): { node: ExprNode | undefined; scope: ElementId }[] | undefined {
+    if (el.eClass !== 'ConstraintUsage' || (typeof el.attrs.expression === 'string' && el.attrs.bodyElsewhere !== true)) return undefined;
+    const from = [el, ...generalizationsOf(this.model, el.id).filter((g) => g.attrs.isLibrary !== true)];
+    const texts = from.flatMap((g) => [...(g === el ? [] : [{ says: g, scope: g.id }]), ...this.model.children(g.id).filter((c) => c.attrs.implicit !== true && isUsage(c.eClass)).map((c) => ({ says: c, scope: g.id }))]);
+    return texts.flatMap(({ says, scope }) => {
+      const nested = !from.includes(says) && this.model.children(says.id).some((c) => isUsage(c.eClass));
+      const given = [says.attrs.value, says.attrs.expression].filter((x) => x !== undefined && x !== null);
+      return nested ? [{ node: undefined, scope }] : given.map((x) => ({ node: parsed(String(x)), scope }));
+    });
   }
   /**
    * Does the text of `row` go by the feature `id`, `q` of `t.q.v`? A name that is not followed down to one value, and what is called

@@ -84,6 +84,20 @@ describe('an assertion that is not read is about the thing whose type, or whose 
   each([['by a body that is read', 'part def Boat { attribute load : Real; assert constraint { load <= 10.0 } } part b2 : Boat;', ['bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: unbounded min', 'bounds asked: optimum max 10'], asks]]);
 });
 
+/** K says what it reads by what its parameters are given, and by its own body. The A of the question is any A, so b too. */
+describe('an assertion whose body is that of its definition is about what is given to it, and what the definition reads', () => {
+  const W = 'private import NumericalFunctions::sum; part def W { attribute m : Real; } constraint def K { in u : Real; in v : Real; u >= v } part def A { attribute y : Real; }';
+  const r = 'requirement r { subject s : A; require constraint { s.y <= 4.0 } }';
+  const ask = { bounds: ['P::A::y'] };
+  each([
+    ['of another type, it is of that one', `${W} ${r} part def E { part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = 5.5; } } part def F :> E; part f : F;`,
+      ['consistency: consistent A', 'at values: consistent A', 'bounds: unbounded min', 'bounds: unbounded max', 'bounds asked: unbounded min', 'bounds asked: optimum max 4'], ask],
+    ['given a value of one of them', `${W} ${r} part b : A; part def E { part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = b.y; } } part e : E;`, []],
+    ['given one through a reference', `${W} ${r} part b : A; part def E { ref part g : A = b; part w : W[3]; assert constraint k : K { in u = sum(w.m); in v = g.y; } } part e : E;`, []],
+    ['which reads one itself', `${W} ${r} part b : A; constraint def L { in u : Real; u >= b.y } part def E { part w : W[3]; assert constraint k : L { in u = sum(w.m); } } part e : E;`, []],
+  ]);
+});
+
 describe('what redefines or subsets an asserted constraint is asserted', () => {
   const model = (own: string): string => `part def Boat { attribute load : Real; assert constraint c { load <= 100.0 } } part b2 : Boat { ${own} } requirement r { subject b : Boat; require constraint { b.load >= 20.0 } } satisfy r by b2;`;
   const AT_MOST_10 = ['consistency: inconsistent Boat', 'at values: inconsistent Boat', 'bounds: unbounded min', 'bounds: optimum max 10', 'bounds asked: vacuous min', 'bounds asked: vacuous max'];
@@ -211,6 +225,29 @@ describe('a question that an exit asks comes to an end', () => {
     ['and where a flow comes beside it', `${S} part s2 : S { attribute :>> a = 10.0; attribute :>> t = 5.0; } part from : S; flow from from.a to s2.a; ${BOTH}`, [...OF_S2, ...EXACTLY(10)], { bounds: ['P::s2.a'] }],
     ['where the numbers released leave it open', ALONE, ['check: violated r', 'check: satisfied r in s2', 'smt: refuted r', 'smt: proved r in s2', 'literal: refuted r', 'literal: holds-at-values r in s2', 'consistency: consistent S']],
   ]);
+});
+
+/** No solver reads a text; the check does. And the one a requirement is about may have more than its type says. The words are by hand. */
+describe('whether requirements can hold together, with the numbers released and at the values', () => {
+  const P = (says: string): string => `part def P { attribute mode : String = "auto"; attribute x : Real; ${says} }`;
+  const r = 'requirement r { subject s : P; require constraint { s.x <= 3.0 } } satisfy r by p;';
+  const Q = 'part def Q { attribute load : Real default = 1.0; attribute rest : Real = 10.0 - load;';
+  const q = (says: string): string => `requirement r { subject s : Q { attribute :>> load = 50.0; } require constraint { ${says} } }`;
+  it.each([
+    ['beside a text the check finds true', `${P('assert constraint { x == 2.0 } assert constraint { mode == "auto" }')} part p : P; ${r}`, ['consistent', 'consistent']],
+    ['and in one condition with a number', `${P('assert constraint { x == 2.0 and mode == "auto" }')} part p : P; ${r}`, ['consistent', 'consistent']],
+    ['a text of the part itself, which is another', `${P('assert constraint { mode == "auto" }')} part p : P { attribute :>> mode = "manual"; } ${r}`, ['inconclusive', 'inconclusive']],
+    ['a text that is not the one asserted', `${P('assert constraint { mode == "manual" }')} part p : P; ${r}`, ['inconclusive', 'inconclusive']],
+    ['of a subject with a value of its own', `${Q} } ${q('s.rest <= 0.0')}`, ['consistent', 'consistent']],
+    ['which does not meet them', `${Q} } ${q('s.rest >= 0.0')}`, ['consistent', 'inconsistent']],
+    ['which its type forbids', `${Q} assert constraint { load <= 40.0 } } ${q('s.rest <= 0.0')}`, ['consistent', 'inconclusive']],
+  ])('%s', async (_name, body, words) => {
+    const { model } = await loadModelText(`package P0 { private import ScalarValues::*; ${body} }`, { fileName: 'm.sysml' });
+    asked = 0;
+    const said = [];
+    for (const withValues of [false, true]) said.push(...(await consistencyReport(model!, { withValues })).groups.map((g) => g.outcome));
+    expect(said).toEqual(words);
+  }, 60_000);
 });
 
 /** An E has 5.0 by default, which does not meet r. What a special has in its place is asked too, and that of a special of it. */

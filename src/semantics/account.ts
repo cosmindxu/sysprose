@@ -1377,6 +1377,9 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
       const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
       out.set(x, { statement, of: [...new Set(ends.map(lineOfKey))], isRefused: named.has(x), why: `${model.qualifiedName(x) || x} ${filed.has(x) ? 'is not read there' : 'has no row'}` });
     }
+    // Nor does a text, `mode : String = "auto"`, that nothing else gives a value to: what reads it is told of by itself.
+    const gives = [...bears.said.values()].flat().filter((s) => s.value !== undefined || (model.has(s.id) && (isBindingEdge(model.require(s.id)) || LINKS.test(model.require(s.id).eClass))));
+    for (const [x, { statement }] of out) if (isText(statement) && !gives.some((s) => s.id !== x && s.to.some((to) => lineOfKey(to) === things.lineOf(x)))) out.delete(x);
     // A value that is worked out, or a default, and that nothing else reads limits nothing: `attribute ok : Boolean = levelOk;` with no word on `ok`.
     const readers = new Map<string, ElementId[]>();
     for (const said of bears.said.values()) for (const s of said) if (s.id !== '') for (const to of s.value === undefined ? s.to : s.to.slice(1)) push(readers, lineOfKey(to), s.id);
@@ -1384,6 +1387,9 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
   }
   return [...out.values()];
 }
+
+/** Is it given a text? */
+export const isText = (el: ElementRecord): boolean => typeof el.attrs.value === 'string' && /^"[^"]*"$/.test(el.attrs.value);
 
 /** Is `f` an attribute with a value for each value of what it reads? A function may have none for some, a quotient too, and `Natural` takes not every one. */
 function isWorkedOut(model: Model, f: ElementRecord): boolean {
