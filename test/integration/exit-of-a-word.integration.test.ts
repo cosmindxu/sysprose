@@ -147,8 +147,8 @@ describe('a model that states no number has nothing that a search could meet', (
 
 /** Read by one that asserts nothing itself, a value limits nothing either; and it does as soon as one asks for what that one says. */
 describe('who reads a value and asserts nothing leaves the word', () => {
-  const CAR = (more = '', mount = ''): string => `port def Hub { attribute at : Real; } part def Wheel { attribute size : Real; port hub : Hub; } part def Axle { port mount : Hub; } interface def Mount { end a : Hub; end b : Hub; ${mount} }
-    part car { attribute n : Real = 1.0; part axle : Axle; part wheel : Wheel [2]; part left :> wheel = wheel#(2); interface m : Mount connect axle.mount to left.hub; ${more} }`;
+  const CAR = (more = '', mount = '', end = 'Hub'): string => `port def Hub { attribute at : Real; } port def Low :> Hub { assert constraint { at <= 1.0 } } part def Wheel { attribute size : Real; port hub : Hub; } part def Axle { port mount : Hub; } interface def Mount { end a : Hub; end b : ${end}; ${mount} }
+    part wide : Wheel; part car { attribute n : Real = 1.0; part axle : Axle; part wheel [2] :> wide; part left :> wheel = wheel#(2); interface m : Mount connect axle.mount to left.hub; ${more} }`;
   const MASS = (objective = '', more = ''): string => `private import ISQ::*; private import NumericalFunctions::sum; part def V { attribute mass : MassValue; }
     part v { :>> mass : MassValue = sum((v.e.mass, v.g.mass)); part e { attribute mass : MassValue; } part g { attribute mass : MassValue; } }
     requirement def Goal { subject s : MassValue; ${objective} } analysis def A { subject w : V; objective : Goal { subject = A::result; } w.mass } part study { analysis plan : A { subject w = v; } } ${more}`;
@@ -156,7 +156,9 @@ describe('who reads a value and asserts nothing leaves the word', () => {
   each([
     ['a joint of the second of two wheels', CAR(), ['solve: feasible'], asks],
     ['but where the joint asserts something', CAR('', 'assert constraint { a != b }'), [], asks],
-    ['or gives one what the other has', CAR('', 'flow a.at to b.at;'), [], asks],
+    ['but where what flows there cannot be what the wheel has', CAR('assert constraint { axle.mount.at >= 2.0 } assert constraint { left.hub.at <= 1.0 }', 'flow a.at to b.at;'), [], asks],
+    ['or a binding makes them one', CAR('', 'bind a.at = b.at;'), [], asks],
+    ['or its end is of what has a limit', CAR('', '', 'Low'), [], asks],
     ['or something is asserted of the wheel', CAR('assert constraint { left.size <= 3.0 }'), [], asks],
     ['an analysis that works out what it is', MASS(), ['solve: feasible'], asks],
     ['but where its objective asks for that', MASS('require constraint { s <= 5.0 [SI::kg] }'), ['consistency: consistent ISQBase::MassValue', 'at values: consistent ISQBase::MassValue'], asks],

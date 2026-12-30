@@ -73,7 +73,7 @@ export function idleValues(model: Model, all: readonly ElementRecord[], readers:
       : isOfNoDemand(model, f) ? nameOf(model.get(f.ownerId ?? '')) : [...redefinedNames(f), ...nameOf(f)];
   const pool = new Set([...values, ...texts.ofLibrary()]);
   for (const f of pool) for (const id of names(f).flatMap((n) => texts.saying(n))) { const by = model.require(id); if (isResult(by) || (isValued(by) && (names(by).length > 0 || isOfNoDemand(model, by)))) pool.add(by); }
-  const local = [...pool].filter((f) => isResult(f) || isOfNoDemand(model, f) || (isIdleBut(model, named, f, texts) && !readers.isGivenElse(f)));
+  const local = [...pool].filter((f) => (isResult(f) && isOfAnyResult(model, f)) || isOfNoDemand(model, f) || (isIdleBut(model, named, f, texts) && !readers.isGivenElse(f)));
   const idle = new Set(known);
   // One that is read by itself, in a ring of equations, is no such one.
   for (let grew = true; grew; ) {
@@ -100,6 +100,9 @@ const isUnlimited = (model: Model, type: ElementRecord | undefined): boolean => 
 /** Is it a calculation or an analysis that says what it results in? It asserts nothing. */
 const isResult = (e: ElementRecord): boolean => /^(?:Calculation|AnalysisCase)(?:Usage|Definition)$/.test(e.eClass);
 
+/** Is what it results in of a type that takes any? */
+const isOfAnyResult = (model: Model, e: ElementRecord): boolean => [e, ...generalizationsOf(model, e.id)].filter(isOfUser).every((g) => model.children(g.id).every((k) => k.attrs.featureRole !== 'return' || !isLimitedByType(model, k)));
+
 /** What may stand in one that says nothing. */
 const SAYS_WHAT_IT_IS = /^(?:(?:Port|Reference|Part|Item|Attribute)Usage|FeatureTyping|Specialization|Subclassification|(?:Reference)?Subsetting|Redefinition|Documentation|Comment|TextualRepresentation)$/;
 /** Is nothing asked, asserted or given by `e`, by what is in it or by what it is one of, a flow among it, and is all of that found? */
@@ -108,10 +111,11 @@ const saysNothing = (model: Model, e: ElementRecord): boolean => [e, ...generali
 const hasExpression = (e: ElementRecord): boolean => typeof e.attrs.expression === 'string' && e.attrs.expression.trim() !== '';
 
 /** Is it the subject of a requirement that asks nothing? */
-const isOfNoDemand = (model: Model, f: ElementRecord): boolean => { const of = f.attrs.requirementRole === 'subject' && f.ownerId !== null ? model.get(f.ownerId) : undefined; return of !== undefined && (of.attrs.requirementRole === 'objective' || /^Requirement(?:Usage|Definition)$/.test(of.eClass)) && saysNothing(model, of); };
+const isOfNoDemand = (model: Model, f: ElementRecord): boolean => { const of = f.attrs.requirementRole === 'subject' && f.ownerId !== null ? model.get(f.ownerId) : undefined; return of !== undefined && (of.attrs.requirementRole === 'objective' || /^Requirement(?:Usage|Definition)$/.test(of.eClass)) && saysNothing(model, of) && !isLimitedByType(model, f); };
 
-/** Is it a connection, or in one, that says no more than what is joined to what? */
-const isJoiningOnly = (model: Model, id: ElementId): boolean => { const c = [model.require(id), ...model.ancestors(id)].find((e) => /^(?:Connection|Interface)Usage$/.test(e.eClass)); return c !== undefined && saysNothing(model, c); };
+/** Is it a connection, or in one, that says no more than what is joined to what? What an end is of, the thing joined there is too. */
+const isJoiningOnly = (model: Model, id: ElementId): boolean => { const c = [model.require(id), ...model.ancestors(id)].find((e) => /^(?:Connection|Interface)Usage$/.test(e.eClass)); return c !== undefined && saysNothing(model, c) &&
+  [c, ...generalizationsOf(model, c.id)].filter(isOfUser).every((g) => model.descendants(g.id).every((k) => !STEP_KINDS.has(k.eClass) || model.typesOf(k.id).every((t) => isUnlimited(model, t)))); };
 
 /** Is it there for the end of such a connection alone, as the hub of `connect axle.mount to wheel.hub`? */
 const isEndOnly = (model: Model, k: ElementRecord): boolean => k.attrs.implicit === true && !isValued(k) && model.children(k.id).every((c) => !isUsage(c.eClass)) &&
