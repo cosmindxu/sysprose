@@ -146,7 +146,7 @@ import { AGAIN } from './one-thing';
 import { STEP_KINDS, unreadHere, writtenModel } from './path-values';
 import { askedElsewhere, type AskedElsewhere, type NotAsked } from './proof-contexts';
 import { accountOf, misread } from './account';
-import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
+import { NO_MARKERS, idScopeFor, lowerQualifiedBody, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
 import { callsSomething, isAbsentValue, operand, resultText } from './expression-tokens';
@@ -1645,11 +1645,11 @@ function instanceRows(
   goalBudget?: { left: number; max: number },
   owned?: InstanceGroup,
 ): { rows: Obligation[]; shared: Array<{ context: ElementRecord; vars: ContractVariable[] }> } {
-  const body = parseRelationBody(raw);
-  if (!body) return { rows: [], shared: [] };
-  // A qualified name whose feature states an `=` literal is this numeral (PA4, decision 10), as the other
+  const written = parseRelationBody(raw);
+  if (!written) return { rows: [], shared: [] };
+  // A qualified name whose feature states an `=` literal is this literal (PA4, decision 10), as the other
   // lanes read it: one value, the same in every instance.
-  body.node = lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id);
+  const body = lowerQualifiedBody(model, written, el.ownerId ?? el.id);
   const names = namesOf(body.node).filter((n) => !body.literals.has(n));
   const out: Obligation[] = [];
   const sharedOut: Array<{ context: ElementRecord; vars: ContractVariable[] }> = [];

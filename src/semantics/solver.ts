@@ -166,7 +166,7 @@ import {
   type LoweredBody,
   type MarkerDimensions,
   type ScaleMap,
-  lowerQualifiedLiterals,
+  lowerQualifiedBody,
 } from './relations';
 import {
   definitionDerivation,
@@ -659,8 +659,8 @@ function holdVar(held: Map<ElementId, ElementId[]>, v: ElementId, by: ElementId)
 function relationReads(model: Model, el: ElementRecord, instance?: string): ElementId[] {
   const raw = el.attrs.expression;
   if (typeof raw !== 'string') return [];
-  const parsed = parseRelationBody(raw)?.node;
-  const lowered = parsed !== undefined ? lowerQualifiedLiterals(model, parsed, el.ownerId ?? el.id) : undefined;
+  const parsed = parseRelationBody(raw);
+  const lowered = parsed !== undefined ? lowerQualifiedBody(model, parsed, el.ownerId ?? el.id).node : undefined;
   // A body with a call, an arrow or a qualified name no literal reads writes its names as one that does not
   // parse does (PA4): the same bookkeeping holds them, and the refusal names the same features.
   const node = lowered !== undefined && exprRefusal(lowered) === undefined ? lowered : writtenNames(raw);
@@ -1130,13 +1130,14 @@ function relationEquation(
   const raw = el.attrs.expression;
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
 
-  const body = parseRelationBody(raw);
-  if (!body) return undefined; // malformed body — not a scalar equation
+  const written = parseRelationBody(raw);
+  if (!written) return undefined; // malformed body — not a scalar equation
   // A `[unit]` literal nothing can convert leaves the relation unjudgeable: it
   // is dropped here (so no wrong number enters the solve) and reported
   // `unknown` by checkConstraintsNumeric rather than silently disappearing.
-  if (body.hadUnit && !body.resolved) return undefined;
-  const node = lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id);
+  if (written.hadUnit && !written.resolved) return undefined;
+  const body = lowerQualifiedBody(model, written, el.ownerId ?? el.id);
+  const { node } = body;
   // A call, an arrow or a qualified name no literal reads is no equation to solve (PA4): the body is read as
   // one that does not parse, as before the construct parsed — the refusal sentence names it on the check and
   // verify surfaces, and the design-freedom bookkeeping holds the names it writes.
@@ -2281,10 +2282,11 @@ function relationInequality(
   const raw = el.attrs.expression;
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
 
-  const body = parseRelationBody(raw);
-  if (!body) return undefined;
-  if (body.hadUnit && !body.resolved) return undefined;
-  const node = body.node;
+  const written = parseRelationBody(raw);
+  if (!written) return undefined;
+  if (written.hadUnit && !written.resolved) return undefined;
+  const body = lowerQualifiedBody(model, written, el.ownerId ?? el.id);
+  const { node } = body;
   if (node.kind !== 'binary' || !isInequalityOp(node.op)) return undefined;
   if (shadowedIn(model, el, node, body.literals)) return undefined;
 
@@ -7360,7 +7362,8 @@ function* numericRowsSteps(
     // (`a > 1.0 and b > 2.0`), still gets a ROW: the unit-aware evaluator reads
     // both, and a constraint that silently disappears from this list reads as
     // one that holds. Only the slack columns stay empty.
-    const body = parseRelationBody(raw);
+    const parsed = parseRelationBody(raw);
+    const body = parsed && lowerQualifiedBody(model, parsed, el.ownerId ?? el.id);
     const node = body?.node;
     const isIneq = node?.kind === 'binary' && isInequalityOp(node.op);
     const isEq = node?.kind === 'binary' && (node.op === '==' || node.op === '=');

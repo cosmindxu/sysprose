@@ -985,7 +985,7 @@ function readBody(
   // that feature and not as its numeral: `--free P::v` releases it here too, and what the axioms say of it is read.
   const qualified = new Map<string, ElementId>();
   const inUnit = namesInUnit(lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id, qualified));
-  const lowered = inUnit.size === 0 ? body.node : mapExpr(body.node, (ref) => (inUnit.has(refText(ref)) ? { ...ref, inUnit: true } : ref));
+  const lowered = inUnit.size === 0 ? body.node : mapExpr(body.node, (ref) => (inUnit.has(refText(ref)) ? { ...ref, inUnit: 'bare' } : ref));
   const shadowed = shadowedNamesOf(model, el, pathsOf(lowered).filter((p) => !body.literals.has(p) && !qualified.has(p)));
   const nameToId = relationScope(model, el);
   for (const [name, id] of qualified) nameToId.set(name, id);
@@ -1049,11 +1049,11 @@ function unscaledSentence(model: Model, node: ExprNode, varIds: readonly Element
     : 'the body holds a value with a unit, and this tool finds no one system of units for its two sides';
 }
 
-/** The names of `node` that state a value in a unit which what stands beside them is not known to be in. */
+/** The names of `node` that state a value in a unit, and beside which stands a number that says none. */
 function namesInUnit(node: ExprNode): ReadonlySet<string> {
   const names = new Set<string>();
   mapExpr(node, (ref) => {
-    if (ref.inUnit === true) names.add(refText(ref));
+    if (ref.inUnit !== undefined) names.add(refText(ref));
     return ref;
   });
   return names;

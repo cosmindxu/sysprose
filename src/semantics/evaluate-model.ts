@@ -148,6 +148,8 @@ import {
   typedAssertRefusal,
   valueFaultOf,
   type MarkerDimensions,
+  hasNameApart,
+  lowerQualifiedBody,
   lowerQualifiedLiterals,
 } from './relations';
 import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, type Dimension } from './units';
@@ -3919,6 +3921,23 @@ export function twoValuesIn(model: Model, contextId: ElementId, expression: stri
 }
 const CHECKED = new WeakMap<Model, Checked>();
 
+/** Why a body that holds a call, an arrow or a qualified name no lane reads is not read ({@link exprRefusal}). */
+function constructRefusal(model: Model, el: ElementRecord, node: ExprNode): string | undefined {
+  return exprRefusal(node, (q) => {
+    const hit = el.ownerId != null ? resolveFullName(model, q, el.ownerId) : model.resolveQualifiedName(q);
+    if (hit !== undefined) return hit.eClass;
+    // A user enumeration's literals are no elements this mapper holds: `Mode::on` whose `Mode` is an
+    // enumeration definition is one, and the sentence says so.
+    const cut = q.lastIndexOf('::');
+    if (cut < 0) return undefined;
+    const owner = el.ownerId != null ? resolveFullName(model, q.slice(0, cut), el.ownerId) : undefined;
+    return owner?.eClass === 'EnumerationDefinition' ? 'EnumerationLiteral' : undefined;
+  })?.detail;
+}
+
+/** A body that reads a qualified name in another unit than what stands beside it ({@link hasNameApart}), with the sentence for it. */
+class NameApart extends Error {}
+
 /** The pipeline of {@link judgeConstraint} over one set of bindings. */
 function judgeBound(
   model: Model,
@@ -3940,9 +3959,16 @@ function judgeBound(
     ...(at !== undefined ? { instances: true, instance: at } : {}),
   };
 
+  /** The body with its literals, a qualified name beside a quantity among them ({@link lowerQualifiedBody}). */
+  const withLiterals = (): ReturnType<typeof parseRelationBody> => {
+    const written = parseRelationBody(expr);
+    return written && lowerQualifiedBody(model, written, el.ownerId ?? el.id);
+  };
   let node;
   try {
     node = lowerQualifiedLiterals(model, parseExpr(expr), el.ownerId ?? el.id);
+    // A qualified name in another unit than what stands beside it has no scalar reading, as a `[unit]` in the body has none.
+    if (hasNameApart(node)) throw new NameApart(exprRefusal(node)!.detail);
   } catch (e) {
     // The scalar grammar rejects unit literals (`2000 [kg]`); retry with the
     // unit-aware evaluator before giving up. When the text does carry a
@@ -3950,7 +3976,7 @@ function judgeBound(
     // '['" told the author the intended syntax was illegal.
     const ua = unitAwareVerdict(model, el, expr, uaOpts);
     if ('gap' in ua) {
-      const lowered = parseRelationBody(expr);
+      const lowered = withLiterals();
       const unread = lowered?.resolved && decidedRefusal(model, el, ua, expr, lowered.node, pass, uaOpts, bindings, lowered.literals);
       if (unread) return { result: 'unknown', message: unread, gap: false };
       return abstainedRead(model, el, pass, bindings, namesIn(expr), at) ?? ua;
@@ -3959,12 +3985,13 @@ function judgeBound(
     // ({@link carriedVerdict}): the body has no scalar reading to fall back on.
     if (at !== undefined && !isRefusalReason(ua.reason) && ua.reason !== 'parse') {
       const carried = carriedVerdict(model, el, expr, pass, uaOpts, bindings, namesIn(expr), combinedAnswer(model, el, pass, at), at, () => {
-        const lowered = parseRelationBody(expr);
+        const lowered = withLiterals();
         return (lowered?.resolved && unreadRefusal(model, el, lowered.node, pass, bindings, lowered.literals)) || undefined;
       });
       if (carried !== undefined && 'result' in carried) return carried;
     }
-    if (!expr.includes('[') || ua.detail === undefined) {
+    if (e instanceof NameApart && !isRefusalReason(ua.reason)) return { result: 'unknown', message: `Could not evaluate: ${e.message}`, gap: true };
+    if ((!expr.includes('[') && !(e instanceof NameApart)) || ua.detail === undefined) {
       return { result: 'unknown', message: `Could not parse expression: ${(e as Error).message}`, gap: false };
     }
     if (ua.reason === 'parse') {
@@ -3984,11 +4011,13 @@ function judgeBound(
     // and is asked where the scalar branch below asks it: after the refusals.
     // A literal whose unit could not be lowered is no bare number, and is left
     // to the reason above, as the solver lane leaves it.
-    const lowered = isRefusalReason(ua.reason) ? undefined : parseRelationBody(expr);
+    const lowered = isRefusalReason(ua.reason) ? undefined : withLiterals();
     const refusal =
       lowered?.resolved && derivedBareLiteralRefusal(model, el, lowered.node, pass, bindings, lowered.literals);
     if (refusal) return { result: 'unknown', message: refusal, gap: false };
     if (ua.reason === 'unresolved') {
+      const qualified = lowered && constructRefusal(model, el, lowered.node);
+      if (qualified !== undefined) return { result: 'unknown', message: `Could not evaluate: ${qualified}`, gap: true };
       // A name it lacks is a feature chain: say why, as the scalar branch below
       // says it of the same chain in a body without a `[unit]` — one reason
       // for one chain, which the solver lane refuses it by too.
@@ -4124,17 +4153,7 @@ function judgeBound(
     const deep = tooDeep(node, scope, own);
     if (deep) return { result: 'unknown', message: `Could not evaluate: ${deep}`, gap: false };
     const abstain = namedAbstention(own, referencedNames(node));
-    const construct = exprRefusal(node, (q) => {
-      const hit = el.ownerId != null ? resolveFullName(model, q, el.ownerId) : model.resolveQualifiedName(q);
-      if (hit !== undefined) return hit.eClass;
-      // A user enumeration's literals are no elements this mapper holds: `Mode::on` whose `Mode` is an
-      // enumeration definition is one, and the sentence says so.
-      const cut = q.lastIndexOf('::');
-      if (cut < 0) return undefined;
-      const owner = el.ownerId != null ? resolveFullName(model, q.slice(0, cut), el.ownerId) : undefined;
-      return owner?.eClass === 'EnumerationDefinition' ? 'EnumerationLiteral' : undefined;
-    });
-    const message = `Could not evaluate: ${abstain?.sentence ?? construct?.detail ?? unknownCause(model, el, referencedNames(node), scope, pass)}`;
+    const message = `Could not evaluate: ${abstain?.sentence ?? constructRefusal(model, el, node) ?? unknownCause(model, el, referencedNames(node), scope, pass)}`;
     return {
       result: 'unknown',
       message,
@@ -6192,7 +6211,7 @@ function namesIn(expr: string): string[] {
   try {
     refs = referencedNames(parseExpr(expr));
   } catch {
-    refs = quantityRefsIn(expr);
+    refs = quantityRefsIn(expr, true);
   }
   return [...new Set(refs ?? [])];
 }
