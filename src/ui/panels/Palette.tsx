@@ -191,7 +191,7 @@ const TOOLS_BY_VIEW: Record<ViewKind, ToolGroup[]> = {
     },
     {
       title: 'Edges',
-      tools: [EDGE('BindingConnector', 'Bind')],
+      tools: [EDGE('BindingConnectorAsUsage', 'Bind')],
     },
   ],
   geometry: [
@@ -222,6 +222,11 @@ const TOOLS_BY_VIEW: Record<ViewKind, ToolGroup[]> = {
   // drawn, so this view offers no tools.
   contracts: [],
 };
+
+/** The kinds of line a view offers to draw, by their label. */
+export function linesFor(view: ViewKind): Record<string, string> {
+  return Object.fromEntries(TOOLS_BY_VIEW[view].flatMap((g) => g.tools).filter((t) => t.type === 'edge').map((t) => [t.label, t.eClass]));
+}
 
 /** Whether a view offers drawing tools — the Tools section appears only then. */
 export function viewHasTools(view: ViewKind): boolean {

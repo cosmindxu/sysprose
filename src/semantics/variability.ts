@@ -97,6 +97,7 @@
  * FALSE-OPTIONAL (AO15): an optional point that is selected in EVERY valid
  * configuration where it is active, and active in at least one.
  */
+import { answerCounts, answered, answerOfConfiguration, answerOfEvaluation, answerOfEvaluationIn, answerOfFamily, type AnswerCounts, type Answered } from './answer';
 import { familyReading } from './path-values';
 import { withWritten } from './written-text';
 import { unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -110,12 +111,11 @@ import { reachReport, stateMachinesIn } from './mc/explore';
 import { BETWEEN_OPEN, EVENT_BETWEEN } from './mc/publishable';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf, payloadOf } from './connectors';
-import { asSelected, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
+import { asSelected, exactOf, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
 import { bodySays, isOfKind, isType, promisesIn, type WrittenPromise } from './promises';
 import { clausesSaidBy, type Said } from './requirement-clauses';
 import { plainReadingFault, type UnitScale } from './relations';
 import { readText, type Quantity } from './units-eval';
-import { statedRational } from './exact';
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { DIMENSIONLESS, resolveUnit } from './units';
@@ -1791,7 +1791,7 @@ function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, 
     const quantity: Quantity = { magnitude: value, dimension: known?.dimension ?? v.dim ?? DIMENSIONLESS };
     if (unit !== undefined && unit !== '') quantity.unit = unit;
     if (known?.offsetSI) quantity.absolute = true;
-    const exact = v.written === undefined ? undefined : statedRational(value, v.written.text);
+    const [exact] = exactOf(v);
     if (exact !== undefined) quantity.exact = exact;
     return { q: quantity };
   });
@@ -2327,7 +2327,7 @@ function displacedConstraints(
     if (![...names].some((n) => tokens.has(n)) || namesOthers(model, c, text, names, pointIds)) continue;
     if (requirementHolds(c) && askedWhereSatisfied(c)) continue;
     const name = c.declaredName ?? '<anonymous>';
-    const chain = model.ancestors(c.id); // immediate owner first
+    const chain = model.ancestors(c.id).filter((a) => a.attrs.isFile !== true); // immediate owner first
     const cfg = chain.find((e) => cfgIds.has(e.id));
     if (cfg !== undefined) {
       out.push({
@@ -2661,9 +2661,28 @@ export function familyConfigurations(model: Model, variantIds: string[]): { kept
   return null;
 }
 
-export function variabilityReport(model: Model): VariabilityReport {
+/** An owner with the answer of the family, of each configuration and of each constraint and requirement in them. */
+export type AnsweredOwner = Omit<OwnerReport, 'configurations' | 'evaluations'> & {
+  configurations: (ConfigurationReport & Answered)[];
+  evaluations: (FamilyEvaluation & Answered)[];
+} & Answered;
+
+export type AnsweredVariabilityReport = Omit<VariabilityReport, 'owners'> & { owners: AnsweredOwner[]; answers: AnswerCounts };
+
+export function variabilityReport(model: Model): AnsweredVariabilityReport {
   const reading = familyReading(model);
-  return withWritten(reading, variabilityRead(reading));
+  const report = variabilityRead(reading);
+  const owners = report.owners.map((o) => ({
+    ...o,
+    configurations: answered(
+      o.configurations.map((c) => (c.evaluated === undefined ? c : { ...c, evaluated: answered(c.evaluated, answerOfEvaluationIn) })),
+      answerOfConfiguration,
+    ),
+    evaluations: answered(o.evaluations.map((e) => ({ ...e, items: answered(e.items, answerOfEvaluationIn) })), answerOfEvaluation),
+    ...answerOfFamily(o),
+  }));
+  const rows = owners.flatMap((o) => [o, ...o.configurations, ...o.evaluations]);
+  return withWritten(reading, { ...report, owners, answers: answerCounts('variability', rows) });
 }
 
 function variabilityRead(model: Model): VariabilityReport {

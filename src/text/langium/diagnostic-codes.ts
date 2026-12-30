@@ -156,6 +156,20 @@ const CODES = [
   },
 
   {
+    code: 'mapper/keyword-as-name',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A word that is a keyword of this tool or of KerML stands where a name is to be (`attribute class;`).',
+    hint: "Write the word in quotes: `'{found}'`. It is the same name, and every SysML v2 tool reads it.",
+  },
+  {
+    code: 'mapper/no-semicolon',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A declaration or a statement ends without the `;` that SysML v2 asks for. It is read as if the `;` were there, so what follows on the line is a declaration of its own: `attribute load : MassValue = 2 t;` is a load of 2 and a feature called `t`, and `= 1_000;` is 1.',
+    hint: 'Write a `;` where the declaration ends. A unit is written in brackets after its number: `2 [t]`.',
+  },
+  {
     code: 'mapper/satisfy-declares',
     source: 'mapper',
     severity: 'warning',
@@ -821,6 +835,20 @@ const CODES = [
     hint: 'Type the usage by a non-variation definition and list the variants in the usage, or make it a plain usage typed by the variation definition.',
   },
   {
+    code: 'validation/one-subject',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A requirement or a case declares more than one subject. SysML v2 allows one (§8.3.21.8).',
+    hint: 'Keep one `subject`. Something else a requirement is about may be a feature of the subject, an `actor` or a `stakeholder`.',
+  },
+  {
+    code: 'validation/satisfy-no-requirement',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A `satisfy` statement names something that is not a requirement.',
+    hint: 'Name a requirement: `satisfy <requirement> by <part>;`. The requirement stands first.',
+  },
+  {
     code: 'validation/requirement-subject',
     source: 'validation',
     severity: 'warning',
@@ -868,6 +896,13 @@ const CODES = [
     severity: 'error',
     when: 'A connector endpoint does not resolve to a feature.',
     hint: 'Connect features (parts, ports, attributes), not definitions.',
+  },
+  {
+    code: 'validation/number-not-kept',
+    source: 'validation',
+    severity: 'info',
+    when: 'A number is too large or too small for this tool to calculate with (`1e400`).',
+    hint: 'Nothing is wrong with the file. Use another unit or scale if the checks are to work with the number.',
   },
   {
     code: 'validation/value-type-mismatch',
@@ -1820,6 +1855,11 @@ const HOLDS_BACK: ReadonlySet<string> = new Set(['mapper/negated-assert-unread']
 /** Does this finding of a load leave no verdict over the model: an error, or a statement that would change one and is not read? */
 export function holdsBackVerdicts(d: { severity: string; code?: string }): boolean {
   return d.severity === 'error' || (d.code !== undefined && HOLDS_BACK.has(d.code));
+}
+
+/** Is this finding about a statement that is legal, not read, and that a verdict would have to take into account? */
+export function notReadByAnyVerdict(d: { code?: string }): boolean {
+  return d.code !== undefined && HOLDS_BACK.has(d.code);
 }
 
 /**

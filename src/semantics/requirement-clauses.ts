@@ -122,6 +122,31 @@ const line = (model: Model, f: ElementRecord): ElementRecord[] => [f, ...redefin
 /** The definitions and usages a feature may be of in `id`: itself and what it specialises. */
 const kindsOf = (model: Model, id: ElementId): ElementRecord[] => [model.require(id), ...generalizationsOf(model, id)].filter((g) => g.attrs.isLibrary !== true);
 
+/** `require g { subject t = p.tank; }` in a requirement: `g`, taken in for another subject. */
+export interface TakenForAnother {
+  clause: ElementRecord;
+  /** The requirement it is written in. */
+  by: ElementRecord;
+  name: string;
+  /** What it is asked of there, as written. */
+  subject: string;
+  /** Whether that is the subject of `by` itself. */
+  own: boolean;
+}
+
+/** The requirements taken in with a subject that is given a value. Their clauses are judged where they are written, and not for it. */
+export function takenForAnother(model: Model): TakenForAnother[] {
+  return model.ofKind('ConstraintUsage').flatMap((c) => {
+    if (c.attrs.refers !== true || clauseRoleOf(c) === undefined || c.attrs.isLibrary === true || c.attrs.implicit === true || c.ownerId === null || isNonNormativeStatement(model, c.ownerId)) return [];
+    const subject = model.children(c.id).find((s) => isSubject(s) && typeof s.attrs.value === 'string');
+    if (subject === undefined) return [];
+    const given = String(subject.attrs.value);
+    const around = featuresOf(model, c.ownerId).find(isSubject);
+    const name = around === undefined ? undefined : effectiveNameOf(model, around);
+    return [{ clause: c, by: model.require(c.ownerId), name: c.declaredName ?? 'it', subject: given, own: name !== undefined && given.trim() === exprRef(name) }];
+  });
+}
+
 /** Has the author said of what it is written in that it binds nothing? */
 const bindsNothing = (model: Model, el: ElementRecord): boolean => model.ancestors(el.id).some((at) => isNonNormativeStatement(model, at.id));
 

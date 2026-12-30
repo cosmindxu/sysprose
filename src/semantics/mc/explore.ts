@@ -92,7 +92,9 @@
  * which bounds.
  */
 
-import { pathValuesNested } from '../path-values';
+import { hasOtherNames } from '../reading-names';
+import { pathValuesNested, inItsNames } from '../path-values';
+import { answerCounts, answered, answerOfMachine, answerOfMachineNotWalked, type AnswerCounts, type Answered } from '../answer';
 import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -164,6 +166,8 @@ import {
   walkIsExact,
   type Exactness,
   type FailedClause,
+  BETWEEN_OPEN,
+  EVENT_BETWEEN,
 } from './publishable';
 // The component arithmetic, over the relation the walk retained. It answers
 // what it is asked about the graph it is given; whether the answer may be
@@ -1818,6 +1822,7 @@ export function exploreMachine(
   machineId: ElementId,
   opts: ExploreOptions = {},
 ): ExploreResult {
+  if (hasOtherNames(model)) return inItsNames(model, exploreMachine, machineId, opts);
   model = pathValuesNested(model);
   const key = [
     machineId,
@@ -3704,9 +3709,11 @@ export interface ExactnessCensus {
 
 /** What `reach` publishes. */
 export interface ReachReport {
-  machines: readonly MachineReach[];
+  machines: readonly (MachineReach & Answered)[];
+  /** How many machines, walked or not, answer yes, no and undecided. */
+  answers: AnswerCounts;
   /** The machines that have all their steps from others: named, not walked ({@link machinesNotWalked}). */
-  notWalked: readonly { machine: StateRef; why: string }[];
+  notWalked: readonly ({ machine: StateRef; why: string } & Answered)[];
   /** The reading every figure holds under (plan §3.8). */
   profile: readonly ProfileField[];
   totals: {
@@ -4423,6 +4430,7 @@ export function instanceContextsOf(model: Model, machine: ElementRecord, asked: 
 const OF_ITS_VALUES: ReadonlySet<string> = new Set([DEADLOCK_CODE, UNRECOVERABLE_MODE_CODE, COMPLETION_LIVELOCK_CODE, NONDETERMINISTIC_CHOICE_CODE]);
 
 export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport {
+  if (hasOtherNames(model)) return inItsNames(model, reachReport, opts);
   model = pathValuesNested(model);
   const { scopeId, ...explore } = opts;
   const roots = stateMachinesIn(model, scopeId);
@@ -4640,9 +4648,15 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
       hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
     });
 
+  const said = answered(machines, (m) => answerOfMachine(m, m.betweenOpen === true ? BETWEEN_OPEN : `reached ${EVENT_BETWEEN}`));
+  const named = answered(
+    notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
+    answerOfMachineNotWalked,
+  );
   return {
-    machines,
-    notWalked: notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
+    machines: said,
+    notWalked: named,
+    answers: answerCounts('reach', [...said, ...named]),
     profile: SEMANTIC_PROFILE,
     totals: {
       machines: machines.length,

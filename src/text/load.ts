@@ -60,7 +60,10 @@ import type { ParseDiagnostic } from './types';
 // this model". Nothing cycles — `src/api` reaches back into `src/text` for
 // nothing at runtime.
 import { evidenceScopeCensus, type EvidenceScopeCensusRow } from '../api/evidence';
-import { renderHint } from './langium/diagnostic-codes';
+import { renderHint, notReadByAnyVerdict } from './langium/diagnostic-codes';
+import { constraintsSaid } from '../validation/rules';
+import { answerOfConstraint, withheldAnswers, type AnswerCounts } from '../semantics/answer';
+import { answersOf, NOTHING_SAID, type ConstraintsSaid } from '../semantics/constraint-standing';
 
 /** Options for {@link loadModelText} (and so for `checkText`). */
 export interface LoadOptions {
@@ -114,6 +117,11 @@ export interface CheckReport {
   /** Every finding, sorted by position then severity. */
   diagnostics: Diagnostic[];
   summary: { errors: number; warnings: number; infos: number };
+  /**
+   * What the constraints came to, each counted once, and the same as yes, no and undecided. `ok` says that the file loads;
+   * this says whether the design does what it states. Nothing is answered over a file with errors.
+   */
+  verdict: Omit<ConstraintsSaid, 'holds'> & { answers: AnswerCounts };
   /**
    * What actually parsed. `count` excludes standard-library elements, so it is
    * the agent's own model; `roots` names the top-level declarations, which is
@@ -202,6 +210,7 @@ function widen(d: ParseDiagnostic, i: number): Diagnostic {
     ...(d.found ? { found: d.found } : {}),
     ...(d.hint ? { hint: d.hint } : {}),
     source: d.source ?? 'parser',
+    ...(notReadByAnyVerdict(d) ? answerOfConstraint('unknown', d.message, d.code) : {}),
   };
 }
 
@@ -360,6 +369,7 @@ export async function loadModelText(
         strict,
         ranges,
         evidenceScopeCensus(model),
+        constraintsSaid(model),
       ),
       ranges: parsed.ranges,
     };
@@ -385,18 +395,23 @@ function report(
   strict: boolean,
   ranges: Record<ElementId, TextRange> | undefined,
   evidenceScope: EvidenceScopeCensusRow[] = [],
+  judged: ConstraintsSaid = NOTHING_SAID,
 ): CheckReport {
   const sorted = sortDiagnostics(diagnostics);
   const errors = sorted.filter((d) => d.severity === 'error').length;
   const warnings = sorted.filter((d) => d.severity === 'warning').length;
   const infos = sorted.filter((d) => d.severity === 'info').length;
+  // A statement that is not read at all is one nothing was judged of.
+  const said = { ...judged, notJudged: judged.notJudged + sorted.filter(notReadByAnyVerdict).length };
+  const { holds: _holds, ...counts } = said;
+  const found = { diagnostics: sorted, verdict: { ...counts, answers: answersOf(said) } };
   return {
     ok: errors === 0 && (!strict || warnings === 0),
     ...(fileName !== undefined ? { fileName } : {}),
     format: 'sysml-text',
     normalization,
-    diagnostics: sorted,
     summary: { errors, warnings, infos },
+    ...(errors > 0 ? withheldAnswers(found, 'the file has errors, so what was read of it may not be the model it states') : found),
     elements,
     ...(ranges ? { ranges } : {}),
     ...(evidenceScope.length > 0 ? { evidenceScope } : {}),

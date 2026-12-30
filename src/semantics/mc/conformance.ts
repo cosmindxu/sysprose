@@ -31,7 +31,8 @@
  * `inconclusive` with the reason, never a pass. The comparison reads active states, event labels and the actions of
  * each step, not stores or the values an action computes beyond its text: the row's sentence says what it read.
  */
-import { pathValuesNested } from '../path-values';
+import { hasOtherNames } from '../reading-names';
+import { pathValuesNested, inItsNames } from '../path-values';
 import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { actionsNamed, inheritedActions, machineRegion, mayAct, namedEffectAction, strAttr } from './config';
 import { evaluate, parseExpr, type ExprNode } from '../expr';
@@ -308,6 +309,7 @@ function unfit(walk: ExploreResult): { reason: string; bound: boolean } | null {
  * of `pass`, `fail` (with the witness) and `inconclusive` (with the reason).
  */
 export function checkConformance(model: Model, machineId: ElementId, opts: ExploreOptions = {}): ConformanceOutcome {
+  if (hasOtherNames(model)) return inItsNames(model, checkConformance, machineId, opts);
   const told = conformanceOver(model, machineId, opts);
   if ((told.outcome.kind !== 'pass' && told.outcome.kind !== 'fail') || !told.between) return told.outcome;
   // Whether an event comes between two steps that need none is left open (`./dispatch`, 9): the row stands where it is so both ways.

@@ -14,7 +14,7 @@ export async function answers(body: string): Promise<Record<string, string>> {
   const path = (q: string): string => q.replace(/^P::/, '').replace(' in P::', ' in ');
   const say = (reader: number, at: string, word: string): void => {
     const to = (out[path(at)] ??= ['-', '-', '-', '-']);
-    to[reader] = /^(satisfied|proved|holds-at-values)$/.test(word) ? 'T' : /^(violated|refuted)$/.test(word) ? 'F' : '-';
+    to[reader] = /^(satisfied|proved|holds-at-values|holds-at-default)$/.test(word) ? 'T' : /^(violated|refuted)$/.test(word) ? 'F' : '-';
   };
   for (const c of new ModelApi(model).checkConstraints()) {
     say(0, model.qualifiedName(c.id), c.result);

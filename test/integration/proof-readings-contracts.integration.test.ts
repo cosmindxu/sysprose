@@ -39,13 +39,13 @@ describe('a satisfy without `by`', () => {
     const sorted = async (body: string) => Object.fromEntries(Object.entries(await instances(`${beside} ${body}`)).map(([k, v]) => [k, [...v].map(String).sort()]));
     const got = await sorted(without);
     expect(got).toEqual(await sorted(by));
-    expect(got.claims!.some((c) => / (proved|refuted)$/.test(c)), 'a definite claim').toBe(name !== OPEN);
+    expect(got.claims!.some((c) => / (proved|holds-at-default|refuted)$/.test(c)), 'a definite claim').toBe(name !== OPEN);
     expect([...(await checks(`${beside} ${without}`)).check!].sort()).toEqual([...(await checks(`${beside} ${by}`)).check!].sort());
   }, 60_000);
 
   it('is no proof at the type’s own value', async () => {
     const got = await askInstances(`${H} ${R} part h : H { attribute :>> x = 7.0; satisfy r; }`, `${H} ${R} part h : H { attribute :>> x = 2.0; satisfy r; }`);
-    expect(got.claims).toEqual(['P::r proved', 'P::r in P::h refuted']);
+    expect(got.claims).toEqual(['P::r holds-at-default', 'P::r in P::h refuted']);
     expect(got.after[1], 'an edit of the part leaves no evidence of it standing').toBe(true);
   }, 60_000);
 });
@@ -56,7 +56,7 @@ const claimsIn = async (bodies: readonly string[]): Promise<Record<string, strin
   const all = texts.map((): Record<string, string[]> => ({}));
   for (const engine of ['smt', 'literal'] as const) {
     for (const r of (await verifyModel(texts[0]!.model, { engine })).results) {
-      const claim = r.claim === 'holds-at-values' ? 'proved' : r.claim;
+      const claim = r.claim.startsWith('holds-at-') ? 'proved' : r.claim;
       const i = texts.length === 1 ? 0 : texts.findIndex((t) => t.owns(r.requirement?.qualifiedName));
       if (i < 0) throw new Error(`of no package: ${r.expression}`);
       (all[i]![`${texts[i]!.asP(r.requirement?.qualifiedName ?? '').replaceAll('P::', '')}: ${r.expression}`] ??= []).push(claim);

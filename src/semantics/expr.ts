@@ -210,6 +210,9 @@ export function writtenChains(text: string): string[] {
   return text.match(WRITTEN_CHAIN_RE) ?? [];
 }
 
+/** A note, or a comment, at the start of a text. */
+export const NOTE = /^(?:\/\/\*[^]*?\*\/|\/\/[^\n]*|\/\*[^]*?(?:\*\/|$))/;
+
 /**
  * Lex an expression string into tokens. A '.' between names is emitted as an
  * `op` token so the parser's dotted feature-chain loop can consume it; a '.'
@@ -223,6 +226,11 @@ function tokenize(src: string): Tok[] {
     const c = src[i];
     if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
       i++;
+      continue;
+    }
+    // A note inside an expression says nothing of its value, and a comment there is read as one.
+    if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+      i += NOTE.exec(src.slice(i))![0].length;
       continue;
     }
     if (c === '(') {
@@ -772,6 +780,8 @@ function evalBinary(
   const a = l.value;
   const b = r.value;
 
+  // Two numbers past the largest one a run holds may be any two.
+  if (typeof a === 'number' && typeof b === 'number' && a === b && !Number.isFinite(a)) return UNKNOWN;
   // Real is the mathematical reals (SysML v2 §9.8.9.1); these are IEEE doubles. Two non-integers this close may be
   // equal or ordered either way in the reals (`0.1 + 0.2 == 0.3`), so the comparison is not decided rather than
   // decided by a rounding artefact.
@@ -798,13 +808,13 @@ function evalBinary(
     case '-':
       return numeric(a, b, (x, y) => x - y);
     case '*':
-      return numeric(a, b, (x, y) => x * y);
+      return numeric(a, b, (x, y) => x * y, true);
     case '/':
-      return numeric(a, b, (x, y) => x / y);
+      return numeric(a, b, (x, y) => x / y, true);
     case '%':
       return numeric(a, b, remainderOf);
     case '^':
-      return numeric(a, b, (x, y) => x ** y);
+      return numeric(a, b, (x, y) => x ** y, true);
     case '<':
     case '<=':
     case '>':
@@ -840,13 +850,15 @@ export function remainderOf(x: number, y: number): number {
   return Math.abs(left) <= rounding || Math.abs(y) - Math.abs(left) <= rounding ? 0 : left;
 }
 
-function numeric(a: unknown, b: unknown, f: (x: number, y: number) => number): EvalResult {
+function numeric(a: unknown, b: unknown, f: (x: number, y: number) => number, mayVanish = false): EvalResult {
   if (typeof a !== 'number' || typeof b !== 'number') return UNKNOWN;
   if (!Number.isFinite(a) || !Number.isFinite(b)) return UNKNOWN;
   const r = f(a, b);
   // Division/modulo/power by zero yield ±Infinity or NaN; treat as UNKNOWN so
   // the value never poisons downstream arithmetic or stalls the solver.
   if (!Number.isFinite(r)) return UNKNOWN;
+  // Nor is a product or a quotient zero where neither part is: it is too small to be kept.
+  if (mayVanish && r === 0 && a !== 0 && b !== 0) return UNKNOWN;
   return { value: r };
 }
 

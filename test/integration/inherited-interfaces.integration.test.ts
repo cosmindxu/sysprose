@@ -81,7 +81,7 @@ describe('what it works out is worked out of the ports of the one that has it', 
   it('and is proved of no other', async () => {
     const { results } = await verifyModel(await load(`${G} part def F :> E { ${FOUR} constraint n { o.v >= 5.0 } constraint m { o.v >= 3.0 } }`), { engine: 'smt' });
     const of = Object.fromEntries(results.map((r) => [r.clause.qualifiedName.replaceAll('P::', ''), r.claim]));
-    expect(of).toEqual({ 'E::k': 'proved', 'E::k in F': 'inconclusive', 'F::n': 'inconclusive', 'F::m': 'proved' });
+    expect(of).toEqual({ 'E::k': 'holds-at-default', 'E::k in F': 'inconclusive', 'F::n': 'inconclusive', 'F::m': 'proved' });
     const { groups } = await consistencyReport(await load(`${G} part def F :> E { ${FOUR} } requirement r1 { subject e : F; require constraint { e.o.v <= 3.0 } }`), { withValues: true });
     expect(groups.map((g) => g.outcome)).toEqual(['consistent']);
   }, 60_000);
@@ -210,7 +210,8 @@ describe('a number of a package that it reads is the same for all', () => {
   ])('%s', async (_name, body) => {
     expect([await valueIn(body, 'E'), await valueIn(body, 'F')]).toEqual([[11], [9]]);
     const { results } = await verifyModel(await load(body), { engine: 'smt' });
-    expect(results.filter((r) => r.claim === 'proved').map((r) => r.clause.qualifiedName)).toEqual(['P::E::k']);
+    // Of E at its 12.0, which F gives otherwise.
+    expect(results.filter((r) => r.claim === 'holds-at-default').map((r) => r.clause.qualifiedName)).toEqual(['P::E::k']);
   }, 30_000);
 
   it('and a parameter of that name is another, that says its own number', async () => {

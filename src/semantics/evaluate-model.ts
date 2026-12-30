@@ -1522,6 +1522,8 @@ export interface ConstraintCheck {
    * row the unit-aware reading compared.
    */
   sides?: ConstraintSides;
+  /** Set where the relation is false and the model does not ask for it there ({@link ./constraint-standing}): `message` says why. */
+  notAsked?: true;
   /** On a worklist row's check ({@link checksByRow}) only: why the row abstains (A.9). */
   cause?: InstanceAbstention;
 }
@@ -1617,6 +1619,8 @@ export interface SpecialisationInstance {
   anchorId?: ElementId;
   /** Why the reading abstained, when it did (A.9). */
   abstention?: InstanceAbstention;
+  /** As {@link ConstraintCheck.notAsked}, of this reading. */
+  notAsked?: true;
   /**
    * Why an `unknown` reading has no verdict (A.9), whichever step abstained:
    * the reading itself ({@link abstention}), or a name it read through a
@@ -2493,6 +2497,8 @@ export interface InstanceRollupRow {
   /** Where the row points — the relation for a roll-up, the anchor rule otherwise. */
   elementId: ElementId;
   severity: 'warning' | 'info';
+  /** What the readings the row is about came to, by the worst of them. */
+  result: ConstraintCheck['result'];
   message: string;
   /** On the roll-up row: the counts, with the first few violated paths listed. */
   instances?: InstanceCounts & { listed: string[] };
@@ -2501,6 +2507,9 @@ export interface InstanceRollupRow {
   /** The relation this row is about (its qualified name). */
   relation?: string;
 }
+
+/** The worst of what the instances came to. */
+const resultOfCounts = (c: InstanceCounts): ConstraintCheck['result'] => (c.violated > 0 ? 'violated' : c.unknown + c.unread > 0 ? 'unknown' : 'satisfied');
 
 /** Split a group's instances into the four C.2 counts, `unread` being the past-cap tail. */
 function countInstances(insts: readonly SpecialisationInstance[]): InstanceCounts {
@@ -2662,6 +2671,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
     out.push({
       elementId: check.id,
       severity: 'info',
+      result: 'unknown',
       message: `${rel} (${check.expression}) read per instance in ${quotePath(inst.qualifiedName)}: ${countsSentence(counts, [], [inst], inst.unread.atLeast === true)}`,
       instances: { ...counts, listed: [] },
       relation,
@@ -2672,6 +2682,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
       out.push({
         elementId: anchorFor(model, check, inst),
         severity: inst.result === 'violated' ? 'warning' : 'info',
+        result: inst.result,
         message: inst.message,
         instance: instanceLabel(inst),
         relation,
@@ -2697,6 +2708,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
     out.push({
       elementId: check.id,
       severity: counts.violated > 0 ? 'warning' : 'info',
+      result: resultOfCounts(counts),
       message: foldedRollupMessage(rel, check.expression, [...byUsage.keys()], counts, listed, group),
       instances: { ...counts, listed },
       relation,
@@ -2717,6 +2729,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
       out.push({
         elementId: check.id,
         severity: counts.violated > 0 ? 'warning' : 'info',
+        result: resultOfCounts(counts),
         message: rollupMessage(rel, check.expression, rows[0]!.context, definition, counts, listed, rows),
         instances: { ...counts, listed },
         relation,
@@ -2738,6 +2751,7 @@ export function instanceRollup(model: Model, check: ConstraintCheck): InstanceRo
       out.push({
         elementId: anchorFor(model, check, only),
         severity: 'info',
+        result: 'unknown',
         message: `${rel} (${check.expression}) ${unread ? 'is not read' : 'could not be read'} in ${quotePath(instanceLabel(only))}: ${why.startsWith(head) ? why.slice(head.length) : why}`,
         instance: instanceLabel(only),
         relation,
@@ -2781,6 +2795,7 @@ function violatedInstanceRow(model: Model, check: ConstraintCheck, relation: str
   return {
     elementId: anchorFor(model, check, inst),
     severity: 'warning',
+    result: 'violated',
     message: violatedInstanceMessage(model, quotePath(relation), check.expression, inst) + also,
     instance: instanceLabel(inst),
     relation,
@@ -2819,6 +2834,7 @@ function foldViaRows(model: Model, check: ConstraintCheck, rows: readonly Specia
     out.push({
       elementId: anchorFor(model, check, first),
       severity: result === 'violated' ? 'warning' : 'info',
+      result,
       message: `${quotePath(relation)} (${check.expression}): ${list.length} of ${rows.length} contexts a binding carries a value into ${foldVerdictWords(result, cause)} (${list.slice(0, 5).map((i) => quotePath(i.context)).join(', ')}${more})`,
       relation,
     });
@@ -3795,19 +3811,20 @@ export function checkedRead(model: Model, contextId: ElementId, name: string): C
   const key = `${contextId} ${name}`;
   let hit = kept.of.get(key);
   if (hit === undefined) {
-    const expression = `${name} == ${name}`;
+    const said = /['#()[\]]/.test(name) ? name : exprRef(name); // `max load` has no quotes here, and a formula needs them
+    const expression = `${said} == ${said}`;
     const el: ElementRecord = { id: `${contextId}~read`, eClass: 'ConstraintUsage', ownerId: contextId, attrs: { expression } };
     if (usageOwnedRefusal(model, el, [name]) !== undefined) hit = { refused: true };
     else {
       const judged = judgeConstraint(model, el, expression, kept.pass);
       const si = judged.reads?.find((r) => r.path === name)?.value;
       // A temperature in [°C] has no `==`, and is ordered all the same.
-      const ordered = `${name} <= ${name}`;
+      const ordered = `${said} <= ${said}`;
       const refused =
         judged.result === 'unknown' && !judged.gap && judgeConstraint(model, { ...el, attrs: { expression: ordered } }, ordered, kept.pass).result === 'unknown';
       hit = { refused, ...(typeof si === 'number' ? { si } : {}) };
-      const itself = { ...el, attrs: { expression: name } };
-      if (!refused) hit.holds = () => ((r) => (r === 'unknown' ? undefined : r === 'satisfied'))(judgeConstraint(model, itself, name, kept.pass).result);
+      const itself = { ...el, attrs: { expression: said } };
+      if (!refused) hit.holds = () => ((r) => (r === 'unknown' ? undefined : r === 'satisfied'))(judgeConstraint(model, itself, said, kept.pass).result);
     }
     kept.of.set(key, hit);
   }

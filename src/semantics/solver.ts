@@ -56,7 +56,8 @@
  * implementation (no third-party solver was copied).
  */
 
-import { pathValuesNested } from './path-values';
+import { namesBack, hasOtherNames } from './reading-names';
+import { pathValuesNested, inItsNames } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
@@ -613,6 +614,7 @@ const RELATION_KINDS = new Set(['ConstraintUsage', 'CalculationUsage']);
  * only relations at or under that element are gathered.
  */
 export function gatherConstraints(model: Model, scopeId?: ElementId): Equation[] {
+  if (hasOtherNames(model)) return inItsNames(model, gatherConstraints, scopeId);
   model = pathValuesNested(model);
   return gatherSystem(model, scopeId).eqs;
 }
@@ -1789,7 +1791,8 @@ function instanceStandingDefaultEquation(
   read: ElementRecord | undefined,
 ): Equation | undefined {
   const isHere = read !== undefined && [feature, read, ...redefinedClosure(model, feature)].every((g) => !defaultGivesWayIn(model, g, reading.symbol));
-  const source = defaultStandsIn(model, reading.symbol) ?? (isHere && (read.id === feature.id || read.attrs.unit === undefined) ? read : undefined);
+  const joined = defaultStandsIn(model, reading.symbol);
+  const source = joined ?? (isHere && (read.id === feature.id || read.attrs.unit === undefined) ? read : undefined);
   if (!source) return undefined;
   const raw = source.attrs.value;
   if (typeof raw !== 'number') return undefined;
@@ -1807,7 +1810,8 @@ function instanceStandingDefaultEquation(
   };
   eq.states = key;
   eq.defines = [key];
-  eq.stands = raw;
+  // Not one a binding joins to another feature here: an assert may give that one a value, and the two then meet in the solve.
+  if (joined === undefined) eq.stands = raw;
   return eq;
 }
 
@@ -2141,6 +2145,7 @@ function isInequalityOp(op: string): op is ComparisonOp {
  * or under that element are gathered.
  */
 export function gatherInequalities(model: Model, scopeId?: ElementId): Inequality[] {
+  if (hasOtherNames(model)) return inItsNames(model, gatherInequalities, scopeId);
   model = pathValuesNested(model);
   const inScope = scopeFilter(model, scopeId);
   const out: Inequality[] = [];
@@ -2298,6 +2303,10 @@ export function solve(model: Model, opts: SolveOptions = {}): SolveResult {
  * was at the first step: to be dropped when the model changes.
  */
 export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveResult> {
+  if (hasOtherNames(model)) {
+    const reading = pathValuesNested(model);
+    return namesBack(reading, yield* solveSteps(reading, opts));
+  }
   model = pathValuesNested(model);
   yield;
   const core = yield* solveCoreSteps(model, opts);
@@ -5975,6 +5984,10 @@ export function evaluateMoEs(model: Model): MeasureResult[] {
 
 /** {@link evaluateMoEs} in steps, for the page: as {@link solveSteps}, and yields before each measure. */
 export function* evaluateMoEsSteps(model: Model): Steps<MeasureResult[]> {
+  if (hasOtherNames(model)) {
+    const reading = pathValuesNested(model);
+    return namesBack(reading, yield* evaluateMoEsSteps(reading));
+  }
   model = pathValuesNested(model);
   const solved = yield* solveSteps(model);
   yield;
@@ -6103,6 +6116,7 @@ export function optimize(
   variableIds: ElementId[],
   opts: OptimizeOptions = {},
 ): OptimizeResult {
+  if (hasOtherNames(model)) return inItsNames(model, optimize, objectiveId, variableIds, opts);
   model = pathValuesNested(model);
   const sense: OptimizeSense = opts.sense ?? 'min';
   const maxIter = Math.max(1, opts.maxIter ?? 40);
@@ -6390,6 +6404,7 @@ function normalizeBounds(
  * never a violation. Deterministic and bounded.
  */
 export function solveFeasible(model: Model, opts: FeasibilityOptions = {}): FeasibilityResult {
+  if (hasOtherNames(model)) return inItsNames(model, solveFeasible, opts);
   model = pathValuesNested(model);
   return feasibleFrom(model, opts, solveCore(model, opts));
 }
@@ -7075,6 +7090,10 @@ export function checkConstraintsNumeric(
 
 /** {@link checkConstraintsNumeric} in steps, for the page: as {@link solveSteps}, and yields before each relation and each row. */
 export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions = {}): Steps<NumericConstraintResult[]> {
+  if (hasOtherNames(model)) {
+    const reading = pathValuesNested(model);
+    return namesBack(reading, yield* checkConstraintsNumericSteps(reading, opts));
+  }
   model = pathValuesNested(model);
   yield;
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;

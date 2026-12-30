@@ -52,6 +52,7 @@
       "enum": [
         "proved",
         "holds-at-values",
+        "holds-at-default",
         "holds-structurally",
         "holds-within-bound",
         "refuted",
@@ -59,7 +60,30 @@
         "vacuous",
         "inconclusive"
       ],
-      "description": "`proved` is reserved for UNSAT-of-negation under a satisfiable axiom set; the literal engine can never reach it."
+      "description": "`proved` is reserved for UNSAT-of-negation under a satisfiable axiom set; the literal engine can never reach it. `holds-at-default` is either engine's word for a relation of a type that holds at a default another place gives another value: `atDefault` names both."
+    },
+    "atDefault": {
+      "type": "array",
+      "minItems": 1,
+      "description": "On `holds-at-default` only: each default the claim rests on, and each place that has another value. `value` is null where a binding, an asserted equation or a path gives it, and `asked` says whether the place has a row of its own.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["feature", "value", "otherwise"],
+        "properties": {
+          "feature": { "type": "string" },
+          "value": { "type": "string" },
+          "otherwise": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["place", "value", "asked"],
+              "properties": { "place": { "type": "string" }, "value": { "type": ["string", "null"] }, "asked": { "type": "boolean" } }
+            }
+          }
+        }
+      }
     },
     "engine": { "enum": ["literal", "smt"] },
     "tool": {
@@ -196,6 +220,11 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "The features `--free` released, resolved to qualified names and sorted — the set every part above was computed under, and `[]` when nothing was released. `flags.free` cannot stand in for it: that records the spellings a person typed (a dotted path, or a bare name), and a recomputation that re-read them would drop different rows and call an unedited file stale."
+        },
+        "askedBy": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Of a requirement: the parts a `satisfy` names for it, by qualified name and sorted; `[]` where none does. Who is asked is part of the question, and a `satisfy` is no axiom, so no other part moves when one is added or deleted. A record of the requirement in one part names that part's `satisfy` alone. OPTIONAL: absent on a record of no requirement and on every record written before the field existed, of which nothing is said. A build older than the field refuses a record that carries it, as with `proofScope`."
         }
       }
     },

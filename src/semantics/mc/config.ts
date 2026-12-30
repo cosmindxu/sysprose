@@ -41,7 +41,7 @@ import { anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, va
 import { isKindOf } from '../metaclasses';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
-import { parseExpr, readQuotedName, type ExprNode } from '../expr';
+import { parseExpr, keySegment, readQuotedName, type ExprNode } from '../expr';
 import { namesReadIn } from '../relations';
 import { quantityRefsIn } from '../units-eval';
 import type { Scope } from '../evaluate-model';
@@ -420,7 +420,8 @@ export function nameKept(store: Map<string, unknown>, scope: Scope, name: string
 /** The path an assignment changes, where it is one (`assign counter.count := 0;`, SysML v2 §7.17.9): the store has names only. */
 export function assignedPath(el: ElementRecord): string | undefined {
   if (el.eClass !== 'AssignmentActionUsage' || el.attrs.assignsPath !== true) return undefined;
-  return strAttr(el, 'referent') ?? el.declaredName;
+  // The scopes know a step `max load` without its quotes, as {@link keySegment} has it.
+  return (strAttr(el, 'referent') ?? el.declaredName)?.replace(/'(?:\\.|[^'\\])*'/g, (q) => keySegment(unquoteName(q) ?? q));
 }
 
 /** Parse and apply a `name = expr` assignment string to the store. */

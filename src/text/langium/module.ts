@@ -70,15 +70,11 @@ class SysmlLexer extends DefaultLexer {
   }
 
   /**
-   * A `/* … *\/` comment in the MIDDLE of a declaration, directly before its
-   * `{` (`state def M /* c *\/ { … }`), is
-   * not a free-standing element: left in the stream it ended the declaration at
-   * its name and the braced body fell to the enclosing body's trailing
-   * expression slot, so the body vanished with no diagnostic. Such a comment is
-   * moved to the hidden channel, so the body stays the declaration's own.
-   * Untouched: a comment that starts its statement (a free-standing element), and
-   * the body of `doc` / `comment` / `rep` / `language`, whose `/* … *\/` is their
-   * text.
+   * A `/* … *\/` comment in the MIDDLE of a statement (`state def M /* c *\/ { … }`, `x <= /* limit *\/ 3.0`) is not a
+   * free-standing element, which is all the standard has it be: left in the stream it ended the statement where it stands,
+   * and the rest was read as something else or not at all (`= 2.0 /* two *\/ + 1.0` was 2). Such a comment is moved to
+   * the hidden channel, where the notes are. Untouched: a comment that starts its statement (a free-standing element), and
+   * the body of `doc` / `comment` / `locale` / `rep` / `language`, whose `/* … *\/` is their text.
    */
   private hideMidDeclarationComments(result: LexerResult): void {
     const d = this.definition;
@@ -86,13 +82,12 @@ class SysmlLexer extends DefaultLexer {
     if (!ml || !lc || !rc || !semi) return;
     const tokens = result.tokens;
     const drop = new Set<number>();
-    for (let i = 1; i < tokens.length - 1; i++) {
+    for (let i = 1; i < tokens.length; i++) {
       if (tokens[i].tokenType !== ml) continue;
-      if (tokens[i + 1].tokenType !== lc) continue;
       let start = i;
       while (start > 0) {
         const t = tokens[start - 1].tokenType;
-        if (t === lc || t === rc || t === semi) break;
+        if (t === lc || t === rc || t === semi || (t === ml && !drop.has(start - 1))) break;
         start--;
       }
       if (start === i) continue; // starts its statement: a free-standing comment
@@ -109,11 +104,13 @@ class SysmlLexer extends DefaultLexer {
       else kept.push(t);
     });
     result.tokens = kept;
+    // In file order, in which the parser takes them up.
+    result.hidden.sort((a, b) => a.startOffset - b.startOffset);
   }
 }
 
 /** Keywords whose statement carries a `/* … *\/` body as its own text. */
-const OWN_TEXT_KEYWORDS = new Set(['doc', 'comment', 'rep', 'language']);
+const OWN_TEXT_KEYWORDS = new Set(['doc', 'comment', 'locale', 'rep', 'language']);
 
 /**
  * Custom, language-specific service overrides: the lexer above. The generated

@@ -31,7 +31,8 @@
  * Untimed. More than two parts (one system of connections inside an enclosing part) and bounded FIFO queues are read by
  * `checkInterfaceSystem` below (if-multi); assume-guarantee contracts are not read.
  */
-import { pathValuesNested } from '../path-values';
+import { hasOtherNames } from '../reading-names';
+import { pathValuesNested, inItsNames } from '../path-values';
 import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
 import { connectorEndsOf, isConnector } from '../connectors';
@@ -941,6 +942,7 @@ function touches(model: Model, connectionId: ElementId, machineId: ElementId, re
  * With `machineId`, only the groups with a connection touching it.
  */
 export function interfacesReport(model: Model, opts: { maxStates?: number; machineId?: ElementId; queue?: number } = {}): InterfacesReport {
+  if (hasOtherNames(model)) return inItsNames(model, interfacesReport, opts);
   model = pathValuesNested(model);
   const pairs: InterfacePairOutcome[] = [];
   const systems: InterfaceSystemOutcome[] = [];

@@ -16,6 +16,7 @@ import {
   PAST_LARGEST,
   PAST_LOWEST,
 } from '../../src/semantics/index';
+import { answerCounts } from '../../src/semantics/answer';
 import { loadModelText } from '../../src/text/load';
 import { executeBehavior, executeModel } from '../../src/semantics/execute';
 import { executionReport, simulationReport } from '../../src/api/analytics';
@@ -751,8 +752,8 @@ describe('a simulation of an `exhibit state`', () => {
 
   it('says what it cannot name or run', async () => {
     const m = await load(`state def SM ${STEPS.replace(' do assign n := n + 1.0', '')} part h { exhibit state st : SM; } part g { exhibit state two ${STEPS.replace(' do assign n := n + 1.0', '')} } part k { exhibit state two ${STEPS.replace(' do assign n := n + 1.0', '')} }`);
-    expect(simulationReport(m, 'nothing')).toEqual({ ran: false, message: 'Nothing in the model is named nothing.' });
-    expect(simulationReport(m, 'two')).toEqual({ ran: false, message: '2 state machines are named two: P::g::two, P::k::two.' });
+    expect(simulationReport(m, 'nothing')).toEqual({ ran: false, message: 'Nothing in the model is named nothing.', answers: answerCounts('simulate', []) });
+    expect(simulationReport(m, 'two')).toEqual({ ran: false, message: '2 state machines are named two: P::g::two, P::k::two.', answers: answerCounts('simulate', []) });
     // `exhibit state st : SM;` writes no transition and has SM's (SysML v2 §7.6.3): it is run with them.
     expect(simulationReport(m, 'st')).toMatchObject({ ran: true, trace: { behaviorName: 'st' } });
     expect(names(m, 'st')[2]).toEqual(names(m, 'SM')[2]);

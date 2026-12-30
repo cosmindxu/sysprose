@@ -137,12 +137,12 @@ describe('the evidence schema discriminates v1 from v2 and still accepts old rec
     JSON.parse(readFileSync('docs/schemas/evidence-record.schema.json', 'utf8')) as object,
   );
 
-  it('a witness value that is no finite number is written in words, and the record validates', async () => {
+  it('a witness has no value for a number past the range, a text that says so stays a text, and the record validates', async () => {
     const { model } = await loadModelText('package P { private import ScalarValues::*; part def H { attribute x : Real = 1e400; attribute t : String = "not a number"; } requirement r { subject s : H; require constraint { s.x > 5.0 and s.t == "not a number" } } }');
     const run = await verifyModel(model!, { engine: 'literal' });
     const [record] = JSON.parse(JSON.stringify(run.records)) as Array<{ witness: { values: Array<{ value: unknown; notFinite?: boolean }> } }>;
     expect(validate(record), JSON.stringify(validate.errors)).toBe(true);
-    expect(record!.witness.values.map((v) => [v.value, v.notFinite])).toEqual([['infinite, or past the largest number this tool holds', true], ['not a number', undefined]]);
+    expect(record!.witness.values.map((v) => [v.value, v.notFinite])).toEqual([[null, undefined], ['not a number', undefined]]);
     expect(run.results[0]!.bindings.map((b) => b.value)).toEqual(record!.witness.values.map((v) => v.value));
   });
 
@@ -492,7 +492,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     const model = await parse(PER_INSTANCE);
     const { records } = await verifyModel(model, { engine: 'literal' });
     expect(records.map((r) => [r.schema, r.claim, r.instance])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-values', undefined],
+      ['sysprose-evidence/1', 'holds-at-default', undefined],
       ['sysprose-evidence/2', 'refuted', { requirement: 'H::LoadReq', reading: 'H::p1' }],
       ['sysprose-evidence/2', 'holds-at-values', { requirement: 'H::LoadReq', reading: 'H::p2' }],
     ]);
@@ -612,7 +612,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
       obligation: { ...refuted.obligation, clause: own.obligation.clause, obligationDigest: own.obligation.obligationDigest },
       instance: { requirement: 'H::LoadReq', reading: '' },
     };
-    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-values', 'refuted']);
+    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-default', 'refuted']);
     expect(summariseEvidence([own, empty])?.verdict).toBe('fail');
   }, 60_000);
 
@@ -642,7 +642,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     );
     const { records } = await verifyModel(model, { engine: 'literal' });
     expect(records.map((r) => [r.schema, r.claim, r.instance, r.obligation.requirement])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-values', undefined, 'H::LoadReq'],
+      ['sysprose-evidence/1', 'holds-at-default', undefined, 'H::LoadReq'],
       [
         'sysprose-evidence/2',
         'refuted',

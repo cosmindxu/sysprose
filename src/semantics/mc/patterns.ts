@@ -82,7 +82,9 @@
  * product-search conjunct it passes in.
  */
 
-import { pathValuesNested } from '../path-values';
+import { hasOtherNames } from '../reading-names';
+import { pathValuesNested, inItsNames } from '../path-values';
+import { answerOfProperty, withAnswers, type AnswerCounts, type Answered } from '../answer';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -634,7 +636,8 @@ export interface BehaviourReport {
   machine: (StateRef & { eClass: string }) | null;
   /** Where the walk starts when the text names no start, which every verdict below rests on (`MachineReach.startNote`). */
   startNote?: string;
-  properties: readonly PropertyVerdict[];
+  properties: readonly (PropertyVerdict & Answered)[];
+  answers: AnswerCounts;
   /** The reading every verdict holds under (plan §3.8). */
   profile: readonly ProfileField[];
   counts: {
@@ -2323,6 +2326,7 @@ export function checkProperty(
   text: PropertyText,
   opts: ExploreOptions = {},
 ): PropertyVerdict {
+  if (hasOtherNames(model)) return inItsNames(model, checkProperty, machineId, text, opts);
   model = pathValuesNested(model);
   let verdict = checkPropertyRow(model, machineId, text, opts);
   // A recovery is told of machines with waits alone: one may be over before the steps that need nothing are done (`./dispatch`, 9). It
@@ -4158,6 +4162,7 @@ export function exitCodeOf(
  * touching the word.
  */
 export function behaviourReport(model: Model, opts: BehaviourOptions): BehaviourReport {
+  if (hasOtherNames(model)) return inItsNames(model, behaviourReport, opts);
   model = pathValuesNested(model);
   const { machineId, pattern, strictVacuity = false, coverRequired = false, conformance = false, ...explore } = opts;
   const machineEl = model.get(machineId);
@@ -4372,7 +4377,7 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
   return {
     machine,
     ...(machineEl !== undefined && machine !== null ? noEntryNote(model, machineEl) : {}),
-    properties: rows,
+    ...withAnswers('check-behaviour', 'properties', rows, answerOfProperty),
     profile: SEMANTIC_PROFILE,
     counts,
     strictVacuity,

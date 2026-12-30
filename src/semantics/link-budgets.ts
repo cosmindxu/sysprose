@@ -15,6 +15,7 @@
  * refutes, `unsat` proves, and `unknown`, a timeout or a missing solver abstain.
  */
 
+import { answered, answerOfLink, withAnswers, type AnswerCounts, type Answered } from './answer';
 import { familyReading, pathValuesNested, relationReading } from './path-values';
 import { withWritten } from './written-text';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -49,6 +50,7 @@ import {
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
 import { linkInstances, TooManyInstances, valuesOf, type Allocated, type Carrying, type LinkInstance, type LinkInstances, type Maybe } from './link-instances';
+import { asOneNumber } from './numbers-put-in';
 import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
 import { effectiveFeatures, generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import {
@@ -148,6 +150,9 @@ export interface LinkBudgetReport {
   inherited?: string[];
 }
 
+/** The report with the answer of each link, and of each configuration of one that depends on a variant. */
+export type AnsweredLinkBudgetReport = Omit<LinkBudgetReport, 'rows'> & { rows: (LinkBudgetRow & Answered)[]; answers: AnswerCounts };
+
 export interface LinkBudgetOptions {
   /** Only links under this element. */
   element?: ElementId;
@@ -225,7 +230,7 @@ let READ: { kept: ReadonlySet<string>; context: ElementRecord | null; scopes: El
 
 /** The element whose value a read of `el` takes: the redefinition the current overlay puts in its place, else itself. */
 function valueHolder(el: ElementRecord): ElementRecord {
-  return OVERLAY?.get(el.id) ?? el;
+  return asOneNumber(OVERLAY?.get(el.id) ?? el);
 }
 
 export function validateLinkBudgetOptions(opts: LinkBudgetOptions): void {
@@ -1812,9 +1817,11 @@ function verdictOf(rows: readonly LinkBudgetRow[], allowInconclusive: boolean): 
  * The budget of every link. One whose load depends on variants is read in each configuration, at the variants it selects;
  * any other reads a variation at none, and so not at all where the variants give what it reads ({@link pathValuesNested}).
  */
-export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
+export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {}): Promise<AnsweredLinkBudgetReport> {
   const reading = familyReading(model);
-  return withWritten(reading, await budgetsRead(reading, opts));
+  const report = await budgetsRead(reading, opts);
+  const rows = report.rows.map((r) => (r.configurations === undefined ? r : { ...r, configurations: answered(r.configurations, answerOfLink) }));
+  return withWritten(reading, { ...report, ...withAnswers('links', 'rows', rows, answerOfLink) });
 }
 
 async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
