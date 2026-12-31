@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 376
-- **Tests:** 13208 total — 13208 passed, 0 failed, 0 skipped
+- **Files:** 378
+- **Tests:** 13224 total — 13224 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -23,6 +23,7 @@
 | test/integration/a-default-that-may-go.integration.test.ts | 34 | 0 | 0 |
 | test/integration/a-question-not-answered.integration.test.ts | 6 | 0 | 0 |
 | test/integration/a-requirement-in-a-requirement.integration.test.ts | 9 | 0 | 0 |
+| test/integration/an-if-asks-outside-its-branch.integration.test.ts | 10 | 0 | 0 |
 | test/integration/analysis.integration.test.ts | 5 | 0 | 0 |
 | test/integration/api-library-counts.test.ts | 7 | 0 | 0 |
 | test/integration/asked-back.integration.test.ts | 13 | 0 | 0 |
@@ -49,6 +50,7 @@
 | test/integration/exit-of-a-word.integration.test.ts | 143 | 0 | 0 |
 | test/integration/family-assertions.integration.test.ts | 24 | 0 | 0 |
 | test/integration/family-promises.integration.test.ts | 21 | 0 | 0 |
+| test/integration/fmi-path-of-a-part.integration.test.ts | 6 | 0 | 0 |
 | test/integration/full-library.load.test.ts | 8 | 0 | 0 |
 | test/integration/full-library.resolve.test.ts | 16 | 0 | 0 |
 | test/integration/generated-disputes.integration.test.ts | 12 | 0 | 0 |

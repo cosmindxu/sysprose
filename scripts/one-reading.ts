@@ -230,6 +230,9 @@ async function compareForms(f: string, a: string, b: string, what: string, leaf:
   const x = await collect(ma, f + ' nested'), y = await collect(mb, f + ' path');
   if (pathValuesNested(mb) === mb) faults.push({ f: short(f), n: 'variant', e: `the path form was not read as one: ${what}` });
   // The step and the leaf have no place of their own in the path form as written: differences there are kept apart (`skip`).
+  // The path stands where it was written, and redefines nothing in the reading: it was not followed.
+  const readB = pathValuesNested(mb);
+  const isOpen = mb.all().some((r) => r.eClass === 'Redefinition' && typeof r.attrs.chain === 'string' && r.source?.[0] !== undefined && readB.get(r.source[0])?.ownerId === mb.get(r.source[0])?.ownerId && !readB.relationshipsFrom(r.source[0]).some((x) => x.eClass === 'Redefinition'));
   const anon = (k: string) => k.replace(/«\w+»/g, '«»');
   const bag = (r: Row[]) => { const o = new Map<string, string[]>(); for (const i of r) { const k = i.n + '|' + anon(i.key); o.set(k, [...(o.get(k) ?? []), typeof i.v === 'number' ? i.v.toPrecision(9) : String(i.v)]); } return o; };
   const p = bag(x.values), r = bag(y.values);
@@ -238,7 +241,7 @@ async function compareForms(f: string, a: string, b: string, what: string, leaf:
     const u = (p.get(k) ?? []).sort().join(','), v = (r.get(k) ?? []).sort().join(',');
     // A path this tool does not follow leaves the value open: the block then states less than in the nested form, and nothing else.
     const less = /^fmi/.test(k) && (() => { const left = [...(p.get(k) ?? [])]; return (r.get(k) ?? []).every((z) => { const at = left.indexOf(z); if (at >= 0) left.splice(at, 1); return at >= 0; }); })();
-    if (u !== v && less) { count.pathOpen++; continue; }
+    if (u !== v && less && isOpen) { count.pathOpen++; continue; }
     if (u !== v) out.push({ f: short(f), n: 'FORMS ' + k.split('|')[0], q: k.split('|')[1], got: 'path ' + (v || '-'), ref: 'nested ' + (u || '-'), w: what, skip: LEAFISH.test(k) || (leaf !== '' && k.endsWith('::' + leaf)) });
   }
   const vb = (vs: Verdicts) => { const o = new Map<string, string[]>(); for (const [k, w] of vs) { const kk = anon(k.split('#')[0]!); o.set(kk, [...(o.get(kk) ?? []), w.map((z) => z.join('=')).join(' ')].sort()); } return o; };

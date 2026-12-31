@@ -246,18 +246,22 @@ function variabilityOf(type: FmiType, causality: FmiVariable['causality']): FmiV
   return type === 'Float64' ? 'continuous' : 'discrete';
 }
 
-/** `attribute :>> tire.moment = 200;` is of the tire, not of what has it: what it redefines is no feature of that, nor of what that is. A path that
- *  could not be followed is no redefinition in the reading, so the model as written is asked too. */
+/**
+ * `attribute :>> tire.moment = 200;` is of the tire, not of what has it: it has no name of its own, and all it redefines is in a part. The
+ * reading writes such a path in another way, or not at all where it is not followed, so the model as written is asked too.
+ */
 function isOfAPart(model: Model, f: ElementRecord): boolean {
-  if (f.ownerId === null) return false;
+  if (f.ownerId === null || f.declaredName !== undefined || f.declaredShortName !== undefined) return false;
   const asWritten = writtenModel(model);
-  if (asWritten.has(f.id) && asWritten.relationshipsFrom(f.id).some((r) => r.eClass === 'Redefinition' && typeof r.attrs.chain === 'string')) return true;
-  const line = new Set([f.ownerId, ...generalizationsOf(model, f.ownerId).map((g) => g.id)]);
-  return model.relationshipsFrom(f.id).some((r) => {
-    if (r.eClass !== 'Redefinition') return false;
-    const owner = model.get(r.target?.[0] ?? '')?.ownerId;
-    return typeof owner === 'string' && !line.has(owner);
-  });
+  const m = asWritten.has(f.id) ? asWritten : model;
+  const redefinitions = m.relationshipsFrom(f.id).filter((r) => r.eClass === 'Redefinition');
+  const line = new Set([f.ownerId, ...generalizationsOf(m, f.ownerId).map((g) => g.id)]);
+  // `part e { attribute z; } attribute :>> e.z = 5;` is kept as a redefinition of that `z`, with no path.
+  const isInAPart = (id: string | undefined): boolean => {
+    const owner = id === undefined ? undefined : m.get(id)?.ownerId;
+    return typeof owner === 'string' && !line.has(owner) && m.ancestors(owner).some((a) => line.has(a.id));
+  };
+  return redefinitions.length > 0 && redefinitions.every((r) => typeof r.attrs.chain === 'string' || isInAPart(r.target?.[0]));
 }
 
 /**

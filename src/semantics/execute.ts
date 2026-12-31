@@ -656,7 +656,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     const part = holds && runsItsBody(el) ? bodyNow(model, el, valueStore, scope) : undefined;
     const has = part === undefined ? valuesOf(model, el) : ownOf(model, el, part);
     const asked = part !== undefined && el.eClass === 'IfActionUsage' ? evalStr(strAttr(el, 'condition'), valueStore, scope) : undefined;
-    const taken = typeof asked === 'boolean' ? asked : undefined;
+    const taken = part !== undefined && el.eClass === 'IfActionUsage' ? takenBy(model, el, part, asked) : undefined;
     const who = part === undefined ? el : (isLoopNode(el) ? undefined : bodyAction(model, part)) ?? el;
     const leaveLoop = holds && has.size > 0 ? enterBehavior(ctx, scope, who, who, has) : undefined;
     const eff = performNode(ctx, el, leaveLoop === undefined || part === undefined ? scope : bodyScope(model, who, has, scope), has, taken);
@@ -855,7 +855,7 @@ interface Passes {
   /** See {@link WalkContext.halted}. */
   halted?: boolean;
   /** What the condition of the `if` performed gave around it: its branch has names of its own, and the condition stands outside of it. */
-  taken?: boolean;
+  taken?: boolean | null;
   /** See {@link WalkContext.given}. */
   readonly given: ReadonlySet<string>;
   /** What a step in the body waits for, where nothing says that it comes: neither the body nor what it is of ends. */
@@ -877,7 +877,7 @@ function sayRefused(ctx: WalkContext, el: ElementRecord): void {
 }
 
 /** {@link executeNode} for a step of the walk, which keeps what it says of itself. */
-function performNode(ctx: WalkContext, el: ElementRecord, scope: Scope, has: ReadonlyMap<string, ElementRecord> = valuesOf(ctx.model, el), taken?: boolean): NodeEffect {
+function performNode(ctx: WalkContext, el: ElementRecord, scope: Scope, has: ReadonlyMap<string, ElementRecord> = valuesOf(ctx.model, el), taken?: boolean | null): NodeEffect {
   if (runsItsBody(el)) for (const x of [el, ...ctx.model.descendants(el.id)]) sayRefused(ctx, x);
   const passes = passesOf(ctx);
   passes.taken = taken;
@@ -1041,7 +1041,7 @@ function executeNode(
       if (cond === undefined) return { iterations: 0 };
       const from = inheritedActions(model, el).find((g) => mayAct(model, g));
       if (from !== undefined) return { iterations: 0, unread: `${stepLabel(el)} is an \`if\` that also has the steps of \`${model.qualifiedName(from.id) || from.id}\`, and nothing says when they are performed, so it was not run` };
-      const v = budget.taken ?? evalStr(cond, store, scope);
+      const v = budget.taken === null ? undefined : (budget.taken ?? evalStr(cond, store, scope));
       // An `if` in the branch has a condition of its own.
       budget.taken = undefined;
       const label = el.declaredName ?? `if ${cond}`;
@@ -1115,6 +1115,19 @@ function bodyNow(model: Model, el: ElementRecord, store: ReadonlyMap<string, unk
 function ownOf(model: Model, el: ElementRecord, members: readonly ElementRecord[]): Map<string, ElementRecord> {
   const named = bodyAction(model, members);
   return named !== undefined ? valuesOf(model, named) : valuesAmong(model, [...members, ...effectiveFeatures(model, el.id).filter((f) => f.ownerId !== el.id)]);
+}
+
+/**
+ * The branch of the `if` `el` that the condition gives around it, `asked`: what `branch` has of its own is not there yet. What the `if` has
+ * from what it is of is there (`action i : T if g == 1 { … }`), so a condition with such a name is asked in the `if`, which is `undefined`
+ * here, and one that has names of both kinds is not decided, `null`.
+ */
+function takenBy(model: Model, el: ElementRecord, branch: readonly ElementRecord[], asked: unknown): boolean | null | undefined {
+  const heads = quantityRefsIn(strAttr(el, 'condition') ?? '')?.map((n) => n.split('.')[0]!);
+  const has = (names: ReadonlyMap<string, unknown>): boolean => names.size > 0 && (heads === undefined || heads.some((h) => names.has(h)));
+  const inherited = valuesAmong(model, effectiveFeatures(model, el.id).filter((f) => f.ownerId !== el.id));
+  if (!has(inherited)) return typeof asked === 'boolean' ? asked : undefined;
+  return has(new Map([...ownOf(model, el, branch)].filter(([n, f]) => inherited.get(n)?.id !== f.id))) ? null : undefined;
 }
 
 /** Where the names of the body that `who` has are read, `own` those of its own: the item of a loop around it is what it is there. */

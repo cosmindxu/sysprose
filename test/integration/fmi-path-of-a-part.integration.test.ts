@@ -21,3 +21,12 @@ it('leaves it out where the path is not followed, and keeps the value of the blo
     part one :> car { attribute :>> s = 1000.0; part :>> engine { } attribute :>> engine.s = 100.0; }`;
   expect(await listed(text, 'one')).toEqual(['s=1000']);
 });
+
+it.each([
+  ['a feature of a package', 'attribute pm : Real; part v { attribute m :>> pm = 3.0; }', ['m=3']],
+  ['a feature of what it references', 'part def E { attribute m : Real; } part e : E; part v ::> e { attribute :>> m = 3.0; }', ['m=3']],
+  ['one of the block beside a path', 'part def T { attribute q : Real; } part def A { attribute m : Real; part t : T; } part v : A { attribute :>> m, t.q = 3.0; }', ['m=3']],
+  ['a path with a name of its own', 'part def T { attribute q : Real; } part def A { part t : T; } part v : A { attribute z : Real :>> t.q = 3.0; }', ['z=3']],
+])('keeps %s', async (_, text, variables) => {
+  expect(await listed(text, 'v')).toEqual(variables);
+});
