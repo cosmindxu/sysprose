@@ -86,8 +86,11 @@ export class DefaultsRestedOn {
     this.named = new Named(model);
   }
 
-  /** `isChosen`: a condition reads the default and chooses which thing a name of the row is, so the row itself is another one without it. */
-  of(row: Obligation): readonly { feature: ElementId; said: AtDefault; isChosen: boolean }[] {
+  /**
+   * `isChosen`: a condition reads the default and chooses which thing a name of the row is, so the row itself is another one without it.
+   * `there`: the rows that each place with another value has of its own, in the order of these places.
+   */
+  of(row: Obligation): readonly { feature: ElementId; said: AtDefault; isChosen: boolean; there: readonly (readonly ElementId[])[] }[] {
     // The rows of the same relation in other places: a part of a part that a binding gives another value has one, and is no special.
     const asked = this.askedInAll.filter((r) => r.role === 'obligation' && r !== row && r.instance !== undefined && (r.instance.baseId === row.element.id || r.instance.baseId === row.instance?.baseId));
     if (this.typesOf(row).length === 0 && (asked.length === 0 || row.instance !== undefined)) return [];
@@ -110,18 +113,32 @@ export class DefaultsRestedOn {
     return [...used.values()].flatMap((f) => {
       const all = types.flatMap((t) => this.otherwiseIn(t, f, this.namesFrom(t, f, resting, row), row));
       const otherwise: OtherValue[] = [];
+      const there: ElementId[][] = [];
       for (const { places, value, unread } of all) {
         const names = places.map((p) => p.name);
-        if (!otherwise.some((o) => o.place === names[0])) otherwise.push({ place: names[0]!, value, asked: names.some((name) => asked.some((r) => isIn(r, name))), ...(unread === undefined ? {} : { unread }) });
+        const its = asked.filter((r) => names.some((name) => isIn(r, name)));
+        const at = otherwise.findIndex((o) => o.place === names[0]);
+        // Of the places that take it from there, one without a row leaves them without.
+        const rows = names.every((name) => its.some((r) => isIn(r, name))) ? its.map((r) => r.element.id) : [];
+        if (at >= 0) there[at] = there[at]!.length === 0 || rows.length === 0 ? [] : [...there[at]!, ...rows];
+        else { otherwise.push({ place: names[0]!, value, asked: its.length > 0, ...(unread === undefined ? {} : { unread }) }); there.push(rows); }
       }
       // A place that has a row of its own: what it reads there, or that it reads none.
       if (row.instance === undefined && !isOfAPart) for (const r of asked) {
         if (otherwise.some((o) => isIn(r, o.place))) continue;
         const its = this.atRow(row, r, f, resting);
-        if (its !== undefined) otherwise.push({ place: placeOf(r), asked: true, ...its });
+        if (its !== undefined) { otherwise.push({ place: placeOf(r), asked: true, ...its }); there.push([r.element.id]); }
       }
-      return otherwise.length === 0 ? [] : [{ feature: f.id, isChosen: chosen.has(f.id) || [...chosen].some((id) => statingOf(this.model, id)?.id === f.id), said: { feature: defs.qualifiedNameOf(f.id), value: valueOf(f), otherwise } }];
+      return otherwise.length === 0 ? [] : [{ feature: f.id, isChosen: chosen.has(f.id) || [...chosen].some((id) => statingOf(this.model, id)?.id === f.id), said: { feature: defs.qualifiedNameOf(f.id), value: valueOf(f), otherwise }, there }];
     });
+  }
+
+  /** {@link of}, of the defaults that the assumptions of `row` are read at: what the word that these never hold rests on. */
+  ofAssumed(row: Obligation): ReturnType<DefaultsRestedOn['of']> {
+    const own = this.rows.filter((r) => r.role === 'premise' && r.requirement?.id === row.requirement?.id).flatMap((r) => r.vars.map((v) => v.featureId));
+    const kept = footprintOf(this.model, { ...row, encodable: { reason: 'unread-definition', detail: '' } }, { rows: this.rows, free: this.free });
+    const read = new Set([...own, ...this.rows.filter((r) => r.source === 'feature-value' && kept.has(r.element.id)).map(valueRowOf)].map((id) => statingOf(this.model, id)?.id));
+    return this.of(row).filter((v) => read.has(v.feature) || v.isChosen);
   }
 
   /**

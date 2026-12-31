@@ -165,6 +165,44 @@ describe('a default that another place gives another value', () => {
   }, 60_000);
 });
 
+describe('that what a requirement assumes never holds, said of a type at a default', () => {
+  // Every Boat has load 20 by default, r assumes at least 50 and asks w <= 5.
+  const R = 'requirement r { subject b : Boat; assume constraint { b.load >= 50.0 } require constraint { b.w <= 5.0 } }';
+  const BOATS = (w: string, load = 'default = 20.0'): string => `part def Boat { attribute load : Real ${load}; attribute w : Real${w}; } ${R}`;
+  /** Of all, and of each one asked for itself, where that has another word. */
+  it.each([
+    ['a part has another number and breaks it', `${BOATS(' default = 1.0')} part b2 : Boat { attribute :>> load = 90.0; attribute :>> w = 9.0; }`, ['r inconclusive', 'r in b2 refuted']],
+    ['a part has another number and meets it', `${BOATS(' default = 1.0')} part b2 : Boat { attribute :>> load = 90.0; }`, ['r inconclusive', 'r in b2 proved']],
+    ['a special has another number', `${BOATS(' default = 1.0')} part def Big :> Boat { attribute :>> load = 90.0; attribute :>> w = 9.0; }`, ['r inconclusive']],
+    ['a part has another number and nothing says its w', `${BOATS('')} part b2 : Boat { attribute :>> load = 90.0; }`, ['r inconclusive']],
+    ['a binding gives another number', `${BOATS('')} attribute big : Real = 90.0; part b2 : Boat; bind b2.load = big;`, ['r inconclusive']],
+    ['what is assumed is worked out from the default', `${BOATS(' default = 1.0').replace('b.load >= 50.0', 'b.twice >= 100.0').replace('attribute w', 'attribute twice : Real = load * 2.0; attribute w')} part b2 : Boat { attribute :>> load = 90.0; attribute :>> w = 9.0; }`, ['r inconclusive', 'r in b2 refuted']],
+  ])('is not told where %s', async (_name, body, expected) => {
+    expect(await both(body)).toEqual(expected);
+  }, 60_000);
+
+  it.each([
+    ['nothing gives it another number', `${BOATS(' default = 1.0')} part b2 : Boat;`, ['r vacuous']],
+    ['the one with another number does not meet it either', `${BOATS(' default = 1.0')} part b2 : Boat { attribute :>> load = 30.0; }`, ['r vacuous', 'r in b2 vacuous']],
+    ['another number is of what is asked, not of what is assumed', `${BOATS(' default = 1.0', '= 20.0')} part b2 : Boat { attribute :>> w = 9.0; }`, ['r vacuous', 'r in b2 vacuous']],
+    ['a `satisfy` names one that has the default', `${BOATS(' default = 1.0')} part b2 : Boat { attribute :>> load = 90.0; attribute :>> w = 9.0; } part b3 : Boat; satisfy r by b3;`, ['r vacuous']],
+  ])('is told where %s', async (_name, body, expected) => {
+    expect(await both(body)).toEqual(expected);
+  }, 60_000);
+
+  it('is proved where no number at all meets it', async () => {
+    const none = await load(`${BOATS(' default = 1.0').replace('b.load >= 50.0', 'b.load >= 50.0 and b.load <= 40.0')} part def Big :> Boat { attribute :>> load = 90.0; attribute :>> w = 9.0; }`);
+    expect(told(await verifyModel(none, { engine: 'smt' }))).toEqual(['r vacuous']);
+    // At the values each has to be asked, and a special is not.
+    expect(told(await verifyModel(none, { engine: 'literal' }))).toEqual(['r inconclusive']);
+  }, 60_000);
+
+  it('names the number, and who has another', async () => {
+    const { results } = await verifyModel(await load(`${BOATS('')} part b2 : Boat { attribute :>> load = 90.0; }`), { engine: 'smt' });
+    expect(results[0]!.detail).toContain('what it assumes is false at the default P::Boat::load = 20.0, where P::b2 has 90.0, so whether it holds of each of them is not told');
+  }, 60_000);
+});
+
 describe('every way something of a type gives a default another value', () => {
   // A C has y = 0. In each form one C has 5, and what is asked of every C is at most 1: that is so at the default, and is no proof.
   const C = 'part def C { attribute y : Real default = 0.0; constraint own { y <= 1.0 } } requirement low { subject o : C; require constraint { o.y <= 1.0 } }';

@@ -2099,9 +2099,12 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
   }
   const resting = new Map<ElementId, readonly AtDefault[]>();
   const asked = new Map<string, { without: ReadonlySet<ElementId>; rows: Set<ElementId> }>();
+  const wordOf = new Map(judged.map((r) => [r.clause.id, r.claim] as const));
   for (const r of judged) {
     const row = rowOf.get(r.clause.id);
-    const varied = r.discharged && !r.tautology && row !== undefined ? rests.of(row) : [];
+    // That its assumptions never hold is said of every one of a type as well, unless each that has another number has a row that says it too.
+    const ofAll = row === undefined || r.claim !== 'vacuous' ? [] : rests.ofAssumed(row);
+    const varied = r.claim === 'vacuous' ? (ofAll.every((v) => v.there.every((ids) => ids.length > 0 && ids.every((id) => wordOf.get(id) === 'vacuous'))) ? [] : ofAll) : r.discharged && !r.tautology && row !== undefined ? rests.of(row) : [];
     if (varied.length === 0) continue;
     resting.set(r.clause.id, varied.map((v) => v.said));
     // Asked without the default, it would still be about what that chose.
@@ -2117,12 +2120,13 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
       // Under the one name first, which needs no reading of its own: what does not stand there stands nowhere.
       const states = (r: Obligation): ElementId | undefined => statingOf(input.model, valueRowOf(r))?.id;
       const open = input.rows.filter((r) => (r.role === 'obligation' ? rows.has(r.element.id) : !(r.source === 'feature-value' && without.has(states(r) ?? valueRowOf(r)))));
-      const standing = new Set((await judge({ ...input, rows: open })).filter((r) => r.claim === 'proved').map((r) => r.clause.id));
+      const stands = (r: ObligationVerdict): boolean => (r.claim === 'proved' || r.claim === 'vacuous') && r.claim === wordOf.get(r.clause.id);
+      const standing = new Set((await judge({ ...input, rows: open })).filter(stands).map((r) => r.clause.id));
       if (standing.size === 0) continue;
       // What a part is by default, `ref part r : L default = lampA;`, is no number and is not released: a proof given back stands on it still.
       const { model: unstated } = releasedRows(input.model, input.rows, input.free, { ids: without, worklist: { places: true } });
       if ([...without].some((id) => unstated.get(id)?.attrs.defaultValue === true && hasStatedValue(unstated, unstated.require(id)))) continue;
-      for (const r of await askedWithout(without, standing)) if (r.claim === 'proved') resting.delete(r.clause.id);
+      for (const r of await askedWithout(without, standing)) if (stands(r)) resting.delete(r.clause.id);
     }
   }
   // Of nothing that exists: the default of an abstract definition which every special replaces ({@link falseAtAbstractDefault}).
@@ -2134,6 +2138,7 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
     if (ofNothing !== undefined) return { ...r, claim: 'inconclusive', verdict: verdictFor('inconclusive'), code: 'verification/not-evaluable', detail: ofNothing, witness: [], core: [] };
     const atDefault = resting.get(r.clause.id);
     if (atDefault === undefined) return r;
+    if (r.claim === 'vacuous') return { ...r, claim: 'inconclusive', verdict: verdictFor('inconclusive'), code: 'verification/not-evaluable', core: [], detail: `${atDefaultSentence(atDefault).replace(/^holds at/, 'what it assumes is false at')}, so whether it holds of each of them is not told; ${r.detail}` };
     return holdingAt(r, atDefault);
   });
 }
