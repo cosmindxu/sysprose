@@ -153,6 +153,13 @@ describe('the row of a machine of a definition', () => {
     }
   });
 
+  it('nor where something that need not be there may give what the value is worked out from', async () => {
+    const m = await load(`item def E; part def H { attribute m : Integer default = 0; attribute g : Integer = m; ${st('g == 1')} } part h1 : H; attribute one : Integer = 1; part x [0..1] { bind h1.m = one; }`);
+    const r = behaviourReport(m, { machineId: id(m, 'st'), pattern: 'pattern=absence, scope=globally, p=g == 1' }).properties;
+    expect(r.map((p) => [p.machine.qualifiedName, p.claim])).toEqual([['P::H::st', 'pass'], ['P::H::st in P::h1', 'inconclusive']]);
+    expect(r[0]!.detail).toContain(ONLY);
+  });
+
   it('nor where a definition in between has redefined what is subset there', async () => {
     const K = 'part def K :> H { attribute :>> m default = 3; }';
     for (const [parts, at, more] of [

@@ -166,13 +166,38 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
     const below = moreSpecial(m);
     const at = new Map<Place, ElementRecord>();
     for (const s of mayHave) for (const p of s.places) { const id = m.has(p.from) ? ownAt(m, p.from, p.path) : undefined; if (id !== undefined) at.set(p, m.require(id)); }
+    /** Does something else than `s` and what `its` states say something of `f`, as far as `by` lists what does? */
+    const isSaid = (by: ReadonlyMap<string, ReadonlySet<ElementId>>, f: ElementRecord, its: readonly ElementRecord[], s: Said): boolean => [...(by.get(nameAt(m, f)) ?? [])].some((id) => id !== s.by && !its.some((x) => x.id === id));
+    /** Is a default among `its` replaced by something else than `s`? */
+    const isReplaced = (f: ElementRecord, its: readonly ElementRecord[], s: Said): boolean => its.some((x) => x.attrs.defaultValue === true) && isSaid(s.isOpen === true ? equals : gives, f, its, s);
+    const givenAt = (f: ElementRecord): ElementRecord[] => [statedBy(m, f), ...below(f.id).filter(isGiven)].filter((x) => x !== undefined);
     /** Is what stands at `p` the number `own` wherever it has one, and does nobody say another of it but `s`? */
     const isAs = (p: Place, own: string | undefined, s: Said): boolean => {
       const f = at.get(p);
       if (f === undefined) return false;
-      const its = [statedBy(m, f), ...below(f.id).filter(isGiven)].filter((x) => x !== undefined);
-      const isSaid = (by: ReadonlyMap<string, ReadonlySet<ElementId>>): boolean => [...(by.get(effectiveNameOf(m, f) ?? '') ?? [])].some((id) => id !== s.by && !its.some((x) => x.id === id));
-      return its.every((x) => numberOf(x) === own) && !(its.length === 0 ? isSaid(limits) : its.some((x) => x.attrs.defaultValue === true) && isSaid(s.isOpen === true ? equals : gives));
+      const its = givenAt(f);
+      return its.every((x) => numberOf(x) === own) && !(its.length === 0 ? isSaid(limits, f, its, s) : isReplaced(f, its, s));
+    };
+    /** Where every other place has the number `own` but for some kinds or parts of what has them all: what stands at `p` in those. */
+    const inThose = (p: Place, own: string | undefined, s: Said): ElementRecord[] | undefined => {
+      const kind = m.require(p.from).ownerId;
+      if (kind === null || isPackage(m.require(kind))) return undefined;
+      const holders = new Set<ElementId>();
+      for (const o of s.places) {
+        if (o === p) continue;
+        const f = at.get(o);
+        const its = f === undefined ? [] : givenAt(f);
+        if (f === undefined || numberOf(statedBy(m, f)) !== own || own === undefined || m.require(o.from).ownerId !== kind || isReplaced(f, its, s)) return undefined;
+        for (const x of its) {
+          if (numberOf(x) === own) continue;
+          let holder: ElementRecord | undefined = x;
+          for (let up = 0; up <= o.path.length; up++) holder = holder?.ownerId == null ? undefined : m.get(holder.ownerId);
+          if (holder === undefined || !generalizationsOf(m, holder.id).some((g) => g.id === kind)) return undefined;
+          holders.add(holder.id);
+        }
+      }
+      const its = [...holders].map((h) => ownAt(m, h, [nameAt(m, m.require(p.from)), ...p.path]));
+      return its.length === 0 || its.includes(undefined) ? undefined : its.map((id) => m.require(id!));
     };
     const found = mayHave.flatMap((s) => s.places.flatMap((p) => {
       const f = at.get(p);
@@ -182,7 +207,7 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
         // One that is set aside already says why, and is known by its text (`unreadHere`).
         if (own === undefined || own.attrs.defaultValue !== true || unreadHere(own) !== undefined || isGivenOne(model.has(n.id) ? effectiveQualifiedName(model, n.id) : [effectiveQualifiedName(model, p.from), ...p.path].join('::'))) return [];
         const stays = s.alone !== true && s.places.every((o) => o === p || isAs(o, numberOf(own), s));
-        return stays ? [] : [{ n, own: own.attrs.value, why: s.why }];
+        return stays ? [] : ((n.id === f.id && s.alone !== true ? inThose(p, numberOf(own), s) : undefined) ?? [n]).map((x) => ({ n: x, own: own.attrs.value, why: s.why }));
       });
     }));
     // What each has is read before any of them is marked: one may have it from another.
