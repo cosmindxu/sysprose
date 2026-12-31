@@ -135,24 +135,27 @@ The old fields are still there.
 
 ## Right answers that were lost
 
-An answer that rested on something the tool does not read is "undecided" now. Some of those answers were right. We counted them on 7,441 small
-models drawn at random, against the version of 29 December: 63,176 definite answers were compared with readers written from the standard alone.
+An answer that rested on something the tool does not read is "undecided" now. Some of those answers were right. We counted them on 7,413 small
+models drawn at random, against the version of 29 December: 62,000 definite answers were compared with readers written from the standard alone.
 
-- **Wrong answers:** six were reported, and none of them is wrong on a closer look. The version of 29 December gives 5,198 on the same models.
-- **Right answers that are undecided now:** 1,578 of 57,915 (2.7 %). Our own limit is 2 %, and this release is above it.
-- **Answers that are right now, and were not given before:** 5,457.
+- **Wrong answers:** 24 were reported, in five models, and each was read by hand. 19 of them, in two models, are wrong. The version of
+  29 December has the same two faults (see "Known wrong answers"), and 5,220 wrong answers on the same models.
+- **Right answers that are undecided now:** 1,448 of 56,582 (2.6 %). Our own limit is 2 %, and this release is above it.
+- **Answers that are right now, and were not given before:** 5,785.
 
 | Command | Right answers that are undecided now |
 |---|---|
-| `verify` | 3.9 % |
-| `check` | 3.7 % |
-| `consistency` | 4.0 %, and 3.6 % with `--with-values` |
-| `refine`, `fault-tree`, `contracts --compose` | 3.1 % each |
-| the values of features, in the table and the panel | 7.6 % |
+| `verify` | 5.9 % |
+| `check` | 3.6 % |
+| `consistency` | 3.9 %, and 3.1 % with `--with-values` |
+| `refine` | 2.9 % |
+| `fault-tree` | 2.6 % |
+| `contracts --compose` | 2.3 % |
+| the values of features, in the table and the panel | 5.4 % |
 | `bounds` | 1.0 % |
-| `check-behaviour` | 1.6 % |
+| `check-behaviour` | 1.2 % |
 | `reach` | 0.4 % |
-| `simulate` | 0.2 % |
+| `simulate` | 0.1 % |
 | Solve, of 459 model files taken one by one | 3.1 % (1.5 % with the files they import) |
 
 Most of them read a value that a flow brings. Such a value is one number before the flow and may be another after it. Others read what a
@@ -168,6 +171,9 @@ The full list is in [TODO.md](../TODO.md).
   Where one of the two is a requirement, `consistency` finds the contradiction.
 - Solve says "not feasible" where only a part that need not be there (`[0..1]`) contradicts itself.
 - `verify` can say "proved" by a `bind` between two parts of a package that is written in a `part def` nothing is of.
+- A run of an action reads the condition of `if g != 1 { attribute g := 1; … }` with the `g` declared in its own block, not with the outer one.
+- A model that states two numbers of one thing by two references gets one of them as the value, where a reference is given with a cast
+  and a body (`ref port r : Socket = lamp.in1 as Socket { … }`). Without the cast it is undecided.
 
 **The ones you are most likely to meet:**
 

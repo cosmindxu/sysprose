@@ -2924,6 +2924,11 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **`check` calls a limit "satisfied" for a type at its default, though a binding of that type gives the feature a number that is not known
       there** (2026-12-31, the version of 29 December too): `attribute k default 2.0`, `bind b.k = a.o`, a.o without a value. A part that has
       the number is judged by it, so the row of the type alone is wrong.
+- [ ] **A run of an action reads an `if` condition with a feature that the block of the `if` declares** (2026-12-31, the version of 29 December
+      too): `if g != 1 { attribute g : Integer := 1; … }` with an outer g of 0 is not taken. The condition stands outside the block.
+- [ ] **Two references that state two numbers of one thing: each is taken where one has a cast and a body** (2026-12-31, the version of
+      29 December too): `ref port r0 : Socket = lamp.in1 as Socket { attribute :>> voltage = 38.0; }` beside `ref part r1 : Lamp = lamp`
+      with 3.0. The table, `check` and `verify` say 38 for r0. Without `as Socket` it is undecided, as it should be.
 
 Every open item of this section is a wrong answer: the dashboard and `npm run metrics` count them as such
 (`scripts/todo-dashboard/severity.py`). An item may name several.
