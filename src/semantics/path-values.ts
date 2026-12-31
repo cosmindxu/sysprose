@@ -43,6 +43,7 @@ import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizat
 import { satisfiesPutInPlaces } from './asked-of';
 import { AGAIN, plainNamesPutIn, readAsOneThing, referencesPutIn } from './one-thing';
 import { withoutSaidOnlyThere } from './need-not-be';
+import { defaultsLeftOpen } from './open-defaults';
 import { bodiesSaidOfWhatItIs } from './reference-bodies';
 import { saidBeside } from './said-beside';
 import { askedOf, inStrings, namesBack, namesOfOnePiece } from './reading-names';
@@ -141,7 +142,7 @@ export function valuesAtStart(model: Model): Model {
   const from = familyReading(model);
   const hit = starts.get(from);
   if (hit !== undefined && hit.rev === from.rev) return hit.reading;
-  const held = withoutSaidOnlyThere(withholdVariations(from));
+  const held = defaultsLeftOpen(withoutSaidOnlyThere(withholdVariations(from)));
   const reading = held === from ? from : endsTakenBack(held);
   starts.set(from, { rev: from.rev, reading });
   if (reading !== from) {
@@ -186,6 +187,18 @@ export function familyReading(model: Model): Model {
   if (reading !== model) written.set(reading, model);
   return reading;
 }
+
+/** {@link familyReading} for a word on the values of each configuration: no default that one of the variants may replace. */
+export function familyAsked(model: Model): Model {
+  const from = familyReading(model);
+  const hit = askedFamilies.get(from);
+  if (hit !== undefined && hit.rev === from.rev) return hit.reading;
+  const reading = defaultsLeftOpen(from, withoutSaidOnlyThere(from));
+  askedFamilies.set(from, { rev: from.rev, reading });
+  if (reading !== from) askedFamilies.set(reading, { rev: reading.rev, reading });
+  return reading;
+}
+const askedFamilies = new WeakMap<Model, { rev: number; reading: Model }>();
 
 /**
  * `reading` as it is handed out: an end that something in it has otherwise ({@link endsReadOtherwise}) holds the reason in place of a path,
@@ -334,7 +347,7 @@ export function readingBeside(model: Model, more: readonly ElementRecord[], chan
  * is not asked. What the reading has beside its own, for who asks ({@link readingBeside}), it has again.
  */
 export function readAgain(reading: Model, text: Model): Model {
-  const how = isFamilyReading(reading) ? familyReading : pathValuesNested;
+  const how = !isFamilyReading(reading) ? pathValuesNested : families.get(writtenModel(reading))?.reading === reading ? familyReading : familyAsked;
   const own = how(writtenModel(reading));
   return readingBeside(how(text), own === reading ? [] : reading.all().filter((e) => !own.has(e.id)));
 }
@@ -345,7 +358,7 @@ export const isReleasedIn = (model: Model, id: ElementId): boolean => releases.g
 /** The model whose values the reading `model` released; `undefined` where it is no such reading. */
 export const unreleasedOf = (model: Model): Model | undefined => releases.get(model)?.from;
 
-const isFamilyReading = (reading: Model): boolean => families.get(writtenModel(reading))?.reading === reading;
+const isFamilyReading = (reading: Model): boolean => families.get(writtenModel(reading))?.reading === reading || askedFamilies.get(reading)?.reading === reading;
 
 /**
  * The feature `owner` has itself that `leaf`, a value by a path in it, redefines in a part of it; `undefined` where it has

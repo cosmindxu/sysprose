@@ -872,6 +872,8 @@ function prepare(model: Model, withValues: boolean, back?: Back): Prepared {
   for (const row of rows) {
     if (row.role !== 'axiom') continue;
     if (releasedIds.has(row.element.id) || (row.source === 'feature-value' && isFreedValueAxiom(row, free))) continue;
+    // Released, a number that a flow may replace is as any other, and what the flow says is asked beside ({@link ./there-is}).
+    if (!withValues && row.source === 'feature-value' && model.get(row.element.id.split('@')[0]!)?.attrs.isNumberOpen === true) continue;
     const e = encoded.get(row);
     if (!e) continue;
     if (!e.encoded) {

@@ -8,13 +8,13 @@
  * and it has none of its own, a default included, or the number that the source has by itself. Any other, and all that is worked out from
  * it, is open for every definite word ({@link withoutUnsettled}): it is one number first and another then, and in a chain of flows a third.
  */
-import { isUsage, type ElementRecord, type Model } from '@core/index';
+import { isUsage, type AttrValue, type ElementRecord, type Model } from '@core/index';
 import { namesOf, statedBy } from './connected-ends';
 import { itemFlowsOf, type ItemFlowInfo } from './connectors';
 import { isPackage, isType, spelled as spelledName } from './asked-names';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
-import { noted, unreadText } from './calculation-calls';
+import { noted, unreadCall, unreadText } from './calculation-calls';
 import { redefining } from './need-not-be';
 import { readAgain, readingFrom, writtenModel } from './path-values';
 import { ownAt } from './said-beside';
@@ -37,6 +37,37 @@ function hasValue(model: Model, id: string, on: ReadonlySet<string> = new Set())
   return statesValue(model, f) || effectiveFeatures(model, id).some((x) => hasValue(model, x.id, new Set([...on, id])));
 }
 
+/** What stands where a feature of `m` does in something more special: `s.b.y` for the y of b in the type of s. */
+export function moreSpecial(m: Model): (id: string) => ElementRecord[] {
+  const specials = new Map<string, ElementRecord[]>();
+  for (const x of m.all()) if (x.attrs.isLibrary !== true) for (const g of generalizationsOf(m, x.id)) if (g.attrs.isLibrary !== true) specials.set(g.id, [...(specials.get(g.id) ?? []), x]);
+  const found = new Map<string, ElementRecord[]>();
+  const below = (id: string): ElementRecord[] => {
+    const known = found.get(id);
+    if (known !== undefined) return known;
+    found.set(id, []);
+    const holder = m.get(m.require(id).ownerId ?? '');
+    const line = new Set(lineOf(m, id));
+    const holders = holder === undefined || isPackage(holder) ? [] : [...(specials.get(holder.id) ?? []), ...below(holder.id)];
+    const there = holders.flatMap((h) => m.children(h.id).filter((x) => isUsage(x.eClass) && lineOf(m, x.id).some((g) => line.has(g))));
+    const all = [...new Set([...redefining(m, id), ...there])].filter((x) => x.id !== id);
+    found.set(id, all);
+    return all;
+  };
+  return below;
+}
+
+/** The number `f` has by what it or its type states; no two texts are the same number. */
+export const numberOf = (f: ElementRecord | undefined): string | undefined => (f === undefined ? undefined : typeof f.attrs.value === 'number' || typeof f.attrs.value === 'boolean' ? JSON.stringify([f.attrs.value, f.attrs.unit ?? null]) : `the text of ${f.id}`);
+
+/** Why the first of `ids` is open that is, a target of a flow or a default that may be replaced ({@link ./open-defaults}); `undefined` where none is. */
+export const whyLeftOpen = (model: Model, ids: readonly string[]): string | undefined => ids.filter((id) => model.get(id)?.attrs.leftOpen === true).map((id) => unreadCall(model, id)).find((why) => why !== undefined);
+
+/** What a feature has in place of its value `own` where that may be another one: every word that could rest on it is open. */
+export const leftOpen = (own: unknown, otherwise = ''): Record<string, AttrValue | undefined> => ({
+  value: unreadText(String(own ?? otherwise)), valueText: undefined, unit: undefined, defaultValue: undefined, bodyPutIn: undefined, bodyUnread: true, leftOpen: true, ...(own === undefined || typeof own === 'number' ? { isNumberOpen: true } : {}),
+});
+
 /**
  * `model` with no value read that is not settled, `model` itself where there is none. A value stated in one place alone is held there; where
  * a type states it, in the part that the flow is to, and not for the others of the type.
@@ -55,24 +86,7 @@ export function withoutUnsettled(model: Model): Model {
         return target === undefined ? [] : [{ f, target, ...(from.has(way) ? { source: ownAt(m, f.source, namesOf(way)!) } : {}) }];
       });
     });
-    const specials = new Map<string, ElementRecord[]>();
-    for (const x of m.all()) if (x.attrs.isLibrary !== true) for (const g of generalizationsOf(m, x.id)) if (g.attrs.isLibrary !== true) specials.set(g.id, [...(specials.get(g.id) ?? []), x]);
-    const found = new Map<string, ElementRecord[]>();
-    /** What stands where `id` does in something more special: `s.b.y` for the y of b in the type of s. */
-    const below = (id: string): ElementRecord[] => {
-      const known = found.get(id);
-      if (known !== undefined) return known;
-      found.set(id, []);
-      const holder = m.get(m.require(id).ownerId ?? '');
-      const line = new Set(lineOf(m, id));
-      const holders = holder === undefined || isPackage(holder) ? [] : [...(specials.get(holder.id) ?? []), ...below(holder.id)];
-      const there = holders.flatMap((h) => m.children(h.id).filter((x) => isUsage(x.eClass) && lineOf(m, x.id).some((g) => line.has(g))));
-      const all = [...new Set([...redefining(m, id), ...there])].filter((x) => x.id !== id);
-      found.set(id, all);
-      return all;
-    };
-    /** The number `f` has by what it or its type states; no two texts are the same number. */
-    const numberOf = (f: ElementRecord | undefined): string | undefined => (f === undefined ? undefined : typeof f.attrs.value === 'number' || typeof f.attrs.value === 'boolean' ? JSON.stringify([f.attrs.value, f.attrs.unit ?? null]) : `the text of ${f.id}`);
+    const below = moreSpecial(m);
     const settled = new Map<string, boolean>();
     /** Is what stands at `id`, and at each that redefines it, the same whenever it is asked? */
     const isSettled = (id: string): boolean => {
@@ -96,8 +110,8 @@ export function withoutUnsettled(model: Model): Model {
     };
     // What each has is read before any of them is marked: one may have it from another.
     for (const { e, n, own } of each.flatMap((e) => openAt(e).map((n) => ({ e, n, own: statedBy(m, n)?.attrs.value })))) {
-      if (!unread.has(n.id)) m.setAttrs(n.id, { value: unreadText(String(own ?? effectiveNameOf(m, m.require(e.f.source)) ?? '')), valueText: undefined, unit: undefined, defaultValue: undefined, bodyPutIn: undefined, bodyUnread: true, openByFlow: true, ...(own === undefined || typeof own === 'number' ? { isNumberOpen: true } : {}) });
-      unread.set(n.id, [...new Set([...(unread.get(n.id) ?? []), `${spelled(model, e.f)} gives it a value at some time: which one it has when this is asked is not said`])]);
+      if (!unread.has(n.id)) m.setAttrs(n.id, leftOpen(own, effectiveNameOf(m, m.require(e.f.source))));
+      unread.set(n.id, [...new Set([...(unread.get(n.id) ?? []), `${spelled(model, e.f)} carries a value here: which one there is when this is asked is not said`])]);
     }
   });
   return unread.size === 0 ? model : noted(reading, new Map(), unread, []);
@@ -246,12 +260,14 @@ const lineOf = (model: Model, id: string): string[] => [id, ...redefinedClosure(
  */
 function withoutOwn(model: Model, m: Model, holder: string | null, target: string, source: string, targets: ReadonlySet<string>): void {
   const [its, kept] = [new Set(lineOf(model, target)), new Set(lineOf(model, source))];
-  const isGivenHere = (x: ElementRecord): boolean => { for (let at = m.get(x.ownerId ?? ''); at !== undefined; at = m.get(at.ownerId ?? '')) { if (at.id === holder) return true; if (isType(at)) return false; } return holder === null; };
+  // A number in a whole may be one that the reading alone has in that part.
+  const at = (id: string | null): ElementRecord | undefined => (id === null ? undefined : (m.get(id) ?? model.get(id)));
+  const isGivenHere = (x: ElementRecord): boolean => { for (let up = at(x.ownerId); up !== undefined; up = at(up.ownerId)) { if (up.id === holder) return true; if (isType(up)) return false; } return holder === null; };
   const stated = m.all().filter((x) => x.attrs.value !== undefined && x.attrs.isLibrary !== true && model.has(x.id));
   for (const x of stated) {
     const isOne = lineOf(model, x.id).includes(target);
     if (kept.has(x.id) || !(its.has(x.id) || isOne)) continue;
-    if (isGivenHere(m.require(target)) ? isOne : false) m.setAttrs(x.id, { value: undefined, valueText: undefined, defaultValue: undefined });
+    if (isGivenHere(at(target)!) ? isOne : false) m.setAttrs(x.id, { value: undefined, valueText: undefined, defaultValue: undefined });
     else m.setAttrs(x.id, { defaultValue: true });
   }
   for (const x of stated) if (kept.has(x.id) && !its.has(x.id) && !targets.has(x.id) && x.attrs.defaultValue === true && !stated.some((o) => o !== x && lineOf(model, o.id).includes(x.id))) m.setAttrs(x.id, { defaultValue: undefined });

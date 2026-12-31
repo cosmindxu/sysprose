@@ -83,19 +83,83 @@ const sentence = (model: Model, step: ElementRecord): string => {
     : `${name} need not be there, and what is said in it of things around it is said by nobody then`;
 };
 
+const mayNotBe = (model: Model, s: ElementRecord): boolean => !isDefinition(s.eClass) && (s.attrs.isVariant === true || maybeNone(model, s));
+
+/** Does `el` stand in something that need not be there, or need it not be there itself? */
+export const standsInWhatNeedNotBe = (model: Model, el: ElementRecord): boolean => [el, ...stepsUp(model, el)].some((s) => mayNotBe(model, s));
+
+/**
+ * How many of `steps` have to be gone up to what each name of `text` is of, written in the one at `from`: and to what each of those is
+ * worked out from, for by `attribute gap : Real = b.k - a.o; assert constraint { gap <= 1.0 }` the k of b is no more than so much.
+ */
+function levelsOf(model: Model, steps: readonly ElementRecord[], text: string, from = 0, seen: ReadonlySet<ElementId> = new Set(), inside: readonly ElementId[] = []): number[] {
+  return tokensOf(text).flatMap((t) => {
+    if (t.is !== 'name' || WORDS.has(t.text)) return [];
+    const [first, ...rest] = partsOf(t.text).map((n) => unquoteName(n)!);
+    const its = t.text.includes('::') ? undefined : inside.map((id) => firstNamed(model, id, first!)).find((g) => g !== undefined);
+    if (its !== undefined) return [from, ...(rest.length > 0 ? [] : levelsOfValue(model, steps, its, from, seen))];
+    const k = t.text.includes('::') ? -1 : steps.findIndex((s, i) => i >= from && firstNamed(model, s.id, first!) !== undefined);
+    if (k < 0) return [steps.length];
+    let f = firstNamed(model, steps[k]!.id, first!);
+    for (const name of rest) f = f === undefined ? undefined : firstNamed(model, f.id, name);
+    return [k, ...(f === undefined || rest.length > 0 ? [] : levelsOfValue(model, steps, f, k, seen))];
+  });
+}
+/** The same of the value of `f`, a feature of the step at `k` or of something in it, which has the names in the value first. */
+function levelsOfValue(model: Model, steps: readonly ElementRecord[], f: ElementRecord, k: number, seen: ReadonlySet<ElementId> = new Set()): number[] {
+  const value = seen.has(f.id) || isWhole(f) ? undefined : statedBy(model, f)?.attrs.value;
+  if (typeof value !== 'string') return [];
+  const inside: ElementId[] = [];
+  for (let o = f.ownerId === null ? undefined : model.get(f.ownerId); o !== undefined && o.id !== steps[k]!.id; o = o.ownerId === null || isDefinition(o.eClass) ? undefined : model.get(o.ownerId)) {
+    // A number of a package is there whatever else is.
+    if (isPackage(o)) return [];
+    inside.push(o.id);
+  }
+  return levelsOf(model, steps, value, k, new Set([...seen, f.id]), inside);
+}
+
 /** Why what `el` asserts is no fact of what it names: it stands in something that need not be there, and that is around it. */
 export function saidOnlyThere(model: Model, el: ElementRecord): string | undefined {
   const { expression } = el.attrs;
-  const steps = stepsUp(model, el).filter((s) => !isDefinition(s.eClass));
-  if (typeof expression !== 'string' || !steps.some((s) => s.attrs.isVariant === true || maybeNone(model, s))) return undefined;
   const around = stepsUp(model, el);
-  const levels = tokensOf(expression).flatMap((t) => {
-    if (t.is !== 'name' || WORDS.has(t.text)) return [];
-    const first = unquoteName(partsOf(t.text)[0]!)!;
-    const k = t.text.includes('::') ? -1 : around.findIndex((s) => firstNamed(model, s.id, first) !== undefined);
-    return [k < 0 ? around.length : k];
+  if (typeof expression !== 'string' || !around.some((s) => mayNotBe(model, s))) return undefined;
+  const levels = levelsOf(model, around, expression);
+  const open = levels.length === 0 ? undefined : around.find((s, k) => k < Math.max(...levels) && mayNotBe(model, s));
+  return open === undefined ? undefined : sentence(model, open);
+}
+
+/** The same of what `u` says of something that `top` has, around it. */
+export function saidOnlyUpTo(model: Model, u: ElementRecord, top: ElementId): string | undefined {
+  const steps = [u, ...stepsUp(model, u)];
+  const k = steps.findIndex((s) => s.id === top);
+  const open = steps.slice(0, k < 0 ? steps.length : k).find((s) => mayNotBe(model, s));
+  return open === undefined ? undefined : sentence(model, open);
+}
+
+/** Is the value of `f`, a feature of `holder`, worked out from what is around `holder`: named there, or what a reference or an end of it is? */
+function isFromAround(model: Model, holder: ElementRecord, f: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): boolean {
+  const value = seen.has(f.id) ? undefined : statedBy(model, f)?.attrs.value;
+  return typeof value === 'string' && tokensOf(value).some((t) => {
+    if (t.is !== 'name' || WORDS.has(t.text)) return false;
+    const g = t.text.includes('::') ? undefined : firstNamed(model, holder.id, unquoteName(partsOf(t.text)[0]!)!);
+    return g === undefined || (isWhole(g) ? [g, ...redefinedClosure(model, g)].some((x) => x.attrs.isRef === true || x.attrs.isEnd === true || x.attrs.value !== undefined) : isFromAround(model, holder, g, new Set([...seen, f.id])));
   });
-  const [open] = levels.length === 0 ? [] : new There(model).open(around, levels).filter((s) => !isDefinition(s.eClass));
+}
+
+/** The same of what a type asserts of the last of `way`, the features down to it from what has them all, in whose names it is `text`. */
+export function saidOnlyBelow(model: Model, way: readonly ElementRecord[], text: string): string | undefined {
+  if (!way.slice(1).some((s) => mayNotBe(model, s))) return undefined;
+  const names = way.slice(1).map((s) => effectiveNameOf(model, s));
+  const depths = tokensOf(text).flatMap((t) => {
+    if (t.is !== 'name' || WORDS.has(t.text)) return [];
+    const path = partsOf(t.text).map((n) => unquoteName(n));
+    const k = names.findIndex((name, i) => name === undefined || name !== path[i]);
+    if (k >= 0) return [k];
+    const [holder, first] = [way.at(-1)!, path[names.length]];
+    const f = first === undefined ? undefined : firstNamed(model, holder.id, first);
+    return [f !== undefined && isFromAround(model, holder, f) ? 0 : names.length];
+  });
+  const open = depths.length === 0 ? undefined : way.slice(1 + Math.min(...depths)).find((s) => mayNotBe(model, s));
   return open === undefined ? undefined : sentence(model, open);
 }
 
@@ -130,7 +194,8 @@ export function withoutSaidOnlyThere(model: Model): Model {
   const edges = model.all().flatMap((b) => {
     if (!isUser(b) || !isBindingEdge(b) || b.ownerId === null || b.source?.length !== 1 || b.target?.length !== 1 || !model.has(b.source[0]!) || !model.has(b.target[0]!)) return [];
     const steps = stepsUp(model, b);
-    const open = steps.length === 0 ? [] : there.open(steps, [b.source[0]!, b.target[0]!].map((id) => levelOf(model, steps, id)));
+    const levels = [b.source[0]!, b.target[0]!].flatMap((id) => { const k = levelOf(model, steps, id); return k >= steps.length ? [k] : [k, ...levelsOfValue(model, steps, model.require(id), k)]; });
+    const open = steps.length === 0 ? [] : there.open(steps, levels);
     return open.length === 0 ? [] : [{ b, open, ends: [b.source[0]!, b.target[0]!] as const }];
   });
   const given = model.all().flatMap((q) => {

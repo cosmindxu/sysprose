@@ -17,7 +17,9 @@ import { stringValue } from '@core/strings';
 import { valuesInDispute } from './disputed-values';
 import { propagatedValue } from './connectors';
 import { heldBack, isPackage, usagesDownTo } from './connected-ends';
+import { named } from './one-thing';
 import { unreadHere, pathValuesNested, writtenModel } from './path-values';
+import { whyLeftOpen } from './value-flows';
 import { shownOf, unreadCall } from './calculation-calls';
 import { scopesOf } from './constraint-generals';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isUsage } from '@core/index';
@@ -4789,6 +4791,8 @@ function unknownCause(
     const chosen = el.ownerId === null ? undefined : variantsGive(model, pass, el.ownerId, n);
     if (chosen !== undefined) return `\`${n}\` ${chosen}`;
   }
+  const open = lacking.flatMap((n) => { const f = named(model, el, n)?.at(-1); return (f && whyLeftOpen(model, [f.id, ...redefinedClosure(model, f).map((g) => g.id)])) ?? []; })[0];
+  if (open !== undefined) return open;
   const known = chainCauses(model, el, names, scope, pass) ?? givenWayCauses(model, el, names, scope, pass);
   if (known !== undefined) return known;
   return lacking.length > 0 ? `${lacking.map((n) => `\`${n}\``).join(', ')} ${lacking.length === 1 ? 'has' : 'have'} no value here that this tool can work out` : 'a referenced value is unknown';

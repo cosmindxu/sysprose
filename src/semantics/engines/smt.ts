@@ -122,6 +122,7 @@ import {
   type ClassStatement,
   type RowClass,
 } from '../smt/classes';
+import { whyLeftOpen } from '../value-flows';
 import {
   isOutsideTheFragment,
   modelBindings,
@@ -1580,7 +1581,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
       checks,
       logic,
       witness,
-      detail: `witness not confirmed: ${confirmation.why}. A counterexample this tool cannot reproduce is not a violation`,
+      detail: whyLeftOpen(model, row.row.vars.map((v) => v.featureId)) ?? `witness not confirmed: ${confirmation.why}. A counterexample this tool cannot reproduce is not a violation`,
       ...bound('none', 'a witness was found and not confirmed, so nothing is claimed'),
     };
   }

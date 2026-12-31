@@ -98,7 +98,7 @@
  * configuration where it is active, and active in at least one.
  */
 import { answerCounts, answered, answerOfConfiguration, answerOfEvaluation, answerOfEvaluationIn, answerOfFamily, type AnswerCounts, type Answered } from './answer';
-import { familyReading } from './path-values';
+import { familyAsked } from './path-values';
 import { asReported } from './written-text';
 import { unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { unreadCall } from './calculation-calls';
@@ -2558,7 +2558,7 @@ export function solveCutFamily(model: Model, variantIds: string[]): { witness: s
 export function solveCutAny(model: Model, groups: string[][]): { witness: string[]; every: boolean } | 'excluded' | null {
   if (groups.length === 0 || groups.some((g) => g.length === 0)) return null;
   const all = [...new Set(groups.flat())];
-  model = familyReading(model); // what the families are kept under
+  model = familyAsked(model); // what the families are kept under
   let hit = familyCache.get(model);
   if (hit === undefined || hit.rev !== model.rev) {
     variabilityReport(model);
@@ -2610,7 +2610,7 @@ export function solveCutAny(model: Model, groups: string[][]): { witness: string
  */
 export function configurationsSelecting(model: Model, variantIds: string[]): { total: number; selecting: string[][] } | null {
   if (variantIds.length === 0) return null;
-  model = familyReading(model); // what the families are kept under
+  model = familyAsked(model); // what the families are kept under
   let hit = familyCache.get(model);
   if (hit === undefined || hit.rev !== model.rev) {
     variabilityReport(model);
@@ -2645,7 +2645,7 @@ export function variantGuard(model: Model, el: ElementRecord): ElementRecord[] {
  */
 export function familyConfigurations(model: Model, variantIds: string[]): { kept: Set<string>; label: string[] }[] | null {
   if (variantIds.length === 0) return null;
-  model = familyReading(model); // what the families are kept under
+  model = familyAsked(model); // what the families are kept under
   let hit = familyCache.get(model);
   if (hit === undefined || hit.rev !== model.rev) {
     variabilityReport(model);
@@ -2671,7 +2671,7 @@ export type AnsweredOwner = Omit<OwnerReport, 'configurations' | 'evaluations'> 
 export type AnsweredVariabilityReport = Omit<VariabilityReport, 'owners'> & { owners: AnsweredOwner[]; answers: AnswerCounts };
 
 export function variabilityReport(model: Model): AnsweredVariabilityReport {
-  const reading = familyReading(model);
+  const reading = familyAsked(model);
   const report = variabilityRead(reading);
   const owners = report.owners.map((o) => ({
     ...o,

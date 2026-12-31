@@ -143,7 +143,7 @@ import type { ConstraintCheck } from './evaluate-model';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
 import { connectedTo, ofOneOfSeveral, overNamesOf } from './family-assertions';
 import { assertedByUsages, type InheritedAssertion } from './inherited-assertions';
-import { saidOnlyThere } from './need-not-be';
+import { saidOnlyBelow, saidOnlyThere } from './need-not-be';
 import { saidByNames } from './said-beside';
 import { AGAIN } from './one-thing';
 import { STEP_KINDS, unreadHere, writtenModel } from './path-values';
@@ -1212,7 +1212,7 @@ function overEndsRow(model: Model, el: ElementRecord, context: ElementRecord, pa
   if (unread === undefined || joined?.length === 0) return undefined;
   const way = wayDown(model, path, context.id);
   const as = way.length < 2 ? { why: unread } : overNamesOf(model, way, el);
-  const row = inheritedAssertRow(model, el, way[0]!.at, way[0]!.instance, path, as, memo);
+  const row = inheritedAssertRow(model, el, way[0]!.at, way[0]!.instance, path, as, memo, way.map((s) => s.at));
   if ('text' in as) return row;
   return joined === undefined ? { ...row, readsAnything: true } : { ...row, unreadDeps: [...new Set(joined.flatMap((f) => [...insideOf(model, f.id)]))] };
 }
@@ -1325,7 +1325,7 @@ function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: bool
   for (const [r, about] of short) {
     const f = own(r);
     // One that a flow gives at some time is that number alone ({@link ./value-flows}).
-    if (f !== undefined && model.get(f)?.attrs.openByFlow === true) { r.unreadDeps = [f]; continue; }
+    if (f !== undefined && model.get(f)?.attrs.leftOpen === true) { r.unreadDeps = [f]; continue; }
     if (isReference(f) && values.get(placeOf(r)) === 1) {
       const inside = [...subjectsAbove(model, f), ...standInsFor(model, [model.require(f)]).map((s) => s.f.id)].flatMap((id) => [...insideOf(model, id)]);
       if (!inside.some((id) => stated.has(id))) continue;
@@ -3408,13 +3408,13 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
   };
   // What the usages it has assert of features beside them: an interface of a general connects the ports of this one.
   const besides = (path: string, context: ElementRecord): void => {
-    for (const { constraint, path: below, as } of assertedByUsages(model, context)) {
+    for (const { constraint, path: below, way, as } of assertedByUsages(model, context)) {
       if (!isFiled(constraint)) continue;
       const at = `${path}::${below.join('::')}`;
       const key = `${constraint.id} ${at}`;
       if (done.has(key)) continue;
       done.add(key);
-      file(inheritedAssertRow(model, constraint, context, path, at, as, memo));
+      file(inheritedAssertRow(model, constraint, context, path, at, as, memo, way));
     }
   };
   // How many bindings deep the instance a binding is filed for is, along the chain of instances that led to it: a
@@ -3721,8 +3721,11 @@ function instanceAssertRow(
   };
 }
 
-/** What `el` asserts of a usage `at` that `context`, read as the instance `path`, has: over the names of `context` ({@link assertedByUsages}). */
-function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, at: string, as: InheritedAssertion['as'], memo: DerivationMemo): Obligation {
+/**
+ * What `el` asserts of a usage `at` that `context`, read as the instance `path`, has: over the names of `context` ({@link assertedByUsages}).
+ * It is no fact of `context` where one of `way`, the features down to that usage, need not be there.
+ */
+function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, at: string, as: InheritedAssertion['as'], memo: DerivationMemo, way: readonly ElementRecord[] = []): Obligation {
   const text = 'text' in as ? as.text : (el.attrs.expression as string);
   const row = instanceAssertRow(model, { ...el, ownerId: context.id, attrs: { ...el.attrs, expression: text } }, context, path, memo);
   const element = instanceElement(model, el, at);
@@ -3731,7 +3734,8 @@ function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRec
     // What it says through a reference, or of a part, that is read as another than this instance has is no fact of the instance.
     const here = { contextId: context.id, path };
     const other = row.encodable !== true ? undefined : as.byReference ? equatedPartsRefusal(model, el.id, text, here) : refusalOfKind(model, 'subsetting', el.id, text, here);
-    const encodable: Encodable = other === undefined ? row.encodable : { reason: 'unread-binding', detail: other };
+    const only = other !== undefined || row.encodable !== true ? undefined : saidOnlyBelow(model, way, text);
+    const encodable: Encodable = other !== undefined ? { reason: 'unread-binding', detail: other } : only !== undefined ? { reason: 'unread-definition', detail: only } : row.encodable;
     return { ...row, element, instance, encodable, status: statusOf(encodable) };
   }
   // A name that names nothing where it is written is a fault of the text, not of this reading.

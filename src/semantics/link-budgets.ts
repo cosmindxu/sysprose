@@ -17,7 +17,7 @@
 
 import { storedText } from '@core/strings';
 import { answered, answerOfLink, withAnswers, type AnswerCounts, type Answered } from './answer';
-import { familyReading, pathValuesNested, relationReading } from './path-values';
+import { familyAsked, familyReading, pathValuesNested, relationReading } from './path-values';
 import { asReported } from './written-text';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
@@ -1850,7 +1850,7 @@ async function withFlows(model: Model, opts: LinkBudgetOptions, report: LinkBudg
 
 async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
   validateLinkBudgetOptions(opts);
-  const family = familyReading(model);
+  const family = familyAsked(model);
   const report = await reportOf(relationReading(withoutUnsettled(family)), opts);
   const read = pathValuesNested(family);
   if (read === family) return report;

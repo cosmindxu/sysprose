@@ -1698,7 +1698,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   const rowOf = new Map(rows.map((r) => [r.element.id, r] as const));
   const satisfied = satisfyNaming(model);
   // Not where a flow gives a number in that part another value at some time: that is another number than the type has.
-  const open = engine !== 'smt' ? [] : model.all().filter((e) => e.attrs.openByFlow === true);
+  const open = engine !== 'smt' ? [] : model.all().filter((e) => e.attrs.leftOpen === true);
   const isOpenIn = (context: ElementId): boolean => {
     const part = open.length === 0 ? undefined : model.get(model.get(context)?.source?.[0] ?? '');
     const line = new Set(part === undefined ? [] : [part.id, ...redefinedClosure(model, part).map((g) => g.id)]);

@@ -443,7 +443,7 @@ export class DefaultsRestedOn {
     if (d.feature.attrs.noOne === true) return undefined;
     if (unreadHere(d.feature) !== undefined) return { value: null, unread: true };
     const states = statingOf(this.model, d.feature.id);
-    if (states !== undefined && states.id !== f.id) return compareWrittenValues(f, states) === 'same' ? undefined : states.attrs.openByFlow === true ? { value: null, byFlow: true } : { value: valueOf(states) };
+    if (states !== undefined && states.id !== f.id) return compareWrittenValues(f, states) === 'same' ? undefined : states.attrs.leftOpen === true ? { value: null, byFlow: true } : { value: valueOf(states) };
     // Nothing states one: a binding, an `assert` or nothing at all gives it.
     const isHeld = (g: ElementRecord): boolean => defaultGivesWayIn(this.model, g, d.instance) && !defaultGivesWayIn(this.model, g, undefined);
     return states === undefined || isHeld(f) ? { value: null } : undefined;

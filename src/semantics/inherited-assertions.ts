@@ -18,6 +18,8 @@ export interface InheritedAssertion {
   constraint: ElementRecord;
   /** The names from the one that inherits it down to the usage it is asserted of. */
   path: string[];
+  /** What these are the names of, the one that inherits it first. */
+  way: ElementRecord[];
   as: ReturnType<typeof overNamesOf>;
 }
 
@@ -96,7 +98,7 @@ export function assertedByUsages(model: Model, holder: ElementRecord): readonly 
       const next = [...way, { at: f, name: nameOf(model, f) ?? `«${f.eClass}»` }];
       for (const constraint of readingBeside(model, f, known)) {
         const as = overNamesOf(model, next, constraint);
-        out.push({ constraint, path: next.slice(1).map((s) => s.name!), as });
+        out.push({ constraint, path: next.slice(1).map((s) => s.name!), way: next.map((s) => s.at), as });
       }
       visit(next);
     }

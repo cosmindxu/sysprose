@@ -1550,26 +1550,18 @@ describe('a value read where its inputs are changed is that context’s own, and
       const r = await boundsReport(await contextModel(text, name), { measure, sense: 'both', sourceText: text });
       return [r.bounds.map((b) => [b.sense, b.outcome, b.code, b.value]), r.exitCode];
     };
-    // A binding of two wholes makes each number that both have one: pp's load is that of top's a, 50, and pp's
-    // own default of 3 gives way to it. The bound was that 3 "exactly" once.
+    // pp says something of its own (`load default = 3.0`), so `bind pp = top.a` is read through by no
+    // surface: the axioms state no equality for it, and the bound was pp's own 3 "exactly", where the model
+    // makes pp's load top's a's 50. Every row that may read what it carries abstains, the bound too.
     const body = `package PB { ${T} part pp : T0 { attribute :>> load default = 3.0; } bind pp = top.a; constraint c { pp.load >= 0.0 } constraint d { top.a.load >= 0.0 } }`;
     const none = [
       [['min', 'inconclusive', 'verification/not-evaluable', null], ['max', 'inconclusive', 'verification/not-evaluable', null]],
       2,
     ];
-    const fifty = [
-      [['min', 'optimum', null, 50], ['max', 'optimum', null, 50]],
-      0,
-    ];
-    expect(await bound(body, 'PB', 'pp.load')).toEqual(fifty);
-    expect(await bound(body, 'PB', 'top.a.load')).toEqual(fifty);
-    // Two parts that have a part each by one name are not read through: that the two inner ones are one is not
-    // known. Every row that may read what the binding carries abstains, the bound too.
-    const apart = `package PD { ${T} part pp { part a : T0 { attribute :>> load default = 3.0; } } bind pp = top; constraint c { pp.a.load >= 0.0 } constraint d { top.a.load >= 0.0 } }`;
-    expect(await bound(apart, 'PD', 'pp.a.load')).toEqual(none);
-    expect(await bound(apart, 'PD', 'top.a.load')).toEqual(none);
-    const b = await boundsReport(await contextModel(apart, 'PD'), { measure: 'pp.a.load', sense: 'max', sourceText: apart });
-    expect(b.bounds[0]!.detail).toContain('`bind pp = top` in PD equates two parts, ports, items or structured attributes');
+    expect(await bound(body, 'PB', 'pp.load')).toEqual(none);
+    expect(await bound(body, 'PB', 'top.a.load')).toEqual(none);
+    const b = await boundsReport(await contextModel(body, 'PB'), { measure: 'pp.load', sense: 'max', sourceText: body });
+    expect(b.bounds[0]!.detail).toContain('`bind pp = top.a` in PB equates two parts, ports, items or structured attributes');
     expect(b.bounds[0]!.detail).toContain('That is a limit of this tool, not a defect in the model');
     // Spelled as a path through an end where top has no body of its own, the measure resolves to T0's own load
     // (no relation reads top's a's), and was bounded at T0's 1 "exactly", where pp's 50 makes it 50; top2's a is
@@ -1577,13 +1569,17 @@ describe('a value read where its inputs are changed is that context’s own, and
     const bt = `package BT { part def T0 { attribute load : ScalarValues::Real default = 1.0; } part def T1 { part a : T0; }
     part top : T1; part top2 : T1; part pp : T0 { attribute :>> load = 50.0; } bind pp = top.a;
     constraint aT { top.a.load >= 40.0 } constraint a2F { top2.a.load >= 40.0 } }`;
-    expect(await bound(bt, 'BT', 'top.a.load')).toEqual(fifty);
+    expect(await bound(bt, 'BT', 'top.a.load')).toEqual(none);
     expect(await bound(bt, 'BT', 'top2.a.load')).toEqual([[['min', 'optimum', null, 1], ['max', 'optimum', null, 1]], 0]);
     const bta = `package BTA { attribute def V { attribute x : ScalarValues::Real default = 1.0; } part def T1 { attribute pos : V; }
     part top : T1; attribute q : V { attribute :>> x = 50.0; } bind q = top.pos; constraint aT { top.pos.x >= 40.0 } }`;
     expect(await bound(bta, 'BTA', 'top.pos.x')).toEqual(none);
     // Read through — a part valued with another, a reference in a definition at its instance, a reference to a
     // reference, a binding of two structured attributes — each is bounded at the partner's 50 (they read 1).
+    const fifty = [
+      [['min', 'optimum', null, 50], ['max', 'optimum', null, 50]],
+      0,
+    ];
     expect(await bound(`package PV { ${T} part pp : T0 = top.a; constraint c { pp.load >= 0.0 } }`, 'PV', 'pp.load')).toEqual(fifty);
     const v8 = `package V8 { part def T0 { attribute load : ScalarValues::Real default = 1.0; }
     part def T1 { attribute L : ScalarValues::Real default = 1.0; part a : T0; bind a.load = L; }
@@ -1648,20 +1644,20 @@ describe('a value read where its inputs are changed is that context’s own, and
     part def T0 { attribute load : ScalarValues::Real default = 1.0; }
     part def T1 { attribute L : ScalarValues::Real default = 1.0; part a : T0; bind a.load = L; }
     part top : T1 { attribute :>> L = 50.0; }
-    part pp { part a : T0 { attribute :>> load default = 3.0; } }
-    bind pp = top;
-    constraint c { pp.a.load >= 40.0 } }`;
+    part pp : T0 { attribute :>> load default = 3.0; }
+    bind pp = top.a;
+    constraint c { pp.load >= 40.0 } }`;
     const m = await contextModel(text, 'PU');
-    const goal = obligationsOf(m).find((o) => o.role !== 'axiom' && o.expression === 'pp.a.load >= 40.0')!;
+    const goal = obligationsOf(m).find((o) => o.role !== 'axiom' && o.expression === 'pp.load >= 40.0')!;
     expect(goal.encodable).toMatchObject({ reason: 'unread-binding' });
     for (const engine of backendPresent ? (['literal', 'smt'] as const) : (['literal'] as const)) {
       for (const allowInconclusive of [false, true]) {
         const report = await verifyModel(m, { engine, sourceText: text, allowInconclusive });
-        const rows = report.results.filter((r) => r.expression === 'pp.a.load >= 40.0');
+        const rows = report.results.filter((r) => r.expression === 'pp.load >= 40.0');
         expect(rows.length, engine).toBeGreaterThan(0);
         for (const row of rows) {
           expect([row.code, report.exitCode], `${engine} ${allowInconclusive}`).toEqual(['verification/not-evaluable', 2]);
-          expect(row.detail, engine).toContain('(unread-binding): `bind pp = top` in PU equates two parts');
+          expect(row.detail, engine).toContain('(unread-binding): `bind pp = top.a` in PU equates two parts');
           expect(row.detail, engine).toContain('This is a limit of this tool, not a defect in the relation');
           expect(row.detail, engine).not.toContain('This is a defect in the relation');
         }
@@ -11753,9 +11749,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint aT { top.a.load >= 40.0 }
         constraint pF { pp.load <= 5.0 }
       }`, {
-      'PPB::pT': ['T/T/T/T', 'T'],
-      'PPB::aT': ['T/T/T/T', 'T'],
-      'PPB::pF': ['F/F/F/F', 'F'],
+      'PPB::pT': ['?/?/?/?', 'T'],
+      'PPB::aT': ['?/?/?/?', 'T'],
+      'PPB::pF': ['?/?/?/?', 'F'],
     }),
     // Reached as an inherited feature of an instance around it (s's w), the partner is THAT instance's: s's
     // w's top's a, whose L s's SL sets to 50 — not Sys's own w's (S5 review: Sys::cT in s read 1, F/F/F/F).
@@ -11802,9 +11798,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'PPR::rT': ['T/T/T/T', 'T'],
       'PPR::rF': ['F/F/F/F', 'F'],
       'PPR::RF::«ConstraintUsage»': ['T/-/-/-', 'T'],
-      // pp has numbers of its own, each that of top's a, and it is pp that the `satisfy` names.
-      'PPR::RF::«ConstraintUsage» in PPR::«Satisfy»': ['F/-/F/-', 'F'],
-      'PPR::RF::«ConstraintUsage» in PPR::pp': ['-/F/-/F', 'F'],
+      'PPR::RF::«ConstraintUsage» in PPR::«Satisfy»': ['F/-/-/-', 'F'],
+      'PPR::RF::«ConstraintUsage» in PPR::top::a': ['F/F/F/F', 'F'],
     }),
     // The same through a chain of references (`ref part r2 = r1`, `r1 = p1`: r2's load read r1's own default 1,
     // F/F/F/F), a `satisfy` by a reference (it filed no row of the satisfaction at all, and `sysml-check
@@ -11872,7 +11867,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'PPP::Other::zc': ['T/T/T/T', 'T'],
       'PPP::oc': ['T/T/T/T', 'T'],
       'PPP::ocF': ['F/F/F/F', 'F'],
-      'PPP::rT': ['T/T/T/T', 'T'],
+      'PPP::rT': ['?/?/?/?', 'T'],
     }),
     // The enclosing rule does not read a path through a reference, or through a part a usage redefines with a
     // value (RF's `ref part :>> r = p1`, RF2's `part :>> p = other`): the instance there is another one, which
@@ -12291,7 +12286,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k2 { q.p.x >= 40.0 }
       }`, {
       'SFH::k': ['T/X/T/X', null],
-      'SFH::k2': ['?/?/F/X', null],
+      'SFH::k2': ['F/X/F/X', null],
       'SFH::q::tie': ['F/-/F/-', 'F'],
     }),
     // Since decision 14 was amended (2026-10-22) no assertion replaces a `default`: x is P's 2 at q1's p too; both
@@ -13121,7 +13116,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'Q2N::W::sub::c': ['T/T/T/T', 'T'],
       'Q2N::W::sub::c in Q2N::w0::sub': ['T/T/T/T', 'T'],
-      'Q2N::W::sub::c in Q2N::w::sub': ['F/F/F/F', 'F'],
+      'Q2N::W::sub::c in Q2N::w::sub': ['?/?/?/?', 'F'],
     }),
     'ref-bound-r1': probe(`package R1 {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
@@ -13143,7 +13138,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'R2::W::sub::c': ['T/T/T/T', 'T'],
       'R2::W::sub::c in R2::w0::sub': ['T/T/T/T', 'T'],
-      'R2::W::sub::c in R2::w::sub': ['F/F/F/F', 'F'],
+      'R2::W::sub::c in R2::w::sub': ['?/?/?/?', 'F'],
     }),
     'ref-bound-r3': probe(`package R3 {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
@@ -13156,7 +13151,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'R3::S::c': ['T/T/T/T', 'T'],
       'R3::S::c in R3::W::sub': ['T/T/T/T', 'T'],
       'R3::S::c in R3::w0::sub': ['T/T/T/T', 'T'],
-      'R3::S::c in R3::w::sub': ['F/F/F/F', 'F'],
+      'R3::S::c in R3::w::sub': ['?/?/?/?', 'F'],
     }),
     'ref-bound-r4': probe(`package R4 {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
@@ -13168,7 +13163,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'R4::W::sub::c': ['T/T/T/T', 'T'],
       'R4::W::sub::c in R4::Top::w::sub': ['?/?/?/?', 'F'],
-      'R4::W::sub::c in R4::top::w::sub': ['F/F/F/?', 'F'],
+      'R4::W::sub::c in R4::top::w::sub': ['?/?/?/?', 'F'],
       'R4::W::sub::c in R4::w0::sub': ['T/T/T/T', 'T'],
     }),
     'ref-bound-r5': probe(`package R5 {
@@ -13182,7 +13177,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'R5::W::sub::c': ['T/T/T/T', 'T'],
       'R5::W::sub::c in R5::W2::sub': ['?/?/?/?', 'F'],
       'R5::W::sub::c in R5::w0::sub': ['T/T/T/T', 'T'],
-      'R5::W::sub::c in R5::w::sub': ['F/F/F/?', 'F'],
+      'R5::W::sub::c in R5::w::sub': ['?/?/?/?', 'F'],
     }),
     // A part-valued binding at an instance beside a group row read through a reference (reads-pass review): w2's
     // sub reads r as o2 while y carries K, so w2's row abstains and w's reads (r is x, load 1, y 5).
@@ -13197,9 +13192,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'J1::W::sub::c': ['T/T/T/T', 'T'],
       'J1::W::sub::c in J1::w::sub': ['T/T/T/T', 'T'],
-      'J1::W::sub::c in J1::w2::sub': ['T/T/T/T', 'T'],
+      'J1::W::sub::c in J1::w2::sub': ['?/?/?/?', 'T'],
       'J1::kw': ['T/T/T/T', 'T'],
-      'J1::kw2': ['T/T/T/T', 'T'],
+      'J1::kw2': ['?/?/?/?', 'T'],
     }),
     // X17 with a binding into the part the reference stands for (`bind s.k = K`, reads-pass review): q2's p reads
     // r as q2's s, whose x doubles its k of 50, so its row abstains whichever instance writes the binding.
@@ -13226,6 +13221,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top2 { q.p.w <= 10.0 }
       }`, {
       'A5::P::c': ['T/T/T/T', 'T'],
+      'A5::P::c in A5::Q::p': ['-/T/-/T', 'T'],
       'A5::P::c in A5::other': ['?/?/?/?', 'T'],
       'A5::P::c in A5::q::p': ['-/?/-/?', 'T'],
       'A5::P::c in A5::q::«PartUsage»': ['?/-/?/-', 'T'],
@@ -13866,7 +13862,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint kR { ${read} >= 5.0 }
       }`, at === undefined ? {
           [`${pkg}::${c}`]: ['?/?/?/?', 'T'],
-          ...(pkg === 'SA7C' || pkg === 'SA7A' ? { [`${pkg}::${c} in ${pkg}::w`]: ['?/?/?/?', 'F'] } : {}),
+          ...(pkg === 'SA7C' ? { [`${pkg}::${c} in ${pkg}::w`]: ['?/?/?/?', 'F'] } : {}),
           [`${pkg}::k`]: ['?/?/?/?', 'F'],
           [`${pkg}::kR`]: ['?/?/?/?', 'T'],
         } : {
@@ -20285,8 +20281,18 @@ assert constraint t0 { x - x == 0.0 }
    */
   // R1D's q1's p's `cd` and Sh7's top's b's a's `c` read the default under an enclosing assert that names it
   // (defaults2-pass), as the other rows of their probes do: they print the values they compared.
-  // The rows of a reference read through a binding of parts printed the compared path with no value, and are read now.
-  const WITNESS_UNPRINTED = new Map<string, readonly string[]>();
+  const WITNESS_UNPRINTED = new Map<string, readonly string[]>([
+    // The bound instance's row of a reference read through a part-valued binding (reads-pass review) abstains: the SMT
+    // engine prints the compared path with no value.
+    ['ref-bound-q2n | Q2N::W::sub::c in Q2N::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r1 | R1::W::sub::c in R1::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r2 | R2::W::sub::c in R2::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r3 | R3::S::c in R3::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r4 | R4::W::sub::c in R4::Top::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r4 | R4::W::sub::c in R4::top::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r5 | R5::W::sub::c in R5::W2::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r5 | R5::W::sub::c in R5::w::sub', ['smt: bindings', 'smt: record']],
+  ]);
   /**
    * I7's exceptions: an SMT `inconsistent-axioms` beside a T or F elsewhere, `probe | row` → reason.
    * Checked on every probe, not only those with `bind` or `default`: one of the reviewed entries (n4) is a

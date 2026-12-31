@@ -347,16 +347,16 @@ describe('`consistency` finds no design where there is none', () => {
 });
 
 describe('a flow between two values', () => {
-  // u begins at 1, and is 3 once the flow has carried: `low` holds before alone, `any` always, and `source` reads no flow.
+  // u begins at 1, and is 3 once the flow has carried: what is asked of it is open, `any` too, and `source` reads no flow.
   const FLOW = 'part def A { out attribute y : Real = 3.0; } part def B { in attribute u : Real default = 1.0; } part def S { part a : A; part b : B; flow from a.y to b.u; }';
   const LOW = 'requirement low { subject s : S; require constraint { s.b.u <= 2.0 } }';
   const REST = 'requirement any { subject s : S; require constraint { s.b.u >= 0.0 } } requirement source { subject s : S; require constraint { s.a.y >= 2.0 } }';
   const NAMED = '`flow from P::S::a::y to P::S::b::u` carries a value here';
 
-  it('keeps the word that is the same with it as an equality; another one is undecided and names the flow', async () => {
-    expect(await asked(`${FLOW} ${LOW} ${REST}`)).toEqual({ low: 'inconclusive', any: 'proved', source: 'proved' });
+  it('leaves open what is asked of the number it changes, and names the flow; the source keeps its word', async () => {
+    expect(await asked(`${FLOW} ${LOW} ${REST}`)).toEqual({ low: 'inconclusive', any: 'inconclusive', source: 'proved' });
     expect((await told(`${FLOW} ${LOW}`, 'low::«ConstraintUsage»')).detail).toContain(NAMED);
-    expect(await checked(`${FLOW} ${LOW} ${REST}`)).toMatchObject({ low: 'unknown', any: 'satisfied', source: 'satisfied' });
+    expect(await checked(`${FLOW} ${LOW} ${REST}`)).toMatchObject({ low: 'unknown', any: 'unknown', source: 'satisfied' });
     expect(validate(await load(`${FLOW} ${LOW}`)).filter((d) => d.ruleId === 'constraint-violation' && d.message.includes(NAMED))).toHaveLength(1);
   }, 60_000);
 
@@ -370,8 +370,8 @@ describe('a flow between two values', () => {
   it('one between two values that are stated and not the same takes no answer it has nothing to do with', async () => {
     // As an equality 3 = 1: no such T at all. The source of S, and what u is at least, are what they are.
     const odd = 'part def C { out attribute p : Real = 3.0; } part def D { in attribute q : Real = 1.0; } part def T { part c : C; part d : D; flow from c.p to d.q; } requirement odd { subject t : T; require constraint { t.d.q <= 2.0 } }';
-    expect(await asked(`${FLOW} ${odd} ${LOW} ${REST}`)).toEqual({ odd: 'inconclusive', low: 'inconclusive', any: 'proved', source: 'proved' });
-    expect((await consistencyReport(await load(`${FLOW} ${odd} ${REST}`), { withValues: true })).groups.map((g) => g.outcome).sort()).toEqual(['consistent', 'inconclusive']);
+    expect(await asked(`${FLOW} ${odd} ${LOW} ${REST}`)).toEqual({ odd: 'inconclusive', low: 'inconclusive', any: 'inconclusive', source: 'proved' });
+    expect((await consistencyReport(await load(`${FLOW} ${odd} ${REST}`), { withValues: true })).groups.map((g) => g.outcome).sort()).toEqual(['inconclusive', 'inconclusive']);
   }, 60_000);
 
   it('a set of requirements that holds only before it has carried', async () => {

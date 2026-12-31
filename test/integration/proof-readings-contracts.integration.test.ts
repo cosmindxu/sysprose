@@ -70,12 +70,15 @@ const claiming = (bodies: readonly string[]): ((body: string) => Promise<Record<
 /** What a requirement asks, it asks where every assumption of it holds: its own, and those it inherits (SysML v2 §7.21.2). */
 describe('an assumption a requirement inherits', () => {
   const H3 = 'part def H { attribute x : Real default = 3.0; } part def H7 :> H { attribute :>> x default = 7.0; }';
+  const ONE = 'part def H { attribute x : Real default = 3.0; }';
   const A = 'requirement def A { subject s : H; assume constraint { s.x > 5.0 } }';
   const both = (claim: string): string[] => [claim, claim];
   const INHERITED: [string, string, Record<string, string[]>][] = [
-    ['by a definition', `${H3} ${A} requirement def B :> A { require constraint { s.x > 4.0 } }`, { 'B: s.x > 4.0': both('vacuous') }],
-    ['by a usage', `${H3} ${A} requirement b : A { require constraint { s.x > 4.0 } }`, { 'b: s.x > 4.0': both('vacuous') }],
-    ['from further up', `${H3} ${A} requirement def Z :> A; requirement def B :> Z { require constraint { s.x > 4.0 } }`, { 'B: s.x > 4.0': both('vacuous') }],
+    ['by a definition', `${ONE} ${A} requirement def B :> A { require constraint { s.x > 4.0 } }`, { 'B: s.x > 4.0': both('vacuous') }],
+    ['by a usage', `${ONE} ${A} requirement b : A { require constraint { s.x > 4.0 } }`, { 'b: s.x > 4.0': both('vacuous') }],
+    ['from further up', `${ONE} ${A} requirement def Z :> A; requirement def B :> Z { require constraint { s.x > 4.0 } }`, { 'B: s.x > 4.0': both('vacuous') }],
+    // An H7 is an H, and meets it.
+    ['that is false at a default another type of the kind replaces', `${H3} ${A} requirement def B :> A { require constraint { s.x > 4.0 } }`, { 'B: s.x > 4.0': both('inconclusive') }],
     ['that holds', `${H3.replace('3.0', '6.0')} ${A} requirement def B :> A { require constraint { s.x > 6.5 } }`, { 'B: s.x > 6.5': both('refuted') }],
     ['that it redefines', `${H3} ${A.replace('constraint', 'constraint c')} requirement def B :> A { assume constraint :>> c { s.x > 1.0 } require constraint { s.x > 4.0 } }`, { 'B: s.x > 4.0': both('refuted') }],
     ['of another subject, that holds of its own', `${H3} ${A} requirement def B :> A { subject s : H7; require constraint { s.x > 8.0 } }`, { 'B: s.x > 8.0': both('refuted') }],

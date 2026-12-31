@@ -6915,6 +6915,8 @@ function ownSiblingRedefinitions(model: Model): Array<[ElementRecord, ElementRec
 
 /** Is the binding `b` of two parts read, the one as the other? */
 export const isReadAsOther = (model: Model, b: ElementId): boolean => !equatedParts(model).unread.some((u) => u.id === b);
+/** By each part that is read as another by a binding of the two, the path to that one and where it is written. */
+export const standsForOf = (model: Model): ReadonlyMap<ElementId, { path: string; from: ElementId }> => equatedParts(model).standsFor;
 
 function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS.get>> {
   const hit = EQUATED_PARTS.get(model);
@@ -7019,7 +7021,8 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       for (const h of [f, ...redefinedClosure(model, f)]) {
         if ((h !== f || !valuedBy) && h.attrs.value !== undefined) return false;
         if (h.attrs.requirementRole === 'subject') return false;
-        if (model.children(h.id).some((c) => isUsage(c.eClass) && !(notesAside && isNoted(c)))) return false;
+        // A default that is left open (./open-defaults) says no more of it than the type does.
+        if (model.children(h.id).some((c) => isUsage(c.eClass) && !(notesAside && isNoted(c)) && !(c.attrs.leftOpen === true && c.attrs.defaultValue === true))) return false;
       }
       return cleanTo(f, holder);
     };

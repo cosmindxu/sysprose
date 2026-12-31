@@ -103,7 +103,7 @@ describe('what a type says that nothing is of', () => {
   });
   it('and where there need not be one, that is not told', async () => {
     await holds(`${M} part u : Used [0..1];`, ['P::m', OPEN]);
-    await holds('attribute m : Real; part u [0..1] { assert constraint { m <= 5.0 } }', ['P::m', ['none', 'open']]);
+    await holds('attribute m : Real; part u [0..1] { assert constraint { m <= 5.0 } }', ['P::m', OPEN]);
   });
 });
 

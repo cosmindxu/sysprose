@@ -216,7 +216,7 @@ function sameForAll(model: Model, c: ElementRecord, name: string): string | unde
 }
 
 /** What the text connects to the ends of the usage `u`, and of those it redefines: the end, and the path from the part or package that has it. `why`: it does not say. */
-function joinedBy(model: Model, u: ElementRecord): { end: readonly ElementRecord[]; from: ElementRecord; names: string[] }[] | { why: string } {
+export function joinedBy(model: Model, u: ElementRecord): { end: readonly ElementRecord[]; from: ElementRecord; names: string[] }[] | { why: string } {
   const written = writtenModel(model);
   const usage = written.get(u.id);
   const out: { end: readonly ElementRecord[]; from: ElementRecord; names: string[] }[] = [];

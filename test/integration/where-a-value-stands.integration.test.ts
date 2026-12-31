@@ -36,9 +36,10 @@ describe.each(GIVEN)('with %s in the type', (_, value) => {
     it.each(WAYS)('`%s` is of that part, and of no other of its type', async (way) => {
       // Both parts: nothing is promised of c, and nothing joins it to a.
       expect(await answers(model(value, held, way, way, 'd.x', 'c.d.x'))).toEqual(['not-refined', 'top-event-open']);
-      // And of a it is so, whatever the other holds.
-      expect(await answers(model(value, held, way, '', 'd.x', 'a.x'))).toEqual(['refined', 'cut-sets {r0}']);
-      expect(await answers(model(value, held, way, way, 'x', 'a.d.x'))).toEqual(['refined', 'cut-sets {r0}']);
+      // And of a it is so, whatever the other holds. A flow to an x that has a value of its own gives it another at some time: when is not said.
+      const right = way === 'flow from d.x to x;' && value.startsWith(' =') ? ['inconclusive', 'inconclusive'] : ['refined', 'cut-sets {r0}'];
+      expect(await answers(model(value, held, way, '', 'd.x', 'a.x'))).toEqual(right);
+      expect(await answers(model(value, held, way, way, 'x', 'a.d.x'))).toEqual(right);
     });
   });
 });
