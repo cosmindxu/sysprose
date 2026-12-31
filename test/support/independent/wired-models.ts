@@ -11,6 +11,9 @@
  * is said of the b, whatever type that is written with. So each statement is a relation over the numbers of the b, and ./linear decides
  * what follows. What a definition says holds of each of it. A `default` stands where nothing else gives the value (7.13.4).
  *
+ * Some of it is said in a part that need not be there, `[0..1]` or `[0..*]`, or in one of two variants. Then there is a design with it and
+ * one without: what is said for certain has to be so in both, and what is said to be possible in one ({@link wiredModel}).
+ *
  * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool.
  */
 import { Draw } from './draw';
@@ -79,10 +82,37 @@ const WAYS: Record<string, (s: Site, n: number, l: Limit, byNumber: boolean) => 
 /** The ways that name the b by a value of its type or of the one that has it; written in a package they would name a part of it. */
 const PLACES = ['', 'part', 'part of a part', 'action', 'state', 'given to a definition', 'bound to a definition'] as const;
 
+/** A place that need not be there, round the text of what is said in it. */
+const PERHAPS: ((n: number, text: string) => string)[] = [
+  (n, text) => `part z${n} [0..1] { ${text} }`,
+  (n, text) => `part z${n} [0..*] { ${text} }`,
+  (n, text) => `part z${n} [0..1] { part zz${n} { ${text} } }`,
+  (n, text) => `variation part z${n} { variant part zz${n} { ${text} } variant part none${n}; }`,
+];
+
 interface Asked { name: string; of: 'S' | 'B'; read: string; op: Op; limit: number; by?: string }
 
+/** Words for what is possible: right where one design has it. Each other word is of every design. */
+const POSSIBLE = new Set(['refuted', 'consistent', 'feasible', 'not-refined', 'top-event-open', 'cut-sets', 'unbounded']);
+
+/** A model and what is right of it, over the designs with each of the statements that need not be made and those without. */
 export function wiredModel(seed: number): WiredModel {
+  const all = oneOf(seed, new Set());
+  const designs = [...Array(2 ** all.perhaps.length).keys()].map((k) => oneOf(seed, new Set(all.perhaps.filter((_, i) => (k >> i) % 2 === 1))));
+  const right = (a: Answer): boolean | undefined => {
+    const each = designs.map((m) => m.right(a)).filter((x) => x !== undefined);
+    if (each.length === 0) return undefined;
+    // An end is one of what there can be in all of them: it is reached in one, and passed in none.
+    if (a.command === 'bounds' && a.word !== 'unbounded' && a.word !== 'vacuous') return each.includes(true) && designs.every((m) => m.right({ ...a, word: 'within' }) !== false);
+    return POSSIBLE.has(a.word) ? each.includes(true) : each.every((x) => x);
+  };
+  return { ...all, settled: designs.some((m) => m.settled), right };
+}
+
+/** The model of `seed`, in the design that has those of its statements that need not be made which are in `made`. */
+function oneOf(seed: number, made: ReadonlySet<number>): WiredModel & { perhaps: number[] } {
   const d = new Draw(seed);
+  const perhaps: number[] = [];
   const K = d.of(['part', 'part', 'port']);
   const n9 = (): number => 1 + d.upTo(9);
   const limit = (): Limit => {
@@ -106,14 +136,25 @@ export function wiredModel(seed: number): WiredModel {
     const [way, place, l, byNumber] = [d.of(Object.keys(WAYS)), d.of(PLACES), limit(), d.chance(0.2)];
     const isGiven = place.endsWith('a definition');
     const w = WAYS[way]!(isGiven ? { K, b: `h${n}`, a: `f${n}`, e: `j${n}` } : site, n, l, byNumber);
+    // The same limit as what is denied; and as one by a number that whoever says it has, which is released as any other.
+    const [isDenied, byOwn] = [d.chance(0.15), d.chance(0.15)];
+    const other = (text: string): string => (isDenied ? text.replace(/assert constraint (x\d+) \{ (\S+) ([<>])= (\S+) \}/, (_, x, read, op, k) => `assert not constraint ${x} { ${read} ${op === '<' ? '>' : '<'} ${k} }`)
+      : byOwn ? text.replace(/assert constraint (x\d+) \{ i ([<>]=) (\S+) \}/, (_, x, op, k) => `attribute lim${n} : Real = ${k}; assert constraint ${x} { i ${op} lim${n} }`) : text);
+    const isByOwn = !isDenied && byOwn && [w.text, w.defs ?? ''].some((text) => other(text) !== text);
+    [w.text, w.defs] = [other(w.text), w.defs === undefined ? undefined : other(w.defs)];
+    const says = (b: string, a: string): Fact[] => w.says(b, a).map((f) => (isByOwn ? { ...f, given: 'around' as const } : f));
+    const perhapsIn = d.chance(0.25) ? d.of(PERHAPS) : undefined;
+    if (perhapsIn !== undefined) perhaps.push(n);
+    const isMade = perhapsIn === undefined || made.has(n);
     if (w.defs !== undefined) defs.push(w.defs);
     if (isGiven) defs.push(`part def Desk${n} { ref ${K} h${n} : B; ref ${K} f${n} : A; ref ${K} j${n} : Q; ${w.text} }`);
     const give = (ref: string, to: string): string => (place === 'given to a definition' ? `ref ${K} :>> ${ref} = ${to};` : `bind ${ref} = ${to};`);
-    texts[where].push(place === '' ? w.text : isGiven ? `part z${n} : Desk${n} { ${give(`h${n}`, site.b)} ${give(`f${n}`, site.a)} ${give(`j${n}`, site.e)} }`
+    const inIt = isGiven ? `part zg${n} : Desk${n} { ${give(`h${n}`, site.b)} ${give(`f${n}`, site.a)} ${give(`j${n}`, site.e)} }` : w.text;
+    texts[where].push(perhapsIn !== undefined ? perhapsIn(n, inIt) : place === '' ? w.text : isGiven ? `part z${n} : Desk${n} { ${give(`h${n}`, site.b)} ${give(`f${n}`, site.a)} ${give(`j${n}`, site.e)} }`
       : place === 'part of a part' ? `part z${n} { part zz${n} { ${w.text} } }` : `${place} z${n} { ${w.text} }`);
     const at = (s: string): [string, string] => (where === '' ? [site.b, site.a] : [target === 'b' ? `${s}.b` : 'lamp', `${s}.a`]);
-    if (where === 'S') ofS.push((s) => w.says(...at(s))); else around.push(...w.says(...at(where)));
-    const name = `${way}${byNumber ? ', a number' : ''}, in ${where === 'S' ? 'the type' : where === '' ? 'the package' : 'the part'}${place === '' ? '' : `, ${place}`}${target === 'lamp' ? ', of a part of the package' : ''}`;
+    if (isMade) { if (where === 'S') ofS.push((s) => says(...at(s))); else around.push(...says(...at(where))); }
+    const name = `${way}${byNumber ? ', a number' : ''}, in ${where === 'S' ? 'the type' : where === '' ? 'the package' : 'the part'}${place === '' ? '' : `, ${place}`}${target === 'lamp' ? ', of a part of the package' : ''}${isDenied ? ', denied' : isByOwn ? ', by a number of its own' : ''}${perhapsIn === undefined ? '' : ', that need not be there'}`;
     ways.push(name);
     for (const s of where === 'S' ? ['s1', 's2'] : [where === '' ? site.a.split('.')[0]! : where]) said.push({ way: name, of: at(s)[0].split('.')[0]!, names: [...w.names, `z${n}`] });
   }
@@ -193,9 +234,11 @@ export function wiredModel(seed: number): WiredModel {
       const all = [...stated, ...(a.asked ? asked.flatMap(askedOf) : [])];
       const [whole, joined] = [wholeOf(a.measure, all), joinedTo([a.measure], all)];
       if (a.word === 'vacuous') return !can(whole) ? true : can(all) ? false : undefined;
+      if (a.word === 'within' && !can(all)) return undefined;
       // Where the part cannot be, no end of a number of it is right; where only another one cannot be, it is not judged.
       const there = range(a.measure, joined);
       const end = a.sense === 'min' ? there?.low : there?.high;
+      if (a.word === 'within') return there === undefined || (end !== undefined && (a.sense === 'min' ? end.at >= a.value! : end.at <= a.value!));
       const isEnd = there !== undefined && (a.word === 'unbounded' ? end === undefined : end !== undefined && end.at === a.value);
       return can(whole) ? isEnd : false;
     }
@@ -239,5 +282,5 @@ export function wiredModel(seed: number): WiredModel {
       default: return undefined;
     }
   };
-  return { text, measures: ['s1.b.i', 's1.y', 's2.b.i', 'lamp.i', 's1.a.o'], ways, said, settled, right };
+  return { perhaps, text, measures: ['s1.b.i', 's1.y', 's2.b.i', 'lamp.i', 's1.a.o'], ways, said, settled, right };
 }
