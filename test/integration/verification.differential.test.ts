@@ -1550,9 +1550,8 @@ describe('a value read where its inputs are changed is that context’s own, and
       const r = await boundsReport(await contextModel(text, name), { measure, sense: 'both', sourceText: text });
       return [r.bounds.map((b) => [b.sense, b.outcome, b.code, b.value]), r.exitCode];
     };
-    // pp says something of its own (`load default = 3.0`), so `bind pp = top.a` is read through by no
-    // surface: the axioms state no equality for it, and the bound was pp's own 3 "exactly", where the model
-    // makes pp's load top's a's 50. Every row that may read what it carries abstains, the bound too.
+    // pp says something of its own (`load default = 3.0`), and the bound was that 3 "exactly" once, where the model
+    // makes pp's load top's a's 50. The default is open, and no bound is claimed.
     const body = `package PB { ${T} part pp : T0 { attribute :>> load default = 3.0; } bind pp = top.a; constraint c { pp.load >= 0.0 } constraint d { top.a.load >= 0.0 } }`;
     const none = [
       [['min', 'inconclusive', 'verification/not-evaluable', null], ['max', 'inconclusive', 'verification/not-evaluable', null]],
@@ -1560,8 +1559,13 @@ describe('a value read where its inputs are changed is that context’s own, and
     ];
     expect(await bound(body, 'PB', 'pp.load')).toEqual(none);
     expect(await bound(body, 'PB', 'top.a.load')).toEqual(none);
-    const b = await boundsReport(await contextModel(body, 'PB'), { measure: 'pp.load', sense: 'max', sourceText: body });
-    expect(b.bounds[0]!.detail).toContain('`bind pp = top.a` in PB equates two parts, ports, items or structured attributes');
+    // Where a part inside says it, `bind pp = top` is read through by no surface: the axioms state no equality for it, and
+    // every row that may read what it carries abstains, the bound too.
+    const apart = `package PD { ${T} part pp { part a : T0 { attribute :>> load default = 3.0; } } bind pp = top; constraint c { pp.a.load >= 0.0 } constraint d { top.a.load >= 0.0 } }`;
+    expect(await bound(apart, 'PD', 'pp.a.load')).toEqual(none);
+    expect(await bound(apart, 'PD', 'top.a.load')).toEqual(none);
+    const b = await boundsReport(await contextModel(apart, 'PD'), { measure: 'pp.a.load', sense: 'max', sourceText: apart });
+    expect(b.bounds[0]!.detail).toContain('`bind pp = top` in PD equates two parts, ports, items or structured attributes');
     expect(b.bounds[0]!.detail).toContain('That is a limit of this tool, not a defect in the model');
     // Spelled as a path through an end where top has no body of its own, the measure resolves to T0's own load
     // (no relation reads top's a's), and was bounded at T0's 1 "exactly", where pp's 50 makes it 50; top2's a is
@@ -1644,20 +1648,20 @@ describe('a value read where its inputs are changed is that context’s own, and
     part def T0 { attribute load : ScalarValues::Real default = 1.0; }
     part def T1 { attribute L : ScalarValues::Real default = 1.0; part a : T0; bind a.load = L; }
     part top : T1 { attribute :>> L = 50.0; }
-    part pp : T0 { attribute :>> load default = 3.0; }
-    bind pp = top.a;
-    constraint c { pp.load >= 40.0 } }`;
+    part pp { part a : T0 { attribute :>> load default = 3.0; } }
+    bind pp = top;
+    constraint c { pp.a.load >= 40.0 } }`;
     const m = await contextModel(text, 'PU');
-    const goal = obligationsOf(m).find((o) => o.role !== 'axiom' && o.expression === 'pp.load >= 40.0')!;
+    const goal = obligationsOf(m).find((o) => o.role !== 'axiom' && o.expression === 'pp.a.load >= 40.0')!;
     expect(goal.encodable).toMatchObject({ reason: 'unread-binding' });
     for (const engine of backendPresent ? (['literal', 'smt'] as const) : (['literal'] as const)) {
       for (const allowInconclusive of [false, true]) {
         const report = await verifyModel(m, { engine, sourceText: text, allowInconclusive });
-        const rows = report.results.filter((r) => r.expression === 'pp.load >= 40.0');
+        const rows = report.results.filter((r) => r.expression === 'pp.a.load >= 40.0');
         expect(rows.length, engine).toBeGreaterThan(0);
         for (const row of rows) {
           expect([row.code, report.exitCode], `${engine} ${allowInconclusive}`).toEqual(['verification/not-evaluable', 2]);
-          expect(row.detail, engine).toContain('(unread-binding): `bind pp = top.a` in PU equates two parts');
+          expect(row.detail, engine).toContain('(unread-binding): `bind pp = top` in PU equates two parts');
           expect(row.detail, engine).toContain('This is a limit of this tool, not a defect in the relation');
           expect(row.detail, engine).not.toContain('This is a defect in the relation');
         }
@@ -11736,9 +11740,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'PPW::W::pT in PPW::w': ['T/T/T/T', 'T'],
       'PPW::W::pF in PPW::w': ['F/F/F/F', 'F'],
     }),
-    // Where both parts say something (pp's own `default`, beside T1's binding on top's a), neither stands for
-    // the other, and a value either says may reach any feature: every surface abstains on every relation that
-    // reads a value. pp's load is the binding's 50 (its default gives way); top's a's is too.
+    // pp's own `default` gives way to the binding, so pp says nothing that stands, and is read as top's a, whose load is
+    // the 50 that T1's binding gives it. (Every surface abstained while a default was taken for something said.)
     'h5-ppbody': probe(`package PPB {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
         part def T1 { attribute L : ScalarValues::Real default = 1.0; part a : T0; bind a.load = L; }
@@ -11749,9 +11752,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint aT { top.a.load >= 40.0 }
         constraint pF { pp.load <= 5.0 }
       }`, {
-      'PPB::pT': ['?/?/?/?', 'T'],
-      'PPB::aT': ['?/?/?/?', 'T'],
-      'PPB::pF': ['?/?/?/?', 'F'],
+      'PPB::pT': ['T/T/T/T', 'T'],
+      'PPB::aT': ['T/T/T/T', 'T'],
+      'PPB::pF': ['F/F/F/F', 'F'],
     }),
     // Reached as an inherited feature of an instance around it (s's w), the partner is THAT instance's: s's
     // w's top's a, whose L s's SL sets to 50 — not Sys's own w's (S5 review: Sys::cT in s read 1, F/F/F/F).
@@ -13221,7 +13224,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top2 { q.p.w <= 10.0 }
       }`, {
       'A5::P::c': ['T/T/T/T', 'T'],
-      'A5::P::c in A5::Q::p': ['-/T/-/T', 'T'],
+      // The one Q there is has `other` for its p, so what Q asserts of its p is asked there, and of no p of Q's own.
       'A5::P::c in A5::other': ['?/?/?/?', 'T'],
       'A5::P::c in A5::q::p': ['-/?/-/?', 'T'],
       'A5::P::c in A5::q::«PartUsage»': ['?/-/?/-', 'T'],
@@ -15665,11 +15668,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint t50 { q.p.L == 50.0 }
         constraint u50 { p2.L == 50.0 }
       }`, {
+      // What q redefines is the p that Q2 binds: q reads the two as every Q2 does, and P's own is asked of q's p.
       'BS::P::cl': ['?/-/?/-', null],
-      'BS::Q2::«BindingConnectorAsUsage» in BS::q#bind': ['?/-/?/-', null],
+      'BS::P::cl in BS::q::«PartUsage»': ['?/-/?/-', null],
       'BS::Q2::«BindingConnectorAsUsage»#bind': ['?/-/?/-', null],
       'BS::Q2::cm': ['?/-/?/-', null],
-      'BS::Q2::cm in BS::q': ['?/-/?/-', null],
       'BS::Q2::M in BS::Q2#equations': ['F/-/F/-', 'F'],
       'BS::t50': ['?/?/?/X', null],
       'BS::u50': ['T/X/?/X', 'T'],
@@ -20284,14 +20287,8 @@ assert constraint t0 { x - x == 0.0 }
   const WITNESS_UNPRINTED = new Map<string, readonly string[]>([
     // The bound instance's row of a reference read through a part-valued binding (reads-pass review) abstains: the SMT
     // engine prints the compared path with no value.
-    ['ref-bound-q2n | Q2N::W::sub::c in Q2N::w::sub', ['smt: bindings', 'smt: record']],
+    // Where the part itself is what is bound (Q2N, R2 to R5), its number there is one that is worked out, and is not known.
     ['ref-bound-r1 | R1::W::sub::c in R1::w::sub', ['smt: bindings', 'smt: record']],
-    ['ref-bound-r2 | R2::W::sub::c in R2::w::sub', ['smt: bindings', 'smt: record']],
-    ['ref-bound-r3 | R3::S::c in R3::w::sub', ['smt: bindings', 'smt: record']],
-    ['ref-bound-r4 | R4::W::sub::c in R4::Top::w::sub', ['smt: bindings', 'smt: record']],
-    ['ref-bound-r4 | R4::W::sub::c in R4::top::w::sub', ['smt: bindings', 'smt: record']],
-    ['ref-bound-r5 | R5::W::sub::c in R5::W2::sub', ['smt: bindings', 'smt: record']],
-    ['ref-bound-r5 | R5::W::sub::c in R5::w::sub', ['smt: bindings', 'smt: record']],
   ]);
   /**
    * I7's exceptions: an SMT `inconsistent-axioms` beside a T or F elsewhere, `probe | row` → reason.

@@ -309,7 +309,7 @@ function subsetIn(model: Model, at: ElementId): { by: ElementRecord; place: Read
 function restsElsewise(model: Model, f: ElementRecord, at: ElementId, read: (name: string) => Reading | undefined): boolean {
   const subset = subsetIn(model, at);
   // The part may have one whose value is not read there, where the definition has a number.
-  const own = model.children(at).filter((g) => isUsage(g.eClass) && unreadHere(g) !== undefined);
+  const own = model.children(at).filter((g) => isUsage(g.eClass) && (unreadHere(g) !== undefined || g.attrs.leftOpen === true));
   if (subset.length === 0 && own.length === 0) return false;
   const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
   for (const id of new Set([...restsOn(model, f.id).on, ...(startsFrom(model, f.id) ?? [])])) {

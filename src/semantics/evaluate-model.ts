@@ -4769,6 +4769,11 @@ function equationSiteOf(model: Model, el: ElementRecord, name: string, pass: Sca
 
 /* ─────────────── Why a feature chain a body reads has no value ─────────────── */
 
+/** Why one of `names`, as `el` reads them, has no number told, where the reading leaves it open ({@link whyLeftOpen}). */
+export function leftOpenIn(model: Model, el: ElementRecord, names: readonly string[]): string | undefined {
+  return names.flatMap((n) => { const f = named(model, el, n)?.at(-1); return (f && whyLeftOpen(model, [f.id, ...redefinedClosure(model, f).map((g) => g.id)])) ?? []; })[0];
+}
+
 /**
  * The reason a body the scalar scope could not evaluate is unknown: when
  * every name it lacks is a dotted feature chain that ends at a feature
@@ -4791,7 +4796,7 @@ function unknownCause(
     const chosen = el.ownerId === null ? undefined : variantsGive(model, pass, el.ownerId, n);
     if (chosen !== undefined) return `\`${n}\` ${chosen}`;
   }
-  const open = lacking.flatMap((n) => { const f = named(model, el, n)?.at(-1); return (f && whyLeftOpen(model, [f.id, ...redefinedClosure(model, f).map((g) => g.id)])) ?? []; })[0];
+  const open = leftOpenIn(model, el, lacking);
   if (open !== undefined) return open;
   const known = chainCauses(model, el, names, scope, pass) ?? givenWayCauses(model, el, names, scope, pass);
   if (known !== undefined) return known;

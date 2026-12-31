@@ -60,6 +60,18 @@ describe('what nothing can make another stays', () => {
   ]);
 });
 
+describe('two parts that a binding makes one have one number', () => {
+  // k is 5 in s, and 2 is what the type has: what is said of s reads the 5, by whichever of the two names.
+  const right = ['check: satisfied r', 'check: violated r in s', 'smt: refuted r in s', 'literal: refuted r in s', 'consistency: consistent S', 'at values: inconsistent S', 'bounds s.b.k: optimum min 5', 'bounds s.b.k: optimum max 5', 'bounds asked s.b.k: vacuous min', 'bounds asked s.b.k: vacuous max'];
+  const ask = { bounds: ['P::s.b.k'] };
+  each([
+    ['given by the reference', wired('ref part r : B; bind r = b; bind r.k = a.o;'), right, ask],
+    ['the other way round', wired('ref part r : B; bind b = r; bind r.k = a.o;'), right, ask],
+    ['given by another part', wired('part c : B; bind c = b; bind c.k = a.o;'), right, ask],
+    ['given by the part that is asked', wired('ref part r : B; bind r = b; bind b.k = a.o;'), right, ask],
+  ]);
+});
+
 describe('what a definition asserts is no fact where the usage of it need not be there', () => {
   const PORTS = 'part def A { attribute o : Real; } part def B { attribute k : Real; } interface def Equal { end part x : A; end part y : B; assert constraint { x.o == y.k } } interface def Near { end part x : A; end part y : B; attribute gap : Real = y.k - x.o; assert constraint { gap <= 1.0 } }';
   const linked = (wiring: string, right: string): string => `${PORTS} part def S { part a : A; part b : B; ${wiring} } part s : S { part :>> a { attribute :>> o = 5.0; } } requirement r { subject s : S; require constraint { s.b.k ${right} } } satisfy r by s;`;

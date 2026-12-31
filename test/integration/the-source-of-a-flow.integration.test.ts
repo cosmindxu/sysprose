@@ -60,11 +60,11 @@ describe('what a flow is to is open, unless it is one number before and after', 
   const y = { bounds: ['P::s.b.y'], solve: true };
   each([
     // y is 2 first and 5 once the flow has carried: a default at the source is its value, and nothing goes back into it.
-    ['the source by its default, the target by a number of the part', `${TYPES(' default = 5.0', '')} part s : S { part :>> b { attribute :>> y = 2.0; } } ${asked('s.b.y <= 3.0')}`, [], y],
+    ['the source by its default, the target by a number of the part', `${TYPES(' default = 5.0', '')} part s : S { part :>> b { attribute :>> y = 2.0; } } ${asked('s.b.y <= 3.0')}`, ['consistency: consistent S'], y],
     ['the source keeps its default for what is worked out from it', `${TYPES(' default = 5.0', ' = 2.0')} part s : S; ${asked('s.a.twice >= 9.0')}`,
       ['check: satisfied r', 'smt: proved r', 'literal: holds-at-values r', 'consistency: consistent S']],
     // It is 5 in every S but this one.
-    ['one part has another number there', `${TYPES(' = 5.0', ' = 5.0')} part s : S { part :>> b { attribute :>> y = 2.0; } } ${asked('s.b.y >= 4.0')}`, ['check: satisfied r'], y],
+    ['one part has another number there', `${TYPES(' = 5.0', ' = 5.0')} part s : S { part :>> b { attribute :>> y = 2.0; } } ${asked('s.b.y >= 4.0')}`, ['check: satisfied r', 'consistency: consistent S'], y],
   ]);
   const chain = (first: string, second: string, third: string): string => `part def A { out attribute x : Real = ${first}; } part def B { inout attribute y : Real default = ${second}; } part def C { in attribute z : Real default = ${third}; }
     part def S { part a : A; part b : B; part c : C; flow a.x to b.y; flow b.y to c.z; } part s : S; ${asked('s.c.z <= 5.0')}`;

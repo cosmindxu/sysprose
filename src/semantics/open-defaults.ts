@@ -13,13 +13,13 @@ import { isUsage, unquoteName, type ElementId, type ElementRecord, type Model } 
 import { noted } from './calculation-calls';
 import { firstNamed, isPackage, namesOf, statedBy } from './connected-ends';
 import { isBindingEdge } from './connectors';
-import { standsForOf } from './defining-equation';
+import { boundSourceIn, sharedDefinitions, standsForOf } from './defining-equation';
 import { partsOf, tokensOf, WORDS } from './expression-tokens';
 import { joinedBy } from './family-assertions';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { saidOnlyThere, saidOnlyUpTo, standsInWhatNeedNotBe } from './need-not-be';
 import { named } from './one-thing';
-import { readingFrom } from './path-values';
+import { readingFrom, unreadHere } from './path-values';
 import { isWhole, ownAt, pairsOf } from './said-beside';
 import { leftOpen, moreSpecial, numberOf } from './value-flows';
 
@@ -125,9 +125,10 @@ function byOtherNames(model: Model, thingOf: (q: ElementRecord) => ElementRecord
     });
     if (x === undefined || y === undefined) return [];
     const [one, other] = [byThing(model, thingOf, x), byThing(model, thingOf, y)];
-    if (one === x && other === y) return [];
-    const read = one === x ? 0 : other === y ? 1 : -1;
-    const [a, c] = [wayTo(model, one).at(-1)!, wayTo(model, other).at(-1)!];
+    const [a, c, p, q] = [one, other, x, y].map((at) => wayTo(model, at).at(-1)!) as [ElementRecord, ElementRecord, ElementRecord, ElementRecord];
+    // One that names both by the names they are read at is read; so is the one by which the two are one.
+    if ((a.id === p.id && c.id === q.id) || (a.id === q.id && c.id === p.id)) return [];
+    const read = a.id === p.id ? 0 : c.id === q.id ? 1 : -1;
     const pairs = isWhole(a) && isWhole(c) ? pairsOf(model, { from: one.from, path: [...one.path], is: a }, { from: other.from, path: [...other.path], is: c }).map((two) => two.map(([from, ...path]) => ({ from: from!, path }))) : [[one, other]];
     return pairs.map((places) => ({ by: b.id, places, read: places[read], why: `a binding by another name says that \`${spelledAs(model, places[0]!)}\` and \`${spelledAs(model, places[1]!)}\` are one` }));
   })));
@@ -152,6 +153,14 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
     for (const id of [e.source?.[0], e.target?.[0]]) if (id !== undefined && model.has(id)) says([gives, equals, limits], effectiveNameOf(model, model.require(id)), e.id);
   }
   for (const s of all) for (const { from, path } of s.places) says([gives, equals, limits], path.at(-1) ?? effectiveNameOf(told, told.require(from)), s.by);
+  /** Does a binding that is read give what stands at `place` a number that is stated? The default has given way to that. */
+  const isGivenOne = (place: string): boolean => {
+    const source = boundSourceIn(model, place);
+    if (source === undefined || 'abstain' in source) return false;
+    const f = sharedDefinitions(model).denote(source.root).get(source.via.source)?.feature;
+    const by = f && statedBy(model, f);
+    return by !== undefined && by.attrs.defaultValue !== true;
+  };
   const unread = new Map<ElementId, string[]>();
   const reading = readingFrom(model, (m) => {
     const below = moreSpecial(m);
@@ -170,7 +179,8 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
       if (f === undefined || p === s.read) return [];
       return [f, ...below(f.id).filter(isGiven)].flatMap((n) => {
         const own = statedBy(m, n);
-        if (own === undefined || own.attrs.defaultValue !== true) return [];
+        // One that is set aside already says why, and is known by its text (`unreadHere`).
+        if (own === undefined || own.attrs.defaultValue !== true || unreadHere(own) !== undefined || isGivenOne(model.has(n.id) ? effectiveQualifiedName(model, n.id) : [effectiveQualifiedName(model, p.from), ...p.path].join('::'))) return [];
         const stays = s.alone !== true && s.places.every((o) => o === p || isAs(o, numberOf(own), s));
         return stays ? [] : [{ n, own: own.attrs.value, why: s.why }];
       });

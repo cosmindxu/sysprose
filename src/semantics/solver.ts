@@ -98,6 +98,7 @@ import {
   type ConstraintCheck,
   checkedRead,
   twoValuesIn,
+  leftOpenIn,
 } from './evaluate-model';
 import {
   carriedEnd,
@@ -7948,12 +7949,15 @@ function* numericRowsSteps(
   // value (equatedPartsRefusal): no row that may read one is judged, as the
   // validation surface judges none. A row already unknown keeps its sentence, unless that sentence only
   // says a name it reads has no value in scope: a partner of an unread valued part has none because the
-  // binding carries one this tool does not read, which is the cause the other surfaces name.
+  // binding carries one this tool does not read, which is the cause the other surfaces name. So it is where the
+  // reading leaves a name open ({@link leftOpenIn}), and else that is said.
   for (const r of out) {
     yield;
-    const unresolved =
-      r.result === 'unknown' && r.cause === undefined && r.context === undefined && isUnresolvedSentence(r.reason ?? '');
+    const bare = r.result === 'unknown' && r.cause === undefined && r.context === undefined;
+    const open = bare && model.has(r.id) ? leftOpenIn(model, model.require(r.id), relationNamesOf(r.raw)) : undefined;
+    const unresolved = bare && (open !== undefined || isUnresolvedSentence(r.reason ?? ''));
     if (r.conflict !== undefined || (r.result === 'unknown' && !unresolved)) continue;
+    if (open !== undefined) r.reason = open;
     const equated = equatedPartsRefusal(model, r.context?.baseId ?? r.id, r.raw, r.context);
     if (equated === undefined) continue;
     // Only where the validation surface names the binding itself: a typo, or a feature declared without a

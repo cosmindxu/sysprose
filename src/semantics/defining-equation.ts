@@ -4659,9 +4659,11 @@ export class DefiningEquations {
     const own = bindingEnds(this.model).readings.get(contextId);
     const members = indexOf(this.model).members.get(contextId);
     const out = new Set<string>();
+    const denoted = own === undefined ? undefined : this.denote(contextId);
     for (const n of names) {
-      const at = own?.get(n);
-      for (const path of (at && members?.get(at.component)) ?? []) if (!names.includes(path)) out.add(path);
+      // By a name that goes on in what a binding of two parts makes the same, `s.b.k` over `bind r = b; bind r.k = a.o;`, it is the k of r that is joined.
+      const is = own?.has(n) === false ? denoted?.get(n)?.feature.id : undefined;
+      for (const at of is === undefined ? [own?.get(n)] : [...own!.values()].filter((r) => r.feature === is)) for (const path of (at && members?.get(at.component)) ?? []) if (!names.includes(path)) out.add(path);
     }
     return [...out];
   }

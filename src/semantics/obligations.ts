@@ -131,6 +131,7 @@ import {
   type ReadClause,
   pathBelow,
   isStructuredByType,
+  standsForOf,
 } from './defining-equation';
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { isConstraint } from './constraint-generals';
@@ -1162,9 +1163,12 @@ function rowsByNames(model: Model, opts: ObligationOptions, rows: readonly Oblig
   if (said === undefined) return [];
   const numbersOf = (r: Obligation): string[] => [...new Set(r.vars.map((v) => v.symbol ?? v.qualifiedName))].sort();
   const bound = new Set(rows.flatMap((r) => (r.role === 'axiom' && r.source === 'bind' && r.encodable === true ? [numbersOf(r).join('\n')] : [])));
+  const joinsWhatIsReadAsOther = (b: ElementRecord | undefined): boolean => [b?.source?.[0], b?.target?.[0]].some((end) => end !== undefined && standsForOf(model).has(end));
   return obligationsOf(said, { ...opts, ofNames: rows }, true).flatMap((r) => {
-    const why = said.get(r.instance?.baseId ?? r.element.id)?.attrs.why;
+    const { eClass, attrs: { why, saidBy } = {} } = said.get(r.instance?.baseId ?? r.element.id) ?? {};
     if (r.role !== 'axiom' || typeof why !== 'string') return [];
+    // Of two parts of which the one is read as the other, now that a default of it is open, there is nothing left to say.
+    if (eClass === 'BindingConnectorAsUsage' && typeof saidBy === 'string' && joinsWhatIsReadAsOther(model.get(saidBy))) return [];
     const numbers = r.source === 'bind' ? numbersOf(r) : [];
     if (numbers.length === 1 || (numbers.length > 1 && bound.has(numbers.join('\n')))) return [];
     const encodable = { reason: 'unread-definition' as const, detail: why };
