@@ -25,6 +25,7 @@ const SITE = 'https://cosmindxu.github.io/sysprose';
 
 /** The documents worth publishing, in the order a newcomer should meet them. */
 const ORDER = [
+  'CHANGES.md',
   'CONFORMANCE.md',
   'USER-GUIDE.md',
   'CLI-REFERENCE.md',

@@ -2944,6 +2944,7 @@ No item here is a known wrong answer.
       could be. This is most of what `consistency` lost.
 - [ ] **More than 2 % of the right answers of `verify`, `check`, `consistency` and Solve were lost** in this release (docs/METRICS.md). To
       come under 2 % again. Solve does not read `new T(...)`, a part given as one with a body, and a redefinition below a variant.
+- [ ] **Loading and editing are slower than on 29 December** (docs/METRICS.md, metric 5): 1,218 ms and 174 ms, where it was 835 ms and 78 ms.
 - [ ] **`consistency` takes longer on models with many parts**: 180 parts 22 s (3 s before), another model 37 s (9 s before).
 - [ ] **A design that is right with every variant** is undecided in `verify`, where each variant binds the number.
 - [ ] **`part v :> vehicles`** with `vehicles [0..*]` in a package is undecided; the version of 29 December decided it.

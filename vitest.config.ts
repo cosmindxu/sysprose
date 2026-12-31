@@ -25,6 +25,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./test/setup.ts'],
+    // The runners of GitHub take several times as long as a desktop; a test that hangs still ends.
+    testTimeout: 60_000,
     // A file that drives z3 holds up to 4 GB, so the number run at once is bounded on a machine with many cores.
     minWorkers: 1,
     maxWorkers: Math.max(1, Math.min(12, availableParallelism() - 1)),

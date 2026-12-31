@@ -171,12 +171,16 @@ The full list is in [TODO.md](../TODO.md).
   Where one of the two is a requirement, `consistency` finds the contradiction.
 - Solve says "not feasible" where only a part that need not be there (`[0..1]`) contradicts itself.
 - `verify` can say "proved" by a `bind` between two parts of a package that is written in a `part def` nothing is of.
+- `check` can call a limit "satisfied" for a type at its default, where a binding of that type gives the feature a number that is not known.
+  A part that has the number is judged by it.
 - A run of an action reads the condition of `if g != 1 { attribute g := 1; … }` with the `g` declared in its own block, not with the outer one.
 - A model that states two numbers of one thing by two references gets one of them as the value, where a reference is given with a cast
   and a body (`ref port r : Socket = lamp.in1 as Socket { … }`). Without the cast it is undecided.
 
 **The ones you are most likely to meet:**
 
+- Loading and editing are slower: a model of about 3,900 elements loads in 1.2 s in place of 0.8 s, and the longest pause after an edit is
+  0.17 s in place of 0.08 s.
 - `consistency` can take much longer on a model with many parts: 22 s in place of 3 s with 180 parts, 37 s in place of 9 s with another.
 - What the narrower type of a reference or of a connection's end asserts is named, and not read. What rests on it is undecided.
 - `forAll` and `sum` over several parts without values (`part w : W[3]`) are not read by `consistency`.
