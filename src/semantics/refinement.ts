@@ -1300,8 +1300,8 @@ async function askGroup(model: Model, run: RunWith, { system, components, gamma,
 }
 
 /**
- * Why it is not told that there is such a system as a counterexample needs: what is said of it and has no row ({@link unreadOf},
- * {@link FactIndex.knows}). One that has a row and is not read holds a counterexample back where it says something of what that rests on
+ * Why it is not told that there is such a system as a counterexample needs: what is said of it and is no fact of it here ({@link unreadOf},
+ * {@link FactIndex.isSaidOf}). One that is a fact and is not read holds a counterexample back where it says something of what that rests on
  * ({@link askWith}), and never where it is only nearby.
  */
 const UNTOLD = new WeakMap<FactIndex, Map<string, string>>();
@@ -1310,14 +1310,17 @@ function untold(model: Model, facts: FactIndex, at: string): string | undefined 
   if (of === undefined) UNTOLD.set(facts, (of = new Map()));
   let said = of.get(at);
   if (said === undefined) {
-    // Asked first of the rows there are: {@link unreadOf} reads the whole model again for each system.
     const id = placeNamed(model, at)?.feature.id ?? model.resolveQualifiedName(at)?.id;
     const unsaid = id === undefined ? null : unsaidOf(model, facts.worklist, [id]);
     // What it says of a value that no row and no equality reads is nothing a counterexample rests on: a name, a note.
     const nearby = new Set(unsaid?.filter((u) => !facts.isRead(u.of)).map((u) => u.statement.id));
-    const isMore = unsaid === null || unsaid.some((u) => !facts.knows(u.statement.id) && !nearby.has(u.statement.id));
-    const unread = isMore ? unreadOf(model, { name: at }, { freeAll: true }).unread.filter((r) => !facts.knows(r.id) && !nearby.has(r.id)) : [];
-    said = unread.length > 0 ? unreadSentence(at, unread) : '';
+    const isFar = (x: ElementId): boolean => nearby.has(x) || facts.isSaidOf(at, x);
+    const open = unsaid?.filter((u) => !isFar(u.statement.id));
+    // Asked first of the rows there are: {@link unreadOf} reads the whole model again for each system. Who finds nothing there finds nothing here.
+    const { unread, why } = open?.length === 0 ? { unread: [], why: undefined } : unreadOf(model, { name: at }, { freeAll: true });
+    const named = unread.filter((r) => !isFar(r.id));
+    const [first] = open ?? [];
+    said = named.length > 0 ? unreadSentence(at, named) : (why ?? (first === undefined ? '' : `whether there can be such a \`${at}\` is not known: ${first.why}`));
     of.set(at, said);
   }
   return said === '' ? undefined : `a counterexample was found, and ${said}`;
@@ -2447,7 +2450,10 @@ function movedTo(model: Model, g: EncodedGamma, to: (v: ContractVariable) => str
 function saidOfOwn(model: Model, gamma: readonly EncodedGamma[], kinds: ReadonlySet<ElementId>): EncodedGamma[] {
   const readings = new Map<ElementId, (name: string) => string>();
   return gamma.map((g) => {
-    const by = model.has(g.row.row.baseId) ? model.ancestors(g.row.row.baseId).find((a) => isDefinition(a.eClass) || isUsage(a.eClass)) : undefined;
+    // Its names are read where both its ends are ({@link bindingHolder}): `bind x = c.x;` in the body of a is said in what has a and c.
+    const edge = model.get(g.row.row.baseId);
+    const holder = edge === undefined ? undefined : bindingHolder(model, edge)?.holder;
+    const by = holder === undefined ? undefined : [holder, ...model.ancestors(holder.id)].find((a) => isDefinition(a.eClass) || isUsage(a.eClass));
     if (by === undefined || kinds.has(by.id)) return g;
     if (!readings.has(by.id)) readings.set(by.id, inSystem(model, by, effectiveQualifiedName(model, by.id)));
     // A number has no part to its name yet: read for an instance it is of that one, and the writer's own has it by where the row is read ({@link apartByPart}).
@@ -3544,7 +3550,7 @@ function prepare(model: Model, connectionsAsEqualities: boolean, back?: Back): P
     rows,
     gamma,
     worklist,
-    facts: new FactIndex(model, worklist, gamma.encoded.map((g) => g.row.row.baseId), [...gamma.refused, ...gamma.notEncoded].map((r) => r.id), gamma.encoded.flatMap((g) => g.row.row.vars.map((v) => v.featureId))),
+    facts: new FactIndex(model, worklist, gamma.encoded.map((g) => g.row.row.baseId), gamma.encoded.flatMap((g) => g.row.row.vars.map((v) => v.featureId))),
     byType: usagesByType(model),
   };
 }

@@ -24,6 +24,7 @@ import { defaultGivesWay, isStructuredByType, sharedDefinitions } from './defini
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
 import { rowElement, unreadRowRefusal, type Obligation } from './obligations';
+import { AGAIN } from './one-thing';
 import { otherNameOf } from './other-name';
 import { featureNamed, STEP_KINDS, writtenModel } from './path-values';
 import { isType, stepIn } from './promises';
@@ -112,6 +113,8 @@ const keyOf = (f: Fact): string => [f.row.element.id, f.place, f.of ?? '', ...f.
 
 /** The element a row's id begins with: `x@P::s1` and `x#2` are of x. */
 const baseOf = (id: ElementId): ElementId => id.replace(/[#@].*$/, '') as ElementId;
+/** And the one of the text that one of the reading stands for ({@link AGAIN}). */
+const asWritten = (id: ElementId): ElementId => baseOf(id.slice(id.lastIndexOf(AGAIN) + (id.includes(AGAIN) ? AGAIN.length : 1)));
 
 export class FactIndex {
   private readonly asserts = new Map<ElementId, Obligation[]>();
@@ -121,8 +124,8 @@ export class FactIndex {
   /** What `assert s1.c.ok;` asserts, by what that stands in: a constraint of another, which has its rows where it is written. */
   private readonly naming = new Map<ElementId, { el: ElementRecord; path: string[] }[]>();
   private readonly looseNaming: { el: ElementRecord; path: string[] }[] = [];
-  /** Each statement that has a row here, read or not, by the element's id. */
-  private readonly known = new Set<ElementId>();
+  /** The bindings and the flows that are equalities. */
+  private readonly joins: ReadonlySet<ElementId>;
   /** The rows of each constraint, asserted or not. */
   private readonly bodies = new Map<ElementId, Obligation[]>();
   private readonly roots = new Map<string, ElementRecord>();
@@ -138,14 +141,13 @@ export class FactIndex {
   constructor(
     private readonly model: Model,
     readonly worklist: readonly Obligation[],
-    /** The bindings and the flows that are equalities, and those that are none for a reason of their own. */
+    /** The bindings and the flows that are equalities. */
     joins: readonly ElementId[],
-    refused: readonly ElementId[] = [],
     /** What the equalities read. */
     private readonly joined: readonly ElementId[] = [],
   ) {
     this.joining = new Set(joins.flatMap((id) => model.get(id)?.ownerId ?? []));
-    for (const id of [...joins, ...refused, ...worklist.flatMap((o) => (o.role === 'axiom' ? [o.element.id] : []))]) this.known.add(baseOf(id));
+    this.joins = new Set(joins.map(baseOf));
     const put = (map: Map<ElementId, Obligation[]>, id: ElementId, o: Obligation): void => void map.set(id, [...(map.get(id) ?? []), o]);
     const naming = new Set<ElementId>();
     for (const el of model.ofKind('ConstraintUsage')) {
@@ -154,7 +156,6 @@ export class FactIndex {
       const names = path === undefined ? [] : refSegments(path);
       if (names.length < 2) continue;
       naming.add(el.id);
-      this.known.add(el.id);
       const owner = this.ownerOf(el);
       if (owner === undefined || isPackage(owner)) this.looseNaming.push({ el, path: names });
       else this.naming.set(owner.id, [...(this.naming.get(owner.id) ?? []), { el, path: names }]);
@@ -461,15 +462,44 @@ export class FactIndex {
     return { ...fact, refusal, ...(said === undefined || o.readsAnything === true || (!isTold && (o.unreadDeps ?? []).some((id) => !isAmong(id))) ? { names: said ?? [] } : { about: said }) };
   }
 
-  /** Has the statement `id` a row here? Then it is a fact of each system it is about, read or not, and of no other. */
-  knows(id: ElementId): boolean {
-    if (this.known.has(baseOf(id))) return true;
+  /** Is the statement `id` a fact of the system `at`, read or not? One that has a row somewhere is not therefore said of this one. */
+  isSaidOf(at: string, id: ElementId): boolean {
+    let own = this.saidOf.get(at);
+    if (own === undefined) {
+      // With what a binding in the package makes one of its values: `bind s.t = cc.y;` says of s what is said of cc.
+      const names = [`${at}::?`];
+      let read = this.stated([]);
+      for (let k = 0; k < names.length; ) {
+        k = names.length;
+        read = this.stated(names.map((name) => ({ name, featureId: '' as ElementId })));
+        for (const ends of this.looseJoins()) if (ends.some((n) => read.roots.has(this.rootOf(n)?.at ?? ''))) names.push(...ends.filter((n) => !names.includes(n)));
+      }
+      const { facts, parts } = read;
+      // A binding or a flow is an equality of each part that has what it stands in.
+      const holders = new Set(parts.flatMap((p) => this.kindsOf(p.part)).filter((g) => this.joining.has(g.id)));
+      const joins = [...holders].flatMap((g) => this.model.descendants(g.id)).filter((e) => this.joins.has(e.id));
+      own = new Set([...facts.flatMap(({ row }) => [row.element.id, row.instance?.baseId ?? row.element.id, row.instance?.featureId ?? row.element.id]), ...joins.map((e) => e.id)].map(asWritten));
+      this.saidOf.set(at, own);
+    }
+    const written = asWritten(id);
+    if (own.has(written)) return true;
     // What an end is said to be is what its connection states over its ends, which is a fact of the thing the connection is in.
-    const above = this.model.has(baseOf(id)) ? this.model.ancestors(baseOf(id)) : [];
-    const at = above.findIndex((e) => typeof e.attrs.endUnread === 'string');
-    const holder = at < 0 ? undefined : above[at + 2];
+    const above = this.model.has(written) ? this.model.ancestors(written) : [];
+    const end = above.findIndex((e) => typeof e.attrs.endUnread === 'string');
+    const holder = end < 0 ? undefined : above[end + 2];
     return holder !== undefined && !isPackage(holder);
   }
+  private readonly saidOf = new Map<string, ReadonlySet<ElementId>>();
+
+  /** The two ends, by their names, of each binding and each flow of a package. */
+  private looseJoins(): readonly string[][] {
+    return (this.loosely ??= [...this.joins].flatMap((id) => {
+      const el = this.model.get(id);
+      const ends = [el?.source?.[0], el?.target?.[0]].filter((x) => x !== undefined && this.model.has(x)).map((x) => effectiveQualifiedName(this.model, x!));
+      return el !== undefined && isPackage(this.model.get(el.ownerId ?? '')) && ends.length === 2 ? [ends] : [];
+    }));
+  }
+  private loosely?: readonly string[][];
 
   /** Is one of the features `of`, by any of its names, read by a row or an equality there is? Of what is not known to be about any, it may. */
   isRead(of: readonly ElementId[]): boolean {

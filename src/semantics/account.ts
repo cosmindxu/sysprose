@@ -31,7 +31,7 @@ import type { Apart } from './asked-back';
 import { hasNoBody, idleValues, isInMetadata } from './limits-nothing';
 import type { Obligation } from './obligations';
 import { AGAIN, referencesFollowed } from './one-thing';
-import { writtenContext, writtenModel } from './path-values';
+import { STEP_KINDS, writtenContext, writtenModel } from './path-values';
 
 /* ───────────────────────────── the statements ───────────────────────────── */
 
@@ -341,8 +341,11 @@ class Things {
       const has = new Set(t.is.map((x) => x.id));
       const way: ElementId[] = [];
       for (let x: ElementRecord | undefined = h; x !== undefined; x = x.ownerId === null ? undefined : this.model.get(x.ownerId)) {
-        if (has.has(x.id)) return this.go({ at: t, via: [] }, way);
-        way.unshift(this.lineOf(x.id));
+        if (!has.has(x.id)) { way.unshift(this.lineOf(x.id)); continue; }
+        // What is said in one that is another, by its type or in its body, is said of that other one, where that has it. A subject is asked
+        // for by the names it has in the requirement, whatever satisfies that.
+        const there = t.is.some((x) => x.attrs.requirementRole === 'subject') ? { at: t, via: [] } : this.follow({ at: t, via: [] });
+        return (there.at === t ? undefined : this.go(there, way)) ?? this.go({ at: t, via: [] }, way);
       }
     }
     // From the outermost thing in, through each reference on the way.
@@ -627,7 +630,9 @@ class Things {
         if (isRelation(e)) { if (isAsserted(e)) all.push({ id: e.id, ends: this.saidBy(its, its.is.filter((g) => bodyOf(g) !== undefined || g.id === e.id), new Set(its.is.map((g) => g.id))), same: false }); continue; }
         if (e.eClass === 'CalculationUsage') { all.push({ id: e.id, ends: [{ at: its, via: [] }, ...this.saidBy(its, its.is, new Set(its.is.map((g) => g.id)))], same: false, of: this.partsOf(its) }); continue; }
         if (isValue(e) && !this.follow({ at: its, via: [] }).via.includes(e.id)) all.push({ id: e.id, ends: [{ at: its, via: [] }, ...(typeof e.attrs.value === 'string' ? this.read(e.attrs.value, e, its, new Set([e.id])) : [])], same: typeof e.attrs.value === 'string', value: e });
-        if (isLink(e)) this.factsIn(its.is, its, all, 0);
+        if (isLink(e) || this.follow({ at: its, via: [] }).at !== its) { this.factsIn(its.is, its, all, 0); continue; }
+        // And what one part says of another, by a reference to that or by its name.
+        if (STEP_KINDS.has(e.eClass)) for (const f of new Set([...this.factsOf(its).values()].flat())) if (f.ends.some((w) => w.at !== its && !w.at.key.startsWith(`${its.key}/`))) all.push(f);
       }
       this.everywhere = byEnd(all);
     }
