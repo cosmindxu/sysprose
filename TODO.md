@@ -2924,8 +2924,9 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **`check` calls a limit "satisfied" for a type at its default, though a binding of that type gives the feature a number that is not known
       there** (2026-12-31, the version of 29 December too): `attribute k default 2.0`, `bind b.k = a.o`, a.o without a value. A part that has
       the number is judged by it, so the row of the type alone is wrong.
-- [ ] **A run of an action reads an `if` condition with a feature that the block of the `if` declares** (2026-12-31, the version of 29 December
+- [x] **A run of an action reads an `if` condition with a feature that the block of the `if` declares** (2026-12-31, the version of 29 December
       too): `if g != 1 { attribute g : Integer := 1; … }` with an outer g of 0 is not taken. The condition stands outside the block.
+      DONE 2026-12-31: the branch taken is the one the condition gives around the block. `test/integration/an-if-asks-outside-its-branch`.
 - [ ] **Two references that state two numbers of one thing: each is taken where one has a cast and a body** (2026-12-31, the version of
       29 December too): `ref port r0 : Socket = lamp.in1 as Socket { attribute :>> voltage = 38.0; }` beside `ref part r1 : Lamp = lamp`
       with 3.0. The table, `check` and `verify` say 38 for r0. Without `as Socket` it is undecided, as it should be.
@@ -2937,6 +2938,10 @@ Every open item of this section is a wrong answer: the dashboard and `npm run me
 
 No item here is a known wrong answer.
 
+- [ ] **An `if` whose `else` block declares a name of the condition, or whose block holds another `if` that asks such a name**, is not run:
+      `if g == 1 { … } else { attribute g : Integer := 1; … }`. The run says that the condition was not decided.
+- [ ] **The FMU of a block lists no value for a part given by a path this tool does not follow** (`attribute :>> engine.simpleMass = 100;`
+      where the engine is two things at once). The nested form is read. `scripts/one-reading.ts` counts them.
 - [ ] **What the type or the body of a reference, or of a connection's end, says of the thing it names** (`ref part light : SmallLamp =
       lamp;`), and what follows inside two parts that are bound to each other, is named and not read. To read it, with what need not be
       there, `assert not` and released numbers right from the start.

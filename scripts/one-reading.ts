@@ -56,7 +56,7 @@ const out: Difference[] = [];
 const faults: { f: string; n: string; e?: string; slow?: number }[] = [];
 let oneSided = 0, found = 0;
 const time = new Map<string, number>();
-const count = { models: 0, features: 0, valued: 0, compared: new Map<string, number>(), missing: new Map<string, number>(), constraints: 0, verdicts: 0, decided: 0, behaviours: 0, names: 0, blocks: 0, variants: 0, variantRows: 0, variantFiles: new Set<string>() };
+const count = { models: 0, features: 0, valued: 0, compared: new Map<string, number>(), missing: new Map<string, number>(), constraints: 0, verdicts: 0, decided: 0, behaviours: 0, names: 0, blocks: 0, variants: 0, variantRows: 0, pathOpen: 0, variantFiles: new Set<string>() };
 const bump = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 const same = (a: unknown, b: unknown) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))) || (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b));
 const word = (s: string) => (/^(satisfied|holds|proved|holds-at-values|holds-at-default)$/.test(s) ? 'T' : /^(violated|refuted)$/.test(s) ? 'F' : '-');
@@ -138,18 +138,25 @@ async function collect(m: Model, f: string): Promise<{ values: Row[]; verdicts: 
   }
   // An FMU of every definition or usage with attributes of its own.
   for (const b of m.all()) {
-    if (!mine(b) || !/^(Part|Item|Constraint|Calculation|Port)(Definition|Usage)$/.test(b.eClass) || !m.children(b.id).some((c) => c.eClass === 'AttributeUsage')) continue;
+    if (!mine(b) || !/^(Part|Item|Constraint|Calculation|Port)(Definition|Usage)$/.test(b.eClass) || !effectiveFeatures(m, b.id).some((c) => c.eClass === 'AttributeUsage' && mine(c))) continue;
     count.blocks++;
+    // What the block inherits is asked for as it is in the block: in what the block is of, it may be another, or open.
+    const there = combinedScope(rd, rd.get(b.id) ?? b);
+    const inBlock = (id: string) => {
+      const g = m.get(id);
+      const k = g === undefined || g.ownerId === b.id ? undefined : effectiveNameOf(m, g);
+      return k === undefined ? ref(id) : there(k);
+    };
     for (const x of T('fmi', () => fmiVariablesOf(m, b.id), [])) {
       if (x.start === undefined || x.startDefaulted || x.startWithheld) continue;
       const v = x.type === 'String' ? x.start : x.type === 'Boolean' ? x.start === 'true' : Number(x.start);
-      values.push({ n: 'fmi', key: q(b.id) + '::' + x.name, v, id: x.featureId, ref: ref(x.featureId) });
+      values.push({ n: 'fmi', key: q(b.id) + '::' + x.name, v, id: x.featureId, ref: inBlock(x.featureId) });
     }
     T('fmi-cosim', () => {
       const i = sysmlBlockInstance(m, b.id);
       i.initialize();
       if (i.converged?.() === false) return;
-      for (const x of i.variables) { const v = i.getReal(x.valueReference); if (!Number.isNaN(v)) values.push({ n: 'fmi-cosim', key: q(b.id) + '::' + x.name, v, id: x.featureId, ref: ref(x.featureId) }); }
+      for (const x of i.variables) { const v = i.getReal(x.valueReference); if (!Number.isNaN(v)) values.push({ n: 'fmi-cosim', key: q(b.id) + '::' + x.name, v, id: x.featureId, ref: inBlock(x.featureId) }); }
     }, undefined);
   }
   const rows = (g: () => any[]) => () => g().map((c) => [c.id ?? c.constraintId, word(c.result ?? c.status)] as [string, string]);
@@ -169,12 +176,14 @@ async function collect(m: Model, f: string): Promise<{ values: Row[]; verdicts: 
     } catch (x) { faults.push({ f: short(f), n: 'verify-' + e, e: String((x as Error).stack ?? x).slice(0, 400) }); }
     done('verify-' + e, t);
   }
+  // A place that only the reading has is called by those it is made of (`a::at::b::c`), and one of the reading alone by `?`.
+  const named = (at: string) => at.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (x) => (has(x) ? q(x) : '?'));
   const verdicts: Verdicts = new Map(); const at = new Map<string, string>();
   for (const [n, rs] of V) for (const [id, v] of rs) {
     const bare = id.split(' in ')[0]!;
     // `clause@context/through/through`: the ids are of this loading, the names are not.
     const inst = /^(.+)@([-\w:/]+)$/.exec(bare);
-    const k = (has(bare) ? q(bare) + id.slice(bare.length) : inst && has(inst[1]!) ? q(inst[1]!) + ' @ ' + inst[2]!.split('/').map((at) => (has(at) ? q(at) : at)).join('/') : id) + '#' + bare;
+    const k = (has(bare) ? q(bare) + id.slice(bare.length) : inst && has(inst[1]!) ? q(inst[1]!) + ' @ ' + inst[2]!.split('/').map((at) => (has(at) ? q(at) : named(at))).join('/') : id) + '#' + bare;
     at.set(k, bare); verdicts.set(k, [...(verdicts.get(k) ?? []), [n, v]]);
   }
   return { values, verdicts, at };
@@ -227,6 +236,9 @@ async function compareForms(f: string, a: string, b: string, what: string, leaf:
   for (const k of new Set([...p.keys(), ...r.keys()])) {
     count.variantRows++;
     const u = (p.get(k) ?? []).sort().join(','), v = (r.get(k) ?? []).sort().join(',');
+    // A path this tool does not follow leaves the value open: the block then states less than in the nested form, and nothing else.
+    const less = /^fmi/.test(k) && (() => { const left = [...(p.get(k) ?? [])]; return (r.get(k) ?? []).every((z) => { const at = left.indexOf(z); if (at >= 0) left.splice(at, 1); return at >= 0; }); })();
+    if (u !== v && less) { count.pathOpen++; continue; }
     if (u !== v) out.push({ f: short(f), n: 'FORMS ' + k.split('|')[0], q: k.split('|')[1], got: 'path ' + (v || '-'), ref: 'nested ' + (u || '-'), w: what, skip: LEAFISH.test(k) || (leaf !== '' && k.endsWith('::' + leaf)) });
   }
   const vb = (vs: Verdicts) => { const o = new Map<string, string[]>(); for (const [k, w] of vs) { const kk = anon(k.split('#')[0]!); o.set(kk, [...(o.get(kk) ?? []), w.map((z) => z.join('=')).join(' ')].sort()); } return o; };
@@ -284,7 +296,7 @@ for (const [i, f] of files.entries()) {
 const wrong = out.filter((d) => d.skip !== true);
 console.log(`${count.models} models, ${count.features} features (${count.valued} with a value), ${count.behaviours} behaviours, ${count.blocks} FMI blocks, ${count.constraints} constraints (${count.decided} decided)`);
 console.log(`values compared: ${[...count.compared].filter(([n]) => n !== 'reference').map(([n, c]) => `${n} ${c}`).join(', ')}`);
-console.log(`nested against path: ${count.variants} pairs of ${count.variantFiles.size} models, ${count.variantRows} answers`);
+console.log(`nested against path: ${count.variants} pairs of ${count.variantFiles.size} models, ${count.variantRows} answers, ${count.pathOpen} given only in the nested form`);
 console.log(`one engine decides and another cannot: ${oneSided}; values the solver finds for open features: ${found}`);
 for (const d of wrong) console.log(`DIFFERS ${d.f} | ${d.q} | ${d.n} ${d.got} | ${d.ref} | ${d.w}`);
 for (const f of faults) console.log(`FAULT ${f.f} | ${f.n} | ${f.e ?? `${f.slow} ms`}`);

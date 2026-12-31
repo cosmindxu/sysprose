@@ -33,7 +33,7 @@ import { statedBy } from '@semantics/connected-ends';
 import { type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { valuesIn, type BlockValue } from '@semantics/block-values';
 import { contradictedDefinitions, defaultGivesWayIn, definingEquationsFor, equationText, readsContradictedDefinition, relationNamesOf, sharedDefinitions } from '@semantics/defining-equation';
-import { effectiveFeatures, effectiveNameOf, inheritedNameClashes, redefinedClosure } from '@semantics/inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, redefinedClosure } from '@semantics/inheritance';
 import { runScope } from '@semantics/run-scope';
 import { storageScaleOf } from '@semantics/relations';
 import { boundTo, dimensionalFacets, type DerivationMemo } from '@semantics/units-eval';
@@ -246,6 +246,20 @@ function variabilityOf(type: FmiType, causality: FmiVariable['causality']): FmiV
   return type === 'Float64' ? 'continuous' : 'discrete';
 }
 
+/** `attribute :>> tire.moment = 200;` is of the tire, not of what has it: what it redefines is no feature of that, nor of what that is. A path that
+ *  could not be followed is no redefinition in the reading, so the model as written is asked too. */
+function isOfAPart(model: Model, f: ElementRecord): boolean {
+  if (f.ownerId === null) return false;
+  const asWritten = writtenModel(model);
+  if (asWritten.has(f.id) && asWritten.relationshipsFrom(f.id).some((r) => r.eClass === 'Redefinition' && typeof r.attrs.chain === 'string')) return true;
+  const line = new Set([f.ownerId, ...generalizationsOf(model, f.ownerId).map((g) => g.id)]);
+  return model.relationshipsFrom(f.id).some((r) => {
+    if (r.eClass !== 'Redefinition') return false;
+    const owner = model.get(r.target?.[0] ?? '')?.ownerId;
+    return typeof owner === 'string' && !line.has(owner);
+  });
+}
+
 /**
  * Interface features of a block: its Attribute/Port usages, and its directed reference features (a keyword-less
  * `in x : Real;` is a ReferenceUsage with a direction, SysML v2 §8.2.2.6 DefaultReferenceUsage), those it inherits included.
@@ -254,6 +268,7 @@ function interfaceFeatures(model: Model, blockId: ElementId): ElementRecord[] {
   return effectiveFeatures(model, blockId).filter(
     (c) =>
       c.attrs.isLibrary !== true &&
+      !isOfAPart(model, c) &&
       (c.eClass === 'AttributeUsage' ||
         c.eClass === 'PortUsage' ||
         (c.eClass === 'ReferenceUsage' && c.attrs.isEnd !== true && (kindOf(model, c) !== 'ReferenceUsage' || directionOf(model, c) !== undefined))),

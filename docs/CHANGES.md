@@ -125,6 +125,7 @@ The old fields are still there.
 
 - FMI export: what a block inherits is there. A value that is worked out from others is no parameter any more. A port with features of its
   own is left out, and the file says so.
+- FMI export: `attribute :>> tire.moment = 200;` gives a value to the tire, and is not listed for the block that has the tire.
 - FMI import: a file of FMI 2.0 is refused, with its version. It gave an empty block.
 - REST: a commit that names an unknown kind, an end that does not exist, or the library is refused with 400 and a reason. An unknown id
   gives 404, a second tag of one name 409. The older routes and OSLC answer from the latest commit.
@@ -139,7 +140,8 @@ An answer that rested on something the tool does not read is "undecided" now. So
 models drawn at random, against the version of 29 December: 62,000 definite answers were compared with readers written from the standard alone.
 
 - **Wrong answers:** 24 were reported, in five models, and each was read by hand. 19 of them, in two models, are wrong. The version of
-  29 December has the same two faults (see "Known wrong answers"), and 5,220 wrong answers on the same models.
+  29 December has the same two faults. One of them, the condition of an `if`, was put right after the count; the other is under
+  "Known wrong answers". The version of 29 December gives 5,220 wrong answers on the same models.
 - **Right answers that are undecided now:** 1,448 of 56,582 (2.6 %). Our own limit is 2 %, and this release is above it.
 - **Answers that are right now, and were not given before:** 5,785.
 
@@ -173,7 +175,6 @@ The full list is in [TODO.md](../TODO.md).
 - `verify` can say "proved" by a `bind` between two parts of a package that is written in a `part def` nothing is of.
 - `check` can call a limit "satisfied" for a type at its default, where a binding of that type gives the feature a number that is not known.
   A part that has the number is judged by it.
-- A run of an action reads the condition of `if g != 1 { attribute g := 1; … }` with the `g` declared in its own block, not with the outer one.
 - A model that states two numbers of one thing by two references gets one of them as the value, where a reference is given with a cast
   and a body (`ref port r : Socket = lamp.in1 as Socket { … }`). Without the cast it is undecided.
 

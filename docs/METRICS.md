@@ -30,7 +30,8 @@ Notes on the fifth release (2026-12-31):
 - *Metric 1.* Counted another way than in the rows above, and not comparable with them: 64 lots of small models in 47 areas, new to
   the tool, beside the release before. 24 answers were reported as wrong, in five models, and each model was read by hand. In three the
   tool is right and the comparison too narrow. The 19 answers in the other two are wrong, in the release before as well: an `if`
-  condition read with a feature of its own block, and a model that states two numbers of one thing. Both are on the open list.
+  condition read with a feature of its own block, and a model that states two numbers of one thing. The first was put right after the
+  count, on the same day; the second is on the open list.
 - *Right answers lost.* 1,448 of the 56,582 right answers of the release before are undecided now, 2.6 %. The limit set for a release is
   2 %. It was passed knowingly, for this release only; the table by command is in [CHANGES.md](CHANGES.md).
 - *A crash.* The count before the last one ended early in one model: `verify` stopped with an error where a part has two types that each
