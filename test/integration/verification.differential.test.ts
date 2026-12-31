@@ -11752,9 +11752,10 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint aT { top.a.load >= 40.0 }
         constraint pF { pp.load <= 5.0 }
       }`, {
-      'PPB::pT': ['T/T/T/T', 'T'],
-      'PPB::aT': ['T/T/T/T', 'T'],
-      'PPB::pF': ['F/F/F/F', 'F'],
+      // The binding of two parts whose own numbers differ (a default beside a worked out one) is named and not read, 2026-12-31.
+      'PPB::pT': ['?/?/?/?', 'T'],
+      'PPB::aT': ['?/?/?/?', 'T'],
+      'PPB::pF': ['?/?/?/?', 'F'],
     }),
     // Reached as an inherited feature of an instance around it (s's w), the partner is THAT instance's: s's
     // w's top's a, whose L s's SL sets to 50 — not Sys's own w's (S5 review: Sys::cT in s read 1, F/F/F/F).
@@ -20289,6 +20290,13 @@ assert constraint t0 { x - x == 0.0 }
     // engine prints the compared path with no value.
     // Where the part itself is what is bound (Q2N, R2 to R5), its number there is one that is worked out, and is not known.
     ['ref-bound-r1 | R1::W::sub::c in R1::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-q2n | Q2N::W::sub::c in Q2N::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r2 | R2::W::sub::c in R2::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r3 | R3::S::c in R3::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r4 | R4::W::sub::c in R4::Top::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r4 | R4::W::sub::c in R4::top::w::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r5 | R5::W::sub::c in R5::W2::sub', ['smt: bindings', 'smt: record']],
+    ['ref-bound-r5 | R5::W::sub::c in R5::w::sub', ['smt: bindings', 'smt: record']],
   ]);
   /**
    * I7's exceptions: an SMT `inconsistent-axioms` beside a T or F elsewhere, `probe | row` → reason.
