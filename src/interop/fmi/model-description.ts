@@ -254,6 +254,8 @@ function isOfAPart(model: Model, f: ElementRecord): boolean {
   if (f.ownerId === null || f.declaredName !== undefined || f.declaredShortName !== undefined) return false;
   const asWritten = writtenModel(model);
   const m = asWritten.has(f.id) ? asWritten : model;
+  // Followed, the path stands in the part itself in the reading, and is a feature of that.
+  if (m.get(f.id)?.ownerId !== f.ownerId) return false;
   const redefinitions = m.relationshipsFrom(f.id).filter((r) => r.eClass === 'Redefinition');
   const line = new Set([f.ownerId, ...generalizationsOf(m, f.ownerId).map((g) => g.id)]);
   // `part e { attribute z; } attribute :>> e.z = 5;` is kept as a redefinition of that `z`, with no path.

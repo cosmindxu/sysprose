@@ -30,3 +30,12 @@ it.each([
 ])('keeps %s', async (_, text, variables) => {
   expect(await listed(text, 'v')).toEqual(variables);
 });
+
+it('lists it for the part it is of', async () => {
+  const { model } = await loadModelText(`package P { private import ScalarValues::*; item def Fuel { attribute fm : Real; } part def Tank { ref item fuel : Fuel { attribute :>> fm; } }
+    part v { part tank : Tank { ref item :>> fuel { } attribute :>> fuel.fm = 50.0; } } }`);
+  const tank = model!.all().find((e) => e.declaredName === 'tank')!;
+  const fuel = model!.children(tank.id).find((e) => e.eClass === 'ItemUsage')!;
+  expect(fmiVariablesOf(model!, tank.id)).toEqual([]);
+  expect(fmiVariablesOf(model!, fuel.id).map((v) => `${v.name}=${v.start}`)).toEqual(['fm=50']);
+});

@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 378
-- **Tests:** 13227 total — 13227 passed, 0 failed, 0 skipped
+- **Tests:** 13228 total — 13228 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -50,7 +50,7 @@
 | test/integration/exit-of-a-word.integration.test.ts | 143 | 0 | 0 |
 | test/integration/family-assertions.integration.test.ts | 24 | 0 | 0 |
 | test/integration/family-promises.integration.test.ts | 21 | 0 | 0 |
-| test/integration/fmi-path-of-a-part.integration.test.ts | 6 | 0 | 0 |
+| test/integration/fmi-path-of-a-part.integration.test.ts | 7 | 0 | 0 |
 | test/integration/full-library.load.test.ts | 8 | 0 | 0 |
 | test/integration/full-library.resolve.test.ts | 16 | 0 | 0 |
 | test/integration/generated-disputes.integration.test.ts | 12 | 0 | 0 |

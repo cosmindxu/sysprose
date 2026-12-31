@@ -183,7 +183,7 @@ async function collect(m: Model, f: string): Promise<{ values: Row[]; verdicts: 
     const bare = id.split(' in ')[0]!;
     // `clause@context/through/through`: the ids are of this loading, the names are not.
     const inst = /^(.+)@([-\w:/]+)$/.exec(bare);
-    const k = (has(bare) ? q(bare) + id.slice(bare.length) : inst && has(inst[1]!) ? q(inst[1]!) + ' @ ' + inst[2]!.split('/').map((at) => (has(at) ? q(at) : named(at))).join('/') : id) + '#' + bare;
+    const k = (has(bare) ? q(bare) + id.slice(bare.length) : inst && has(inst[1]!) ? q(inst[1]!) + ' @ ' + inst[2]!.split('/').map((at) => (has(at) ? q(at) : named(at))).join('/') : named(id)) + '#' + bare;
     at.set(k, bare); verdicts.set(k, [...(verdicts.get(k) ?? []), [n, v]]);
   }
   return { values, verdicts, at };
