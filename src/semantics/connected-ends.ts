@@ -187,7 +187,7 @@ export function relationsPutBack(model: Model): Model {
 }
 
 /** The element of the written model that `e` stands for: the usage whose relationship it is, or itself. */
-export const stoodInFor = (e: ElementRecord): ElementId => (typeof e.attrs.relationOf === 'string' ? e.attrs.relationOf : e.id);
+export const stoodInFor = (e: ElementRecord): ElementId => { const of = e.attrs.relationOf ?? e.attrs.saidBy; return typeof of === 'string' ? of : e.id; };
 
 /** Is the end `end` of `u` given a value, or a reason it has none, in the reading `model`? */
 export function endIsRead(model: Model, u: UsageWithEnds, end: ElementRecord): boolean {

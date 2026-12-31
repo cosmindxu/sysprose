@@ -6928,7 +6928,8 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
   const pairs: Array<{ b: ElementRecord; f: ElementRecord; g: ElementRecord }> = [];
   const count = new Map<ElementId, number>();
   for (const b of model.all()) {
-    if (!isBindingConnector(b) || b.attrs.isLibrary === true || b.ownerId == null) continue;
+    // Of one whose numbers are each bound beside it (./said-beside) there is nothing left to read.
+    if (!isBindingConnector(b) || b.attrs.isLibrary === true || b.ownerId == null || b.attrs.saidBeside === true) continue;
     const f = b.source?.[0] !== undefined ? model.get(b.source[0]) : undefined;
     const g = b.target?.[0] !== undefined ? model.get(b.target[0]) : undefined;
     if (!partLike(f) || !partLike(g) || f.id === g.id) continue;

@@ -124,7 +124,7 @@ const isAlways = (model: Model, f: ElementRecord): boolean =>
   [f, ...redefinedClosure(model, f)].every((g) => g.attrs.multiplicity === undefined || /^\[?\s*1\s*(?:\.\.\s*1\s*)?\]?$/.test(String(g.attrs.multiplicity)));
 
 /** The features on the way of the plain path `path`, the value of `r`, where `r` is written; `undefined` where it leads nowhere. */
-function named(model: Model, r: ElementRecord, path: string): ElementRecord[] | undefined {
+export function named(model: Model, r: ElementRecord, path: string): ElementRecord[] | undefined {
   const start = startOf(model, r.ownerId, namesOf(path));
   if (start === undefined) return undefined;
   const steps = [model.require(start.from)];

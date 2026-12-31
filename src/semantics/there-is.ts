@@ -20,6 +20,7 @@ import { obligationsOf, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
 import { OF_WHICH } from './released-values';
 import { satisfyNaming } from './requirement-readings';
+import { isSaidBeside } from './said-beside';
 import { valueFlowsOf } from './value-flows';
 import type { Z3Backend } from './smt/z3-bridge';
 
@@ -150,7 +151,7 @@ export function isMoreSaid(model: Model, inScope: (el: ElementRecord) => boolean
     if (to === undefined || !STEP_KINDS.has(to.eClass)) continue;
     const line = new Set([to.id, ...generalizationsOf(model, to.id).map((g) => g.id)]);
     const saysMore = generalizationsOf(model, el.id).some((g) => g.attrs.isLibrary !== true && isDefinition(g.eClass) && !line.has(g.id)) || model.children(el.id).some((c) => c.attrs.implicit !== true && (isUsage(c.eClass) || isBindingEdge(c)));
-    if (saysMore) given.add(to.id);
+    if (saysMore && !isSaidBeside(model, el)) given.add(to.id);
   }
   return [...given].some((id) => { const { unread, why } = unreadOf(model, { id }); return unread.length > 0 || why !== undefined; });
 }

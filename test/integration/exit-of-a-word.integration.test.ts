@@ -108,6 +108,8 @@ describe('a value that nobody reads limits nothing, and one that may be read doe
   const BOX = 'item b : Box { :>> length = 5.0 [mm]; }';
   const E = 'part def E { attribute w : Real; } part e1 : E { :>> w = 5.0; }';
   const SMALL = `${E} part def Small :> E { assert constraint { w <= 1.0 } }`;
+  // The one that is there is 5 wide, and is said to be a small one.
+  const NONE = ['check: violated Small in D::e', 'consistency: consistent D', 'bounds: vacuous min', 'bounds: vacuous max', 'bounds asked: vacuous min', 'bounds asked: vacuous max'];
   each([
     ['of a feature of the library', asked(BOX), FREE, asks],
     ['one that another such one reads', asked('item b : Box { :>> length = 5.0 [mm]; :>> width = length * 2.0; }'), FREE, asks],
@@ -126,10 +128,10 @@ describe('a value that nobody reads limits nothing, and one that may be read doe
   ]);
   each([
     ['a part that is another', asked('ref part e : E = e1;', E), FREE, asks],
-    ['and is of a narrower type then', asked('ref part e : Small = e1;', SMALL), [], asks],
-    ['said without the word `part`', asked('ref e : Small = e1;', SMALL), [], asks],
-    ['of one that is in the same part', asked('part e2 : E { :>> w = 5.0; } ref part e : Small = e2;', SMALL), [], asks],
-    ['and without the word `part`', asked('part e2 : E { :>> w = 5.0; } ref e : Small = e2;', SMALL), [], asks],
+    ['and is of a narrower type then', asked('ref part e : Small = e1;', SMALL), ['check: violated Small in D::e'], asks],
+    ['said without the word `part`', asked('ref e : Small = e1;', SMALL), ['check: violated Small in D::e'], asks],
+    ['of one that is in the same part', asked('part e2 : E { :>> w = 5.0; } ref part e : Small = e2;', SMALL), NONE, asks],
+    ['and without the word `part`', asked('part e2 : E { :>> w = 5.0; } ref e : Small = e2;', SMALL), NONE, asks],
     ['one of no narrower type', asked('ref e : E = e1;', SMALL), FREE, asks],
   ]);
 });
@@ -211,8 +213,9 @@ describe('that there is such a thing is said only where all that is said of it i
   const Q = 'part def Q { port a : Pt; port b : Pt; interface i : I connect a to b; }';
   const [ENDS, OF_A] = ['port def Pt { attribute m : Real; attribute v : Real; }', (limit: string): string => `requirement r { subject q : Q; require constraint { ${limit} } } satisfy r by q2;`];
   each([
-    ['by a reference of a narrower type', `${LAMP} part def Desk { ref part light : SmallLamp = lamp; } part desk : Desk; ${BRIGHT('>= 10.0')}`, [], { bounds: ['P::lamp::load'], free: ['P::Lamp::load'] }],
-    ['by one with a body', `${LAMP} part def Desk { ref part light : Lamp = lamp { assert constraint { load <= 5.0 } } } part desk : Desk; ${BRIGHT('>= 10.0')}`, [], { bounds: ['P::lamp::load'] }],
+    ['by a reference of a narrower type', `${LAMP} part def Desk { ref part light : SmallLamp = lamp; } part desk : Desk; ${BRIGHT('>= 10.0')}`,
+      ['free: design-admitted bright in lamp', 'consistency: inconsistent Lamp', 'at values: inconsistent Lamp', 'bounds: optimum min 0', 'bounds: optimum max 5', 'bounds asked: vacuous min', 'bounds asked: vacuous max'], { bounds: ['P::lamp::load'], free: ['P::Lamp::load'] }],
+    ['by one with a body', `${LAMP} part def Desk { ref part light : Lamp = lamp { assert constraint { load <= 5.0 } } } part desk : Desk; ${BRIGHT('>= 10.0')}`, ['bounds asked: vacuous min', 'bounds asked: vacuous max'], { bounds: ['P::lamp::load'] }],
     ['by one at a point the solver finds', `${LAMP.replace('part lamp : Lamp;', 'part lamp : Lamp { constraint need { load >= 10.0 } }')} part def Desk { ref part light : SmallLamp = lamp; } part desk : Desk;`, [], { solve: true }],
     ['two names of one part that are said to differ', `part def Lamp { attribute load : Real; } part lampA : Lamp { attribute :>> load = 3.0; }
       part def Desk { ref part left : Lamp; ref part right : Lamp; attribute y : Real; assert constraint differ { left != right } assert constraint { y <= 4.0 } }
@@ -405,7 +408,7 @@ describe('what is written in the body of a reference is said of the thing it is'
     ['of a part of it, and through a binding', `part def B { part p : A; } ${A} part b : B { part :>> p { attribute :>> x = 5.0; } } ref part r : B = b { attribute k : Real; bind k = p.x; constraint ok { k <= 2.0 } constraint has { p.x >= 4.0 } }
       ref part s : B = b { part :>> p { constraint ok { x <= 2.0 } } }`,
       [...['check: violated r::ok', 'check: satisfied r::has', 'check: violated s::«PartUsage»::ok'], ...['smt: refuted r::ok', 'smt: proved r::has', 'smt: refuted s::p::ok'], ...['literal: refuted r::ok', 'literal: holds-at-values r::has', 'literal: refuted s::p::ok']]],
-    ['no less where the body gives the name another value', `${A} ref part r : A = a { attribute :>> x = 2.0; constraint ok { x <= 2.0 } }`, []],
+    ['no less where the body gives the name another value', `${A} ref part r : A = a { attribute :>> x = 2.0; constraint ok { x <= 2.0 } }`, ['check: violated r::ok', 'check: violated r::«AttributeUsage»']],
     ['but not of a feature the body adds', `${A} ref part r : A = a { attribute k : Real = 1.0; constraint ok { k <= 2.0 } }`, three(YES!, 'r::ok')],
     ['nor of one around it', `${A} attribute k : Real = 1.0; ref part r : A = a { constraint ok { k <= 2.0 } }`, three(YES!, 'r::ok')],
     ['and by nothing where it is given none', `${A} ref part r : A { constraint ok { x <= 2.0 } }`, three(YES!, 'r::ok')],
@@ -421,6 +424,7 @@ describe('what is written in the body of a reference is said of the thing it is'
     ['an assertion, about a part of another', `${L} part def D { ${LEFT} attribute z : Real; } part d : D; ref part r : L = d.left { assert constraint { x >= 2.0 } } ${MEETS} satisfy q by d;`, NONE, { bounds: ['P::d.z'] }],
     ['one that a binding makes the other', `${L} part def D { ${LEFT} ref part r : L { assert constraint { x >= 2.0 } } bind r = left; attribute z : Real; } ${MEETS}`, []],
     // `consistency` releases the two numbers, and then there is one.
-    ['a value', `part def D { attribute x : Real; attribute z : Real; } part d : D { attribute :>> x = 5.0; } ref part r : D = d { attribute :>> x = 2.0; } ${MEETS} satisfy q by d;`, ['consistency: consistent D'], { bounds: ['P::d.z'] }],
+    ['a value', `part def D { attribute x : Real; attribute z : Real; } part d : D { attribute :>> x = 5.0; } ref part r : D = d { attribute :>> x = 2.0; } ${MEETS} satisfy q by d;`,
+      ['check: violated r::«AttributeUsage»', 'consistency: consistent D', 'bounds: vacuous min', 'bounds: vacuous max', 'bounds asked: vacuous min', 'bounds asked: vacuous max'], { bounds: ['P::d.z'] }],
   ]);
 });
