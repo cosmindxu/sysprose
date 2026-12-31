@@ -144,26 +144,27 @@ describe('the row of a machine of a definition', () => {
     expect(r[0]!.detail).toContain(ONLY);
   });
 
+  // One number that is a subset of one number is that number: `attribute c :> m = 2;` gives m its value there as `:>> m = 2` does.
   it('nor is a part passed over where what the value is worked out from is given there by a feature that subsets it', async () => {
     for (const g of ['= m', ':= m', '= m + 0']) {
       const m = await load(`item def E; part def H { attribute m : Integer default = 0; attribute g : Integer ${g}; ${st('g == 1')} } part h1 : H { attribute c :> m = 2; }`);
       const r = behaviourReport(m, { machineId: id(m, 'st'), pattern: 'pattern=absence, scope=globally, p=g == 2' }).properties;
-      expect(r.map((p) => [p.machine.qualifiedName, p.claim]), g).toEqual([['P::H::st', 'pass'], ['P::H::st in P::h1', 'inconclusive']]);
+      expect(r.map((p) => [p.machine.qualifiedName, p.claim]), g).toEqual([['P::H::st', 'pass'], ['P::H::st in P::h1', 'fail']]);
       expect(r[0]!.detail, g).toContain(ONLY);
     }
   });
 
   it('nor where a definition in between has redefined what is subset there', async () => {
     const K = 'part def K :> H { attribute :>> m default = 3; }';
-    for (const [parts, at, more] of [
-      [`${K} part h1 : K { attribute c :> m = 1; }`, 'P::h1', []],
-      [`${K} part def K2 :> K { attribute c :> m = 1; } part h1 : K2;`, 'P::K2', []],
-      [`${K} part def K2 :> K { attribute :>> m; } part h1 : K2 { attribute c :> m = 1; }`, 'P::h1', []],
+    for (const [parts, at] of [
+      [`${K} part h1 : K { attribute c :> m = 1; }`, 'P::h1'],
+      [`${K} part def K2 :> K { attribute c :> m = 1; } part h1 : K2;`, 'P::K2'],
+      [`${K} part def K2 :> K { attribute :>> m; } part h1 : K2 { attribute c :> m = 1; }`, 'P::h1'],
     ] as const) {
       const m = await load(`item def E; part def H { attribute m : Integer default = 0; attribute g : Integer := m; ${st('g == 1')} } ${parts}`);
-      const r = behaviourReport(m, { machineId: id(m, 'st'), pattern: 'pattern=absence, scope=globally, p=g == 3' }).properties;
-      expect(r.filter((p) => p.machine.qualifiedName.endsWith(at)).map((p) => p.claim), parts).toEqual(['inconclusive', ...more]);
-      expect(r.filter((p) => p.machine.qualifiedName.endsWith('P::K')).map((p) => p.claim), parts).toEqual(['fail']);
+      const claims = (value: number, where: string): string[] => behaviourReport(m, { machineId: id(m, 'st'), pattern: `pattern=absence, scope=globally, p=g == ${value}` }).properties.filter((p) => p.machine.qualifiedName.endsWith(where)).map((p) => p.claim);
+      expect(claims(1, at), parts).toEqual(['fail']);
+      expect(claims(3, 'P::K'), parts).toEqual(['fail']);
     }
   });
 });

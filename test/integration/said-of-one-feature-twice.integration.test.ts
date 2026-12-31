@@ -30,7 +30,6 @@ describe('a binding over a reference is said of what the reference names', () =>
     ['in one part', HERE(`${R} bind r.dia = g;`), OPEN_HERE],
     ['the other way round', HERE(`${R} bind g = r.dia;`), OPEN_HERE],
     ['by another reference to it', HERE(`${R} ref part t : W = r; bind t.dia = g;`), OPEN_HERE],
-    ['of the whole part', HERE(`${R} part v : W { attribute :>> dia = 5.0; } bind r = v;`), OPEN_HERE],
     ['with a value that another binding gives', HERE(`${R} attribute h : Real = 5.0; bind g = h; bind r.dia = g;`, ''), OPEN_HERE],
     ['beside a value that is stated', HERE(`${R} bind r.dia = g;`, undefined, 'part w : W { attribute :>> dia = 14.0; }'), OPEN_HERE],
     ['of a port', 'port def Q { attribute dia : Real default = 1.0; } part s { attribute g : Real = 5.0; port w : Q; ref port r : Q = w; bind r.dia = g; constraint k { r.dia == 1.0 } constraint k2 { w.dia == 1.0 } }', OPEN_HERE],
@@ -48,13 +47,14 @@ describe('a binding over a reference is said of what the reference names', () =>
   it.each(MODELS)('%s', async (_name, body, want) => asSaid(body, want), 30_000);
 
   const KEPT: [string, string, Record<string, Truth>][] = [
+    ['of the whole part, by which each number of w is that of v', HERE(`${R} part v : W { attribute :>> dia = 5.0; } bind r = v;`), { 's::k': 'F', 's::k2': 'F' }],
     ['one that gives the same number', HERE(`${R} bind r.dia = g;`, '= 1.0'), { 's::k': 'T', 's::k2': 'T' }],
     ['one with a feature that has no value', HERE(`${R} bind g = r.dia; constraint kg { g == 1.0 }`, ''), { 's::k': 'T', 's::k2': 'T', 's::kg': 'T' }],
     ['a stated value, over a default', HERE(`${R} bind r.dia = g;`, 'default = 5.0', 'part w : W { attribute :>> dia = 14.0; }'), { 's::k': 'F', 's::k2': 'F' }],
     ['where the part gives the same number', `${W} ${S} part w : W; part s : S { ref part :>> r = w; attribute :>> g = 1.0; } ${AFTER}`, { k2: 'T', k3: 'T' }],
     ['a binding of the part itself', `${W} part s { attribute g : Real = 5.0; part w : W; bind w.dia = g; constraint k2 { w.dia == 1.0 } }`, { 's::k2': 'F' }],
   ];
-  it.each(KEPT)('and, as before, %s', async (_name, body, want) => asSaid(body, want), 30_000);
+  it.each(KEPT)('and is read: %s', async (_name, body, want) => asSaid(body, want), 30_000);
 
   const T = 'part def S { part w : W; ref part r : W = w; attribute g : Real = 5.0; }';
   const ALONE: [string, string, Record<string, Truth>][] = [

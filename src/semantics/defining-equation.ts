@@ -2612,9 +2612,13 @@ export class DefiningEquations {
     // The same where `g` is NOT a feature of what the subsetter is declared in: that says it of the one usage u1 is, `part u3 :> u1 { … }`
     // beside the package's `part u1`, or in another part or a state; or it names it through a path (`part q :> sub.p1 { … }` in w,
     // `part x :> w.p1 { … }` in a package, `part q :> w.p1 { … }` in a usage of w), and every usage of what `g` is a feature of is read as
-    // the element has it. The usage it names is `g`, which is what the mapper keeps.
+    // the element has it. The usage it names is `g`, which is what the mapper keeps. A number of a package that one of another package
+    // subsets, `attribute m :> Common::m = 0.95;`, is a target: each that subsets it is asked for its own number. And a type that nothing
+    // is of says nothing of what is there.
     const home = inScope || g.ownerId == null ? undefined : this.model.get(g.ownerId);
-    if (home !== undefined && home.attrs.isLibrary !== true && this.saysOwnOver(f, g, true)) {
+    const isTarget = home !== undefined && scope !== undefined && isPackage(home) && isPackage(scope) && home.id !== scope.id && f.eClass === 'AttributeUsage' && !isStructuredByType(this.model, f);
+    const isOfNone = (): boolean => this.model.ancestors(f.id).some((d) => !isPackage(d) && !isUsage(d.eClass) && !this.specialisersOf(d.id).some((u) => isUsage(u.eClass)));
+    if (home !== undefined && home.attrs.isLibrary !== true && !isTarget && this.saysOwnOver(f, g, true) && !isOfNone()) {
       return { kind: 'subsetting', written: g, scope: home, path: this.nameOf(g) ?? '', instance: undefined, subsetter: f, chain: true };
     }
     if (!scope || isPackage(scope) || path === undefined) return undefined;

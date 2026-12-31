@@ -298,6 +298,7 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   //    it, or counting it among the violations it lists no path of — one row per such violation;
   //  - a context's row that met no binding also: a target-by-specialisation miss of the relation at the
   //    element that rule anchors that row's finding at — one row per such miss;
+  //    or at the part itself, where the check files the row at the `satisfy` that names the part;
   //  - a row of a place that reads what another row reads (`sameAs`) also: the finding of that one.
   // A fold of more than 20 contexts names none, and is matched by nobody: such a probe fails here until
   // it is read.
@@ -334,6 +335,7 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
     const where = m.get(at as ElementId) ? effectiveQualifiedName(m, at as ElementId) : at;
     const byCode = (code: string) => warned.filter((d) => d.code === code);
     if (byCode('validation/constraint-by-instance').some((d) => d.relation === rel && d.instance === where)) continue;
+    if (byCode('validation/target-by-specialisation').some((d) => d.elementId === at && d.message.includes(` misses ${targetOf(base)} (`))) continue;
     const filed = [...row.ids].map((id) => filedBy.get(id)).find((x) => x !== undefined);
     if (filed !== undefined && (filed.inst.instance !== undefined || filed.inst.generic === true)) {
       const rollups = byCode('validation/constraint-by-instance').filter((d) => d.relation === rel && d.instances !== undefined);
@@ -344,7 +346,8 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
         continue;
       }
     } else if (filed !== undefined && filed.inst.via !== true) {
-      const anchor = anchorFor(askedAnew.has(filed.check) ? asked : m, filed.check, filed.inst);
+      // What the reading alone has, a number that a binding of two parts gives, is a number of the part it is written at.
+      const anchor = anchorFor(askedAnew.has(filed.check) ? asked : m.get(filed.inst.featureId) === undefined ? reading : m, filed.check, filed.inst);
       const misses = byCode('validation/target-by-specialisation').filter(
         (d) => d.elementId === anchor && d.message.includes(` misses ${targetOf(base)} (`),
       ).length;

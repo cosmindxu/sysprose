@@ -148,3 +148,21 @@ describe('a number that a reference says is a number of the design', () => {
       part def Room { part desk : Desk { ref part :>> h = lamp; } } part room : Room;`, NONE('lamp.load'), load],
   ]);
 });
+
+describe('a binding of two wholes makes no number one that is not known to be of both', () => {
+  /** The r of w is the y of a1, and that is a: x is 5 there, and 1 only where nothing gives it another. */
+  const behind = (x: string, wiring: string, y = 'part def A1 { ref part y : A0; } part a1 : A1 { ref part :>> y = a; }'): string => `part def A0 { attribute x : Real${x}; } part a : A0 { attribute :>> x = 5.0; } ${y}
+    part def W { ref part r : A0; constraint ok { r.x <= 2.0 } } ${wiring} part other { attribute k : Real = 3.0; } requirement q { subject o = other; require constraint { o.k <= 4.0 } } satisfy q by other;`;
+  const OF_W = ['check: violated W::ok in w', 'check: satisfied q', 'smt: proved q', 'literal: refuted W::ok in w', 'literal: holds-at-values q', 'consistency: consistent', 'at values: consistent'];
+  const AT_DEFAULT = ['check: satisfied W::ok', ...OF_W.slice(0, 3), 'literal: holds-at-default W::ok', ...OF_W.slice(3)];
+  const w = { bounds: ['P::w.r.x'] };
+  each([
+    ['through a reference that another part gives', behind(' default = 1.0', 'part w : W { bind r = a1.y; }'), AT_DEFAULT, w],
+    ['beside the part', behind(' default = 1.0', 'part w : W; bind w.r = a1.y;'), AT_DEFAULT, w],
+    ['with a reference that has its part where it is written', behind(' default = 1.0', 'part w : W { bind r = a1.y; }', 'part a1 { ref part y : A0 = a; }'), AT_DEFAULT, w],
+    ['of a number without a default', behind('', 'part w : W { bind r = a1.y; }'), OF_W, w],
+    ['of ends, which each connection has of its own', `part def A0 { attribute x : Real default = 1.0; } part def W { ref part r : A0; } part a : A0 { attribute :>> x = 5.0; } part w : W; connection def Cn { end part p : W; end part q : A0; bind p.r = q; } connection cn : Cn connect w to a;`, [], w],
+    ['of two parts with a part each by one name', `part def Lamp { attribute v : Real default = 9.0; } part def Ship { part boat { part lamp : Lamp; } part other { part lamp : Lamp { attribute :>> v = 24.0; } } bind boat = other; } part s : Ship;`, [], { bounds: ['P::s.boat.lamp.v'] }],
+    ['written as an equality that is asserted', `part def A0 { attribute x : Real default = 1.0; } part a : A0 { attribute :>> x = 5.0; } part def W { ref part r : A0; } part w : W { assert constraint { r == a } } requirement q { subject s : W; require constraint { s.r.x >= 5.0 } } satisfy q by w;`, [], w],
+  ]);
+});

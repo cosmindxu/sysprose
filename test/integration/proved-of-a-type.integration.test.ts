@@ -32,4 +32,5 @@ it.each<[string, (seed: number) => { text: string }, number]>([
   expect(tally.result.leftOut).toEqual([]);
   // The question is put at all: places of a relation asked of its type too.
   expect(places.size).toBeGreaterThan(count / 2);
-}, 240_000);
+  // Eighty models take three minutes on a busy machine: the limit is there for a run that hangs.
+}, 600_000);

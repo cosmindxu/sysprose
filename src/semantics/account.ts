@@ -24,7 +24,7 @@ import { holdsOne } from './calculation-kinds';
 import { restrictedDomainOf, sortOf, type Contract } from './contracts';
 import { sameNumber } from './connected-ends';
 import { isBindingEdge } from './connectors';
-import { constantText, sharedDefinitions } from './defining-equation';
+import { bindingEndsOf, constantText, defaultGivesWay, sharedDefinitions } from './defining-equation';
 import { after, before, isSign, tokensOf, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Apart } from './asked-back';
@@ -631,8 +631,8 @@ class Things {
         if (e.eClass === 'CalculationUsage') { all.push({ id: e.id, ends: [{ at: its, via: [] }, ...this.saidBy(its, its.is, new Set(its.is.map((g) => g.id)))], same: false, of: this.partsOf(its) }); continue; }
         if (isValue(e) && !this.follow({ at: its, via: [] }).via.includes(e.id)) all.push({ id: e.id, ends: [{ at: its, via: [] }, ...(typeof e.attrs.value === 'string' ? this.read(e.attrs.value, e, its, new Set([e.id])) : [])], same: typeof e.attrs.value === 'string', value: e });
         if (isLink(e) || this.follow({ at: its, via: [] }).at !== its) { this.factsIn(its.is, its, all, 0); continue; }
-        // And what one part says of another, by a reference to that or by its name.
-        if (STEP_KINDS.has(e.eClass)) for (const f of new Set([...this.factsOf(its).values()].flat())) if (f.ends.some((w) => w.at !== its && !w.at.key.startsWith(`${its.key}/`))) all.push(f);
+        // And what one part says of another, by a reference to that or by its name. A value is said of what has it alone.
+        if (STEP_KINDS.has(e.eClass)) for (const f of new Set([...this.factsOf(its).values()].flat())) if ((f.value === undefined ? f.ends : f.ends.slice(0, 1)).some((w) => w.at !== its && !w.at.key.startsWith(`${its.key}/`))) all.push(f);
       }
       this.everywhere = byEnd(all);
     }
@@ -866,15 +866,18 @@ const lineOfKey = (key: string): ElementId => key.slice(key.lastIndexOf('/') + 1
 /**
  * The statements between a relation and what it reads that are neither read nor named, the nearest first: what lies behind one is not
  * looked at. A value may be read in the words of what names the feature, `sum(xs)` as `a + b`: the rows then read, by `lines`, what it
- * names, and not the feature.
+ * names, and not the feature. A number that has its value, by `isFixed`, parts what is said on its two sides: a relation over it limits
+ * what has none, and that alone.
  */
-function notReached(b: Bearing, read: ReadonlySet<ElementId>, named: ReadonlySet<ElementId>, lines: ReadonlySet<ElementId>): ElementId[] {
+function notReached(b: Bearing, read: ReadonlySet<ElementId>, named: ReadonlySet<ElementId>, lines: ReadonlySet<ElementId>, isFixed: (key: string) => boolean = () => false): ElementId[] {
   const out = new Set<ElementId>();
   const seen = new Set(b.names);
   const inWords = (s: Said): boolean => s.value !== undefined && s.to.length > 1 && !lines.has(lineOfKey(s.to[0]!)) && s.to.slice(1).every((to) => lines.has(lineOfKey(to)));
+  const own = new Set(b.names);
+  const isOthers = (key: string, s: Said): boolean => (s.value === undefined || s.to[0] !== key) && isFixed(key) && (!s.to.some((to) => own.has(to)) || (s.to.every((to) => !own.has(to) || isFixed(to)) && s.to.some((to) => !own.has(to) && !isFixed(to))));
   for (const key of seen) for (const s of b.said.get(key) ?? []) {
     const has = (ids: ReadonlySet<ElementId>): boolean => ids.has(s.id) || (s.of !== undefined && [...s.of].some((id) => ids.has(id)));
-    if (s.id !== '' && has(named) && !has(read)) continue;
+    if ((s.id !== '' && has(named) && !has(read)) || isOthers(key, s)) continue;
     if (s.id === '' || has(read) || inWords(s) || b.via.has(s.id) || b.either.has(s.id) || b.past.has(s.id)) s.to.forEach((to) => seen.add(to));
     else out.add(s.id);
   }
@@ -1373,11 +1376,18 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
     for (const x of [...read].filter((x) => released.has(x) && model.has(x))) { const by = redefinedClosure(model, model.require(x)).find((g) => g.attrs.value !== undefined); if (by !== undefined) read.add(by.id); }
     const has = new Set([...definitions.denote(id).values()].flatMap((d) => [d.feature.id, ...redefinedClosure(reading, d.feature).map((g) => g.id)]).map(written));
     for (const x of ofType) if (!has.has(x)) read.add(x);
+    /** Has it a value that is read, no default, and of nothing but such numbers? */
+    const isFixed = (key: string, on: readonly string[] = []): boolean => {
+      const values = (bears.said.get(key) ?? []).filter((s) => s.value !== undefined && s.to[0] === key && !bears.givenWay.has(s.id));
+      return !on.includes(key) && values.length > 0 && values.every((s) => read.has(s.id) && !released.has(s.id) && s.value!.attrs.defaultValue !== true && s.to.slice(1).every((to) => isFixed(to, [...on, key])));
+    };
     for (const id of released) read.add(id);
-    for (const x of notReached(bears, read, new Set(), new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
+    for (const x of notReached(bears, read, new Set(), new Set([...got.features].map((f) => things.lineOf(written(f)))), isFixed)) {
       const statement = model.get(x);
       // What a step assigns is no value of the design, which is asked at the values it starts with.
       if (statement === undefined || out.has(x) || statement.eClass === 'AssignmentActionUsage' || hasNoBody(model, statement) || isInMetadata(model, statement)) continue;
+      // A default that gives way to a binding is said of nothing.
+      if (statement.attrs.defaultValue === true && bindingEndsOf(reading).has(x) && defaultGivesWay(reading, reading.require(x))) continue;
       // The same number said of it twice is read once.
       if ([...bears.said.values()].some((said) => said.some((s) => s.id === x && s.value !== undefined && said.some((o) => o.value !== undefined && o.to[0] === s.to[0] && read.has(o.id) && sameNumber(o.value, s.value!))))) continue;
       const ends = [...bears.said.values()].flat().filter((s) => s.id === x).flatMap((s) => s.to);
