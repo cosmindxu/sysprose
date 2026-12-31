@@ -43,7 +43,7 @@ import { evaluate, mapExpr, parseExpr, refText, type ExprNode } from './expr';
 import { parseRelationBody } from './unit-literals';
 import { misreadNames } from './misread-names';
 import { obligationsOf, type Obligation } from './obligations';
-import { flowSentence, flowsAsEqualities } from './value-flows';
+import { flowSentence, flowsAsEqualities, flowsCarried } from './value-flows';
 import { judgeBySmt, type SmtJudgement } from './engines/smt';
 import {
   checkConstraints,
@@ -1828,12 +1828,20 @@ async function withFlows(model: Model, opts: LinkBudgetOptions, report: LinkBudg
   const told = (r: { verdict: LinkBudgetVerdict }): boolean => r.verdict === 'proved' || r.verdict === 'refuted';
   const equal = report.rows.some((r) => told(r) || (r.configurations ?? []).some(told)) ? flowsAsEqualities(model) : undefined;
   if (equal === undefined) return report;
-  const others = (await budgetsRead(equal, opts)).rows;
   const open = { verdict: 'undecided' as const, code: CODE_NOT_EVALUABLE };
+  /** The verdict of the row `i`, or of its configuration `k`, over the rows of another reading. */
+  const over = (others: readonly LinkBudgetRow[], i: number, k?: number): LinkBudgetVerdict | undefined => {
+    const other = others.length === report.rows.length ? others[i] : others.find((o) => o.link === report.rows[i]!.link);
+    return k === undefined ? other?.verdict : other?.configurations?.[k]?.verdict;
+  };
+  const bound = (await budgetsRead(equal, opts)).rows;
+  const differs = (r: LinkBudgetRow, i: number): boolean => (told(r) && over(bound, i) !== r.verdict) || (r.configurations ?? []).some((c, k) => told(c) && over(bound, i, k) !== c.verdict);
+  const carried: (readonly LinkBudgetRow[])[] = [];
+  if (report.rows.some(differs)) for (const m of flowsCarried(model)) carried.push((await budgetsRead(m, opts)).rows);
+  const isSame = (verdict: LinkBudgetVerdict, i: number, k?: number): boolean => over(bound, i, k) === verdict || (carried.length > 0 && carried.every((others) => over(others, i, k) === verdict));
   const rows = report.rows.map((r, i): LinkBudgetRow => {
-    const other = others.length === report.rows.length ? others[i] : others.find((o) => o.link === r.link);
-    const configurations = r.configurations?.map((c, k) => (told(c) && other?.configurations?.[k]?.verdict !== c.verdict ? { ...c, ...open } : c));
-    const changed = told(r) && other?.verdict !== r.verdict;
+    const configurations = r.configurations?.map((c, k) => (told(c) && !isSame(c.verdict, i, k) ? { ...c, ...open } : c));
+    const changed = told(r) && !isSame(r.verdict, i);
     if (!changed && (configurations ?? []).every((c, k) => c === r.configurations![k])) return r;
     return { ...r, ...(configurations === undefined ? {} : { configurations }), ...(changed ? { ...open, witness: [], detail: flowSentence(model, { rows: [], all: [] }) } : {}) };
   });

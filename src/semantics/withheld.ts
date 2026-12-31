@@ -11,7 +11,7 @@ import { checkConstraintsSteps, checkRowId, checksByRow, type ConstraintCheck } 
 import { effectiveQualifiedName } from './inheritance';
 import { obligationsOf, obligationsSteps, type Obligation } from './obligations';
 import { readingFrom } from './path-values';
-import { flowSentence, flowsAsEqualities } from './value-flows';
+import { flowSentence, flowsAsEqualities, flowsCarried } from './value-flows';
 
 type Reading = NonNullable<ConstraintCheck['instances']>[number];
 const isDecided = (c: Pick<ConstraintCheck, 'result'>): boolean => c.result !== 'unknown';
@@ -72,9 +72,12 @@ export function* withheldRowsSteps<R extends { id: string; result: ConstraintChe
     const equal = flowsAsEqualities(model);
     if (equal === undefined || !its.some(isDecided)) return its;
     const others = new Map((yield* again(equal)).map((r) => [r.id, r.result]));
+    const isOther = (r: R): boolean => isDecided(r) && others.get(r.id) !== r.result;
+    const carried: Map<string, R['result']>[] = [];
+    if (its.some(isOther)) for (const m of flowsCarried(model)) carried.push(new Map((yield* again(m)).map((r) => [r.id, r.result])));
     let all: readonly Obligation[] | undefined;
     return its.map((r) => {
-      if (!isDecided(r) || others.get(r.id) === r.result) return r;
+      if (!isOther(r) || (carried.length > 0 && carried.every((c) => c.get(r.id) === r.result))) return r;
       all ??= obligationsOf(equal);
       return undecided(r, flowSentence(model, { all, rows: all.filter((o) => o.element.id === r.id) }));
     });
@@ -108,12 +111,16 @@ function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintChe
   const its = why.size === 0 ? checks : left(model, checks, (c) => why.get(c.id), (c, i) => why.get(checkRowId(c, i)) ?? (i.elementId === undefined ? undefined : why.get(`${c.id}@${i.elementId}`)));
   const equal = flowsAsEqualities(model);
   if (equal === undefined) return withPlaces(its, rows);
-  const others = checksByRow(yield* checkConstraintsSteps(equal));
-  let all: readonly Obligation[] | undefined;
+  const bound = checksByRow(yield* checkConstraintsSteps(equal));
+  const carried: Map<string, Pick<ConstraintCheck, 'result'>>[] = [];
   const has = checksByRow(its);
   // One that has no row of its own there reads as the relation does where it is written; and a place that has one there alone reads so here.
+  const isSame = (others: ReadonlyMap<string, Pick<ConstraintCheck, 'result'>>, id: string, c: Pick<ConstraintCheck, 'result'>, of: string): boolean =>
+    (others.get(id) ?? others.get(of))?.result === c.result && (id !== of || [...others].every(([x, o]) => !x.startsWith(`${id}@`) || has.has(x) || o.result === c.result));
+  if ([...has].some(([id, c]) => isDecided(c) && !isSame(bound, id, c, id.replace(/@.*$/, '')))) for (const m of flowsCarried(model)) carried.push(checksByRow(yield* checkConstraintsSteps(m)));
+  let all: readonly Obligation[] | undefined;
   const differs = (id: string, c: Pick<ConstraintCheck, 'result'>, of = id): string | undefined => {
-    if ((others.get(id) ?? others.get(of))?.result === c.result && (id !== of || [...others].every(([x, o]) => !x.startsWith(`${id}@`) || has.has(x) || o.result === c.result))) return undefined;
+    if (isSame(bound, id, c, of) || (carried.length > 0 && carried.every((others) => isSame(others, id, c, of)))) return undefined;
     all ??= obligationsOf(equal);
     return flowSentence(model, { all, rows: all.filter((r) => r.element.id === id) });
   };

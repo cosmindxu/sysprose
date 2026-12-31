@@ -200,7 +200,7 @@ function numbersOfBoth(model: Model, x: ElementRecord, y: ElementRecord, depth =
 }
 
 /** The feature at the end of `path` from `from`: a copy that says nothing where it has it from a general. */
-function ownAt(m: Model, from: ElementId, path: readonly string[]): ElementId | undefined {
+export function ownAt(m: Model, from: ElementId, path: readonly string[]): ElementId | undefined {
   let at = from;
   for (const name of path) {
     const f = firstNamed(m, at, name);

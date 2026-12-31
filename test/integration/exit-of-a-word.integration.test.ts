@@ -58,8 +58,9 @@ describe('a flow gives what it goes to another value, whatever the ends are', ()
       part def S { part a : A; part b : B; flow a.v to b.v; constraint d { b.v.x <= 2.0 } }`, [], { bounds: ['P::S::b::v::x'] }],
     ['from an attribute that is redefined without the word', `part def Tank { attribute y : Real default = 3.0; } part def Pump { attribute z : Real; } part a : Tank; part b : Pump { :>> z = 9.0; } flow from b.z to a.y;
       requirement r { subject s : Tank; require constraint { s.y <= 5.0 } } satisfy r by a;`, ['consistency: consistent Tank'], { bounds: ['P::a::y'] }],
+    // It is 1 by its own value and any number by the flow: some meet the requirement either way.
     ['of the whole of a value there is no number of', `attribute def V { attribute x : Real; } part def A { attribute v : V; } part def B { attribute v : V { attribute :>> x default = 1.0; } } part def S { part a : A; part b : B; flow a.v to b.v; } part s : S;
-      requirement r { subject y : S; require constraint { y.b.v.x <= 2.0 } }`, ['consistency: consistent S'], { bounds: ['P::s.b.v.x'] }],
+      requirement r { subject y : S; require constraint { y.b.v.x <= 2.0 } }`, ['consistency: consistent S', 'at values: consistent S'], { bounds: ['P::s.b.v.x'] }],
   ]);
   // Both are 9: the flow, and the binding, say no more than the type.
   const same = (joined: string): string => `part def C { attribute x : Real = 9.0; attribute y : Real default = 3.0; } part p0 : C; part p1 : C { attribute :>> y = 9.0; } ${joined}

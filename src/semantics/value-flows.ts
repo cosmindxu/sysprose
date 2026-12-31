@@ -5,11 +5,13 @@
  * undecided and names the flow.
  */
 import type { ElementRecord, Model } from '@core/index';
+import { namesOf } from './connected-ends';
 import { itemFlowsOf, type ItemFlowInfo } from './connectors';
 import { isPackage, isType, spelled as spelledName } from './asked-names';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
 import { readAgain, writtenModel } from './path-values';
+import { ownAt } from './said-beside';
 import { statesValue } from './states-value';
 
 export type ValueFlow = ItemFlowInfo & { source: string; target: string };
@@ -37,25 +39,46 @@ const equalities = new WeakMap<Model, { rev: number; readings: Map<string, Model
  * ends of a connection and of two wholes too, and where such a binding is not read, neither is the flow.
  */
 export function flowsAsEqualities(model: Model, only?: readonly ValueFlow[]): Model | undefined {
+  return flowsBound(model, only, false);
+}
+
+/**
+ * The same, once each has carried: a flow takes nothing from what it is from, which keeps its value, and what it is to has that one in
+ * place of its own. As equalities, two that are stated and differ would leave neither. Where several are to one place it has what one of
+ * them brings: a reading for each, and none where they are more than {@link MOST_TO_ONE}.
+ */
+export function flowsCarried(model: Model): Model[] {
+  const every = valueFlowsOf(model);
+  const to = new Map<string, ValueFlow[]>();
+  for (const f of every) to.set(f.target, [...(to.get(f.target) ?? []), f]);
+  const ways = Math.max(0, ...[...to.values()].map((fs) => fs.length));
+  if (ways > MOST_TO_ONE) return [];
+  return Array.from({ length: ways }, (_, k) => flowsBound(model, ways === 1 ? undefined : [...to.values()].map((fs) => fs[k % fs.length]!), true)).filter((m) => m !== undefined);
+}
+const MOST_TO_ONE = 4;
+
+function flowsBound(model: Model, only: readonly ValueFlow[] | undefined, carried: boolean): Model | undefined {
   let memo = equalities.get(model);
   if (memo === undefined || memo.rev !== model.rev) equalities.set(model, (memo = { rev: model.rev, readings: new Map() }));
-  const key = only === undefined ? 'all' : only.map((f) => f.id).join(' ');
+  const key = `${carried ? 'carried ' : ''}${only === undefined ? 'all' : only.map((f) => f.id).join(' ')}`;
   if (memo.readings.has(key)) return memo.readings.get(key);
   const every = only ?? valueFlowsOf(model);
   // Asked of again, the flows of such a reading are said already.
   const flows = every.some((f) => model.has(`${f.id}::equality`)) ? [] : every;
   const ends = new Map<string, string>();
+  const targets = carried ? new Set(valueFlowsOf(model).flatMap((f) => [f.target, ...partsOf(model, f.target).values()]).flatMap((id) => lineOf(model, id))) : new Set<string>();
   const reading = flows.length === 0 ? undefined : withWritten(model, (m) => {
     for (const f of flows) {
       const e = m.require(writtenAs(model, f));
-      // As `bind b.u = a.y;` is held: what is given stands first, each end with what is said of it.
-      const turned = Object.fromEntries(Object.entries(e.attrs).map(([k, v]) => [k.replace(/^(?:source|target)(?=[A-Z])/, (end) => (end === 'source' ? 'target' : 'source')), v]));
+      // As `bind b.u = a.y;` is held: what is given stands first. The type of the flow and the names of its ends are those of the flow.
+      const turned = Object.fromEntries(Object.entries({ sourceChain: e.attrs.targetChain, targetChain: e.attrs.sourceChain }).filter(([, v]) => v !== undefined));
       const [to, from] = [f.target, f.source].map((id) => partsOf(model, id));
       const [toPath, fromPath] = [pathTo(model, e.ownerId, f.target, e.attrs.targetChain), pathTo(model, e.ownerId, f.source, e.attrs.sourceChain)];
       // A whole is given with each number in it, whether or not one is known of the other.
       const each = to!.size > 0 && toPath !== undefined && fromPath !== undefined && [...to!.keys()].every((way) => from!.has(way)) ? [...to!] : [];
+      if (carried) for (const id of each.length > 0 ? each.map(([, x]) => x) : [f.target]) withoutOwn(model, m, e.ownerId, id, each.length > 0 ? from!.get(each.find(([, x]) => x === id)![0])! : f.source, targets);
       each.forEach(([way, id], k) => m.create('BindingConnectorAsUsage', {
-        id: `${f.id}::equality${k === 0 ? '' : k}`, ownerId: e.ownerId, source: [id], target: [from!.get(way)!], attrs: { ...turned, sourceChain: `${toPath}.${way}`, targetChain: `${fromPath}.${way}`, carries: true },
+        id: `${f.id}::equality${k === 0 ? '' : k}`, ownerId: e.ownerId, source: [ownAt(m, f.target, namesOf(way)!) ?? id], target: [ownAt(m, f.source, namesOf(way)!) ?? from!.get(way)!], attrs: { ...turned, sourceChain: `${toPath}.${way}`, targetChain: `${fromPath}.${way}`, carries: true },
       }));
       if (each.length > 0) continue;
       ends.set(`${f.id}::equality`, endsOf(m.create('BindingConnectorAsUsage', { id: `${f.id}::equality`, ownerId: e.ownerId, source: [...(e.target ?? [])], target: [...(e.source ?? [])], attrs: { ...turned, carries: true } })));
@@ -141,6 +164,27 @@ function withoutDefault(m: Model, ownerId: string | null, target: string): void 
   if (attrs.defaultValue === true && holder === ownerId) m.setAttrs(target, { value: undefined, defaultValue: undefined });
 }
 
+/** `id` and each feature it redefines. */
+const lineOf = (model: Model, id: string): string[] => [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)];
+
+/**
+ * What is stated of `target`, by itself, by what it is one of or by one that is it, is gone where the flow has carried another value there.
+ * Where it is that of a type, for others of which there is no such flow, it is there until another one comes. `source`, and what both have
+ * by one line, keeps its own: a default of it that nothing else replaces, no other flow either, is its value.
+ */
+function withoutOwn(model: Model, m: Model, holder: string | null, target: string, source: string, targets: ReadonlySet<string>): void {
+  const [its, kept] = [new Set(lineOf(model, target)), new Set(lineOf(model, source))];
+  const isGivenHere = (x: ElementRecord): boolean => { for (let at = m.get(x.ownerId ?? ''); at !== undefined; at = m.get(at.ownerId ?? '')) { if (at.id === holder) return true; if (isType(at)) return false; } return holder === null; };
+  const stated = m.all().filter((x) => x.attrs.value !== undefined && x.attrs.isLibrary !== true && model.has(x.id));
+  for (const x of stated) {
+    const isOne = lineOf(model, x.id).includes(target);
+    if (kept.has(x.id) || !(its.has(x.id) || isOne)) continue;
+    if (isGivenHere(m.require(target)) ? isOne : false) m.setAttrs(x.id, { value: undefined, valueText: undefined, defaultValue: undefined });
+    else m.setAttrs(x.id, { defaultValue: true });
+  }
+  for (const x of stated) if (kept.has(x.id) && !its.has(x.id) && !targets.has(x.id) && x.attrs.defaultValue === true && !stated.some((o) => o !== x && lineOf(model, o.id).includes(x.id))) m.setAttrs(x.id, { defaultValue: undefined });
+}
+
 /** How many flows a composition took as equalities, for the line that counts them. */
 export const flowsCounted = (n: number): string => `${n} item flow(s)${n === 0 ? '' : ', taken as equalities'}`;
 
@@ -176,7 +220,10 @@ const MAX_FLOW_SETS = 16;
 export async function changedByFlows<T>(model: Model, changed: readonly T[], askedOf: (t: T) => FlowsAsked, again: (reading: Model) => Promise<(t: T) => boolean>, isOfNone: (t: T) => boolean): Promise<T[]> {
   const every = valueFlowsOf(model);
   const sets = new Map<string, { flows: ValueFlow[]; of: T[] }>();
-  for (const t of changed) {
+  // With each value in the place of the one that was there.
+  const kept: ((t: T) => boolean)[] = [];
+  for (const carried of changed.length === 0 ? [] : flowsCarried(model)) kept.push(await again(carried));
+  for (const t of changed.filter((x) => kept.length === 0 || !kept.every((is) => is(x)))) {
     const asked = askedOf(t);
     // What is not found among the rows may be about anything.
     const flows = asked.rows.length === 0 ? every : flowsReached(model, every, asked).near;
@@ -218,10 +265,10 @@ function flowsReached(model: Model, flows: readonly ValueFlow[], { rows, all }: 
   const symbols = new Set(own);
   const features = new Set<string>();
   const met = new Set<string>();
-  const lineOf = (id: string): string[] => (model.has(id) ? [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)] : []);
+  const lineAt = (id: string): string[] => (model.has(id) ? lineOf(model, id) : []);
   /** The end of a flow with all that is in it: `flow a.v to b.v` gives `b.v.x`. */
-  const inEnd = (id: string, on: ReadonlySet<string> = new Set()): string[] => (on.has(id) || model.get(id)?.attrs.isLibrary === true ? [] : [...lineOf(id), ...effectiveFeatures(model, id).flatMap((x) => inEnd(x.id, new Set([...on, id])))]);
-  const reads = (r: Obligation): void => { for (const id of [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? [])]) for (const g of lineOf(id)) features.add(g); };
+  const inEnd = (id: string, on: ReadonlySet<string> = new Set()): string[] => (on.has(id) || model.get(id)?.attrs.isLibrary === true ? [] : [...lineAt(id), ...effectiveFeatures(model, id).flatMap((x) => inEnd(x.id, new Set([...on, id])))]);
+  const reads = (r: Obligation): void => { for (const id of [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? [])]) for (const g of lineAt(id)) features.add(g); };
   rows.forEach(reads);
   for (const s of symbols) for (const r of told.has(s) && !own.has(s) ? [] : bySymbol.get(s) ?? []) {
     met.add(r.instance?.baseId ?? r.element.id);
