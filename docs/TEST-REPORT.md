@@ -41,14 +41,14 @@ The figures of each release, wrong answers and share answered among them, are in
 | **E2E runner** | Playwright, headless Chromium (four spec files at once on 12 cores or more, one in CI; fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
 | **Date** | 2026-12-29 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
-| **Vitest checks** | **11170 passed / 0 failed / 0 skipped** across **295 files** |
-| &nbsp;&nbsp;— unit | 7354 passed across 202 files |
-| &nbsp;&nbsp;— integration | 3106 passed across 76 files |
+| **Vitest checks** | **11170 passed / 0 failed / 0 skipped** across **375 files** |
+| &nbsp;&nbsp;— unit | 7354 passed across 250 files |
+| &nbsp;&nbsp;— integration | 3106 passed across 107 files |
 | &nbsp;&nbsp;— conformance | 71 passed across 4 files |
 | &nbsp;&nbsp;— server (HTTP/OSLC) | 55 passed across 7 files |
 | &nbsp;&nbsp;— interop | 10 passed across 1 file |
-| &nbsp;&nbsp;— campaign (L6–L8) | 574 passed across 5 files |
-| **E2E scenarios** | **245 passed / 0 failed / 0 flaky / 0 skipped** across **86 spec files** |
+| &nbsp;&nbsp;— campaign (L6–L8) | 574 passed across 6 files |
+| **E2E scenarios** | **245 passed / 0 failed / 0 flaky / 0 skipped** across **88 spec files** |
 | **Grand total** | **11415 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
@@ -655,7 +655,7 @@ Fact counts, not test-title counts: each row below is counted with no solver fro
 
 Playwright, headless Chromium, against the built app at `:4173`
 (`test-results/e2e-results.json`; HTML at `playwright-report/index.html`). All
-**245** scenarios across **86** spec files passed (0 flaky, 0 skipped). (The
+**245** scenarios across **88** spec files passed (0 flaky, 0 skipped). (The
 per-row table below is hand-authored and lags the authoritative total; the
 regroup-workbench rows are appended at the end, followed by the
 model-manipulation rows 53–61, the untouched-affordance rows 62–70, the
@@ -1015,8 +1015,8 @@ narrowed subset.
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
 SysML v2 standard family — all six read **Covered** — with **11415 green automated
-checks** (**11170** unit/integration/conformance/server/interop/campaign across **295 files**,
-**0 skips**, + **245 E2E** across **86 spec files**) and no failures. The report now
+checks** (**11170** unit/integration/conformance/server/interop/campaign across **375 files**,
+**0 skips**, + **245 E2E** across **88 spec files**) and no failures. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
 interaction surface, every Properties field with unit conversion, palette
@@ -1035,7 +1035,7 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 ---
 
 *End of report. Counts and verdicts derived from a live `vitest run` (11170 passed /
-0 skipped across 295 files) and Playwright (245/245 across 86 spec files), plus
+0 skipped across 375 files) and Playwright (245/245 across 88 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live
 verdict-bearing write probe — see `docs/CONFORMANCE.md` §6.1) and

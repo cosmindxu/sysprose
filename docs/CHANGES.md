@@ -175,5 +175,4 @@ The full list is in [TODO.md](../TODO.md).
 - `variability` says yes and `verify` says undecided where the assumption of a requirement is false.
 - A rename made through the REST or OSLC service does not change the name in formulas and paths. In the app and in scripts it does.
 - `simulate` offers each event once. Of two regions that wait for one event, only one moves in that run.
-- The simulation tab does not show the clock step or whether a number is exact. The command line does.
 - `icd` and `contracts --compose` end with 0 where something is undecided. Read `answer`.

@@ -2976,7 +2976,6 @@ No item here is a known wrong answer.
       told and not rewritten.
 - [ ] **A redefinition with a new name** (`cc :>> c`): `c` is still read as `cc`, with a message. By the standard only `cc` is a
       name there.
-- [ ] **The simulation tab of the app** shows neither the clock step nor whether a number is exact; the command line does.
 - [ ] **`simulate` with a wait of 10 s and a later one of 1 min**: the clock counts in steps of the shorter one, and time advances
       once, by the longest wait. The second state is not reached in the run, though `reach` walks it.
 - [ ] **An action that assigns `null`** lists the value as `undefined`. No value is right, the word is not.
