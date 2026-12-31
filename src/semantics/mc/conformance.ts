@@ -32,7 +32,7 @@
  * each step, not stores or the values an action computes beyond its text: the row's sentence says what it read.
  */
 import { hasOtherNames } from '../reading-names';
-import { pathValuesNested, inItsNames } from '../path-values';
+import { valuesAtStart, inItsNames } from '../path-values';
 import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { actionsNamed, inheritedActions, machineRegion, mayAct, namedEffectAction, strAttr } from './config';
 import { evaluate, parseExpr, type ExprNode } from '../expr';
@@ -327,7 +327,7 @@ function conformanceOver(model: Model, machineId: ElementId, opts: ExploreOption
 }
 
 function compareWalks(model: Model, machineId: ElementId, opts: ExploreOptions, seen: { between: boolean }): ConformanceOutcome {
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const view = machineRegion(model, machineId);
   const general = view.bases[0] ?? (view.refused !== undefined ? model.typesOf(machineId).find((g) => g.eClass === 'StateDefinition' && g.attrs.isLibrary !== true)?.id : undefined);
   if (general === undefined) return { kind: 'none' };

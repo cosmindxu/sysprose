@@ -22,7 +22,7 @@ import { referenceRefusal, valuesNobodyGives } from './defining-equation';
 import { evaluate, parseExpr } from './expr';
 import { isKindOf } from './metaclasses';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
-import { featureNamed, land, leaveUnread, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
+import { featureNamed, land, leaveUnread, readingFrom, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
 import { resolveName } from './resolve-names';
 
 /** A usage that has ends: a connection, an interface, a flow, an allocation, a binding, or one kept as written. */
@@ -353,7 +353,7 @@ function stepsTo(model: Model, u: ElementRecord, c: Connected, follow: FollowEnd
 }
 
 /** May there be none of `u`: a lower bound of 0, its own or of what it redefines or subsets? One not written as a number is not known. */
-function maybeNone(model: Model, u: ElementRecord): boolean {
+export function maybeNone(model: Model, u: ElementRecord): boolean {
   for (const g of [u, ...generalizationsOf(model, u.id)]) {
     if (!isUsage(g.eClass)) continue;
     const many = g.attrs.multiplicity;
@@ -851,6 +851,40 @@ function valueAt(model: Model, { usage, generals }: UsageWithEnds, place: Place,
     }
   }
   return { path: c!.path, to, steps };
+}
+
+/**
+ * The reading `model` in which what redefines a feature of a general redefines what stands for that one in between, too: the words of an
+ * end, `lamp.in1`, make a `lamp` in the special they are written in, and one of that special has the lamp under a name of its own,
+ * `part q1 :>> lamp { … }`. By its name nothing there would tell that the end is read otherwise.
+ */
+export function redefinedInBetween(model: Model): Model {
+  const links = model.ofKind('Redefinition').filter((r) => r.source?.[0] !== undefined && r.attrs.isLibrary !== true);
+  const made = [...new Set(links.flatMap((r) => (model.get(r.source![0]!)?.attrs.implicit === true ? [r.source![0]!] : [])))];
+  if (made.length === 0) return model;
+  const by = new Map<ElementId, ElementId[]>();
+  for (const r of links) for (const t of r.target ?? []) by.set(t, [...(by.get(t) ?? []), r.source![0]!]);
+  const known = new Map<ElementId, readonly ElementId[]>();
+  /** What has to redefine `id`, and does not say so. */
+  const missing = (id: ElementId): readonly ElementId[] => {
+    const hit = known.get(id);
+    if (hit !== undefined) return hit;
+    known.set(id, []);
+    const f = model.require(id);
+    if (f.ownerId === null) return [];
+    const [seen, below] = [new Set(redefinedClosure(model, f).map((g) => g.id)), new Set<ElementId>()];
+    for (const g of seen) for (const x of by.get(g) ?? []) if (x !== id && !seen.has(x)) { seen.add(x); below.add(x); }
+    const holders = new Set([f.ownerId, ...missing(f.ownerId)]);
+    const out = [...below].filter((x) => {
+      const { ownerId } = model.require(x);
+      if (ownerId === null || ownerId === f.ownerId || redefinedClosure(model, model.require(x)).some((g) => g.id === id)) return false;
+      return holders.has(ownerId) || generalizationsOf(model, ownerId).some((g) => holders.has(g.id));
+    });
+    known.set(id, out);
+    return out;
+  };
+  const more = made.flatMap((id) => missing(id).map((x) => [x, id] as const));
+  return more.length === 0 ? model : readingFrom(model, (m) => { for (const [x, id] of more) m.create('Redefinition', { id: `${x}::past::${id}`, ownerId: x, source: [x], target: [id], attrs: { implicit: true } }); });
 }
 
 /** `model` with, in each usage of a connection whose ends are read, what each end is; `model` itself where there is none. */

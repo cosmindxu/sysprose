@@ -1,44 +1,37 @@
 /**
- * What is said of a thing by another name of it is written beside that name.
+ * What another name of a thing says of it is named, and not read.
  *
  * A reference, an end or a binding says which thing it is, and with that it says more of the thing. By `ref part light : Small = lamp;` lamp
  * is a Small, and by `end part l : Small` so is what is connected there, whatever type it is written with (KerML 7.4.6, SysML 7.13.2);
- * by `bind h.q = a;` each number of the one is that of the other (KerML 7.4.7). Every reader follows `light.load` and `l.load` to the thing, and
- * reads `bind h.q.o = a.o`. So there is one rule, in the reading that every check is handed: what a Small says is written over the name,
- * `assert constraint { light.load <= 5.0 }`, where the name is, and a binding of two wholes as one of each number both have.
+ * by `bind h.q = a;` each number of the one is that of the other (KerML 7.4.7), and by `attribute b :> a;`, where there is one a, b is
+ * one of a (KerML 7.3.4.4). None of this is read: no check is handed a fact, a number or a relation of it. What is handed on is a note of each,
+ * a comment beside the name that no reader reads, and the worklist has a row of it that is refused ({@link saidByNames}, asked by
+ * ./obligations): over the numbers of the thing that the statement may be about, so that no word leaves that could be another by it. A
+ * word that stands without it stays.
  *
- * What cannot be written so is left as it is, and is told as not read ({@link ./asked-names}): a default, a type of its own for a number, a
- * link in the type. A name of which all is written is noted ({@link isSaidBeside}).
+ * It is named wherever it is written, also in what need not be there, for with that it is so. What this finds no numbers for is told by
+ * {@link ./asked-names} and by the account ({@link ./account}), as is a name of which it is not found what it is.
  */
-import { isDefinition, isRelationship, isUsage, unquoteName, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isDefinition, isRelationship, isUsage, unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { resolveFullName } from './bind';
 import { firstNamed, isPackage, namesOf, quote, statedBy } from './connected-ends';
 import { isBindingEdge } from './connectors';
-import { after, before, isSign, partsOf, resultText, textOf, tokensOf, WORDS } from './expression-tokens';
+import { isReadAsOther } from './defining-equation';
+import { before, isSign, partsOf, resultText, tokensOf, WORDS } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { AGAIN, named } from './one-thing';
 import { land, readingFrom, STEP_KINDS } from './path-values';
 
-/** So many numbers of two wholes are made one, and so far down. */
+/** So many numbers of two wholes are paired, and so far down; so many are named of one thing. */
 const MOST = 60;
 const DEEPEST = 4;
+const NAMED = 200;
 
-/** `model` without the numbers that names say of a thing: a question about any design releases them as those of the thing itself. */
-export function withoutSaidNumbers(model: Model): Model {
-  const said = model.ofKind('ConstraintUsage').filter((e) => e.attrs.saidNumber === true);
-  return said.length === 0 ? model : readingFrom(model, (m) => { for (const e of said) m.remove(e.id); });
-}
-
-/** Is all that the name `f` says of what it is written beside it, or is there nothing? Of an end that the reading put in a usage, where that is so of the one it stands for. */
-export const isSaidBeside = (model: Model, f: ElementRecord): boolean => f.attrs.saidBeside === true || (f.attrs.addedForEnds !== undefined && redefinedClosure(model, f).every((g) => g.attrs.isEnd !== true || g.attrs.saidBeside === true));
-
-/** One thing that is said, over the names from the holder of the name. `isNumber`: it is a number of the design, which a question about any design releases. */
-interface Fact { of: ElementRecord; text: string; isNumber?: boolean }
-/** What cannot be written over the name. */
-class NotSo extends Error {}
+/** What one statement says of a thing by another name: the numbers it may be about, by their names from the holder of the name. */
+interface Note { of: ElementRecord; names: ReadonlySet<string> }
 
 const isUser = (e: ElementRecord): boolean => e.attrs.isLibrary !== true;
-const isWhole = (f: ElementRecord): boolean => isUsage(f.eClass) && (STEP_KINDS.has(f.eClass) || (f.attrs.isRef === true && f.eClass !== 'AttributeUsage'));
+export const isWhole = (f: ElementRecord): boolean => isUsage(f.eClass) && (STEP_KINDS.has(f.eClass) || (f.attrs.isRef === true && f.eClass !== 'AttributeUsage'));
 const isOne = (model: Model, f: ElementRecord): boolean => [f, ...redefinedClosure(model, f)].every((g) => g.attrs.multiplicity === undefined || /^\[?\s*1\s*(?:\.\.\s*1\s*)?\]?$/.test(String(g.attrs.multiplicity)));
 /** The first feature of the line that `f` redefines: two of one line are one feature. */
 const rootOf = (model: Model, f: ElementRecord): ElementId => redefinedClosure(model, f).at(-1)?.id ?? f.id;
@@ -47,65 +40,108 @@ const featuresOf = (model: Model, id: ElementId): ElementRecord[] => effectiveFe
 const kindsOf = (model: Model, f: ElementRecord): ElementRecord[] => [f, ...generalizationsOf(model, f.id)].filter(isUser);
 const LIMITED = /^(?:Natural|Positive|Integer|Boolean|String)$/;
 
-/** Has `thing`, or what is said anew of it in a part of the type, a default for its number `f`? */
-function hasDefault(model: Model, thing: ElementRecord, f: ElementRecord): boolean {
-  if (statedBy(model, f)?.attrs.defaultValue === true) return true;
-  const isThing = (g: ElementRecord): boolean => { const owner = g.ownerId === null ? undefined : model.get(g.ownerId); return owner !== undefined && [owner, ...generalizationsOf(model, owner.id)].some((x) => x.id === thing.id); };
-  return model.ofKind('AttributeUsage').some((g) => g.attrs.defaultValue === true && isUser(g) && rootOf(model, g) === rootOf(model, f) && isThing(g));
+/** The numbers, texts and the like that are `f` or in it, each by its names after `path`. */
+function numbersAt(model: Model, f: ElementRecord, path: readonly string[], depth = 0): string[][] {
+  const inner = featuresOf(model, f.id).filter((g) => g.eClass === 'AttributeUsage' || isWhole(g));
+  if (f.eClass === 'AttributeUsage' && inner.length === 0) return [[...path]];
+  return depth > DEEPEST ? [] : inner.flatMap((g) => { const name = effectiveNameOf(model, g); return name === undefined ? [] : numbersAt(model, g, [...path, name], depth + 1); }).slice(0, NAMED);
 }
 
-/** What `kinds`, types or a body, say of each thing that is one of them, over the names from their holder down to it, `way`. `thing` is what it is. */
-function told(model: Model, kinds: readonly ElementRecord[], thing: ElementRecord, way: readonly string[]): Fact[] {
-  const out: Fact[] = [];
-  const itsOwn = (f: ElementRecord): ElementRecord | undefined => featuresOf(model, thing.id).find((g) => rootOf(model, g) === rootOf(model, f));
-  for (const t of kinds) for (const c of model.children(t.id)) {
-    if (!isUser(c) || c.attrs.implicit === true) continue;
-    if (isBindingEdge(c)) {
-      const ends = [[c.attrs.sourceChain, c.source?.[0]], [c.attrs.targetChain, c.target?.[0]]].map(([chain, id]) => (typeof chain === 'string' ? chain : pathDown(model, t, String(id))));
-      if (ends.some((e) => e === undefined)) throw new NotSo();
-      out.push({ of: c, text: ends.map((e) => overName(model, t, t, e!, thing, way)).join(' == ') });
-      continue;
+/** The numbers at the end of `rest` from `f`, or as far as that leads. */
+function numbersBelow(model: Model, f: ElementRecord, path: readonly string[], rest: readonly string[]): string[][] {
+  const [name, ...more] = rest;
+  const next = name === undefined ? undefined : firstNamed(model, f.id, name);
+  return next === undefined || !isUser(next) ? numbersAt(model, f, path) : numbersBelow(model, next, [...path, name!], more);
+}
+
+/**
+ * What the statements of `kinds`, types or a body, may be about of a thing that is one of them, by the names from the holder of its other
+ * name down to it, `way`. `thing` is what it is.
+ */
+function notesOf(model: Model, kinds: readonly ElementRecord[], thing: ElementRecord, way: readonly string[]): Note[] {
+  const its = (f: ElementRecord): ElementRecord | undefined => featuresOf(model, thing.id).find((g) => rootOf(model, g) === rootOf(model, f));
+  const nameOf = (f: ElementRecord): string[] => [...way, effectiveNameOf(model, f) ?? ''];
+  return kinds.flatMap((t) => model.children(t.id).flatMap((c): Note[] => {
+    if (!isUser(c) || c.attrs.implicit === true || isDefinition(c.eClass)) return [];
+    const names = new Set<string>();
+    const add = (all: readonly string[][]): void => { for (const path of all) names.add(path.map(quote).join('.')); };
+    /** What `text` of `el` names: of the thing; by what only the type has, what that is worked out from; and of a package. */
+    const read = (el: ElementRecord, text: string, seen: ReadonlySet<ElementId> = new Set()): void => {
+      const tokens = tokensOf(text);
+      for (const [i, token] of tokens.entries()) {
+        if (token.is !== 'name' || WORDS.has(token.text) || isSign(tokens[before(tokens, i)], '.')) continue;
+        const [first, ...rest] = partsOf(token.text).map((n) => unquoteName(n)!);
+        const own = token.text.includes('::') ? undefined : firstNamed(model, t.id, first!);
+        if (own === undefined) {
+          const outside = resolveFullName(model, token.text.includes('::') ? token.text : first!, el.id) ?? resolveFullName(model, token.text.includes('::') ? token.text : first!, t.ownerId);
+          if (outside === undefined || !isUser(outside) || !isUsage(outside.eClass) || !model.ancestors(outside.id).every(isPackage)) continue;
+          for (const path of numbersBelow(model, outside, [], token.text.includes('::') ? [] : rest)) names.add([effectiveQualifiedName(model, outside.id), ...path.map(quote)].join('.'));
+          continue;
+        }
+        const f = isUser(own) ? its(own) : undefined;
+        if (f !== undefined) { add(numbersBelow(model, f, nameOf(f), rest)); continue; }
+        if (isUser(own) && !seen.has(own.id)) for (const by of [own, ...redefinedClosure(model, own)]) if (by.attrs.value !== undefined && by.attrs.value !== null) read(by, resultText(by), new Set([...seen, own.id]));
+      }
+    };
+    /** What is written in `c` and in all it has, but for what is only asked. */
+    const readAll = (): void => {
+      for (const e of [c, ...model.descendants(c.id), ...(c.eClass === 'ConstraintUsage' ? generalizationsOf(model, c.id) : [])]) {
+        if (!isUser(e) || (e.eClass === 'ConstraintUsage' && c.eClass !== 'ConstraintUsage' && e.attrs.requirementRole !== 'assert')) continue;
+        if (typeof e.attrs.expression === 'string') read(e, e.attrs.expression);
+        if (e.attrs.value !== undefined && e.attrs.value !== null) read(e, resultText(e));
+        if (!isRelationship(e.eClass) && !isBindingEdge(e) && (e.source ?? []).length + (e.target ?? []).length === 0) continue;
+        for (const [chain, id] of [[e.attrs.sourceChain, e.source?.[0]], [e.attrs.targetChain, e.target?.[0]]]) {
+          const path = typeof chain === 'string' ? chain : pathDown(model, t, String(id));
+          if (path !== undefined) read(e, path);
+        }
+      }
+    };
+    const f = isUsage(c.eClass) && c.eClass !== 'ConstraintUsage' ? its(c) : undefined;
+    let more: Note[] = [];
+    if (f !== undefined && isWhole(c)) {
+      const known = new Set(kindsOf(model, f).map((g) => g.id));
+      more = notesOf(model, kindsOf(model, c).filter((g) => !known.has(g.id)), f, nameOf(f));
+      // Which part it is, it is said to be.
+      if (c.attrs.value !== undefined) add(numbersAt(model, f, nameOf(f)));
+    } else if (f !== undefined) {
+      const has = new Set(model.typesOf(f.id).map((x) => x.id));
+      const isSaid = c.attrs.value !== undefined || model.children(c.id).some((x) => isUsage(x.eClass)) || model.typesOf(c.id).some((x) => !has.has(x.id) && (isUser(x) || LIMITED.test(x.declaredName ?? '')));
+      if (isSaid) { add(numbersAt(model, f, nameOf(f))); readAll(); }
+    } else if (/^Satisfy/.test(c.eClass)) add(numbersAt(model, thing, way));
+    else if (c.eClass !== 'ConstraintUsage' || c.attrs.requirementRole === 'assert') {
+      // A number that only the type has says nothing of the others by itself, nor does the binding it is worked out by.
+      if (c.eClass !== 'AttributeUsage' && !isWorkedOutBy(model, t, c, (e) => its(e) !== undefined)) readAll();
     }
-    if (c.eClass === 'ConstraintUsage') {
-      if (c.attrs.requirementRole !== 'assert') continue;
-      const { expression } = c.attrs;
-      if (typeof expression !== 'string' || expression.trim() === '' || model.children(c.id).some((x) => isUsage(x.eClass))) throw new NotSo();
-      const text = overName(model, t, c, expression, thing, way);
-      out.push({ of: c, text: c.attrs.negated === true || c.attrs.isNegated === true ? `not (${text})` : text });
-      continue;
-    }
-    if (isDefinition(c.eClass)) continue;
-    if (isRelationship(c.eClass)) {
-      if (/^(?:Connect|Interface|Flow|Allocat|SuccessionFlow|Message|Satisfy)/.test(c.eClass)) throw new NotSo();
-      continue;
-    }
-    if (!isUsage(c.eClass)) continue;
-    const its = itsOwn(c);
-    if (c.eClass === 'AttributeUsage') {
-      // A number that the thing does not have says nothing of those it has.
-      if (its === undefined) continue;
-      if (c.attrs.defaultValue === true || c.attrs.initialValue === true || model.children(c.id).some((x) => isUsage(x.eClass) || x.eClass === 'ConstraintUsage')) throw new NotSo();
-      const has = new Set(model.typesOf(its.id).map((x) => x.id));
-      if (model.typesOf(c.id).some((x) => !has.has(x.id) && LIMITED.test(x.declaredName ?? ''))) throw new NotSo();
-      if (c.attrs.value === undefined) continue;
-      if (typeof c.attrs.value === 'boolean' || (typeof c.attrs.value === 'string' && c.attrs.value.includes('"'))) throw new NotSo();
-      // A default gives way to it, and an assertion makes none give way.
-      if (hasDefault(model, thing, its)) throw new NotSo();
-      const tokens = tokensOf(resultText(c));
-      const isNumber = tokens.every((x, i) => x.is !== 'name' || isSign(tokens[before(tokens, i)], '['));
-      out.push({ of: c, text: `${[...way, effectiveNameOf(model, its) ?? ''].map(quote).join('.')} == ${overName(model, t, t, resultText(c), thing, way)}`, isNumber });
-      continue;
-    }
-    if (STEP_KINDS.has(c.eClass)) {
-      const isMore = [c, ...generalizationsOf(model, c.id)].some((g) => isUser(g) && model.children(g.id).some((x) => isUser(x) && (x.eClass === 'ConstraintUsage' || x.attrs.value !== undefined || isBindingEdge(x))));
-      if (its === undefined || c.attrs.value !== undefined) { if (isMore) throw new NotSo(); continue; }
-      const known = new Set(kindsOf(model, its).map((g) => g.id));
-      out.push(...told(model, kindsOf(model, c).filter((g) => !known.has(g.id)), its, [...way, effectiveNameOf(model, its) ?? '']));
-      continue;
-    }
-    if (model.descendants(c.id).some((x) => x.attrs.requirementRole === 'assert')) throw new NotSo();
+    return [...(names.size === 0 ? [] : [{ of: c, names }]), ...more];
+  }));
+}
+
+const sayers = new WeakMap<Model, { rev: number; by: Map<string, Set<ElementId>> }>();
+/** By each name, what says something with it: a value, an assertion or what is asked, a binding or an end, a feature with a value, and what is one of it. */
+function saysWith(model: Model): Map<string, Set<ElementId>> {
+  const known = sayers.get(model);
+  if (known !== undefined && known.rev === model.rev) return known.by;
+  const by = new Map<string, Set<ElementId>>();
+  const add = (name: string | undefined, id: ElementId): void => { if (name !== undefined) by.set(name, (by.get(name) ?? new Set()).add(id)); };
+  for (const e of model.all()) {
+    if (!isUser(e) || (e.eClass === 'ConstraintUsage' && e.attrs.requirementRole === undefined)) continue;
+    if (e.attrs.value !== undefined) add(effectiveNameOf(model, e), e.id);
+    for (const a of ['expression', 'value', 'sourceChain', 'targetChain']) if (typeof e.attrs[a] === 'string') for (const x of tokensOf(e.attrs[a])) if (x.is === 'name') for (const n of partsOf(x.text)) add(unquoteName(n) ?? n, e.id);
+    if (e.eClass !== 'FeatureTyping') for (const id of [e.source?.[0], e.target?.[0]]) if (id !== undefined && model.has(id)) add(effectiveNameOf(model, model.require(id)), e.id);
   }
-  return out;
+  sayers.set(model, { rev: model.rev, by });
+  return by;
+}
+
+/**
+ * Is the binding `c`, in the body `t`, only what a number is worked out by that is of that body or of the package around it, and of nothing
+ * else: `attribute k : Real; bind k = x;`? No more is said of that number then: no text that says something has its name.
+ */
+function isWorkedOutBy(model: Model, t: ElementRecord, c: ElementRecord, isOfThing: (e: ElementRecord) => boolean): boolean {
+  if (!isBindingEdge(c)) return false;
+  const k = [c.source?.[0], c.target?.[0]].map((id) => (id === undefined ? undefined : model.get(id))).find((e) => e !== undefined && e.eClass === 'AttributeUsage' && !isOfThing(e) && featuresOf(model, e.id).length === 0 &&
+    e.attrs.value === undefined && (e.ownerId === t.id || (e.ownerId === t.ownerId && e.ownerId !== null && isPackage(model.require(e.ownerId)))) && kindsOf(model, e).length === 1 && !model.typesOf(e.id).some((x) => LIMITED.test(x.declaredName ?? '')));
+  return k !== undefined && [...(saysWith(model).get(effectiveNameOf(model, k) ?? '') ?? [])].every((id) => id === c.id);
 }
 
 /** The names from `t` down to the feature `id` in it. */
@@ -120,36 +156,11 @@ function pathDown(model: Model, t: ElementRecord, id: ElementId): string | undef
   return undefined;
 }
 
-/** `text`, of `el` in the type or body `t`, with each name of what is one of `t` written from the name `way` that `thing` has. */
-function overName(model: Model, t: ElementRecord, el: ElementRecord, text: string, thing: ElementRecord, way: readonly string[], depth = 0): string {
-  const tokens = tokensOf(text);
-  return textOf(tokens.map((token, i) => {
-    if (token.is !== 'name' || WORDS.has(token.text)) return token;
-    const [last, next] = [before(tokens, i), after(tokens, i)];
-    // A call, a named argument or one of a list has names of its own.
-    if (isSign(tokens[last], '.') || isSign(tokens[last], '#') || isSign(tokens[last], '->') || isSign(tokens[next], '->') || isSign(tokens[next], '(') || isSign(tokens[next], '=') || isSign(tokens[next], '{') || isSign(tokens[next], '#')) throw new NotSo();
-    const [first, ...rest] = partsOf(token.text).map((n) => unquoteName(n)!);
-    const own = token.text.includes('::') ? undefined : firstNamed(model, t.id, first!);
-    if (own === undefined || !isUser(own)) {
-      // Something around it, which has to be the same thing by that name everywhere: one of a package, by its full name.
-      const outside = resolveFullName(model, token.text.includes('::') ? token.text : first!, el.id) ?? resolveFullName(model, token.text.includes('::') ? token.text : first!, t.ownerId);
-      if (outside === undefined || model.ancestors(outside.id).some((a) => isUsage(a.eClass) || isDefinition(a.eClass))) throw new NotSo();
-      return { ...token, text: [effectiveQualifiedName(model, outside.id), ...(token.text.includes('::') ? [] : rest.map(quote))].join('.') };
-    }
-    const its = featuresOf(model, thing.id).find((g) => rootOf(model, g) === rootOf(model, own));
-    if (its !== undefined) return { ...token, text: [...way, effectiveNameOf(model, its) ?? '', ...rest].map(quote).join('.') };
-    // What only the type has, and gives a value: that value.
-    const by = rest.length > 0 || depth > 3 || own.eClass !== 'AttributeUsage' ? undefined : statedBy(model, own);
-    if (by === undefined || by.attrs.defaultValue === true || by.attrs.initialValue === true || by.ownerId === null) throw new NotSo();
-    return { ...token, text: `(${overName(model, model.require(by.ownerId), model.require(by.ownerId), resultText(by), thing, way, depth + 1)})` };
-  }));
-}
-
 /** The things a name is, each where it is said: of a reference by its value, of an end of a definition by what each usage connects there. */
 function thingsOf(model: Model, q: ElementRecord, links: ReadonlyMap<ElementId, readonly ElementRecord[]>): readonly ElementRecord[] | undefined {
-  if (q.attrs.isEnd === true) return links.get(q.id);
+  if (q.attrs.isEnd === true && links.has(q.id)) return links.get(q.id);
   const by = statedBy(model, q);
-  if (by === undefined || typeof by.attrs.value !== 'string' || by.attrs.defaultValue === true || namesOf(by.attrs.value.trim()) === undefined) return undefined;
+  if (by === undefined || typeof by.attrs.value !== 'string' || namesOf(by.attrs.value.trim()) === undefined) return undefined;
   const thing = named(model, by, by.attrs.value.trim())?.at(-1);
   return thing === undefined ? undefined : [thing];
 }
@@ -214,6 +225,14 @@ function numbersOfBoth(model: Model, x: ElementRecord, y: ElementRecord, depth =
   return out;
 }
 
+/** Each two numbers that are one if `x` and `y` are, by where each starts and its names from there; all that either has, where it is not told which. */
+export function pairsOf(model: Model, x: Stands, y: Stands): readonly (readonly [readonly string[], readonly string[]])[] {
+  const both = numbersOfBoth(model, x.is, y.is);
+  if (both !== undefined) return both.map(([a, b]) => [[x.from, ...x.path, ...a], [y.from, ...y.path, ...b]]);
+  const all = [x, y].flatMap((s) => numbersAt(model, s.is, []).map((path) => [s.from, ...s.path, ...path]));
+  return all.map((path, k) => [path, all[(k + 1) % all.length]!]);
+}
+
 const isValued = (f: ElementRecord): boolean => f.attrs.value !== undefined && f.attrs.value !== null;
 /** `ref part r ::> a;` or `:> a`: another way to say what it is. */
 const isGivenByName = (model: Model, f: ElementRecord): boolean => model.relationshipsFrom(f.id).some((r) => {
@@ -268,86 +287,94 @@ export function ownAt(m: Model, from: ElementId, path: readonly string[]): Eleme
   return at;
 }
 
-/** `model` with what is said by each name of a thing written beside it; `model` itself where there is nothing. */
+/** `model` with a note of what is said by each other name of a thing; `model` itself where there is nothing. */
 export function saidBeside(model: Model): Model {
-  const facts: { q: ElementRecord; said: Fact[] }[] = [];
-  const noted: ElementId[] = [];
-  const moved: ElementRecord[] = [];
+  const notes: { id: ElementId; ownerId: ElementId | null; attrs: Record<string, string | boolean | string[]> }[] = [];
   const names = model.all().filter((q) => isUser(q) && isWhole(q) && q.ownerId !== null && (q.attrs.isEnd === true || typeof statedBy(model, q)?.attrs.value === 'string'));
   const isName = new Set(names.map((q) => q.id));
   const links = names.some((q) => q.attrs.isEnd === true) ? connectedAt(model) : new Map<ElementId, ElementRecord[]>();
   for (const q of names) {
     const name = effectiveNameOf(model, q);
     const things = thingsOf(model, q, links);
-    if (name === undefined || things === undefined || !isOne(model, q)) continue;
-    // The types that not each of the things has anyway, and that nothing it redefines has said by now.
-    const kinds = things.map((thing) => new Set(kindsOf(model, thing).map((g) => g.id)));
-    const saidAbove = new Set(redefinedClosure(model, q).filter((g) => isName.has(g.id) && thingsOf(model, g, links) !== undefined).flatMap((g) => kindsOf(model, g).map((x) => x.id)));
-    const more = kindsOf(model, q).filter((t) => !saidAbove.has(t.id) && kinds.some((has) => !has.has(t.id)));
-    const body = model.children(q.id).filter((c) => isUser(c) && c.attrs.implicit !== true && (isUsage(c.eClass) || isBindingEdge(c)));
+    if (name === undefined || things === undefined) continue;
     // What the body of a reference in a type or a part asserts is put in its names there ({@link ./reference-bodies}), and a value that
-    // it gives a part of the same is that of the part ({@link ./one-thing}). One that it gives something else is said here.
-    const isOfPackage = isPackage(model.require(q.ownerId!));
-    try {
-      const said = more.flatMap((t) => {
-        // By the names of the first, and only where it can be said of each.
-        const [all] = things.map((thing) => told(model, [t], thing, [name])) as [Fact[]];
-        return t.id !== q.id || q.attrs.isEnd === true || isOfPackage ? all : all.filter((f) => f.of.eClass === 'AttributeUsage' && isElsewhere(model, q, isName));
-      });
-      if (said.length > 0) facts.push({ q, said });
-      if (q.attrs.isEnd === true || isOfPackage || body.length === 0) noted.push(q.id);
-      if (q.attrs.isEnd !== true) moved.push(...said.flatMap((f) => (model.ancestors(f.of.id).some((a) => a.id === q.id) ? [f.of] : [])));
-    } catch (e) { if (!(e instanceof NotSo)) throw e; }
+    // it gives a part of the same is that of the part ({@link ./one-thing}).
+    const isRead = (f: ElementRecord): boolean => q.attrs.isEnd !== true && !isPackage(model.require(q.ownerId!)) && !(f.eClass === 'AttributeUsage' && isElsewhere(model, q, isName));
+    const saidAbove = new Set(redefinedClosure(model, q).filter((g) => isName.has(g.id) && thingsOf(model, g, links) !== undefined).flatMap((g) => kindsOf(model, g).map((x) => x.id)));
+    const said = new Map<ElementId, { of: ElementRecord; names: Set<string>; type: ElementRecord }>();
+    for (const thing of new Set(things)) {
+      const has = new Set(kindsOf(model, thing).map((g) => g.id));
+      for (const t of kindsOf(model, q)) {
+        if (saidAbove.has(t.id) || has.has(t.id)) continue;
+        for (const { of, names: about } of notesOf(model, [t], thing, [name])) {
+          if (t.id === q.id && isRead(of)) continue;
+          const known = said.get(of.id) ?? { of, names: new Set<string>(), type: t };
+          for (const x of about) known.names.add(x);
+          said.set(of.id, known);
+        }
+      }
+    }
+    const what = things.length === 1 ? `\`${effectiveNameOf(model, things[0]!) ?? ''}\`` : 'each part that is connected there';
+    for (const { of, names: about, type } of said.values()) notes.push({ id: `${q.id}::said${AGAIN}${of.id}`, ownerId: q.ownerId, attrs: {
+      onlyNamed: true, saidBy: of.id, saidOf: q.id, about: [...about].slice(0, NAMED),
+      why: `\`${name}\` is ${what}, and what ${type.id === q.id ? 'is said in its body' : `is said of every \`${effectiveNameOf(model, type) ?? ''}\``} is not read of that by this name`,
+    } });
   }
   // What a name of its own says anew in a part of the type: `ref part :>> y = a;`.
   const givenAnew = new Set(model.all().filter((q) => isUser(q) && isWhole(q) && (isGivenByName(model, q) || isValued(q))).flatMap((q) => redefinedClosure(model, q).map((g) => g.id)));
-  const joined = model.all().flatMap((b) => {
-    if (!isUser(b) || !isBindingEdge(b) || b.ownerId === null) return [];
-    const [x, y] = [model.get(b.source?.[0] ?? ''), model.get(b.target?.[0] ?? '')];
-    if (x === undefined || y === undefined || !isWhole(x) || !isWhole(y) || !isOne(model, x) || !isOne(model, y)) return [];
-    const [one, other] = [x, y].map((f) => standsAt(model, { from: f.id, path: [], is: f }, givenAnew));
-    const both = one === undefined || other === undefined ? undefined : numbersOfBoth(model, one.is, other.is);
-    return both === undefined || both.length === 0 ? [] : [{ b, one: one!, other: other!, both }];
-  });
-  // And `assert constraint { r == a }` of two parts says that they are one, as a binding does. The relation itself stays unread.
-  const equated = model.ofKind('ConstraintUsage').flatMap((c) => {
-    const sides = isUser(c) && c.ownerId !== null && c.attrs.requirementRole === 'assert' && c.attrs.negated !== true && c.attrs.isNegated !== true && typeof c.attrs.expression === 'string' ? c.attrs.expression.split('==') : [];
-    const ends = sides.length !== 2 ? [] : sides.map((text) => byName(model, c, text.trim(), givenAnew));
-    const [x, y] = ends;
-    return x === undefined || y === undefined || ![x, y].every(({ is }) => isWhole(is) && isOne(model, is)) ? [] : [{ c, x, y }];
-  });
-  // `attribute b : Real :> a;` where there is one a is that a: each of the values of b is one of a (KerML 7.3.4.4).
-  const subsets = model.ofKind('Subsetting').flatMap((r) => {
+  /** A note of each two numbers that are one if `x` and `y` are. */
+  const pair = (id: ElementId, by: ElementRecord, x: Stands, y: Stands, why: string): void => {
+    for (const [k, [one, other]] of pairsOf(model, x, y).entries()) notes.push({ id: `${id}::${k}${AGAIN}${by.id}`, ownerId: by.ownerId, attrs: { onlyNamed: true, saidBy: by.id, one: [...one], other: [...other], why } });
+  };
+  /** A binding for each equality of two parts, for what a value in the one may be by the other. */
+  const equal: { id: ElementId; ownerId: ElementId; source: ElementId[]; target: ElementId[]; attrs: Record<string, string | boolean> }[] = [];
+  for (const b of model.all()) {
+    if (!isUser(b) || b.ownerId === null) continue;
+    if (isBindingEdge(b)) {
+      const [x, y] = [model.get(b.source?.[0] ?? ''), model.get(b.target?.[0] ?? '')];
+      if (x === undefined || y === undefined || !isWhole(x) || !isWhole(y) || !isOne(model, x) || !isOne(model, y) || isReadAsOther(model, b.id)) continue;
+      const [one, other] = [x, y].map((f) => standsAt(model, { from: f.id, path: [], is: f }, givenAnew));
+      if (one !== undefined && other !== undefined) pair(b.id, b, one, other, 'a binding of two parts makes each number of the one that of the other, and that is not read');
+    } else if (b.eClass === 'ConstraintUsage' && b.attrs.requirementRole === 'assert' && b.attrs.negated !== true && b.attrs.isNegated !== true && typeof b.attrs.expression === 'string') {
+      // `assert constraint { r == a }` of two parts says that they are one, as a binding does.
+      const sides = b.attrs.expression.split('==');
+      const [x, y] = sides.length !== 2 ? [] : sides.map((text) => byName(model, b, text.trim(), givenAnew));
+      if (x === undefined || y === undefined || !isWhole(x.is) || !isWhole(y.is)) continue;
+      pair(b.id, b, x, y, 'two parts that are said to be equal have each number in common, and that is not read');
+      equal.push({ id: `${b.id}::equal`, ownerId: b.ownerId, source: [x.is.id], target: [y.is.id], attrs: { sourceChain: sides[0]!.trim(), targetChain: sides[1]!.trim(), isNotFollowed: true } });
+    }
+  }
+  // `attribute b : Real :> a;` where there is one a is that a: each of the values of b is one of a.
+  for (const r of model.ofKind('Subsetting')) {
     const [g, f] = [model.get(r.source?.[0] ?? r.ownerId ?? ''), model.get(r.target?.[0] ?? '')];
-    if (g === undefined || f === undefined || g.ownerId === null || ![g, f].every((x) => isUser(x) && x.eClass === 'AttributeUsage' && x.attrs.isEnd !== true && isOne(model, x) && featuresOf(model, x.id).length === 0)) return [];
+    if (g === undefined || f === undefined || g.ownerId === null || ![g, f].every((x) => isUser(x) && x.eClass === 'AttributeUsage' && x.attrs.isEnd !== true && featuresOf(model, x.id).length === 0) || !isOne(model, f)) continue;
+    // Where nobody says anything of a, there is nothing to say of b by it.
+    if (g.attrs.value === undefined && [...(saysWith(model).get(effectiveNameOf(model, f) ?? '') ?? [])].every((id) => id === r.id)) continue;
     const owner = model.require(g.ownerId);
     const path = typeof r.attrs.chain === 'string' ? namesOf(r.attrs.chain) : [effectiveNameOf(model, f) ?? ''];
-    if (isPackage(owner) || !(isUsage(owner.eClass) || isDefinition(owner.eClass)) || path === undefined || path.length > 1 || firstNamed(model, owner.id, path[0]!) === undefined) return [];
-    return [{ r, g, owner, path }];
+    if (isPackage(owner) || !(isUsage(owner.eClass) || isDefinition(owner.eClass)) || path === undefined || firstNamed(model, owner.id, path[0]!) === undefined) continue;
+    notes.push({ id: `${g.id}::one${AGAIN}${r.id}`, ownerId: owner.id, attrs: { onlyNamed: true, saidBy: r.id, one: [g.id], other: [owner.id, ...path], why: `\`${effectiveNameOf(model, g) ?? ''}\` is one of \`${path.join('.')}\`, of which there is one, and that the two have one number is not read` } });
+  }
+  return notes.length === 0 ? model : readingFrom(model, (m) => {
+    for (const { id, ownerId, attrs } of notes) if (!m.has(id)) m.create('Comment', { id, ownerId, attrs: { implicit: true, ...attrs } });
+    for (const { attrs, ...of } of equal) if (!m.has(of.id)) m.create('BindingConnectorAsUsage', { ...of, attrs: { implicit: true, ...attrs } });
   });
-  if (facts.length + noted.length + joined.length + equated.length + subsets.length === 0) return model;
+}
+
+/**
+ * The reading `model` with each statement that it has a note of written out, for the names in it alone ({@link ./obligations} refuses each
+ * row of it): `n == n` for every number it may be about, and a binding of two that may be one. `undefined` where there is no note.
+ */
+export function saidByNames(model: Model): Model | undefined {
+  const notes = model.ofKind('Comment').filter((e) => e.attrs.onlyNamed === true);
+  if (notes.length === 0) return undefined;
   return readingFrom(model, (m) => {
-    for (const id of noted) m.setAttrs(id, { saidBeside: true });
-    for (const c of moved) if (c.eClass === 'AttributeUsage') m.setAttrs(c.id, { value: undefined, valueText: undefined, unit: undefined }); else m.remove(c.id);
-    for (const { q, said } of facts) for (const [k, { of, text, isNumber }] of said.entries()) {
-      m.create('ConstraintUsage', { id: `${q.id}::${k}${AGAIN}${of.id}`, ownerId: q.ownerId!, attrs: { requirementRole: 'assert', declares: 'constraint', expression: text, saidBy: of.id, saidOf: q.id, ...(isNumber === true ? { saidNumber: true } : {}) } as Record<string, AttrValue> });
-    }
-    for (const { r, g, owner, path } of subsets) {
-      const target = ownAt(m, owner.id, path);
-      if (target === undefined || target === g.id) continue;
-      m.setAttrs(g.id, { saidBeside: true });
-      m.create('BindingConnectorAsUsage', { id: `${g.id}::one${AGAIN}${r.id}`, ownerId: owner.id, source: [g.id], target: [target], attrs: { saidBy: r.id } });
-    }
-    for (const { c, x, y } of equated) {
-      const [source, target] = [ownAt(m, x.from, x.path), ownAt(m, y.from, y.path)];
-      if (source !== undefined && target !== undefined) m.create('BindingConnectorAsUsage', { id: `${c.id}::whole${AGAIN}${c.id}`, ownerId: c.ownerId, source: [source], target: [target], attrs: { saidBy: c.id } });
-    }
-    for (const { b, one, other, both } of joined) {
-      const ends = both.map(([a, c]) => [ownAt(m, one.from, [...one.path, ...a]), ownAt(m, other.from, [...other.path, ...c])] as const);
-      // Where one of the numbers is not found from there, the binding stays one that is not read.
-      if (ends.some(([source, target]) => source === undefined || target === undefined)) continue;
-      m.setAttrs(b.id, { saidBeside: true });
-      for (const [k, [source, target]] of ends.entries()) m.create(b.eClass, { id: `${b.id}::${k}${AGAIN}${b.id}`, ownerId: b.ownerId, source: [source!], target: [target!], attrs: { saidBy: b.id } });
+    for (const { id, ownerId, attrs } of notes) {
+      m.remove(id);
+      const { about, one, other, implicit: _, ...rest } = attrs;
+      if (Array.isArray(about)) { m.create('ConstraintUsage', { id, ownerId, attrs: { ...rest, requirementRole: 'assert', declares: 'constraint', expression: about.map((n) => `${n} == ${n}`).join(' and ') } }); continue; }
+      const [source, target] = [one, other].map((at) => (Array.isArray(at) ? ownAt(m, at[0]!, at.slice(1)) : undefined));
+      if (source !== undefined && target !== undefined) m.create('BindingConnectorAsUsage', { id, ownerId, source: [source], target: [target], attrs: rest });
     }
   });
 }

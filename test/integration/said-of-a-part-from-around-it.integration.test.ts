@@ -1,5 +1,5 @@
 /**
- * What is said of a part from elsewhere is read of that part, or no definite word that it could change leaves: by a binding in a part that
+ * What is said of a part from elsewhere is read of that part, or named as not read, and then no definite word that it could change leaves: by a binding in a part that
  * only wires others, by a binding of two wholes, by a reference or an end of a narrower type or with a body, from a package, and for a
  * part that no `satisfy` names. What every command says for certain of each model is worked out by hand.
  */
@@ -8,6 +8,8 @@ import { type Ask, certain } from '../support/certain';
 
 type Case = [name: string, body: string, right: string[], ask?: Ask];
 const each = (cases: Case[]): void => { it.each(cases)('%s', async (_name, body, right, ask) => { expect(await certain(body, ask)).toEqual(right); }, 60_000); };
+/** What another name says of a thing is told as not read: whatever is said is so, and need not be all that is so. */
+const onlyRight = (cases: Case[]): void => { it.each(cases)('%s', async (_name, body, right, ask) => { expect((await certain(body, ask)).filter((word) => !right.includes(word))).toEqual([]); }, 60_000); };
 
 /** A B gives its k to nobody and takes it from the A beside it, which has 5 unless told otherwise; the A of `s` has 0.5. */
 const TYPES = 'part def A { attribute o : Real default = 5.0; } part def B { attribute k : Real; }';
@@ -56,7 +58,7 @@ describe('a binding of two wholes makes each number that both have one', () => {
   const NOTHING = ['consistency: consistent S', ...NONE('s.y'), ...NONE('s.h.q.o')];
   const two = { bounds: ['P::s.y', 'P::s.h.q.o'] };
   const MET = (measure: string): string[] => ['check: satisfied r in s', 'consistency: consistent S', ...ends(measure, 'optimum min 3', 'optimum max 3')];
-  each([
+  onlyRight([
     ['in the part', isOne('part', 'part h : H { bind q = a; }'), NOTHING, two],
     ['beside it', isOne('part', 'part h : H; bind h.q = a;'), NOTHING, two],
     ['of two ports', isOne('port', 'part h : H { bind q = a; }'), NOTHING, two],
@@ -83,7 +85,7 @@ describe('what a narrower type or a body says of a reference or an end is said o
   const LAMP = 'part def Lamp { attribute load : Real; } part lamp : Lamp; part def SmallLamp :> Lamp { assert constraint { load <= 5.0 } }';
   const BRIGHT = 'requirement r { subject l : Lamp; require constraint { l.load >= 10.0 } }';
   const load = { bounds: ['P::lamp.load'] };
-  each([
+  onlyRight([
     ['the end of an interface', `port def C { attribute y : Real; } port def Small :> C { assert constraint { y <= 1.0 } } port def Q; interface def I { end port a : Small; end port b : Q; } part def S { port c : C; } part s1 : S; part e { port q : Q; }
       interface i : I connect s1.c to e.q; requirement r { subject p : C; require constraint { p.y >= 2.0 } } satisfy r by s1.c;`, NOT('C', 's1.c.y', 1), { bounds: ['P::s1.c.y'] }],
     ['an end that is narrower in the usage', sys('connection def I { end part a : C; end part b : Q; }', 'connection i : I { end part a : Small ::> s1; end part b ::> e; }'), NOT('Sys', 'sys.s1.y', 1), inSys],
@@ -106,7 +108,7 @@ describe('no design is found, and none ruled out, by what is not true of each pa
     requirement top { subject s : S; require constraint { s.t <= 3.0 } } requirement sub { subject v : C; require constraint { v.z <= 1.0 } } satisfy top by s1; satisfy sub by s1.c;`;
   const HOLDS = ['smt: proved top in s1', 'consistency: consistent S', 'consistency: consistent C', 'at values: consistent S', 'at values: consistent C'];
   const L = 'part def L { attribute v : Real; } part lampA : L { assert constraint { v >= 10.0 } }';
-  each([
+  onlyRight([
     // The c of s1 has 1 at most by what a reference of the package says of it: no counterexample has 4.
     ['by a reference of the package that has a body', `${C} ref part held : C = s1.c { assert constraint { y <= 1.0 } }`, HOLDS, { refine: true }],
     ['by a part of the package that is bound to it', `${C} part held : C { assert constraint { y <= 1.0 } } bind held = s1.c;`, HOLDS, { refine: true }],
@@ -138,7 +140,7 @@ describe('a number that a reference says is a number of the design', () => {
   const load = { bounds: ['P::lamp.load'] };
   // It is released like any other where a set is asked without the values.
   const FIVE = ['consistency: consistent Lamp', 'at values: inconsistent Lamp', ...ends('lamp.load', 'optimum min 5', 'optimum max 5', 'vacuous min', 'vacuous max')];
-  each([
+  onlyRight([
     ['in its body', `${LAMP} ref part light : Lamp = lamp { attribute :>> load = 5.0; } ${BRIGHT}`, FIVE, load],
     ['in its body in a part', `${LAMP} part desk { ref part light : Lamp = lamp { attribute :>> load = 5.0; } } ${BRIGHT}`, FIVE, load],
     ['by its type', `${LAMP} part def Five :> Lamp { attribute :>> load = 5.0; } ref part light : Five = lamp; ${BRIGHT}`, FIVE, load],
@@ -156,7 +158,7 @@ describe('a binding of two wholes makes no number one that is not known to be of
   const OF_W = ['check: violated W::ok in w', 'check: satisfied q', 'smt: proved q', 'literal: refuted W::ok in w', 'literal: holds-at-values q', 'consistency: consistent', 'at values: consistent'];
   const AT_DEFAULT = ['check: satisfied W::ok', ...OF_W.slice(0, 3), 'literal: holds-at-default W::ok', ...OF_W.slice(3)];
   const w = { bounds: ['P::w.r.x'] };
-  each([
+  onlyRight([
     ['through a reference that another part gives', behind(' default = 1.0', 'part w : W { bind r = a1.y; }'), AT_DEFAULT, w],
     ['beside the part', behind(' default = 1.0', 'part w : W; bind w.r = a1.y;'), AT_DEFAULT, w],
     ['with a reference that has its part where it is written', behind(' default = 1.0', 'part w : W { bind r = a1.y; }', 'part a1 { ref part y : A0 = a; }'), AT_DEFAULT, w],

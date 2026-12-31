@@ -12,6 +12,7 @@ import { isRead } from './account';
 import { askedOfEach, placesOf } from './asked-of';
 import { statingOf } from './at-default';
 import { conforms } from './conformance';
+import { isOfItsType, leastOfItsType, sortOf } from './contracts';
 import { sharedDefinitions } from './defining-equation';
 import { parseExpr, type ExprNode } from './expr';
 import { redefinedClosure } from './inheritance';
@@ -95,10 +96,11 @@ function holds(node: ExprNode, at: At): boolean | undefined {
   if (a === undefined || b === undefined) return undefined;
   const near = NEAR * Math.max(1, Math.abs(a), Math.abs(b));
   switch (node.op) {
-    case '<': case '<=': return a <= b + near && (node.op === '<=' || a < b);
-    case '>': case '>=': return a >= b - near && (node.op === '>=' || a > b);
+    // So near to a limit it is not told: a search stops beside one, and 5 at most and more than 5 leave no number.
+    case '<': case '>': { const by = node.op === '<' ? b - a : a - b; return by > near ? true : by < -near ? false : undefined; }
+    case '<=': case '>=': { const by = node.op === '<=' ? b - a : a - b; return by >= 0 ? true : by < -near ? false : undefined; }
     case '==': case '=': return Math.abs(a - b) <= near;
-    case '!=': return a !== b;
+    case '!=': return Math.abs(a - b) > near ? true : a === b ? false : undefined;
     default: return undefined;
   }
 }
@@ -143,6 +145,21 @@ export function canAllHold(limits: readonly Limit[]): boolean | undefined {
   }
 }
 
+/** Are there numbers for which all of `limits` hold, those in `whole` whole ones? `true` only where such are found, by the limits each of these has alone. */
+function canAllHoldWhole(limits: readonly Limit[], whole: ReadonlySet<string>): boolean | undefined {
+  let held = [...limits];
+  const can = canAllHold(held);
+  if (can !== true) return can;
+  for (const x of whole) {
+    const ends = held.filter((l) => l.by.size === 1 && l.by.has(x)).map((l) => -l.k / l.by.get(x)!);
+    const tried = new Set([0, 1, ...ends.flatMap((n) => [Math.floor(n), Math.ceil(n), Math.floor(n) - 1, Math.ceil(n) + 1])]);
+    const at = [...tried].map((n): Limit => ({ is: '==', k: -n, by: new Map([[x, 1]]) })).find((l) => canAllHold([...held, l]) === true);
+    if (at === undefined) return undefined;
+    held = [...held, at];
+  }
+  return true;
+}
+
 const parsed = (text: string): ExprNode | undefined => { try { return parseExpr(text); } catch { return undefined; } };
 
 /** Does all that is stated and asked of each part of `model` hold for some numbers, those of the point `values` where they do? */
@@ -184,16 +201,24 @@ export function holdsAtPlaces(model: Model, values: ReadonlyMap<ElementId, numbe
   const bySymbol = new Map<string, Obligation[]>();
   for (const r of rows) for (const s of new Set(r.vars.map(symbolOf))) bySymbol.set(s, [...(bySymbol.get(s) ?? []), r]);
   const seen = new Set<Obligation>();
+  // The search judges what is written of one number by itself, and takes `> 5` for met beside 5.
+  const isStrict = (r: Obligation): boolean => /[<>](?!=)|!=/.test(r.expression);
+  // What another name of a thing says of it, and is only named ({@link ./said-beside}), may rule the point out.
+  if (rows.some((r) => reading.get(r.instance?.baseId ?? r.element.id)?.attrs.onlyNamed === true)) return false;
   for (const r of rows) {
-    if (seen.has(r) || r.instance === undefined) continue;
+    if (seen.has(r) || (r.instance === undefined && !isStrict(r))) continue;
     const together = new Set([r]);
     for (const x of together) if (isKnown(x)) for (const v of x.vars) for (const y of bySymbol.get(symbolOf(v)) ?? []) together.add(y);
     for (const x of together) seen.add(x);
     const all = [...together];
     if (all.some((x) => !isKnown(x))) { if (all.some((x) => x.instance !== undefined && !isKnown(x))) return false; continue; }
-    if (all.every((x) => holds(nodes.get(x)!, atOf(x)) === true)) continue;
+    const wholes = all.flatMap((x) => x.vars).filter((v) => sortOf(reading, v.featureId) === 'Int' || leastOfItsType(reading, v.featureId) > -Infinity);
+    const isOfType = (v: Obligation['vars'][number]): boolean => { const n = start(v); return n !== undefined && isOfItsType(reading, v.featureId, n); };
+    if (wholes.every(isOfType) && all.every((x) => holds(nodes.get(x)!, atOf(x)) === true)) continue;
     const limits = all.map((x) => limitsOf(nodes.get(x)!, (path) => { const v = varOf(x, path); return v === undefined ? undefined : { k: scaleOf(x, v).offset, by: new Map([[symbolOf(v), scaleOf(x, v).factor]]) }; }, atOf(x)));
-    if (limits.some((l) => l === undefined) || canAllHold(limits.flatMap((l) => l!)) !== true) return false;
+    const least = wholes.flatMap((v): Limit[] => { const n = leastOfItsType(reading, v.featureId); return n > -Infinity ? [{ is: '<=', k: n, by: new Map([[symbolOf(v), -1]]) }] : []; });
+    const can = limits.some((l) => l === undefined) ? undefined : canAllHoldWhole([...limits.flatMap((l) => l!), ...least], new Set(wholes.filter((v) => sortOf(reading, v.featureId) === 'Int').map(symbolOf)));
+    if (can === false || (can === undefined && all.some((x) => x.instance !== undefined))) return false;
   }
   return true;
 }

@@ -8,7 +8,6 @@
 import { drain, type ElementId, type Model, type Steps } from '@core/index';
 import { misreadRowsSteps, type Misread } from './account';
 import { checkConstraintsSteps, checkRowId, checksByRow, type ConstraintCheck } from './evaluate-model';
-import { effectiveQualifiedName } from './inheritance';
 import { obligationsOf, obligationsSteps, type Obligation } from './obligations';
 import { readingFrom } from './path-values';
 import { flowSentence, flowsAsEqualities, flowsCarried } from './value-flows';
@@ -21,29 +20,7 @@ export function withheldChecks(model: Model, checks: ConstraintCheck[]): Constra
   return drain(withheldChecksSteps(model, checks));
 }
 /** The same in steps, for a page that goes on meanwhile. */
-export function* withheldChecksSteps(model: Model, all: ConstraintCheck[]): Steps<ConstraintCheck[]> {
-  return atTheirNames(model, yield* decidedAlikeSteps(model, all));
-}
-
-/** What a name says of a thing by its type or in its body (./said-beside) is one more place of the relation that is written there. */
-function atTheirNames(model: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
-  const has = new Set(checks.map((c) => c.id));
-  const more = new Map<ElementId, Reading[]>();
-  const rest = checks.filter((c) => {
-    const { saidBy, saidOf } = model.get(c.id)?.attrs ?? {};
-    if (typeof saidBy !== 'string' || typeof saidOf !== 'string' || !has.has(saidBy)) return true;
-    const at = { featureId: saidOf, bindings: [], expression: c.expression };
-    const place = effectiveQualifiedName(model, saidOf);
-    const name = `.${place.slice(place.lastIndexOf('::') + 2)}`;
-    more.set(saidBy, [...(more.get(saidBy) ?? []), { ...at, contextId: saidOf, context: place, qualifiedName: place, result: c.result, message: c.message }, ...(c.instances ?? []).map((i): Reading => ({ ...i, ...at, context: i.context + name, qualifiedName: i.context + name }))]);
-    return false;
-  });
-  return more.size === 0 ? checks : rest.map((c) => (more.has(c.id) ? { ...c, instances: [...(c.instances ?? []), ...more.get(c.id)!] } : c));
-}
-
-function* decidedAlikeSteps(model: Model, all: ConstraintCheck[]): Steps<ConstraintCheck[]> {
-  // The number that a reference says a thing has (./said-beside) is a value, and nobody wrote a relation: it is told of where it is not so.
-  const checks = all.filter((c) => c.result === 'violated' || model.get(c.id)?.attrs.saidNumber !== true);
+export function* withheldChecksSteps(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
   if (!checks.some((c) => c.conflict === undefined && (isDecided(c) || (c.instances ?? []).some(isDecided)))) return checks;
   try {
     return yield* withheld(model, checks);

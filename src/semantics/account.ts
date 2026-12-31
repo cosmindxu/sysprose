@@ -1401,7 +1401,9 @@ export function unsaidOf(reading: Model, rows: readonly Obligation[], of: readon
     // A value that is worked out, or a default, and that nothing else reads limits nothing: `attribute ok : Boolean = levelOk;` with no word on `ok`.
     const readers = new Map<string, ElementId[]>();
     for (const said of bears.said.values()) for (const s of said) if (s.id !== '') for (const to of s.value === undefined ? s.to : s.to.slice(1)) push(readers, lineOfKey(to), s.id);
-    for (const [x, { statement }] of out) if ((isWorkedOut(model, statement) || statement.attrs.defaultValue === true) && (readers.get(things.lineOf(x)) ?? []).length === 0) drop(x);
+    // A flow that only gives it another at some time does not limit it either.
+    const limits = (id: ElementId): boolean => !/Flow/.test(model.get(id)?.eClass ?? '');
+    for (const [x, { statement }] of out) if ((isWorkedOut(model, statement) || statement.attrs.defaultValue === true) && !(readers.get(things.lineOf(x)) ?? []).some(limits)) drop(x);
     // And a value whose type takes any, where all who read it are such ones again. What a requirement reads is no fact, and reads it.
     for (const r of rows) for (const v of r.vars) push(readers, things.lineOf(written(v.featureId)), written(baseOf(r)));
     const line = (f: ElementRecord): string => things.lineOf(f.id);

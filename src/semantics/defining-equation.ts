@@ -6913,6 +6913,9 @@ function ownSiblingRedefinitions(model: Model): Array<[ElementRecord, ElementRec
   return out;
 }
 
+/** Is the binding `b` of two parts read, the one as the other? */
+export const isReadAsOther = (model: Model, b: ElementId): boolean => !equatedParts(model).unread.some((u) => u.id === b);
+
 function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS.get>> {
   const hit = EQUATED_PARTS.get(model);
   if (hit && hit.rev === model.rev) return hit;
@@ -6926,8 +6929,7 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
   const pairs: Array<{ b: ElementRecord; f: ElementRecord; g: ElementRecord }> = [];
   const count = new Map<ElementId, number>();
   for (const b of model.all()) {
-    // Of one whose numbers are each bound beside it (./said-beside) there is nothing left to read.
-    if (!isBindingConnector(b) || b.attrs.isLibrary === true || b.ownerId == null || b.attrs.saidBeside === true) continue;
+    if (!isBindingConnector(b) || b.attrs.isLibrary === true || b.ownerId == null) continue;
     const f = b.source?.[0] !== undefined ? model.get(b.source[0]) : undefined;
     const g = b.target?.[0] !== undefined ? model.get(b.target[0]) : undefined;
     if (!partLike(f) || !partLike(g) || f.id === g.id) continue;
@@ -7033,6 +7035,12 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       cleanTo(g, holder) &&
       bindingEndPath(model, g.id, holder) !== undefined;
     for (const { b, f, g } of pairs) {
+      // One that an equality of two parts stands for is told, and followed nowhere (./said-beside).
+      if (b.attrs.isNotFollowed === true) {
+        unread.push(b);
+        unreadEnds.add(f.id).add(g.id);
+        continue;
+      }
       const holder = b.ownerId!;
       const [from, to] = plain(f, g, holder) ? [f, g] : plain(g, f, holder) ? [g, f] : [undefined, undefined];
       if (from && to) {

@@ -84,7 +84,7 @@
 
 import { storedText } from '@core/strings';
 import { hasOtherNames } from '../reading-names';
-import { pathValuesNested, inItsNames } from '../path-values';
+import { valuesAtStart, inItsNames } from '../path-values';
 import { answerOfProperty, withAnswers, type AnswerCounts, type Answered } from '../answer';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -2318,7 +2318,7 @@ export function checkProperty(
   opts: ExploreOptions = {},
 ): PropertyVerdict {
   if (hasOtherNames(model)) return inItsNames(model, checkProperty, machineId, text, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   let verdict = checkPropertyRow(model, machineId, text, opts);
   // A recovery is told of machines with waits alone: one may be over before the steps that need nothing are done (`./dispatch`, 9). It
   // stands where it is so both ways.
@@ -4154,7 +4154,7 @@ export function exitCodeOf(
  */
 export function behaviourReport(model: Model, opts: BehaviourOptions): BehaviourReport {
   if (hasOtherNames(model)) return inItsNames(model, behaviourReport, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const { machineId, pattern, strictVacuity = false, coverRequired = false, conformance = false, ...explore } = opts;
   const machineEl = model.get(machineId);
   const machine: (StateRef & { eClass: string }) | null = machineEl

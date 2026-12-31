@@ -68,7 +68,7 @@ import {
 import { isRead } from '../account';
 import { effectiveQualifiedName, redefinedClosure } from '../inheritance';
 import { evaluateFeatureValue, featuresWithoutValue, valueAtPath } from '../evaluate-model';
-import { axiomCheckOf, checksOfRows, footprintOf, reachedBy, reachOfRow, refusalReaches, rowElement, type Obligation, type ReachedSet, type RefusalReach } from '../obligations';
+import { axiomCheckOf, checksOfRows, footprintOf, reachedBy, reachOfRow, isOfOneThing, refusalReaches, rowElement, type Obligation, type ReachedSet, type RefusalReach } from '../obligations';
 import {
   type ContractRef,
   type ContractVariable,
@@ -502,7 +502,7 @@ function contradictionsOf(
     // model too, about what it reads: it stands against what reads that, as in the SMT engine, and against nothing else.
     const why = row.encodable === true ? 'it calls what this tool does not work out' : `${row.encodable.reason}: ${row.encodable.detail}`;
     const isKnown = row.readsAnything !== true && (row.vars.length > 0 || row.encodable === true) && (row.encodable === true || row.encodable.reason === 'unread-definition' || row.encodable.reason === 'unread-binding');
-    unread.push({ expression: row.expression, qualifiedName, why, ...(isKnown ? { reach: reachOfRow(row) } : {}) });
+    unread.push({ expression: row.expression, qualifiedName, why, ...(isKnown ? { reach: reachOfRow(row) } : {}), row });
   }
   const none = { unplaced: [], unread, reach: () => undefined, closure, context };
   // The asserts the check reports violated, anywhere, and the row ids (with their aliases, as
@@ -793,6 +793,7 @@ interface UnreadAssert extends ContradictingAssert {
   why: string;
   /** What it reads, where that is known: it may contradict that, and nothing else. */
   reach?: RefusalReach;
+  row: Obligation;
 }
 
 /** A binding the check reports violated: one of its readings, whether it is violated where it is written, and the contexts it is read violated in. */
@@ -1063,7 +1064,7 @@ function judgeOne(
     const against = contradicted.reach(row, premises);
     if (against !== undefined && against.asserts.length + against.sets.length + against.bindings.length + against.values.length > 0) return { ...base, outcome: 'contradicted', detail: contradictedDetail(model, against, holds) };
     if (against !== undefined) return { ...base, outcome: 'not-evaluable', detail: `not judged at the model's values: the model states a value of what this relation reads twice, and may contradict itself: ${against.open[0]}` };
-    const [unread, ...more] = contradicted.unread.filter((u) => u.reach === undefined || refusalReaches(u.reach, contradicted.context(row, premises)));
+    const [unread, ...more] = contradicted.unread.filter((u) => { const read = contradicted.context(row, premises); return !isOfOneThing(u.row, row, read.symbols) && (u.reach === undefined || refusalReaches(u.reach, read)); });
     if (unread !== undefined) {
       return {
         ...base,

@@ -28,7 +28,7 @@
 
 import { isStringLiteral } from '@core/strings';
 import { hasOtherNames } from '@semantics/reading-names';
-import { pathValuesNested, inItsNames, writtenModel } from '@semantics/path-values';
+import { valuesAtStart, inItsNames, writtenModel } from '@semantics/path-values';
 import { statedBy } from '@semantics/connected-ends';
 import { type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { valuesIn, type BlockValue } from '@semantics/block-values';
@@ -391,7 +391,7 @@ function inUnit(read: BlockValue | undefined, unit: string | undefined, by: Elem
  */
 export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] {
   if (hasOtherNames(model)) return inItsNames(model, fmiVariablesOf, blockId);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const out: FmiVariable[] = [];
   const features = interfaceFeatures(model, blockId);
   const memo: DerivationMemo = new Map();
@@ -520,7 +520,7 @@ export function fmiModelDescription(
   opts: FmiExportOptions = {},
 ): FmiModelDescription {
   if (hasOtherNames(model)) return inItsNames(model, fmiModelDescription, blockId, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const block = model.get(blockId);
   const modelName = block?.declaredName?.trim() || model.qualifiedName(blockId) || 'Model';
   const modelIdentifier = toIdentifier(modelName);

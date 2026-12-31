@@ -61,7 +61,7 @@ describe('what a definition says over an end is as open as the end', () => {
 
   // An end that a binding makes one with a port of 14.0 was read at the 1.0 of the one it is written with.
   it('and as what a binding gives it', async () =>
-    expectRows(`port def NQ :> NP { attribute z : Real default = 1.0; } ${F('attribute g : Real = a.dia;')} part w { port n : NP { attribute q : Real = 1.0; } port m : NQ { attribute :>> dia = 14.0; } port s : NP; bind n = m; interface i : F connect n to s; constraint k { i.g <= 5.0 } }`, { 'w::k': 'F', 'F::fc in w::i': 'F' }));
+    expectRows(`port def NQ :> NP { attribute z : Real default = 1.0; } ${F('attribute g : Real = a.dia;')} part w { port n : NP { attribute q : Real = 1.0; } port m : NQ { attribute :>> dia = 14.0; } port s : NP; bind n = m; interface i : F connect n to s; constraint k { i.g <= 5.0 } }`, { 'w::k': '-', 'F::fc in w::i': '-' }));
 
   const KEPT: [string, string, Record<string, Truth>][] = [
     ['where every instance has the values of the general', `${F('attribute g : Real = a.dia;')} part def A { port n : NP; port s : NP; interface i : F connect n to s; constraint k { i.g <= 5.0 } } part one : A; constraint k1 { one.i.g <= 5.0 }`, { k1: 'T', 'A::k': 'T', 'F::fc': 'T' }],

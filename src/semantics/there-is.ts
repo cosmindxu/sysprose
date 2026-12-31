@@ -20,8 +20,7 @@ import { obligationsOf, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
 import { OF_WHICH } from './released-values';
 import { satisfyNaming } from './requirement-readings';
-import { isSaidBeside } from './said-beside';
-import { valueFlowsOf } from './value-flows';
+import { flowsAsEqualities, flowSentence, valueFlowsOf } from './value-flows';
 import type { Z3Backend } from './smt/z3-bridge';
 
 /** What a word is about: a part by its name, `P::s.a`, or an element, where a type is any one of it. */
@@ -90,7 +89,9 @@ export function preparedFor(model: Model, asks: readonly { thing: Asked; how: Qu
 export function unreadOf(model: Model, thing: Asked, how: Question = {}, prepared = preparedFor(model, [{ thing, how }])[0]): Read {
   const id = idOf(model, thing);
   if (id === undefined || prepared === undefined) return { unread: [], why: `\`${nameOf(model, thing)}\` is not found in what it is a part of` };
-  const all = [...prepared.relevantRefusals, ...prepared.beside.refusals].filter((r) => how.isMet?.(r.id) !== true);
+  // Where the numbers are released, one that a flow may replace is as any other: what arrives is asked of beside ({@link whyNotKnown}).
+  const isReleased = (r: RefusedAxiom): boolean => how.freeAll === true && prepared.openNumbers?.has(r.id) === true;
+  const all = [...prepared.relevantRefusals, ...prepared.beside.refusals].filter((r) => how.isMet?.(r.id) !== true && !isReleased(r));
   const unread = [...new Map(all.map((r) => [r.id, r])).values()];
   // What says of a certain one that it is another, `subject t = p.tank;`, says it of that one, and not of any one of its type.
   const type = model.has(id) && isDefinition(model.require(id).eClass) ? [id, ...generalizationsOf(model, id).map((g) => g.id)] : undefined;
@@ -113,7 +114,14 @@ export async function whyNotKnown(model: Model, thing: Asked, how: Question, bac
   if (unread.length > 0) return { why: unreadSentence(said, unread), checks: 0 };
   if (why !== undefined || read.prepared === undefined) return { why: `whether there can be such a \`${said}\` is not known: ${why}`, checks: 0 };
   const { status, core, checks } = await canHoldTogether([...read.prepared.assertions, ...read.prepared.beside.assertions], backend, timeoutMs);
-  if (status === 'sat') return { checks };
+  if (status === 'sat') {
+    // A design is one still when the flows between its values have carried: what arrives may break a limit there.
+    const equal = flowsAsEqualities(model);
+    const then = equal === undefined ? undefined : unreadOf(equal, thing, how);
+    if (then?.prepared === undefined || then.unread.length > 0 || then.why !== undefined) return { checks };
+    const once = await canHoldTogether([...then.prepared.assertions, ...then.prepared.beside.assertions], backend, timeoutMs);
+    return { checks: checks + once.checks, ...(once.status === 'unsat' ? { why: flowSentence(model, { rows: [], all: [] }) } : {}) };
+  }
   return { checks, why: status === 'unsat' ? `what is said of \`${said}\` in the model, all of it read, cannot hold together (${core.join(', ')})` : `whether all that is said of \`${said}\` in the model can hold together is not known` };
 }
 
@@ -151,7 +159,7 @@ export function isMoreSaid(model: Model, inScope: (el: ElementRecord) => boolean
     if (to === undefined || !STEP_KINDS.has(to.eClass)) continue;
     const line = new Set([to.id, ...generalizationsOf(model, to.id).map((g) => g.id)]);
     const saysMore = generalizationsOf(model, el.id).some((g) => g.attrs.isLibrary !== true && isDefinition(g.eClass) && !line.has(g.id)) || model.children(el.id).some((c) => c.attrs.implicit !== true && (isUsage(c.eClass) || isBindingEdge(c)));
-    if (saysMore && !isSaidBeside(model, el)) given.add(to.id);
+    if (saysMore) given.add(to.id);
   }
   return [...given].some((id) => { const { unread, why } = unreadOf(model, { id }); return unread.length > 0 || why !== undefined; });
 }

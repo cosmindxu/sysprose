@@ -36,3 +36,20 @@ describe('a requirement that is not read', () => {
     ['by a condition of a definition', `${E} constraint def K { in u : Real; in v : Real; u <= v } requirement r { subject e : E; requirement q { require constraint : K { in u = sum(e.w.m); in v = 2.0; } } }`, ALONE, { bounds: ['P::E::b'] }],
   ]);
 });
+
+describe('an inner requirement that a `satisfy` names by its path is asked by itself', () => {
+  // The v of the one there is is 1, 5 is asked, and the assumption of the outer one, m <= 10, is false for it.
+  const V = 'part def V { attribute m : Real; attribute v : Real; } part one : V { attribute :>> m = 20.0; attribute :>> v = 1.0; }';
+  const outer = (inner: string): string => `requirement outer { subject u : V; assume constraint { u.m <= 10.0 } requirement inner { ${inner} } }`;
+  const refused = ['check', 'smt', 'literal'].map((by) => `${by}: ${by === 'check' ? 'violated' : 'refuted'} outer::inner in one`);
+  it.each([
+    ['with the subject of the outer one', outer('require constraint { u.v >= 5.0 }')],
+    ['with that one as its own', outer('subject w : V = u; require constraint { w.v >= 5.0 }')],
+  ])('%s', async (_name, requirement) => {
+    const alone = await certain(`${V} ${requirement} satisfy outer.inner by one;`);
+    expect(alone.filter((word) => / outer::inner in one$/.test(word))).toEqual(refused);
+    // Asked through the outer one, it is asked under the assumption of that.
+    const through = await certain(`${V} ${requirement} satisfy outer by one;`);
+    expect(through.filter((word) => /^(?:smt|literal): .* outer::inner in one$/.test(word)).every((word) => / vacuous /.test(word))).toBe(true);
+  }, 60_000);
+});

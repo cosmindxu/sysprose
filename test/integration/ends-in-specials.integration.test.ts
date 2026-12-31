@@ -5,8 +5,7 @@
  * With `part def Boat { part lamp : Lamp; interface w : Plug connect battery.out1 to lamp.in1; }` the end `w.load` of a Boat is the port of
  * the lamp that this Boat has (KerML 7.4.6, SysML v2 7.13.2): 24 V in one whose lamp has 24 V, whatever a lamp has by default. This tool
  * reads the end where it is written, with the values of Boat, and `check` says that it does not read it. No reader may then give the 9 V
- * of Boat for that Boat: each gives no number. What nothing changes is read as before, and so is what a binding of the whole port gives.
- * The answers are worked out by hand.
+ * of Boat for that Boat: each gives no number. What nothing changes is read as before. The answers are worked out by hand.
  */
 import { describe, expect, it } from 'vitest';
 import { obligationsReport, verifyModel } from '../../src/api/verification';
@@ -176,12 +175,6 @@ const BOUND_BESIDE: Shape[] = [
   { name: 'a port of the part that has the interface is bound', beside: `part def Ship { part boat { ${CMD} part battery : Battery; part lamp : Lamp; ${JOIN} } ${CMD.replace('cmd', 'outer')} bind boat.cmd = outer; }`, holds: 'part s : Ship;', path: 's.boat.w.load.voltage', is: 9, not: 24 },
 ];
 
-/** Of {@link CHANGED}, those where a binding of the whole port or part gives the other value: that is read, and each who says something says 24 V. */
-const BOUND = [
-  'the port, bound to one with another value', 'the port of a usage that connects it again, bound in the definition', 'the lamp, bound to one with another value',
-  'a lamp that stands for the one whose port is bound', 'parts connected, and the port below bound', 'parts connected, and the port below bound in their definition',
-];
-
 const waysOf = (s: Shape): Way[] => [
   { name: s.name, beside: `${s.defs ?? DEFS} ${s.beside}`, holds: s.holds, relation: `${s.path} == ${s.is} [V]`, truth: 'T' },
   { name: s.name, beside: `${s.defs ?? DEFS} ${s.beside}`, holds: s.holds, relation: `${s.path} == ${s.not} [V]`, truth: 'F' },
@@ -201,16 +194,8 @@ const numbersOf = (s: Shape): Promise<Record<string, unknown>> => valuesOfX({ be
 const said = (got: Record<string, Truth>): string[] => Object.entries(got).filter(([, t]) => t !== '-').map(([where, t]) => `${where} says ${t}`);
 
 describe('an end of a definition, where a thing has another value at what it is connected to', () => {
-  it.each(CHANGED.filter((s) => !BOUND.includes(s.name)))('no reader and no report decides over it: $name', async (shape) => {
+  it.each(CHANGED)('no reader and no report decides over it: $name', async (shape) => {
     for (const way of waysNamed(shape.name)) expect({ asked: way.relation, said: [...said(await everywhere(way)), ...said(await reports(way))] }).toEqual({ asked: way.relation, said: [] });
-  }, 240_000);
-
-  it.each(BOUND)('each says what is so, or nothing: %s', async (name) => {
-    for (const way of waysNamed(name)) {
-      const got = [...said(await everywhere(way)), ...said(await reports(way))];
-      expect({ asked: way.relation, said: got.filter((x) => !x.endsWith(` says ${way.truth}`)) }).toEqual({ asked: way.relation, said: [] });
-      expect(got).toEqual(expect.arrayContaining(['check', 'smt', 'literal'].map((where) => `${where} says ${way.truth}`)));
-    }
   }, 240_000);
 
   it.each(CHANGED)('and none gives a number of it: $name', async (shape) => {

@@ -12,7 +12,7 @@ import type { PlanConfig, PlanGroup, PlanMember, PlanModel, PlanWave } from './t
 import { readsContradictedDefinition } from '@semantics/defining-equation';
 import { keySegment } from '@semantics/expr';
 import { effectiveFeatures, effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
-import { pathValuesNested } from '@semantics/path-values';
+import { valuesAtStart } from '@semantics/path-values';
 import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
 import { runScope } from '@semantics/run-scope';
 import { DIMENSIONLESS, dimEqual, siSymbolOf } from '@semantics/units';
@@ -76,7 +76,7 @@ interface Workload {
  * converted to it, since 2 [h] and 30 [min] have no sum as 32. An atomic that states none counts as 1.
  */
 function workloadsOf(asWritten: Model, atomics: readonly ElementRecord[], attr: string): { of: Map<ElementId, Workload>; unit?: string } {
-  const model = pathValuesNested(asWritten);
+  const model = valuesAtStart(asWritten);
   const stated = new Map(atomics.map((a) => [a.id, statedWorkload(model, model.get(a.id) ?? a, attr)] as const));
   const quantities = [...stated.values()].flatMap((s) => (typeof s === 'object' && 'q' in s ? [s.q] : []));
   const base = quantities.find((q) => q.unit !== undefined) ?? quantities.find((q) => !dimEqual(q.dimension, DIMENSIONLESS));

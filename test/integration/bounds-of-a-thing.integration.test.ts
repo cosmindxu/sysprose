@@ -307,12 +307,12 @@ it('a part of the package that is given another has what that one has', async ()
   const T0 = 'part def T0 { attribute load : Real default = 1.0; attribute free : Real; assert constraint { free <= load } }';
   await holds(`${T0} part def T1 { attribute L : Real default = 1.0; part a : T0; bind a.load = L; } part top : T1 { attribute :>> L = 50.0; } part pp : T0 = top.a; part o : T0;`, ['pp.load, P::pp::load, top.a.load', [50, 50]], ['pp.free', ['none', 50]], ['o.free', ['none', 1]]);
   await holds(`${T0} part top : T0 { attribute :>> load = 50.0; } part pp : T0; bind pp = top;`, ['pp.load, top.load', [50, 50]], ['pp.free', ['none', 50]]);
-  // Where both say something of their own each number is one, and what is said of it by either name holds.
-  await holds(`${T0} part own : T0 { attribute :>> load = 50.0; } part rest : T0 { assert constraint { free <= 0.5 } } bind own = rest;`, ['own.load, rest.load', [50, 50]], ['own.free, rest.free', ['none', 0.5]]);
+  // Where both say something of their own this tool reads neither by the other.
+  await holds(`${T0} part own : T0 { attribute :>> load = 50.0; } part rest : T0 { assert constraint { free <= 0.5 } } bind own = rest;`, ['own.load, rest.load', ['open', 'open']]);
   await holds(`${T0} part 'p 1' : T0 { attribute :>> load = 50.0; } ref part r1 : T0 = 'p 1'; ref part r2 : T0 = r1; assert constraint { r1.free <= 40.0 }`, ['r2.load', [50, 50]], ['r2.free, r1.free', ['none', 40]]);
-  await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free', ['open', 'open']], ['own.free, p1.free', ['none', 0.5]], ['p2.free', ['open', 'open']]);
-  // The body of `own` is about p1. Of p2 nothing is told where the two are in a list.
-  await holds(`${T0} part p1 : T0; part p2 : T0; ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['own.free, p1.free', ['none', 0.5]], ['p2.free', ['none', 1]]);
+  await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free, own.free, p1.free', ['open', 'open']], ['p2.free', ['open', 'open']]);
+  // With the two in a list it is not told which one the body of `own` is about; without the list it is not p2.
+  await holds(`${T0} part p1 : T0; part p2 : T0; ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['own.free, p1.free', ['open', 'open']], ['p2.free', ['none', 1]]);
 }, 60_000);
 
 describe('a binding that names a value by its type', () => {
@@ -433,14 +433,12 @@ describe('what is said of it by a name that is not followed leaves it open', () 
   it('what stands in the body of a reference to it, and the type a reference has it by', async () => {
     await holds(`${PUMPS} part p { ref part r : Pump = left { assert constraint { flow <= 4.0 } } }`, ['left.flow', ['open', 'open']], ['right.flow', ['none', 9]]);
     const T = 'part def T0 { attribute load : Real; } part def Low :> T0 { assert constraint { load <= 4.0 } } part def W { ref part r : T0; }';
-    // What a reference of a narrower type names is of that type.
-    await holds(`${T} part p : T0 { attribute :>> load; assert constraint { load <= 100.0 } } part w : W { ref part :>> r : Low = p; }`, ['p.load', ['none', 4]]);
+    await holds(`${T} part p : T0 { attribute :>> load; assert constraint { load <= 100.0 } } part w : W { ref part :>> r : Low = p; }`, ['p.load', ['open', 'open']]);
     await holds(`${T} part p : T0 { attribute :>> load; assert constraint { load <= 100.0 } } part w : W { ref part :>> r : T0 = p; }`, ['p.load', ['none', 100]]);
     await holds(`${T} part p : Low; part w : W { ref part :>> r : T0 = p; }`, ['p.load', ['none', 4]]);
   }, 60_000);
   it('one that is a subset of the one there is', async () => {
-    // Of numbers the one that is a subset of one number is that number.
-    await holds('part def E { attribute a : Real; assert constraint { a <= 9.0 } attribute f : Real = a; attribute g :> f; assert constraint { g <= 4.0 } } part e1 : E;', ['e1.a', ['none', 4]]);
+    await holds('part def E { attribute a : Real; assert constraint { a <= 9.0 } attribute f : Real = a; attribute g :> f; assert constraint { g <= 4.0 } } part e1 : E;', ['e1.a', ['open', 'open']]);
     await holds('part def E { attribute f : Real; attribute g :> f; assert constraint { g <= 4.0 } } part e1 : E;', ['e1.g', ['none', 4]]);
     const of = (says: string): string => `part def Pump { attribute flow : Real; assert constraint { flow <= 9.0 } } part def H { part a : Pump; part b :> a; ${says} } part h : H;`;
     await holds(of('assert constraint { b.flow <= 4.0 }'), ['h.a.flow', ['open', 'open']], ['h.b.flow', ['none', 4]]);
@@ -574,7 +572,7 @@ describe('one value, however its name is spelled', () => {
     await holds(DOT, ["P::E::a.b, P::E::'a.b', p.'a.b', P::p::'a.b'", [25, 25]], ['P::E::c, p.c', ['none', 25]]);
     await holds(`${DOT} attribute top : Real = 4.0; part s { part 'q.r' : E; assert constraint { 'q.r'.'d.e' <= top } } requirement r { subject x : E; require constraint { x.'d.e' >= 1.0 } }`, ["s.'q.r'.'d.e', P::s::'q.r'::'d.e'", [1, 4], REQ], ["p.'d.e'", [1, 'none'], REQ]);
     // One that is a subset of another is that one, where there is one.
-    await holds("part def E { attribute 'a.a' : Real; assert constraint { 'a.a' <= 9.0 } attribute 'g.g' :> 'a.a'; assert constraint { 'g.g' <= 4.0 } } part e1 : E;", ["e1.'a.a'", ['none', 4]]);
+    await holds("part def E { attribute 'a.a' : Real; assert constraint { 'a.a' <= 9.0 } attribute 'g.g' :> 'a.a'; assert constraint { 'g.g' <= 4.0 } } part e1 : E;", ["e1.'a.a'", ['open', 'open']]);
   }, 60_000);
   it('where a binding gives a part the value', async () => {
     const model = await load('part def W { attribute dia : Real default = 1.0; } part w : W; attribute g : Real = 5.0; bind w.dia = g;');

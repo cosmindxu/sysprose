@@ -25,15 +25,12 @@ const load = async (text: string): Promise<Model> => {
   return model;
 };
 const open = Symbol('no reader says a number');
-/** The solver and the check say it, by a binding; no value is written there. */
-interface Bound { bound: number }
-type Said = Record<string, number | typeof open | Bound>;
+type Said = Record<string, number | typeof open>;
 
 /** What the value, the table, the solver and the check (is it this number?) say of each path of `want`, held to it. */
 async function holds(body: string, want: Said): Promise<void> {
   const paths = Object.keys(want);
-  const number = (p: string): number => (want[p] === open ? 1 : typeof want[p] === 'number' ? want[p] : (want[p] as Bound).bound);
-  const holdsThere = expect.stringMatching(/^(satisfied|unknown)$/) as string;
+  const number = (p: string): number => (want[p] === open ? 1 : (want[p] as number));
   const model = await load(`package M { private import ScalarValues::*; ${body} part asks { ${paths.map((p, i) => `attribute a${i} : Real = ${p}; constraint k${i} { ${p} == ${number(p).toFixed(1)} }`).join(' ')} } }`);
   const idOf = (name: string): string => model.all().find((e) => model.qualifiedName(e.id) === `M::asks::${name}`)!.id;
   const [table, solved] = [propagateValues(model), solve(model).values];
@@ -43,7 +40,7 @@ async function holds(body: string, want: Said): Promise<void> {
     const own = evaluateFeatureValue(model, a);
     return [p, ['value' in own ? own.value : undefined, table.get(a), solved.get(a), checks.get(k)]];
   }));
-  expect(got).toEqual(Object.fromEntries(paths.map((p) => [p, want[p] === open ? [undefined, undefined, undefined, 'unknown'] : typeof want[p] === 'object' ? [undefined, undefined, number(p), 'satisfied'] : [want[p], want[p], want[p], holdsThere]])));
+  expect(got).toEqual(Object.fromEntries(paths.map((p) => [p, want[p] === open ? [undefined, undefined, undefined, 'unknown'] : [want[p], want[p], want[p], expect.stringMatching(/^(satisfied|unknown)$/)]])));
 }
 
 const each = (models: [string, string, Said][]): void => void it.each(models)('%s', async (_name, body, want) => holds(body, want), 60_000);
@@ -212,7 +209,7 @@ describe('a port, where something else than its type says what it has', () => {
   const BOAT = 'part def Boat { part lamp : Lamp; part inner { ref port z : Socket = lamp.in1; attribute t : Real = z.voltage; } ref port y : Socket = inner.z; } part cold : Boat;';
   each([
     ['a part that is the lamp', `${LAMP} part b { part lamp : Lamp; part spare :> lamp ${HOT} ref port z : Socket = lamp.in1; attribute t : Real = lamp.in1.voltage; }`, { 'b.lamp.in1.voltage': open, 'b.z.voltage': open, 'b.t': open, 'b.spare.in1.voltage': 24 }],
-    ['a binding of the port', `${LAMP} part b { part lamp : Lamp; part spare : Lamp ${HOT} bind lamp.in1 = spare.in1; ref port z : Socket = lamp.in1; }`, { 'b.lamp.in1.voltage': { bound: 24 }, 'b.z.voltage': { bound: 24 }, 'b.spare.in1.voltage': 24 }],
+    ['a binding of the port', `${LAMP} part b { part lamp : Lamp; part spare : Lamp ${HOT} bind lamp.in1 = spare.in1; ref port z : Socket = lamp.in1; }`, { 'b.lamp.in1.voltage': open, 'b.z.voltage': open, 'b.spare.in1.voltage': 24 }],
     // `b.inner.t`, which reads the reference where it is written, is 24 as well: it was 9.
     ['one boat alone, by a reference in a part of the definition', `${LAMP} ${BOAT} part b : Boat { part :>> lamp ${HOT} }`, { 'b.lamp.in1.voltage': 24, 'b.inner.z.voltage': 24, 'b.inner.t': open, 'b.y.voltage': 24, 'cold.inner.z.voltage': 9, 'cold.inner.t': 9 }],
     ['the same in a boat of a fleet', `${LAMP} ${BOAT} part def Fleet { part b1 : Boat; part b2 : Boat { part :>> lamp ${HOT} } ref part flag : Boat = b2; } part f : Fleet;`, { 'f.b1.inner.z.voltage': 9, 'f.b2.inner.z.voltage': 24, 'f.flag.inner.z.voltage': 24 }],

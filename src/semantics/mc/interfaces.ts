@@ -32,7 +32,7 @@
  * `checkInterfaceSystem` below (if-multi); assume-guarantee contracts are not read.
  */
 import { hasOtherNames } from '../reading-names';
-import { pathValuesNested, inItsNames } from '../path-values';
+import { valuesAtStart, inItsNames } from '../path-values';
 import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
 import { connectorEndsOf, isConnector } from '../connectors';
@@ -943,7 +943,7 @@ function touches(model: Model, connectionId: ElementId, machineId: ElementId, re
  */
 export function interfacesReport(model: Model, opts: { maxStates?: number; machineId?: ElementId; queue?: number } = {}): InterfacesReport {
   if (hasOtherNames(model)) return inItsNames(model, interfacesReport, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const pairs: InterfacePairOutcome[] = [];
   const systems: InterfaceSystemOutcome[] = [];
   const byOwner = new Map<ElementId | null, ElementId[]>();

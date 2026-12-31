@@ -36,12 +36,13 @@ import { callsNotedAs, callsPutIn, noted, putInTexts, unreadText, type Need } fr
 import { bodiesPutIn } from './constraint-bodies';
 import { assertedWithTheirGenerals } from './constraint-generals';
 import { conforms } from './conformance';
-import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, takeEndBack } from './connected-ends';
+import { connectedEndsPutIn, endsReadOtherwise, redefinedInBetween, relationsPutBack, stoodInFor, takeEndBack } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
 import { satisfiesPutInPlaces } from './asked-of';
 import { AGAIN, plainNamesPutIn, readAsOneThing, referencesPutIn } from './one-thing';
+import { withoutSaidOnlyThere } from './need-not-be';
 import { bodiesSaidOfWhatItIs } from './reference-bodies';
 import { saidBeside } from './said-beside';
 import { askedOf, inStrings, namesBack, namesOfOnePiece } from './reading-names';
@@ -49,6 +50,7 @@ import { fileRead } from './file-read';
 import { namesPutIn } from './names-put-in';
 import { numbersPutIn } from './numbers-put-in';
 import { ownUnitsPutIn } from './own-units';
+import { withoutUnsettled } from './value-flows';
 import { listsPutIn } from './written-lists';
 
 export { isAbsentValue };
@@ -65,7 +67,7 @@ const written = new WeakMap<Model, Model>();
 
 /** What `run` says of the reading of a model with dots in its names, with the dots ({@link ./reading-names}); `asked` is what it is asked. */
 export function inItsNames<A extends unknown[], T>(model: Model, run: (reading: Model, ...asked: A) => T, ...asked: A): T {
-  const reading = pathValuesNested(model);
+  const reading = valuesAtStart(model);
   return namesBack(reading, run(reading, ...askedOf(reading, asked)));
 }
 
@@ -120,23 +122,37 @@ export function elementsBack<T>(reading: Model, report: T): T {
 /**
  * `model` as every check reads it: each value given by a path in its nested form, each end of a connection as the feature it
  * is connected to ({@link ./connected-ends}), every call of its calculations put in
- * ({@link ./calculation-calls}), and no value at a variation that its variants give otherwise; `model` itself where there is
- * none of these. The calls come before the variations, so a call that reads what a variant gives is unread with it.
+ * ({@link ./calculation-calls}), no value at a variation that its variants give otherwise, and nothing that is said only where something
+ * is that need not be there ({@link ./need-not-be}), and no value that a flow changes ({@link ./value-flows}); `model` itself where there is none of these. The calls come before the variations, so a call that reads what a variant gives is unread with it.
  */
 export function pathValuesNested(model: Model): Model {
+  if (written.has(model) && !isFamilyReading(model) && !begins.has(model)) return model;
+  const start = valuesAtStart(model);
+  const hit = readings.get(start);
+  if (hit !== undefined && hit.rev === start.rev) return hit.reading;
+  const reading = withoutUnsettled(start);
+  readings.set(start, { rev: start.rev, reading });
+  return reading;
+}
+
+/** {@link pathValuesNested} for what runs a model: each value as it is stated, whatever a flow brings to it later. */
+export function valuesAtStart(model: Model): Model {
   if (written.has(model) && !isFamilyReading(model)) return model;
   const from = familyReading(model);
-  const hit = readings.get(from);
+  const hit = starts.get(from);
   if (hit !== undefined && hit.rev === from.rev) return hit.reading;
-  const held = withholdVariations(from);
+  const held = withoutSaidOnlyThere(withholdVariations(from));
   const reading = held === from ? from : endsTakenBack(held);
-  readings.set(from, { rev: from.rev, reading });
+  starts.set(from, { rev: from.rev, reading });
   if (reading !== from) {
     written.set(reading, writtenModel(from));
     callsNotedAs(from, reading);
+    begins.add(reading);
   }
   return reading;
 }
+const starts = new WeakMap<Model, { rev: number; reading: Model }>();
+const begins = new WeakSet<Model>();
 
 /**
  * {@link pathValuesNested} for the commands that ask a requirement of who is said to satisfy it ({@link ./asked-of}): what a definition is
@@ -163,7 +179,7 @@ export function familyReading(model: Model): Model {
   // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
   // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
   const named = referencesPutIn(namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model))))));
-  const ends = assertedWithTheirGenerals(connectedEndsPutIn(bodiesSaidOfWhatItIs(saidBeside(plainNamesPutIn(read(named))))));
+  const ends = assertedWithTheirGenerals(connectedEndsPutIn(redefinedInBetween(bodiesSaidOfWhatItIs(saidBeside(plainNamesPutIn(read(named)))))));
   if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = readAsOneThing(endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends)));
   families.set(model, { rev: model.rev, reading });

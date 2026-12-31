@@ -26,7 +26,7 @@
 
 import { unquoteName } from '@core/index';
 import { hasOtherNames } from './reading-names';
-import { elementsBack, pathValuesNested, inItsNames } from './path-values';
+import { elementsBack, valuesAtStart, inItsNames } from './path-values';
 import {
   type ElementId,
   type ElementRecord,
@@ -252,7 +252,7 @@ export function runActionFlow(
   opts: RunActionOptions = {},
 ): ExecutionTrace {
   if (hasOtherNames(model)) return inItsNames(model, runActionFlow, actionId, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const action = model.get(actionId);
   const valueStore = new Map<string, unknown>();
   const valueById = new Map<ElementId, unknown>();
@@ -2128,7 +2128,7 @@ export function runStateMachine(
   opts: RunStateOptions = {},
 ): StateRunResult {
   if (hasOtherNames(model)) return inItsNames(model, runStateMachine, stateId, triggers, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   try {
     const run = runStateMachineChecked(model, stateId, triggers, opts);
     if (opts.maxCompletion !== undefined || run.completionBudgetHit !== true) return run;
@@ -3322,7 +3322,7 @@ export interface ModelEvaluation {
  * verdict of every constraint and requirement.
  */
 export function evaluateModel(model: Model): ModelEvaluation {
-  const reading = pathValuesNested(model);
+  const reading = valuesAtStart(model);
   return { values: propagateValues(model, { flows: false }), constraints: elementsBack(reading, withheldChecks(reading, checkConstraints(reading))) };
 }
 
@@ -3360,7 +3360,7 @@ export interface ModelExecution {
  */
 export function executeModel(model: Model): ModelExecution {
   if (hasOtherNames(model)) return inItsNames(model, executeModel);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   // Values: full connector/binding propagation overlaid with expression eval.
   const values = propagateValues(model);
 
@@ -3467,7 +3467,7 @@ export function executeBehavior(
   opts: ExecuteBehaviorOptions = {},
 ): BehaviorExecution {
   if (hasOtherNames(model)) return inItsNames(model, executeBehavior, id, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const el = model.get(id);
   if (!el) {
     return { kind: 'action', behaviorId: id, name: '', steps: [], valueStore: new Map(), complete: false };

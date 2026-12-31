@@ -6522,12 +6522,14 @@ export function solveFeasible(model: Model, opts: FeasibilityOptions = {}): Feas
  * The whole numbers beside those are asked first.
  */
 function inItsTypes(model: Model, opts: FeasibilityOptions, found: FeasibilityResult): FeasibilityResult {
-  const outside = (r: FeasibilityResult): [ElementId, number][] => [...r.values].filter(([id, v]) => model.has(id) && !isOfItsType(model, id, v));
+  // The number of one part has the feature it is of before its place, `<id>@s.b.k`.
+  const featureOf = (id: string): ElementId => id.split('@')[0]!;
+  const outside = (r: FeasibilityResult): [ElementId, number][] => [...r.values].filter(([id, v]) => model.has(featureOf(id)) && !isOfItsType(model, featureOf(id), v));
   const none = found.feasible && found.decided ? outside(found) : [];
   if (none.length === 0) return found;
   const given = opts.fixed instanceof Map ? [...opts.fixed] : Object.entries(opts.fixed ?? {});
   for (const by of [0, 1, -1]) {
-    const beside = none.map(([id, v]) => [id, Math.max(Math.round(v) + by, leastOfItsType(model, id))] as const);
+    const beside = none.map(([id, v]) => [id, Math.max(Math.round(v) + by, leastOfItsType(model, featureOf(id)))] as const);
     const whole = { ...opts, fixed: new Map([...given, ...beside]) };
     const again = feasibleFrom(model, whole, solveCore(model, whole));
     if (again.feasible && again.decided && outside(again).length === 0) return again;

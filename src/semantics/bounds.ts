@@ -563,6 +563,8 @@ export interface Prepared {
   equated?: string;
   /** The statement that says so, where it is one. */
   equatedBy?: ElementId;
+  /** Which of the refusals are of a number that a flow may replace, and of nothing else ({@link ./value-flows}). */
+  openNumbers?: ReadonlySet<ElementId>;
   /** Why there can be no such thing, where a value it is given says so by itself ({@link ./values-of-none}). */
   none?: string;
   released: string[];
@@ -1043,6 +1045,8 @@ function gather(
       relevantRefusedRows: concerning.filter((r) => r.near).flatMap((r) => r.rows),
       ...(equated !== undefined ? { equated } : {}),
       ...(carried?.by !== undefined ? { equatedBy: carried.by } : {}),
+      openNumbers: new Set([...unsaidHere.map((u) => ({ id: u.statement.id, of: u.statement.id })), ...concerning.flatMap((r) => r.rows.map((x) => ({ id: refusalOf(x).id, of: x.row.element.id.split('@')[0]! })))]
+        .filter(({ of }) => read.model.get(of)?.attrs.isNumberOpen === true).map(({ id }) => id)),
       ...(none !== undefined ? { none } : {}),
       released,
       requirements: [...new Set(readable.flatMap(({ s: { contract }, assertions: made }) => (contract !== undefined && made.some((a) => kept.includes(a)) ? [contract.qualifiedName] : [])))],

@@ -49,7 +49,7 @@
  */
 
 import { askedOf, namesBack, hasOtherNames } from '@semantics/reading-names';
-import { pathValuesNested, writtenModel } from '@semantics/path-values';
+import { valuesAtStart, writtenModel } from '@semantics/path-values';
 import { asReported } from '@semantics/written-text';
 import { putInTexts } from '@semantics/calculation-calls';
 import { clausePutIn } from '@semantics/written-lists';
@@ -436,7 +436,7 @@ function dictionaryFor(
 
 /**
  * A feature's value as the file writes it — the author's digits, not a re-render. `null` where the reading of a value
- * given by a path puts one no check reads ({@link pathValuesNested}): the file writes no such text for the feature.
+ * given by a path puts one no check reads ({@link valuesAtStart}): the file writes no such text for the feature.
  */
 function valueAsWritten(model: Model, el: ElementRecord): string | null {
   const own = writtenModel(model).get(el.id);
@@ -581,7 +581,7 @@ function skeletonText(fields: readonly FretishFieldRow[], response: string): str
  * {@link propertyCheck}'s.
  */
 export function propertyDraft(model: Model, requirementId: ElementId): PropertyDraftReport {
-  const reading = pathValuesNested(model);
+  const reading = valuesAtStart(model);
   return asReported(reading, draftOf(reading, requirementId));
 }
 
@@ -1102,10 +1102,10 @@ export async function propertyCheck(
   opts: PropertyOptions = {},
 ): Promise<PropertyCheckReport> {
   if (hasOtherNames(model)) {
-    const reading = pathValuesNested(model);
+    const reading = valuesAtStart(model);
     return namesBack(reading, await propertyCheck(reading, requirementId, askedOf(reading, clause), opts));
   }
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const contract = contractOf(model, requirementId);
   if (!contract) throw new PropertyRefError(refRefusal(model, requirementId));
   const subject = contract.subject;

@@ -109,7 +109,6 @@ import { placeNamed } from './asked-thing';
 import { sharedDefinitions } from './defining-equation';
 import { effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
-import { withoutSaidNumbers } from './said-beside';
 import { limitsStated } from './stated-limits';
 import { isListedNumber, listedNumberRows } from './listed-numbers';
 import { namesOf } from './connected-ends';
@@ -122,6 +121,7 @@ import {
   checksOfRows,
   clauseRowIdOf,
   isFreedValueAxiom,
+  isOfOneThing,
   obligationsOf,
   reachOfRow,
   reachedBy,
@@ -748,7 +748,7 @@ const heldReadings = new WeakMap<Model, { rev: number; reading: Model }>();
 export function limitsHeld(model: Model, rows: readonly Obligation[]): Model {
   const hit = heldReadings.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  const reading = withoutSaidNumbers(limitsStated(model, new Set(rows.filter((r) => isDesignValueAxiom(model, r)).map((r) => r.instance?.baseId ?? r.element.id))));
+  const reading = limitsStated(model, new Set(rows.filter((r) => isDesignValueAxiom(model, r)).map((r) => r.instance?.baseId ?? r.element.id)));
   heldReadings.set(model, { rev: model.rev, reading });
   if (reading !== model) heldReadings.set(reading, { rev: reading.rev, reading });
   return reading;
@@ -1205,6 +1205,7 @@ export async function checkConsistency(
         subject: group.subject,
         contracts,
         ...(at === undefined ? {} : { at: at.names }),
+        isOfCertain: at !== undefined || whose !== undefined,
         clausesOf: set.clauses ?? clausesIn(set),
         axiomUnits: own.axiomUnits,
         axiomsRefused: own.axiomsRefused,
@@ -1697,6 +1698,8 @@ function typeNamed(model: Model, subjectId: ElementId): ElementId {
 /* ──────────────────────────── one requirement set ────────────────────────── */
 
 interface JudgeInput {
+  /** Is it asked of certain parts, and not of whatever is of the type? What is said of another one is no matter then. */
+  isOfCertain?: boolean;
   subject: ConsistencySubject | null;
   contracts: readonly Contract[];
   /** The parts these are asked of, where that is not any one of the subject's type. */
@@ -2282,21 +2285,15 @@ function refusedReach(
 ): { own: RefusedRelation[]; context: RefusedRelation[]; contextRows: EncodedRow[] } {
   const own = [...refused];
   if (input.axiomsRefusedReach.length === 0) return { own, context: [], contextRows: [] };
-  const reached = reachedBy(
-    units.flatMap((u) =>
-      rowsOf(u).map((r) => ({
-        vars: r.row.vars,
-        symbols: [...r.vars.map((v) => v.qualifiedName), ...(r.encoded?.reads ?? [])],
-      })),
-    ),
-  );
+  const rows = units.flatMap((u) => rowsOf(u));
+  const reached = reachedBy(rows.map((r) => ({ vars: r.row.vars, symbols: [...r.vars.map((v) => v.qualifiedName), ...(r.encoded?.reads ?? [])] })));
   // And an asserted relation a gate refused that the check reads violated at the model's own values, none of them
   // released, wherever it reaches: the model contradicts itself there, and no point satisfies the set with it (`mode ==
   // "manual"` over `mode = "auto"`, a conjunct of `x == 2.0 and …` beside `s.x <= 3.0`, was called consistent under
   // `--with-values`). A conjunct of an asserted conjunction is its clause's row ({@link conjunctAxiomOf}).
   const inReach = input.axiomsRefusedReach.filter(
     (a) =>
-      refusalReaches(a.reach, reached) ||
+      (refusalReaches(a.reach, reached) && !(input.isOfCertain === true && rows.every((r) => isOfOneThing(a.row.row, r.row, reached.symbols)))) ||
       (a.row.row.source === 'assert' &&
         !a.clauseVars.some((v) => input.released.has(v)) &&
         input.checksAtValues().get(clauseRowIdOf(input.model, a.row.row.element.id))?.result ===

@@ -93,7 +93,7 @@
  */
 
 import { hasOtherNames } from '../reading-names';
-import { pathValuesNested, inItsNames } from '../path-values';
+import { valuesAtStart, inItsNames } from '../path-values';
 import { answerCounts, answered, answerOfMachine, answerOfMachineNotWalked, type AnswerCounts, type Answered } from '../answer';
 import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -1838,7 +1838,7 @@ export function exploreMachine(
   opts: ExploreOptions = {},
 ): ExploreResult {
   if (hasOtherNames(model)) return inItsNames(model, exploreMachine, machineId, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const key = [
     machineId,
     Math.max(1, opts.maxConfigs ?? DEFAULT_MAX_CONFIGS),
@@ -4464,7 +4464,7 @@ const OF_ITS_VALUES: ReadonlySet<string> = new Set([DEADLOCK_CODE, UNRECOVERABLE
 
 export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport {
   if (hasOtherNames(model)) return inItsNames(model, reachReport, opts);
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   const { scopeId, ...explore } = opts;
   const roots = stateMachinesIn(model, scopeId);
   const own = roots.map((m) => reachOne(model, m, explore));

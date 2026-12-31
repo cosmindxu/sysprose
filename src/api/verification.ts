@@ -39,6 +39,7 @@
 
 import { askedOf, namesBack, placedIn } from '@semantics/reading-names';
 import { falseAtAbstractDefault } from '../semantics/constraint-standing';
+import { redefinedClosure } from '../semantics/inheritance';
 import { checkConstraints } from '../semantics/evaluate-model';
 import { atDefaultSentence, DefaultsRestedOn, statingOf, valueRowOf, type AtDefault } from '../semantics/at-default';
 import { everyValueReading, pathValuesNested, satisfiedReading, writtenModel } from '@semantics/path-values';
@@ -1696,9 +1697,16 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // says, is proved of it.
   const rowOf = new Map(rows.map((r) => [r.element.id, r] as const));
   const satisfied = satisfyNaming(model);
+  // Not where a flow gives a number in that part another value at some time: that is another number than the type has.
+  const open = engine !== 'smt' ? [] : model.all().filter((e) => e.attrs.openByFlow === true);
+  const isOpenIn = (context: ElementId): boolean => {
+    const part = open.length === 0 ? undefined : model.get(model.get(context)?.source?.[0] ?? '');
+    const line = new Set(part === undefined ? [] : [part.id, ...redefinedClosure(model, part).map((g) => g.id)]);
+    return open.some((e) => model.ancestors(e.id).some((a) => [a, ...redefinedClosure(model, a)].some((g) => line.has(g.id))));
+  };
   const unread = engine !== 'smt' ? [] : judged.flatMap((r, i) => {
     const row = rowOf.get(r.clause.id);
-    return r.claim === 'inconclusive' && row !== undefined && row.encodable !== true && row.instance?.requirementId !== undefined && satisfied.has(row.instance.requirementId)
+    return r.claim === 'inconclusive' && row !== undefined && row.encodable !== true && row.instance?.requirementId !== undefined && satisfied.has(row.instance.requirementId) && !isOpenIn(row.instance.contextId)
       ? [{ i, base: row.instance.baseId, requirement: row.instance.requirementId }] : [];
   });
   const ofAny = unread.length === 0 ? undefined : askedOfAny(model, [new Set(unread.map((x) => x.requirement))])?.reading;

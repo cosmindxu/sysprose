@@ -86,6 +86,7 @@ import {
   rowElement,
   reachedBy,
   refusalReaches,
+  isOfOneThing,
   type Obligation,
   type RefusalReach,
 } from '../obligations';
@@ -1320,6 +1321,30 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
         }
       }
     }
+    // Nor is it one where an assumption divides by 0: that its divisor is another number is asked for reading it, and is
+    // no fact of the design. Where the rest can hold without that, whether the assumption does is not known.
+    if (antecedent.status === 'unsat' && premiseAssertions.some((x) => x.kind === 'side')) {
+      const without = await input.backend.check(
+        scriptOf(variables, [...axiomAssertions, ...premiseAssertions.filter((x) => x.kind !== 'side')], context).text,
+        { timeoutMs: input.timeoutMs, witness: false },
+      );
+      checks += 1;
+      if (without.status !== 'unsat') {
+        const divisors = [...new Set(input.premises.flatMap((e) => e.encoded?.sideConditions.flatMap((x) => x.variables) ?? []))];
+        return {
+          ...base,
+          ...point,
+          outcome: 'not-evaluable',
+          axiomCensus: census(),
+          checks,
+          logic,
+          detail:
+            `not evaluable at the model's values: an assumption divides by \`${divisors.join('`, `')}\`, which is 0 wherever the rest of ` +
+            'what is stated and assumed can hold, so whether the assumption holds is not known',
+          ...bound('none', 'an assumption is undefined there, so nothing is claimed'),
+        };
+      }
+    }
     if (antecedent.status === 'unsat') {
       return {
         ...base,
@@ -1839,7 +1864,7 @@ function partialAntecedent(
   const dropped = [
     ...input.premises.filter((p) => p.encoded === undefined),
     ...axioms.filter(
-      (a) => a.encoded === undefined && (refusalReaches(reachOfEncoded(model, input, row, a), reachedSet) || (a.row.source === 'feature-value' && joined.has(valueFeature(a)))),
+      (a) => a.encoded === undefined && !isOfOneThing(a.row, row.row, reachedSet.symbols) && (refusalReaches(reachOfEncoded(model, input, row, a), reachedSet) || (a.row.source === 'feature-value' && joined.has(valueFeature(a)))),
     ),
   ];
   if (dropped.length === 0) return undefined;

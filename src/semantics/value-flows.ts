@@ -3,14 +3,20 @@
  * `u` may have been its own `default` before. So a relation over `u` is asked twice, by the values as they are stated and with the flow
  * as an equality. Where the word is the same it is right either way; where it is not, it hangs on when it is asked, and the answer is
  * undecided and names the flow.
+ *
+ * Both answers are about one value each only where the value is SETTLED: no flow is to it, or exactly one, from a value that is settled,
+ * and it has none of its own, a default included, or the number that the source has by itself. Any other, and all that is worked out from
+ * it, is open for every definite word ({@link withoutUnsettled}): it is one number first and another then, and in a chain of flows a third.
  */
-import type { ElementRecord, Model } from '@core/index';
-import { namesOf } from './connected-ends';
+import { isUsage, type ElementRecord, type Model } from '@core/index';
+import { namesOf, statedBy } from './connected-ends';
 import { itemFlowsOf, type ItemFlowInfo } from './connectors';
 import { isPackage, isType, spelled as spelledName } from './asked-names';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import type { Obligation } from './obligations';
-import { readAgain, writtenModel } from './path-values';
+import { noted, unreadText } from './calculation-calls';
+import { redefining } from './need-not-be';
+import { readAgain, readingFrom, writtenModel } from './path-values';
 import { ownAt } from './said-beside';
 import { statesValue } from './states-value';
 
@@ -29,6 +35,72 @@ function hasValue(model: Model, id: string, on: ReadonlySet<string> = new Set())
   const f = model.get(id);
   if (f === undefined || f.attrs.isLibrary === true || on.has(id)) return false;
   return statesValue(model, f) || effectiveFeatures(model, id).some((x) => hasValue(model, x.id, new Set([...on, id])));
+}
+
+/**
+ * `model` with no value read that is not settled, `model` itself where there is none. A value stated in one place alone is held there; where
+ * a type states it, in the part that the flow is to, and not for the others of the type.
+ */
+export function withoutUnsettled(model: Model): Model {
+  const flows = valueFlowsOf(model);
+  // The readings with the flows put in are compared with this one.
+  if (flows.length === 0 || flows.some((f) => model.has(`${f.id}::equality`) || model.has(`${f.id}::equality1`))) return model;
+  const unread = new Map<string, string[]>();
+  const reading = readingFrom(model, (m) => {
+    const each = flows.flatMap((f): { f: ValueFlow; source?: string; target: string }[] => {
+      const [to, from] = [partsOf(model, f.target), partsOf(model, f.source)];
+      if (to.size === 0) return [{ f, source: f.source, target: f.target }];
+      return [...to.keys()].flatMap((way) => {
+        const target = ownAt(m, f.target, namesOf(way) ?? []);
+        return target === undefined ? [] : [{ f, target, ...(from.has(way) ? { source: ownAt(m, f.source, namesOf(way)!) } : {}) }];
+      });
+    });
+    const specials = new Map<string, ElementRecord[]>();
+    for (const x of m.all()) if (x.attrs.isLibrary !== true) for (const g of generalizationsOf(m, x.id)) if (g.attrs.isLibrary !== true) specials.set(g.id, [...(specials.get(g.id) ?? []), x]);
+    const found = new Map<string, ElementRecord[]>();
+    /** What stands where `id` does in something more special: `s.b.y` for the y of b in the type of s. */
+    const below = (id: string): ElementRecord[] => {
+      const known = found.get(id);
+      if (known !== undefined) return known;
+      found.set(id, []);
+      const holder = m.get(m.require(id).ownerId ?? '');
+      const line = new Set(lineOf(m, id));
+      const holders = holder === undefined || isPackage(holder) ? [] : [...(specials.get(holder.id) ?? []), ...below(holder.id)];
+      const there = holders.flatMap((h) => m.children(h.id).filter((x) => isUsage(x.eClass) && lineOf(m, x.id).some((g) => line.has(g))));
+      const all = [...new Set([...redefining(m, id), ...there])].filter((x) => x.id !== id);
+      found.set(id, all);
+      return all;
+    };
+    /** The number `f` has by what it or its type states; no two texts are the same number. */
+    const numberOf = (f: ElementRecord | undefined): string | undefined => (f === undefined ? undefined : typeof f.attrs.value === 'number' || typeof f.attrs.value === 'boolean' ? JSON.stringify([f.attrs.value, f.attrs.unit ?? null]) : `the text of ${f.id}`);
+    const settled = new Map<string, boolean>();
+    /** Is what stands at `id`, and at each that redefines it, the same whenever it is asked? */
+    const isSettled = (id: string): boolean => {
+      const known = settled.get(id);
+      if (known !== undefined) return known;
+      // In a cycle nothing is.
+      settled.set(id, false);
+      const line = new Set([...lineOf(m, id), ...below(id).map((x) => x.id)]);
+      const its = each.filter((e) => line.has(e.target));
+      const is = its.length === 0 || (its.length === 1 && openAt(its[0]!).length === 0);
+      settled.set(id, is);
+      return is;
+    };
+    /** Where the value a flow is to is not settled: at that one, and at each that redefines it with a value of its own. */
+    const openAt = (e: (typeof each)[number]): ElementRecord[] => {
+      const nodes = [m.require(e.target), ...below(e.target).filter((x) => x.attrs.value !== undefined)];
+      const line = new Set(lineOf(m, e.target));
+      if (e.source === undefined || each.filter((o) => line.has(o.target)).length > 1 || !isSettled(e.source)) return nodes;
+      const from = new Set([statedBy(m, m.require(e.source)), ...below(e.source).filter((x) => x.attrs.value !== undefined)].map(numberOf));
+      return nodes.filter((n) => { const own = numberOf(statedBy(m, n)); return own !== undefined && !(from.size === 1 && from.has(own)); });
+    };
+    // What each has is read before any of them is marked: one may have it from another.
+    for (const { e, n, own } of each.flatMap((e) => openAt(e).map((n) => ({ e, n, own: statedBy(m, n)?.attrs.value })))) {
+      if (!unread.has(n.id)) m.setAttrs(n.id, { value: unreadText(String(own ?? effectiveNameOf(m, m.require(e.f.source)) ?? '')), valueText: undefined, unit: undefined, defaultValue: undefined, bodyPutIn: undefined, bodyUnread: true, openByFlow: true, ...(own === undefined || typeof own === 'number' ? { isNumberOpen: true } : {}) });
+      unread.set(n.id, [...new Set([...(unread.get(n.id) ?? []), `${spelled(model, e.f)} gives it a value at some time: which one it has when this is asked is not said`])]);
+    }
+  });
+  return unread.size === 0 ? model : noted(reading, new Map(), unread, []);
 }
 
 const equalities = new WeakMap<Model, { rev: number; readings: Map<string, Model | undefined> }>();

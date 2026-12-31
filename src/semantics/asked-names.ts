@@ -12,7 +12,6 @@ import { isAsserted, hasStructuredType, type Denotation, type sharedDefinitions 
 import { exprRef, keySegment, parseExpr, refText, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, namedByVariant, variantGeneral } from './inheritance';
 import { featureOfValue, redefinedLine, type Obligation } from './obligations';
-import { isSaidBeside } from './said-beside';
 import { STEP_KINDS } from './path-values';
 import { statesValue } from './states-value';
 import type { Statement } from './asked-thing';
@@ -329,18 +328,18 @@ function givenTwo(model: Model, named: Named, said: Said): SecondName[] {
 
 /** The references, anywhere, that are given one of these and say more of it: in their body, or by a type it is not written with. */
 function kindsBy(model: Model, named: Named, said: Said): SecondName[] {
-  const { all, subjects } = said;
+  const { all, subjects, roots, kinds, definitions } = said;
   const isTheirs = isOfThese(named, said);
+  // A type that nothing is of says nothing, unless it is asked about.
+  const isOfNone = (f: ElementRecord): boolean => model.ancestors(f.id).some((d) => isType(d) && !roots.has(d.id) && !kinds.has(d.id) && !definitions.specialisersOf(d.id).some((u) => isUsage(u.eClass)));
   return model.all().flatMap((f) => {
     const { value } = f.attrs;
     if (f.attrs.isLibrary === true || !isThing(f) || typeof value !== 'string' || !isPlainName(value)) return [];
     const thing = named.follow(namesIn(value), f.ownerId);
-    if (thing === undefined || !isTheirs(thing)) return [];
+    if (thing === undefined || !isTheirs(thing) || isOfNone(f)) return [];
     const has = new Set(generalizationsOf(model, thing.id).map((g) => g.id));
     const more = [f, ...generalizationsOf(model, f.id)].filter((t) => t.attrs.isLibrary !== true && !has.has(t.id));
-    // What is written beside the name is read of the thing by the name.
-    const isRead = isSaidBeside(model, f);
-    const says = more.find((t) => subjects.has(t.id) || (!isRead && all.some((row) => !isNothingSaid(model, row) && isSaidIn(model, row, t.id))));
+    const says = more.find((t) => subjects.has(t.id) || all.some((row) => !isNothingSaid(model, row) && isSaidIn(model, row, t.id)));
     if (says === undefined) return [];
     const [name, other] = [effectiveNameOf(model, f) ?? '', effectiveNameOf(model, says) ?? ''];
     const why = isType(says) ? `is a ${other} then, and what is said of every ${other} is not read of it` : 'has what is said in the body of the reference then, which is not read of it';
@@ -363,7 +362,7 @@ function subsets(model: Model, named: Named, { roots, definitions, measure, at: 
       for (const above of redefinedLine(model, d.feature.id).flatMap((g) => model.relationshipsFrom(g)).filter((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting').flatMap((r) => r.target ?? [])) {
         const of = model.get(above);
         const at = of && values.get(pathOf([...stepsOf(path).slice(0, -1), effectiveNameOf(model, of) ?? '']));
-        if (of === undefined || at === undefined || of.attrs.isLibrary === true || at.instance !== d.instance || !isOne(model, of) || (isAttribute && isSaidBeside(model, d.feature))) continue;
+        if (of === undefined || at === undefined || of.attrs.isLibrary === true || at.instance !== d.instance || !isOne(model, of)) continue;
         /** Is it asked for, or is something said of it that its type does not say of each? What stands in the general holds of both. */
         const isSpokenOf = (x: Denotation, isGeneral: boolean): boolean => {
           const symbol = definitions.symbolOf(x);

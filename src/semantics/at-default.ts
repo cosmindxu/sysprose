@@ -33,6 +33,8 @@ export interface OtherValue {
   value: string | null;
   /** What it has there is not read: it may be the default, and may be another. */
   unread?: true;
+  /** Is it a flow that gives it one at some time? */
+  byFlow?: true;
   /** The element it is, where one says so. */
   id?: ElementId;
   /** Has this place a row of its own? A requirement no `satisfy` names it for is not asked of it. */
@@ -46,7 +48,7 @@ export interface AtDefault {
 }
 
 /** What a place has by the path of a default: another value, one that no number states (`null`), or what cannot be told. */
-type Other = { value: string | null; unread?: true };
+type Other = { value: string | null; unread?: true; byFlow?: true };
 interface Varied {
   feature: ElementRecord;
   /** Each statement of another value, and every place that has it: the one that says it first, those that take it from there after. */
@@ -114,14 +116,14 @@ export class DefaultsRestedOn {
       const all = types.flatMap((t) => this.otherwiseIn(t, f, this.namesFrom(t, f, resting, row), row));
       const otherwise: OtherValue[] = [];
       const there: ElementId[][] = [];
-      for (const { places, value, unread } of all) {
+      for (const { places, value, unread, byFlow } of all) {
         const names = places.map((p) => p.name);
         const its = asked.filter((r) => names.some((name) => isIn(r, name)));
         const at = otherwise.findIndex((o) => o.place === names[0]);
         // Of the places that take it from there, one without a row leaves them without.
         const rows = names.every((name) => its.some((r) => isIn(r, name))) ? its.map((r) => r.element.id) : [];
         if (at >= 0) there[at] = there[at]!.length === 0 || rows.length === 0 ? [] : [...there[at]!, ...rows];
-        else { otherwise.push({ place: names[0]!, value, asked: its.length > 0, ...(unread === undefined ? {} : { unread }) }); there.push(rows); }
+        else { otherwise.push({ place: names[0]!, value, asked: its.length > 0, ...(unread === undefined ? {} : { unread }), ...(byFlow === undefined ? {} : { byFlow }) }); there.push(rows); }
       }
       // A place that has a row of its own: what it reads there, or that it reads none.
       if (row.instance === undefined && !isOfAPart) for (const r of asked) {
@@ -441,7 +443,7 @@ export class DefaultsRestedOn {
     if (d.feature.attrs.noOne === true) return undefined;
     if (unreadHere(d.feature) !== undefined) return { value: null, unread: true };
     const states = statingOf(this.model, d.feature.id);
-    if (states !== undefined && states.id !== f.id) return compareWrittenValues(f, states) === 'same' ? undefined : { value: valueOf(states) };
+    if (states !== undefined && states.id !== f.id) return compareWrittenValues(f, states) === 'same' ? undefined : states.attrs.openByFlow === true ? { value: null, byFlow: true } : { value: valueOf(states) };
     // Nothing states one: a binding, an `assert` or nothing at all gives it.
     const isHeld = (g: ElementRecord): boolean => defaultGivesWayIn(this.model, g, d.instance) && !defaultGivesWayIn(this.model, g, undefined);
     return states === undefined || isHeld(f) ? { value: null } : undefined;
@@ -457,7 +459,7 @@ export const valueRowOf = (r: Obligation): ElementId => r.instance?.baseId ?? r.
 /** The sentence beside the word. */
 export function atDefaultSentence(said: readonly AtDefault[], byFlow = false): string {
   const each = said.map(({ feature, value, otherwise }) => {
-    const shown = otherwise.slice(0, 3).map((o) => (o.unread === true ? `what ${o.place} has is not read` : `${o.place} has ${o.value ?? `one given by a binding,${byFlow ? ' a flow,' : ''} an asserted equation or a path`}`));
+    const shown = otherwise.slice(0, 3).map((o) => (o.unread === true ? `what ${o.place} has is not read` : `${o.place} has ${o.value ?? `one given by a binding,${byFlow || o.byFlow === true ? ' a flow,' : ''} an asserted equation or a path`}`));
     const more = otherwise.length > shown.length ? `, and ${otherwise.length - shown.length} more have another` : '';
     return `${feature} = ${value}, where ${shown.join(', ')}${more}`;
   });

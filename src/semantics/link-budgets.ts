@@ -43,7 +43,7 @@ import { evaluate, mapExpr, parseExpr, refText, type ExprNode } from './expr';
 import { parseRelationBody } from './unit-literals';
 import { misreadNames } from './misread-names';
 import { obligationsOf, type Obligation } from './obligations';
-import { flowSentence, flowsAsEqualities, flowsCarried } from './value-flows';
+import { flowSentence, flowsAsEqualities, flowsCarried, withoutUnsettled } from './value-flows';
 import { judgeBySmt, type SmtJudgement } from './engines/smt';
 import {
   checkConstraints,
@@ -1851,7 +1851,7 @@ async function withFlows(model: Model, opts: LinkBudgetOptions, report: LinkBudg
 async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
   validateLinkBudgetOptions(opts);
   const family = familyReading(model);
-  const report = await reportOf(relationReading(family), opts);
+  const report = await reportOf(relationReading(withoutUnsettled(family)), opts);
   const read = pathValuesNested(family);
   if (read === family) return report;
   const byConfiguration = (r: LinkBudgetRow): boolean => (r.configurations ?? []).some((c) => c.label.length > 0);

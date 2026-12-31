@@ -76,7 +76,7 @@ describe('the clauses of a requirement, wherever they are written', () => {
   });
   it.each([
     ['ref part r : C = c1;', 'P::S::c1'],
-    ['ref part r : C; bind r = c1;', 'P::S::r'],
+    ['ref part r : C; bind r = c1;', 'P::S::c1'],
     ['ref part r :> c1;', 'P::S::r'],
   ])('of a part by another name: %s', async (name, place) => {
     const s = `${C} part def S { part c1 : C { attribute :>> t = 7.0; } ${name} }`;

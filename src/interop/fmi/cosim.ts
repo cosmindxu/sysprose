@@ -30,7 +30,7 @@
  *    lands its final sample exactly on `until`.
  */
 
-import { pathValuesNested } from '@semantics/path-values';
+import { valuesAtStart } from '@semantics/path-values';
 import { reportedValue } from '@semantics/run-value';
 import { type ElementId, type Model } from '@core/index';
 import { solve } from '@semantics/index';
@@ -254,7 +254,7 @@ export class CoSimMaster {
  * co-sim variables (a numeric solve would otherwise launder their starts).
  */
 export function sysmlBlockInstance(model: Model, blockId: ElementId): Fmi3Instance {
-  model = pathValuesNested(model);
+  model = valuesAtStart(model);
   // The solve is of the equations in the block, so what it inherits is not among the variables here. A value worked out from
   // others is one the caller may set, as before.
   const variables = fmiVariablesOf(model, blockId)
