@@ -647,7 +647,6 @@ interface GatheredSystem {
 
 /** Record that the asserted relation `by` reads the variable `v` ({@link GatheredSystem.held}). */
 function holdVar(held: Map<ElementId, ElementId[]>, v: ElementId, by: ElementId): void {
-  if ((globalThis as any).PA4DBG) console.log('PA4DBG hold', String(v).slice(-28), 'by', String(by).slice(-12), (new Error().stack ?? '').split('\n')[2]?.trim().slice(0, 90));
   const list = held.get(v);
   if (!list) held.set(v, [by]);
   else if (!list.includes(by)) list.push(by);
@@ -1896,7 +1895,6 @@ function instanceSystem(model: Model, scopeId?: ElementId): InstanceSystem {
 }
 
 function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem {
-  if ((globalThis as any).PA4DBG) console.log('PA4DBG bis entry scope', scopeId);
   const inScope = scopeFilter(model, scopeId);
   const definitions = sharedDefinitions(model);
   const memo: DerivationMemo = new Map();
@@ -1905,10 +1903,8 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
   const seen = new Set<string>();
   const seed = (el: ElementRecord, text: string, skipHeld = false): void => {
     const body = parseRelationBody(text);
-    if ((globalThis as any).PA4DBG) console.log('PA4DBG seed', model.qualifiedName(el.id), JSON.stringify(text), 'parsed', !!body);
     if (!body) return;
     const paths = [...new Set(namesReadIn(body.node))].filter((n) => !body.literals.has(n));
-    if ((globalThis as any).PA4DBG) console.log('PA4DBG seed paths', JSON.stringify(paths), 'readings', [...definitions.instanceReadings(el, paths)].length);
     for (const [, reading] of definitions.instanceReadings(el, paths)) {
       // A `default` that gives way at THIS instance — a held redefinition of it
       // falls through here (`held-redef`) — seeds no literal there.
@@ -1939,7 +1935,6 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
     const text = read ? statedValueOf(model, read.target) : undefined;
     if (read && typeof text === 'string' && el.ownerId != null) seed({ ...read.target, id: el.id, ownerId: el.ownerId }, text);
   }
-  if ((globalThis as any).PA4DBG) console.log('PA4DBG bis pending', pending.map((p) => p.key));
   const redefined = plainRedefinitions(model, inScope);
   if (pending.length === 0 && redefined.length === 0) return system;
   let budget = MAX_INSTANCE_RELATIONS;
@@ -8157,7 +8152,6 @@ function relationNameList(model: Model, ids: readonly ElementId[], noun: string)
  * read is not judged ({@link SolveCore.held}) — in the register of {@link freedomSentence}.
  */
 function heldSentence(model: Model, ids: readonly ElementId[], asserts: readonly ElementId[]): string {
-  if ((globalThis as any).PA4DBG) console.log('PA4DBG held', JSON.stringify(ids), 'asserts', JSON.stringify(asserts));
   const one = ids.length === 1;
   // One entry per named assert and the form it takes; the unnamed ones are
   // counted by form, never listed by the qualified name of an unnamed usage.

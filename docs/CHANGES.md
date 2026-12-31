@@ -58,7 +58,6 @@ passed now fail. If you run the checks in a script, read [Models that passed and
 | `ref part main : Lamp = if heavy ? left else right;` | Undecided, and the message names `main`. It was judged at the values of the type `Lamp` | a constraint about `left` and one about `right` |
 | Two values for one feature, for instance by two bindings | Nothing that reads it is decided. The message names both | one value |
 | `state idle; … first idle then busy; first idle accept Stop then halted;` | `halted` is undecided. It was "unreachable". The step to `busy` needs no event, and the standard does not say that it must come before the `Stop` | an event or a guard on the first transition, if `idle` is a state to wait in |
-
 | `require g { subject t = p.tank; }` | A row of its own, undecided | a requirement about `p.tank` with a `satisfy` |
 | `flow of Real from pump.rate to tank.inflow;` and a limit on `inflow` | Undecided if the answer before the flow is another one than after it | `bind tank.inflow = pump.rate;` if they are always equal |
 | `satisfy low by pump;` where `pump` is not of the type `low` is about | Undecided, with a warning. It was "proved" at the default of the type | a part of that type |
@@ -159,13 +158,22 @@ drawn at random and from the example files. None of these answers became wrong.
 
 ## Still open
 
-The full list is in [TODO.md](../TODO.md). These are the ones you are most likely to meet:
+The full list is in [TODO.md](../TODO.md).
 
-- `where-used` does not list a connection to the port of a part when you ask for the port of its type, and still says "complete".
+**Known wrong answers.** They are rare, and the version of 29 December has them too:
+
+- Solve can say "feasible" where two limits on a square contradict each other, for instance `x * x > 25.0` and `x * x <= 25.0`.
+  `consistency` is the command to ask.
+- Solve says "not feasible" where only a part that need not be there (`[0..1]`) contradicts itself.
+- `verify` can say "proved" by a `bind` between two parts of a package that is written in a `part def` nothing is of.
+
+**The ones you are most likely to meet:**
+
+- `consistency` can take much longer on a model with many parts: 22 s in place of 3 s with 180 parts, 37 s in place of 9 s with another.
+- What the narrower type of a reference or of a connection's end asserts is named, and not read. What rests on it is undecided.
+- `forAll` and `sum` over several parts without values (`part w : W[3]`) are not read by `consistency`.
 - `variability` says yes and `verify` says undecided where the assumption of a requirement is false.
 - A rename made through the REST or OSLC service does not change the name in formulas and paths. In the app and in scripts it does.
-- "Proved" can still be said of a type where a part gives a default another value through a reference (`ref part r = w; bind r.dia = big;`).
-- `bounds` does not look at flows. It answers for the time before them.
 - `simulate` offers each event once. Of two regions that wait for one event, only one moves in that run.
 - The simulation tab does not show the clock step or whether a number is exact. The command line does.
 - `icd` and `contracts --compose` end with 0 where something is undecided. Read `answer`.

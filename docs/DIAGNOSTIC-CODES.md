@@ -877,6 +877,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A literal value is inconsistent with the declared type.
 - **Hint given:** Make the literal match the declared type, e.g. a number for `Real`, `true`/`false` for `Boolean`.
 
+### `validation/satisfy-subject-type`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A `satisfy r by x;` names an x that is not declared as what the subject of `r` is typed by, nor as a specialization of it. What `r` asks of x is then left undecided.
+- **Hint given:** Name a part of the type the requirement is about, or give the subject of the requirement the type of the part.
+
 ### `validation/redefinition-conformance`
 
 - **Severity:** warning
@@ -1693,4 +1700,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*228 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*229 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

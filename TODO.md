@@ -2512,9 +2512,10 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [ ] **`check` ends with exit 0 and `"ok": true` over a violated requirement or `assert constraint`.** Decided 2026-12-29: they
       stay, for "ok" means that the file loads. Since 2026-12-30 the last line says what is violated and what is not judged, and the JSON
       has `verdict` for each file. Open: which exit code a requirement that could not be judged has under `--strict`.
-- [ ] **`where-used` does not list a connection to the port of a part when asked for the port of its type**, and says "complete":
+- [x] **`where-used` does not list a connection to the port of a part when asked for the port of its type**, and says "complete":
       `port def Pt; part def W { port p : Pt; }`, `connect a1.p to b1.p`, asked for `P::W::p`. (Names in formulas, triggers and metadata
       are followed since 2026-12-30.)
+      DONE 2026-12-31: the element that holds such a connection is listed, by the connection.
 - [x] **What a `satisfy` says in its own body is not read**: `satisfy r by p { attribute :>> lim = 3; }` is judged with the limit of `r`, and
       proved by `verify`. `refine`, `compose` and `fault-tree` leave it undecided and say so (2026-12-28).
       DONE 2026-12-30: read by `verify`, `check`, `consistency` and `bounds`, or undecided
@@ -2648,17 +2649,21 @@ every reader, which is why comparing the readers never showed them.
 - [x] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
       refine` does not know `#refinement dependency from p to a;`. `verify` refutes a requirement definition nobody satisfies at its default.
       DONE 2026-12-30: `refine` prints "Not read, as no constraint says it"; `trace` knows `#refinement`.
-- [ ] **"Proved" where a definition's own binding replaces the default of a part it inherits**: `part def S0 { part c : C; }`, `part
+- [x] **"Proved" where a definition's own binding replaces the default of a part it inherits**: `part def S0 { part c : C; }`, `part
       def S :> S0 { attribute t : Real = 5.0; bind c.y = t; }`, with `y default 0.0` in C and `y <= 1.0` asked of every C. The c of S has
       5.
-- [ ] **`bounds` gives an end for a value that a flow brings**: with `flow from a.y to b.u`, y = 3 and `u default 1`, "exactly 1".
+      DONE 2026-12-31: the type holds at its default, and the part that has another number has a row of its own, refuted.
+- [x] **`bounds` gives an end for a value that a flow brings**: with `flow from a.y to b.u`, y = 3 and `u default 1`, "exactly 1".
       It is 3 after the flow. `verify` and `check` leave it undecided.
-- [ ] **`consistency` says "consistent" of any one part** where two parts of one design cannot both meet the requirement: each C
+      DONE 2026-12-31: no end is given for a value that is not settled, in every command alike (`src/semantics/value-flows.ts`).
+- [x] **`consistency` says "consistent" of any one part** where two parts of one design cannot both meet the requirement: each C
       needs y from 0.5 to 1.0, and S asserts `c.y == d.y + 1.0`. With `--with-values` it is inconsistent.
-- [ ] **"Proved" for a type whose default a part replaces through a reference**: `part def Cart { part w : Wheel; ref part r : Wheel
+      DONE 2026-12-31: every part of the type is asked, with the numbers released too.
+- [x] **"Proved" for a type whose default a part replaces through a reference**: `part def Cart { part w : Wheel; ref part r : Wheel
       = w; } part cart : Cart { bind r.dia = big; attribute big = 3.0; }`, with `dia default 1.0` and a requirement `s.w.dia <= 2.0` on
       every Cart. Right is "holds at its default"; with `bind w.dia = big` the tool says so. (Places beyond the first 1,000 of a type that
       contains itself: undecided since 2026-12-30, and said.)
+      DONE 2026-12-31: it holds at its default, and the part that replaces it is undecided.
 - [x] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
       undecided, before they were wrong): `assert constraint { levelOk and heatOk }`, `plant.pump == cooling.pump`. A constraint
       definition with no body asserted over a part still leaves an end in `bounds`.

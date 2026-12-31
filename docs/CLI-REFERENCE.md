@@ -563,7 +563,7 @@ npm run sysprose -- simulate <file.sysml|-> [options]
 
 | Flag | What it does | Default |
 |---|---|---|
-| `--element REF` | The state machine, a `state def`, a `state` or an `exhibit state`: an id, a qualified name, or a name unique in the model. The run offers it each of its events once, in the order they are written, then lets its longest wait pass. It is one run of the machine and no verdict: `reach` and `check-behaviour` read every run | the first state machine of the model |
+| `--element REF` | The state machine, a `state def`, a `state` or an `exhibit state`: an id, a qualified name, or a name unique in the model. The run offers it each of its events once, in the order they are written, before any time passes, then goes on from the end of one wait to the next, up to 50 times. It is one run of the machine and no verdict: `reach` and `check-behaviour` read every run | the first state machine of the model |
 
 Computed by `simulationReport (src/api/analytics.ts)`. With `--json` the answer is published under `simulation`, beside `ok` and `file`.
 

@@ -110,7 +110,7 @@ What z3 is asked: the `set-logic` the relation’s own bytes need. A relation th
 - **Level of `lra`.** `differential-tested` (first unmet: a battery of 200 cells, have none).
 - **Limits.**
   - Division by the literal zero is `unsupported-operator`, `not-evaluable`, not forgivable.
-  - A numeral is the written decimal (`0.1` is `(/ 1.0 10.0)`); beyond 15 significant digits, the double’s own rational.
+  - A numeral is the written decimal (`0.1` is `(/ 1.0 10.0)`), whatever its digits; one too large or too small for a double is not read.
 - **Tests.**
   - `test/unit/semantics.smt-encode.test.ts`: “encodes comparisons, connectives and `if` in the SMT-LIB spellings”
   - `test/unit/semantics.smt-encode.test.ts`: “adds nothing when the divisor is a literal”

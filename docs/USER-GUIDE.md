@@ -531,11 +531,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:362-375` (`diagramRootId`, the diagram
-scope), `1661-1835` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `3300-3317` (`pinNodePositions`: the move itself), `2835-2897`
+(the grouping); `src/ui/store.ts:363-376` (`diagramRootId`, the diagram
+scope), `1666-1840` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `3310-3327` (`pinNodePositions`: the move itself), `2845-2907`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`5186-5228` (`openText`: a file opened as text starts afresh).
+`5206-5248` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -762,16 +762,16 @@ Text typed in the Text view is a step too: see above. In a collaboration room an
 Undo or a Redo puts the whole model back for everyone, with what the others
 changed since; the strip says so, and the other of the two brings it back.
 
-**Source of truth:** `src/ui/store.ts:1891-2099` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2508-2741` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2417-2478` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2751-2985` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1896-2104` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2518-2751` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2422-2488` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2761-2995` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `968-1025` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3597-3629`
-(`createElement`: a new element), `3931-4002` (`reparent`, `reparentMany`: a
-move), `6081-6169` (`libraryNote`: the note that says so), `4377-4390`
-(`applyText`), `5009-5088` (`undo`, `redo`), `6297-6357`
+field's change over typed text), `971-1028` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3607-3639`
+(`createElement`: a new element), `3941-4012` (`reparent`, `reparentMany`: a
+move), `6101-6189` (`libraryNote`: the note that says so), `4397-4410`
+(`applyText`), `5029-5108` (`undo`, `redo`), `6317-6377`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -787,7 +787,7 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (90 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (91 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -6554,9 +6554,9 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:4142-4242` (`runValidation`,
-`solveParametric`: the four buttons), `2744-2985` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2655-2662` (`feasible`), `src/ui/App.tsx:49-97`
+**Source of truth:** `src/ui/store.ts:4152-4252` (`runValidation`,
+`solveParametric`: the four buttons), `2754-2995` (`afterSdkEdit`: an SDK edit),
+`src/api/analytics.ts:2479-2486` (`feasible`), `src/ui/App.tsx:49-97`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -6849,7 +6849,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:752-765`, `1804-1847` (the two rules that ask),
+`src/validation/rules.ts:755-768`, `1818-1861` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -7050,17 +7050,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:124-173`, `src/branding.ts:48`,
-`src/ui/store.ts:892-910` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `4394-4511` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4908-4993` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5946-5956` (`mergeLoads`: a merge that loads),
-`5958-6180` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+`src/ui/store.ts:895-913` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `4414-4531` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4928-5013` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5966-5976` (`mergeLoads`: a merge that loads),
+`5978-6200` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
 a save or an export, or kept back and said so), `src/ui/commands.ts:40-133`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:441-499` (what reads unsaved), `536-574` (`leaveUnsaved`,
 `leaveBeforeUnload`: the tab's question), `1578-1651` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:184-194` (the page's listener),
-`src/ui/store.ts:5936-5944` (`askBeforeLeaving`),
+`src/ui/store.ts:5956-5964` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -7324,11 +7324,11 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **A vacuous requirement is not a pass** | And that is a declared disagreement with the specification, recorded in [`CONFORMANCE.md`](CONFORMANCE.md) §8 with the clause number beside it. |
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
-**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:257`
-(`UNDO_LIMIT`: undo is bounded), `1891-1950` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `6348-6474` (`mergeLibrary`, `loadStandardLibraryAsync`:
+**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:258`
+(`UNDO_LIMIT`: undo is bounded), `1896-1955` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `6368-6494` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:92-107`, `277-317`,
-`src/api/analytics.ts:2655-2662` (`feasible`), `src/ui/commands.ts:227-339`.
+`src/api/analytics.ts:2479-2486` (`feasible`), `src/ui/commands.ts:227-339`.
 
 ---
 
