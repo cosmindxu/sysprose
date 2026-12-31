@@ -163,7 +163,7 @@ The full list is in [TODO.md](../TODO.md).
 **Known wrong answers.** They are rare, and the version of 29 December has them too:
 
 - Solve can say "feasible" where two limits on a square contradict each other, for instance `x * x > 25.0` and `x * x <= 25.0`.
-  `consistency` is the command to ask.
+  Where one of the two is a requirement, `consistency` finds the contradiction.
 - Solve says "not feasible" where only a part that need not be there (`[0..1]`) contradicts itself.
 - `verify` can say "proved" by a `bind` between two parts of a package that is written in a `part def` nothing is of.
 
