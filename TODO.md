@@ -2913,6 +2913,14 @@ every reader, which is why comparing the readers never showed them.
 - [x] **Keep the comparisons as tests.** `test/integration/independent-*` hold the tool to readers written from the standard alone, over
       random models; what they find and is not fixed yet is in `test/support/compared/known-faults.ts`.
 
+- [ ] **Solve says "feasible" where two limits on a square exclude each other** (2026-12-31, the version of 29 December too):
+      `assert constraint { x * x > 25.0 } assert constraint { x * x <= 25.0 }`. A solution that holds by the tolerance alone is to be
+      undecided there, as it is for linear limits.
+- [ ] **Solve says "not feasible" where only a part `[0..1]` contradicts itself** (2026-12-31, the version of 29 December too). Without that
+      part there is a design.
+- [ ] **"Proved" by a binding of two parts of a package that is written in a `part def` nothing is of** (2026-12-31, the version of
+      29 December too).
+
 Every open item of this section is a wrong answer: the dashboard and `npm run metrics` count them as such
 (`scripts/todo-dashboard/severity.py`). An item may name several.
 
@@ -2920,6 +2928,22 @@ Every open item of this section is a wrong answer: the dashboard and `npm run me
 
 No item here is a known wrong answer.
 
+- [ ] **What the type or the body of a reference, or of a connection's end, says of the thing it names** (`ref part light : SmallLamp =
+      lamp;`), and what follows inside two parts that are bound to each other, is named and not read. To read it, with what need not be
+      there, `assert not` and released numbers right from the start.
+- [ ] **`forAll` and `sum` over `part w : W[3]` whose parts have no value** are not read. As three parts with a free number each they
+      could be. This is most of what `consistency` lost.
+- [ ] **More than 2 % of the right answers of `verify`, `check`, `consistency` and Solve were lost** in this release (docs/METRICS.md). To
+      come under 2 % again. Solve does not read `new T(...)`, a part given as one with a body, and a redefinition below a variant.
+- [ ] **`consistency` takes longer on models with many parts**: 180 parts 22 s (3 s before), another model 37 s (9 s before).
+- [ ] **A design that is right with every variant** is undecided in `verify`, where each variant binds the number.
+- [ ] **`part v :> vehicles`** with `vehicles [0..*]` in a package is undecided; the version of 29 December decided it.
+- [ ] **A row "proved" of the one part a `satisfy` names** does not name that part.
+- [ ] **A feature given by a full name** (`attribute y = P::R::m + 5 [min];`) has no value in `check`, the table and Solve.
+- [ ] **`contracts --compose` by a path** (`s.lims.q`) refutes with the numbers of the design left free, and does not say so.
+- [ ] **`check-behaviour` leaves open what `reach` decides** where parallel regions change the same value.
+- [ ] **`connect a to P::D::n`** inside a part that inherits n can be saved as `connect a to n` (2 of 73,198 renames). By the standard that is
+      the same feature. A move onto a name that is taken gives no notice.
 - [ ] **What the rebuild of `refine` left undecided** (2026-12-28): what is asserted in the type of a connection, for each use;
       `require other;`, `ref requirement`, `[0..1]` or another subject on a nested requirement, `frame`, `assume requirement`, a
       requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
