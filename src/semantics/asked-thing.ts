@@ -1079,6 +1079,8 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       if (model.ancestors(row.element.id).some((a) => kinds.has(a.id))) return true;
       if (reach.features.length + reach.symbols.length === 0 && (namesOne(st) || !named.written(row).isAll || (reach.extraDeps ?? []).length === 0)) return true;
     }
+    // And what a requirement asks of any one of a type of these, where it is not read and names no value.
+    if (st.contract?.subject?.typeId != null && isMade && r.onEvery.has(st.contract.id) && kinds.has(st.contract.subject.typeId) && reach.features.length + reach.symbols.length === 0) return !isOfAnother(st);
     // What a requirement asks of any one of a type it asks of these where it is read for them: as it is written it is of others.
     const isOfAny = st.contract !== undefined && isMade && r.onEvery.has(st.contract.id) && st.rows.every((x) => x.instance === undefined);
     if (isOfAny || isSaidElsewhere(st)) return !isOfAnother(st) && isAboutThese(st, reach);

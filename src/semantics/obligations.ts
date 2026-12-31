@@ -2564,7 +2564,11 @@ function unreadClauses(model: Model, contracts: ReadonlyMap<ElementId, Contract>
 
 const described = (el: ElementRecord): string => `\`${el.declaredName ?? el.declaredShortName ?? 'a requirement with no name'}\``;
 
-/** The assumptions each goal stands on beside those filed with it: every one of the requirement it is asked for in, read where it is read. */
+/**
+ * The assumptions each goal stands on beside those filed with it: every one of the requirement it is asked for in, read where it is read.
+ * Where that is a requirement in another, what a definition says of it is required where the assumptions of the other hold too (SysML 7.21.2);
+ * the row of what is written there by itself says it of that one alone.
+ */
 function inheritedPremises(model: Model, rows: readonly Obligation[], relationOf: (c: ReadClause) => FiledRelation | undefined, memo: DerivationMemo): Obligation[] {
   if (!rows.some((r) => r.role === 'premise')) return [];
   const definitions = sharedDefinitions(model);
@@ -2580,10 +2584,12 @@ function inheritedPremises(model: Model, rows: readonly Obligation[], relationOf
     const context = goal.instance === undefined ? undefined : model.get(goal.instance.contextId);
     const asked = context ?? model.get(id);
     if (asked === undefined || (asked.eClass !== 'Satisfy' && !REQUIREMENT_KINDS.has(asked.eClass))) continue;
-    for (const c of definitions.clausesAt(asked.id)) {
+    const around: ElementRecord[] = [asked];
+    if (context !== undefined && asked.eClass !== 'Satisfy') for (let o = model.get(asked.ownerId ?? ''); o !== undefined && REQUIREMENT_KINDS.has(o.eClass); o = model.get(o.ownerId ?? '')) around.push(o);
+    for (const at of around) for (const c of definitions.clausesAt(at.id)) {
       if (c.said.role !== 'assume' || stands.get(id)?.has(c.said.clause.id) === true) continue;
       const f = relationOf(c);
-      const row = f === undefined ? rows.find((r) => r.role === 'premise' && r.instance?.baseId === c.said.clause.id && r.encodable !== true) : premiseIn(model, rows, f, asked, memo);
+      const row = f === undefined ? rows.find((r) => r.role === 'premise' && r.instance?.baseId === c.said.clause.id && r.encodable !== true) : premiseIn(model, rows, f, at, memo);
       if (row !== undefined) out.push({ ...row, requirement: goal.requirement, shortId: goal.shortId, subject: goal.subject });
     }
   }
