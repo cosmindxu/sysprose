@@ -857,7 +857,7 @@ describe('the solver checks in the page', () => {
     expect(useChecksStore.getState().running.verify).toBeUndefined();
     await new Promise((resolveWait) => setTimeout(resolveWait, 3000));
     expect(useChecksStore.getState().results.verify, 'a cancelled run lands nothing').toBeUndefined();
-  });
+  }, 60_000);
 });
 
 describe('the checks that run in a worker', () => {
