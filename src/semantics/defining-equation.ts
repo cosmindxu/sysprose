@@ -2609,19 +2609,13 @@ export class DefiningEquations {
     if (inScope && this.saysOwnOver(f, g) && !this.saysItsEndsOnly(f)) {
       return { kind: 'subsetting', written: g, scope: scope!, path: path ?? '', instance: isUsage(scope!.eClass) ? scope : undefined, subsetter: f };
     }
-    // A subsetter a package declares (`part u3 :> u1 { … }` beside the package's `part u1`) says it of the one usage u1 is.
-    const says = !inScope && this.saysOwnOver(f, g, true);
-    if (says && scope !== undefined && isPackage(scope) && g.ownerId === scope.id) {
-      return { kind: 'subsetting', written: g, scope, path: this.nameOf(g) ?? '', instance: undefined, subsetter: f, chain: true };
-    }
-    // The same where `g` is NOT a feature of what the subsetter is declared in: it names it through a path (`part q :>
-    // sub.p1 { … }` in w, `part x :> w.p1 { … }` in a package, `part q :> w.p1 { … }` in a usage of w), and every usage of
-    // what `g` is a feature of is read as the element has it. The usage it names is `g`, which is what the mapper keeps.
-    if (says) {
-      const home = g.ownerId != null ? this.model.get(g.ownerId) : undefined;
-      if (home && !isPackage(home) && home.attrs.isLibrary !== true) {
-        return { kind: 'subsetting', written: g, scope: home, path: this.nameOf(g) ?? '', instance: undefined, subsetter: f, chain: true };
-      }
+    // The same where `g` is NOT a feature of what the subsetter is declared in: that says it of the one usage u1 is, `part u3 :> u1 { … }`
+    // beside the package's `part u1`, or in another part or a state; or it names it through a path (`part q :> sub.p1 { … }` in w,
+    // `part x :> w.p1 { … }` in a package, `part q :> w.p1 { … }` in a usage of w), and every usage of what `g` is a feature of is read as
+    // the element has it. The usage it names is `g`, which is what the mapper keeps.
+    const home = inScope || g.ownerId == null ? undefined : this.model.get(g.ownerId);
+    if (home !== undefined && home.attrs.isLibrary !== true && this.saysOwnOver(f, g, true)) {
+      return { kind: 'subsetting', written: g, scope: home, path: this.nameOf(g) ?? '', instance: undefined, subsetter: f, chain: true };
     }
     if (!scope || isPackage(scope) || path === undefined) return undefined;
     const names = [...this.denote(scope.id).keys()].filter((k) => k === path || k.startsWith(`${path}.`));

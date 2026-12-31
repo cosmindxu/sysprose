@@ -149,13 +149,15 @@ const parsed = (text: string): ExprNode | undefined => { try { return parseExpr(
 export function holdsAtPlaces(model: Model, values: ReadonlyMap<ElementId, number>, isOf: (id: ElementId) => boolean): boolean {
   const reading = askedOfEach(satisfiedReading(model));
   const rows = obligationsOf(reading).filter((r) => (r.role === 'axiom' || r.role === 'obligation') && r.expression !== '' && r.source !== 'none' && isOf(r.instance?.baseId ?? r.element.id.replace(/[#@].*$/, '')));
-  // A constraint of a type that nothing asserts has one row, of any one: it is asked of each part of it, too.
+  // What a type says has one row, of any one, where its parts read the same: it is asked of each part of it, too. A value is, where that part has it.
   const defs = sharedDefinitions(reading);
-  const plain = rows.filter((r) => r.source === 'constraint' && r.instance === undefined).flatMap((r) => { const type = reading.get(reading.get(r.element.id)?.ownerId ?? ''); return type === undefined || !isDefinition(type.eClass) ? [] : [{ r, type }]; });
-  for (const { top, path, part } of plain.length === 0 ? [] : placesOf(reading)) for (const { r, type } of plain) {
+  const ofTypes = rows.filter((r) => r.instance === undefined && (r.source === 'constraint' || r.role === 'axiom')).flatMap((r) => { const type = reading.get(reading.get(r.element.id)?.ownerId ?? ''); return type === undefined || !isDefinition(type.eClass) ? [] : [{ r, type }]; });
+  const isPlain = ofTypes.some(({ r }) => r.source === 'constraint');
+  for (const { top, path, part } of isPlain ? placesOf(reading) : []) for (const { r, type } of ofTypes) {
     if (!conforms(reading, part.id, type.id)) continue;
     const its = r.vars.map((v) => defs.denote(top.id).get(path === '' ? v.path : `${path}.${v.path}`));
-    if (its.some((d) => d === undefined)) return false;
+    if (its.some((d) => d === undefined)) { if (r.source === 'constraint') return false; continue; }
+    if (r.source === 'feature-value' && !r.vars.some((v, k) => v.featureId === r.element.id && statingOf(reading, its[k]!.feature.id)?.id === r.element.id)) continue;
     rows.push({ ...r, vars: r.vars.map((v, k) => ({ ...v, featureId: its[k]!.feature.id, symbol: defs.symbolOf(its[k]!) })), instance: { baseId: r.element.id, contextId: part.id } });
   }
   const symbolOf = (v: Obligation['vars'][number]): string => v.symbol ?? v.qualifiedName;

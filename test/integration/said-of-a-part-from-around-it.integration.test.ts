@@ -120,6 +120,11 @@ describe('no design is found, and none ruled out, by what is not true of each pa
     // `attribute b : Real :> a = 7.0;` is one of the values of a, which is 5.
     ['by a number that is one of another', `part def S { attribute a : Real = 5.0; attribute b : Real :> a = 7.0; attribute y : Real; assert constraint { y <= 4.0 } } part s : S;
       requirement r { subject d : S; require constraint { d.y >= 1.0 } } satisfy r by s;`, ['check: violated S::b::«Subsetting»', 'consistency: consistent S', ...NONE('s.y')], { bounds: ['P::s.y'] }],
+    // One of a lamp there is one of is that lamp, wherever the subset is written.
+    ...([['in another part', 'part z {'], ['in a state', 'state z {'], ['in an action of a part', 'part s { action z {']] as const).map(([where, holder]): Case => [`by a subset of the whole with a number of its own, ${where}`,
+      `part def B { attribute i : Real; assert constraint { i >= 6.0 } } part lamp : B; ${holder} ref part q :> lamp { attribute :>> i = 7.0; } ${'}'.repeat(holder.split('{').length - 1)}`, [], { bounds: ['P::lamp.i'] }]),
+    ['by Solve, where a constraint of the type is over what it works out', `part def B { attribute i : Real; } part def S { part b : B; attribute t : Real = b.i; constraint ok { t <= 4.0 } } part s1 : S;
+      part z { ref part q : B = s1.b; assert constraint { q.i >= 9.0 } }`, [], { solve: true }],
     ['by Solve, where the type can and the part cannot', `${L.replace('>= 10.0', '<= 5.0')} requirement q { subject l : L; require constraint { l.v >= 10.0 } } satisfy q by lampA;`, ['consistency: inconsistent L', 'at values: inconsistent L'], { solve: true }],
     ['by Solve, of a constraint of the type', `part def L { attribute v : Real; constraint need { v >= 10.0 } } part lampA : L { assert constraint { v <= 5.0 } }`, [], { solve: true }],
     ['by Solve, where each part can', `${L} part lampB : L { assert constraint { v <= 5.0 } } requirement q { subject l : L; require constraint { l.v <= 12.0 } } satisfy q by lampA; satisfy q by lampB;`,
