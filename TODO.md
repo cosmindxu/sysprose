@@ -2948,6 +2948,8 @@ No item here is a known wrong answer.
 - [ ] **`check-behaviour` leaves open what `reach` decides** where parallel regions change the same value.
 - [ ] **`connect a to P::D::n`** inside a part that inherits n can be saved as `connect a to n` (2 of 73,198 renames). By the standard that is
       the same feature. A move onto a name that is taken gives no notice.
+- [ ] **The example `consistency --with-values` prints beside "consistent" can miss a requirement at one of the parts** (2026-12-31, 1 of 1,150 answers
+      on random models). The answer is right: where a requirement applies nowhere, the point it was looked for at is printed.
 - [ ] **What the rebuild of `refine` left undecided** (2026-12-28): what is asserted in the type of a connection, for each use;
       `require other;`, `ref requirement`, `[0..1]` or another subject on a nested requirement, `frame`, `assume requirement`, a
       requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
