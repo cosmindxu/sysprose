@@ -5,16 +5,16 @@
  * not read it, k is 2.0 or the other number: by `part h [0..1] { bind b.k = a.o; }` it is the o of a where there is an h, by one of
  * several variants where that one is chosen, and by `ref part r : B = b { attribute :>> k = 5.0; }` it is 5.0 always. So the default is
  * open, for every word that could rest on it and in every command, as what an unsettled flow is to ({@link ./value-flows}): there is no proof by it and
- * no refutation, no value and no contradiction. A number stated with `=` stays, and a default does where the other has the same number, or
- * none that anybody says anything of. An assertion replaces no default, but for an equality in what need not be there: with that, it is another
+ * no refutation, no value and no contradiction. A number stated with `=` stays, and a default does where the other has
+ * the same number with `=`. An assertion replaces no default, but for an equality in what need not be there: with that, it is another
  * design.
  */
-import { isUsage, unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { noted } from './calculation-calls';
 import { firstNamed, isPackage, namesOf, statedBy } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { boundSourceIn, sharedDefinitions, standsForOf } from './defining-equation';
-import { partsOf, tokensOf, WORDS } from './expression-tokens';
+import { tokensOf, WORDS } from './expression-tokens';
 import { joinedBy } from './family-assertions';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { saidOnlyThere, saidOnlyUpTo, standsInWhatNeedNotBe } from './need-not-be';
@@ -144,15 +144,6 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
   const endOf = (m: Model, { from, path }: Place): ElementRecord | undefined => path.reduce<ElementRecord | undefined>((f, name) => (f === undefined ? undefined : firstNamed(m, f.id, name)), m.get(from));
   const mayHave = all.filter((s) => s.places.some((p) => { const f = endOf(model, p); return f !== undefined && lineOf(model, f).some((id) => haveOne.has(id)); }));
   if (mayHave.length === 0) return model;
-  // By a name, what says something of a feature with it: what gives it a number, what does where the statement is there at all, and all that limits it. No question does.
-  const [gives, equals, limits] = [new Map<string, Set<ElementId>>(), new Map<string, Set<ElementId>>(), new Map<string, Set<ElementId>>()];
-  const says = (how: readonly Map<string, Set<ElementId>>[], name: string | undefined, id: ElementId): void => { if (name !== undefined) for (const by of how) by.set(name, (by.get(name) ?? new Set()).add(id)); };
-  for (const e of model.all()) {
-    if (!isUser(e) || (e.eClass === 'ConstraintUsage' && !isAsserted(e)) || /^(?:FeatureTyping|Redefinition|Comment)$/.test(e.eClass)) continue;
-    for (const a of ['expression', 'value', 'sourceChain', 'targetChain']) if (typeof e.attrs[a] === 'string') for (const t of tokensOf(e.attrs[a])) if (t.is === 'name') for (const n of partsOf(t.text)) says(isEquality(e) ? [equals, limits] : [limits], unquoteName(n) ?? n, e.id);
-    for (const id of [e.source?.[0], e.target?.[0]]) if (id !== undefined && model.has(id)) says([gives, equals, limits], effectiveNameOf(model, model.require(id)), e.id);
-  }
-  for (const s of all) for (const { from, path } of s.places) says([gives, equals, limits], path.at(-1) ?? effectiveNameOf(told, told.require(from)), s.by);
   /** Does a binding that is read give what stands at `place` a number that is stated? The default has given way to that. */
   const isGivenOne = (place: string): boolean => {
     const source = boundSourceIn(model, place);
@@ -166,17 +157,14 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
     const below = moreSpecial(m);
     const at = new Map<Place, ElementRecord>();
     for (const s of mayHave) for (const p of s.places) { const id = m.has(p.from) ? ownAt(m, p.from, p.path) : undefined; if (id !== undefined) at.set(p, m.require(id)); }
-    /** Does something else than `s` and what `its` states say something of `f`, as far as `by` lists what does? */
-    const isSaid = (by: ReadonlyMap<string, ReadonlySet<ElementId>>, f: ElementRecord, its: readonly ElementRecord[], s: Said): boolean => [...(by.get(nameAt(m, f)) ?? [])].some((id) => id !== s.by && !its.some((x) => x.id === id));
-    /** Is a default among `its` replaced by something else than `s`? */
-    const isReplaced = (f: ElementRecord, its: readonly ElementRecord[], s: Said): boolean => its.some((x) => x.attrs.defaultValue === true) && isSaid(s.isOpen === true ? equals : gives, f, its, s);
     const givenAt = (f: ElementRecord): ElementRecord[] => [statedBy(m, f), ...below(f.id).filter(isGiven)].filter((x) => x !== undefined);
-    /** Is what stands at `p` the number `own` wherever it has one, and does nobody say another of it but `s`? */
-    const isAs = (p: Place, own: string | undefined, s: Said): boolean => {
+    /** Is what stands at `p` the number `own` wherever it is, stated with `=`? */
+    const isAs = (p: Place, own: string | undefined): boolean => {
       const f = at.get(p);
       if (f === undefined) return false;
       const its = givenAt(f);
-      return its.every((x) => numberOf(x) === own) && !(its.length === 0 ? isSaid(limits, f, its, s) : isReplaced(f, its, s));
+      // One with no number, or with a default, can have another one by the type it has in a special, or by another name.
+      return its.length > 0 && its.every((x) => numberOf(x) === own && x.attrs.defaultValue !== true);
     };
     /** Where every other place has the number `own` but for some kinds or parts of what has them all: what stands at `p` in those. */
     const inThose = (p: Place, own: string | undefined, s: Said): ElementRecord[] | undefined => {
@@ -187,7 +175,7 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
         if (o === p) continue;
         const f = at.get(o);
         const its = f === undefined ? [] : givenAt(f);
-        if (f === undefined || numberOf(statedBy(m, f)) !== own || own === undefined || m.require(o.from).ownerId !== kind || isReplaced(f, its, s)) return undefined;
+        if (f === undefined || numberOf(statedBy(m, f)) !== own || own === undefined || m.require(o.from).ownerId !== kind || its.some((x) => x.attrs.defaultValue === true)) return undefined;
         for (const x of its) {
           if (numberOf(x) === own) continue;
           let holder: ElementRecord | undefined = x;
@@ -206,7 +194,7 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
         const own = statedBy(m, n);
         // One that is set aside already says why, and is known by its text (`unreadHere`).
         if (own === undefined || own.attrs.defaultValue !== true || unreadHere(own) !== undefined || isGivenOne(model.has(n.id) ? effectiveQualifiedName(model, n.id) : [effectiveQualifiedName(model, p.from), ...p.path].join('::'))) return [];
-        const stays = s.alone !== true && s.places.every((o) => o === p || isAs(o, numberOf(own), s));
+        const stays = s.alone !== true && s.places.every((o) => o === p || isAs(o, numberOf(own)));
         return stays ? [] : ((n.id === f.id && s.alone !== true ? inThose(p, numberOf(own), s) : undefined) ?? [n]).map((x) => ({ n: x, own: own.attrs.value, why: s.why }));
       });
     }));

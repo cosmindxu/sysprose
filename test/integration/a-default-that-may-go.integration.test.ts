@@ -33,6 +33,13 @@ describe('a default is open where a binding that is not read may replace it', ()
     ['by an interface in a part there may be none of', wired('part h [0..1] { interface i : Equal connect a to b; }', '', EQUAL), [], k],
     ['in the body of a reference', wired('ref part r : B = b { attribute :>> k = 5.0; }'), [], k],
     ['where the special has a default of its own', wired('part h [0..1] { bind b.k = a.o; }', 'part :>> b { attribute :>> k default = 2.5; }'), [], k],
+    ['where nobody says what the other number is', wired('part h [0..1] { bind b.k = a.o; }', '').replace('attribute :>> o = 5.0;', ''), []],
+    // The other number is one of the type that the part has in a special, or has another name there.
+    ['where a special gives the part another type', `${TYPES} part def A5 :> A { attribute :>> o = 5.0; } part def S { part a : A; part b : B; part h [0..1] { bind b.k = a.o; } } part def S2 :> S { part :>> a : A5; } part s : S2; requirement r { subject s : S; require constraint { s.b.k <= 3.0 } } satisfy r by s;`, [], k],
+    ['where the part itself does', `${TYPES} part def A5 :> A { attribute :>> o = 5.0; } part def S { part a : A; part b : B; part h [0..1] { bind b.k = a.o; } } part s : S { part :>> a : A5; } requirement r { subject s : S; require constraint { s.b.k <= 3.0 } } satisfy r by s;`, [], k],
+    ['and the binding is one of a variant', `${TYPES} part def A5 :> A { attribute :>> o = 5.0; } part def S { part a : A; part b : B; variation part h { variant part h1 { bind b.k = a.o; } variant part h2; } } part def S2 :> S { part :>> a : A5; } part s : S2; requirement r { subject s : S; require constraint { s.b.k <= 3.0 } } satisfy r by s;`, [], k],
+    ['where a special gives the number another name', `${TYPES} part def A5 :> A { attribute :>> o = 5.0; } part def S { part a : A; part b : B; part h [0..1] { bind b.k = a.o; } } part s : S { part :>> a { attribute q :>> o; } part c { attribute z : Real = 5.0; } bind a.q = c.z; } requirement r { subject s : S; require constraint { s.b.k <= 3.0 } } satisfy r by s;`, [], k],
+    ['and where both have the same default', `part def A { attribute o : Real default = 2.0; } part def B { attribute k : Real default = 2.0; } part def A5 :> A { attribute :>> o = 5.0; } part def S { part a : A; part b : B; part h [0..1] { bind b.k = a.o; } } part def S2 :> S { part :>> a : A5; } part s : S2; requirement r { subject s : S; require constraint { s.b.k <= 3.0 } } satisfy r by s;`, [], k],
     ['in a package', `${TYPES} part a : A { attribute :>> o = 5.0; } part b : B; part h [0..1] { bind b.k = a.o; } requirement r { subject b1 : B; require constraint { b1.k <= 3.0 } } satisfy r by b;`, ['check: satisfied r'], { bounds: ['P::b.k'], solve: true }],
     // It is there always: k is 5, and never 2.
     ['by the references of a part that is there', wired('part h : Harness { ref part :>> x = a; ref part :>> y = b; }', '', HARNESS),
@@ -56,7 +63,6 @@ describe('what nothing can make another stays', () => {
     ['a number that is stated', wired('part h [0..1] { bind b.k = a.o; }', 'part :>> b { attribute :>> k = 2.5; }'), ['check: satisfied r in s', 'literal: holds-at-values r in s']],
     ['a binding that a special says is there', wired('part h [0..1] { bind b.k = a.o; }', 'part :>> h [1];'), ['check: violated r in s', 'smt: refuted r in s', 'literal: refuted r in s', 'at values: inconsistent S']],
     ['a default, where the other has the same number', wired('part h [0..1] { bind b.k = a.o; }', '').replace('o = 5.0', 'o = 2.0'), ['check: satisfied r', 'smt: proved r in s', 'literal: holds-at-values r in s']],
-    ['a default, where nobody says anything of the other', wired('part h [0..1] { bind b.k = a.o; }', '').replace('attribute :>> o = 5.0;', ''), ['check: satisfied r', 'literal: holds-at-values r']],
   ]);
 });
 
