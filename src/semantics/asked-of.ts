@@ -662,7 +662,7 @@ export function askedOfSpare(model: Model, id: ElementId): ElementRecord | undef
 }
 
 /** A place of the model: a usage of a package, or a part in it, by the path from there. */
-interface PlaceOfModel {
+export interface PlaceOfModel {
   top: ElementRecord;
   path: string;
   part: ElementRecord;
@@ -675,7 +675,7 @@ const isTopOfModel = (model: Model, u: ElementRecord): boolean =>
   u.attrs.isLibrary !== true && u.attrs.implicit !== true && u.attrs.asked !== true && isThing(u) && isPackage(u.ownerId === null ? undefined : model.get(u.ownerId));
 
 /** Every place of the model a requirement can be asked of. What a reference is given is a part of its own, and is asked as that. */
-function placesOf(model: Model): readonly PlaceOfModel[] {
+export function placesOf(model: Model): readonly PlaceOfModel[] {
   const hit = placesKnown.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.all;
   const tops = model.all().filter((u) => isTopOfModel(model, u) && !isGiven(u));

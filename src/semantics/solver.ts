@@ -61,6 +61,7 @@ import { nestsItself, variablesInDispute, valuesInDispute } from './disputed-val
 import { namesBack, hasOtherNames } from './reading-names';
 import { isOfItsType, leastOfItsType } from './contracts';
 import { isMoreSaid } from './there-is';
+import { holdsAtPlaces } from './feasible-places';
 import { withheldRowsSteps } from './withheld';
 import { heldBack, statedBy } from './connected-ends';
 import { AGAIN } from './one-thing';
@@ -6551,7 +6552,8 @@ function leftOpen(model: Model, opts: FeasibilityOptions, found: FeasibilityResu
   const rows = drain(withheldRowsSteps(model, rowsOf(found), function* (equal) { return rowsOf(feasibleFrom(equal, opts, solveCore(equal, opts))); }, (r): Row => ({ ...r, result: 'unknown' })));
   const open = new Set(rows.flatMap((r) => (r.result === 'unknown' ? [r.id] : [])));
   // A point is one of a design that is there: what is said of its things and read by no relation may rule it out.
-  if (open.size === 0) return found.feasible && isMoreSaid(model, inScope) ? { ...found, decided: false } : found;
+  // And each part has to have such a point, with what it says of itself and what is asked of it there.
+  if (open.size === 0) return found.feasible && (isMoreSaid(model, inScope) || !holdsAtPlaces(model, found.values, (id) => { const el = model.get(id); return el === undefined || inScope(el); })) ? { ...found, decided: false } : found;
   const violations = found.violations.filter((v) => !open.has(v.id));
   return { ...found, violations, decided: violations.length > 0 };
 }

@@ -109,8 +109,10 @@ import { placeNamed } from './asked-thing';
 import { sharedDefinitions } from './defining-equation';
 import { effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
+import { withoutSaidNumbers } from './said-beside';
 import { limitsStated } from './stated-limits';
 import { isListedNumber, listedNumberRows } from './listed-numbers';
+import { namesOf } from './connected-ends';
 import { askedBack, counts, type Back } from './asked-back';
 import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
@@ -746,7 +748,7 @@ const heldReadings = new WeakMap<Model, { rev: number; reading: Model }>();
 export function limitsHeld(model: Model, rows: readonly Obligation[]): Model {
   const hit = heldReadings.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  const reading = limitsStated(model, new Set(rows.filter((r) => isDesignValueAxiom(model, r)).map((r) => r.instance?.baseId ?? r.element.id)));
+  const reading = withoutSaidNumbers(limitsStated(model, new Set(rows.filter((r) => isDesignValueAxiom(model, r)).map((r) => r.instance?.baseId ?? r.element.id))));
   heldReadings.set(model, { rev: model.rev, reading });
   if (reading !== model) heldReadings.set(reading, { rev: reading.rev, reading });
   return reading;
@@ -1359,10 +1361,27 @@ export async function checkConsistency(
     const restsOn = (g: ConsistencyGroup, types: readonly ElementRecord[]): AtDefault[] => {
       const isDefault = (id: ElementId): [ElementId, ElementRecord][] => { const f = statingOf(stated, id); return f?.attrs.defaultValue === true ? [[f.id, f]] : []; };
       const used = new Map(g.core.flatMap((c) => isDefault(c.id.split('@')[0]!)));
-      // And what a part is by default, on the way to what the set reads: `ref part r : L default = lampA;`.
-      const its = new Set(g.requirements.map((r) => r.id));
-      const paths = types.length === 0 ? [] : prepared.rows.filter((r) => its.has(r.requirement?.id ?? '')).flatMap((r) => r.vars.map((v) => v.path.split('.').slice(1, -1)));
-      for (const type of types) for (const steps of paths) steps.forEach((_, k) => { const d = sharedDefinitions(stated).denote(type.id).get(steps.slice(0, k + 1).join('.')); for (const [id, f] of d === undefined ? [] : isDefault(d.feature.id)) used.set(id, f); });
+      // And what a part is by default, on the way to what the set reads or what anything of the core does: `ref part r : L default = lampA;`.
+      const defs = sharedDefinitions(stated);
+      const onTheWay = (at: ElementId, steps: readonly string[], seen = new Set<string>()): void => steps.forEach((_, k) => {
+        const name = steps.slice(0, k + 1).join('.');
+        const d = seen.has(name) ? undefined : defs.denote(at).get(name);
+        const f = d && statingOf(stated, d.feature.id);
+        seen.add(name);
+        if (f === undefined) return;
+        for (const [id, x] of isDefault(f.id)) used.set(id, x);
+        // One that is given another one, `ref part r2 : L = r;`, is what that is: by its names where it stands, or in what that is in.
+        const by = typeof f.attrs.value === 'string' ? namesOf(f.attrs.value.trim()) : undefined;
+        for (let j = k; by !== undefined && j >= 0; j--) if (defs.denote(at).has([...steps.slice(0, j), by[0]!].join('.'))) { onTheWay(at, [...steps.slice(0, j), ...by], seen); break; }
+      });
+      const [its, core] = [new Set(g.requirements.map((r) => r.id)), new Set(g.core.map((c) => c.id))];
+      for (const r of types.length === 0 ? [] : prepared.rows) {
+        const isAsked = its.has(r.requirement?.id ?? '');
+        if (!isAsked && !core.has(r.element.id)) continue;
+        const home = r.instance?.contextId ?? stated.get(r.element.id)?.ownerId;
+        const homes = isAsked ? types.map((t) => t.id) : home == null || !stated.has(home) ? [] : [home, ...types.filter((t) => generalizationsOf(stated, t.id).some((x) => x.id === home)).map((t) => t.id)];
+        for (const at of homes) for (const v of r.vars) onTheWay(at, v.path.split('.').slice(isAsked ? 1 : 0, -1));
+      }
       return types.flatMap((type) => [...used.values()].flatMap((f) => defaults.ofType(type, f) ?? []));
     };
     const resting = out.map((g, i) => (g.outcome === 'inconsistent' ? restsOn(g, typesOf(i)) : []));

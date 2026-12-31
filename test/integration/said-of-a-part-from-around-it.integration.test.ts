@@ -43,3 +43,103 @@ describe('a binding in a part that only wires others is read in each thing that 
       ['bounds s.y: vacuous min', 'bounds s.y: vacuous max', 'bounds asked s.y: vacuous min', 'bounds asked s.y: vacuous max'], { bounds: ['P::s.y'] }],
   ]);
 });
+
+/** Both ends of what `measure` can be, without what is asked and with it. */
+const ends = (measure: string, min: string, max: string, askedMin = min, askedMax = max): string[] => [`bounds ${measure}: ${min}`, `bounds ${measure}: ${max}`, `bounds asked ${measure}: ${askedMin}`, `bounds asked ${measure}: ${askedMax}`];
+const NONE = (measure: string): string[] => ends(measure, 'vacuous min', 'vacuous max');
+
+describe('a binding of two wholes makes each number that both have one', () => {
+  /** The q of H is to have 2 at least, and is the a of `s`, which has 0.5: there is no such s. */
+  const isOne = (kind: 'part' | 'port', holder: string): string => `${kind} def A { attribute o : Real; } part def H { ${kind === 'part' ? 'ref part' : 'port'} q : A; assert constraint low { q.o >= 2.0 } }
+    part def S { ${kind} a : A; ${holder} attribute y : Real; assert constraint { y <= 4.0 } } part s : S { ${kind} :>> a { attribute :>> o = 0.5; } }
+    requirement r { subject s : S; require constraint { s.y >= 1.0 } } satisfy r by s;`;
+  const NOTHING = ['consistency: consistent S', ...NONE('s.y'), ...NONE('s.h.q.o')];
+  const two = { bounds: ['P::s.y', 'P::s.h.q.o'] };
+  const MET = (measure: string): string[] => ['check: satisfied r in s', 'consistency: consistent S', ...ends(measure, 'optimum min 3', 'optimum max 3')];
+  each([
+    ['in the part', isOne('part', 'part h : H { bind q = a; }'), NOTHING, two],
+    ['beside it', isOne('part', 'part h : H; bind h.q = a;'), NOTHING, two],
+    ['of two ports', isOne('port', 'part h : H { bind q = a; }'), NOTHING, two],
+    ['of a number with a default', `part def A { attribute o : Real default = 5.0; } part def H { ref part q : A; constraint low { q.o >= 2.0 } } part def S { part a : A; part h : H; bind h.q = a; }
+      part s : S { part :>> a { attribute :>> o = 0.5; } }`, ['check: satisfied H::low', 'smt: holds-at-default H::low', 'literal: holds-at-default H::low', ...ends('s.h.q.o', 'optimum min 0.5', 'optimum max 0.5')], { bounds: ['P::s.h.q.o'] }],
+    ['of a number that is enough', `part def A { attribute o : Real; } part def H { ref part q : A; assert constraint low { q.o >= 2.0 } } part def S { part a : A; part h : H; bind h.q = a; }
+      part s : S { part :>> a { attribute :>> o = 3.0; } } requirement r { subject s : S; require constraint { s.h.q.o <= 4.0 } } satisfy r by s;`, MET('s.h.q.o'), { bounds: ['P::s.h.q.o'] }],
+    ['of a number of a part in it', `part def I { attribute o : Real; } part def A { part i : I; } part def H { ref part q : A; assert constraint low { q.i.o >= 2.0 } } part def S { part a : A; part h : H; bind h.q = a; }
+      part s : S { part :>> a { part :>> i { attribute :>> o = 3.0; } } } requirement r { subject s : S; require constraint { s.h.q.i.o <= 4.0 } } satisfy r by s;`, MET('s.h.q.i.o'), { bounds: ['P::s.h.q.i.o'] }],
+    ['in the package', `part def A { attribute o : Real; } part def H { ref part q : A; assert constraint low { q.o >= 2.0 } } part a : A { attribute :>> o = 3.0; } part h : H; bind h.q = a;
+      requirement r { subject s : H; require constraint { s.q.o <= 4.0 } } satisfy r by h;`,
+      ['check: satisfied H::low in h', 'smt: proved r in h', 'consistency: consistent H', 'at values: consistent H', ...ends('h.q.o', 'optimum min 3', 'optimum max 3')], { bounds: ['P::h.q.o'] }],
+    ['where each says something of it', `part def A { attribute o : Real; } part def S { ref part a : A { assert constraint { o >= 2.0 } } part b : A { assert constraint { o <= 3.0 } } bind a = b; }
+      part s : S; requirement r { subject s : S; require constraint { s.a.o <= 3.5 } } satisfy r by s;`,
+      ['smt: proved r', 'consistency: consistent S', 'at values: consistent S', ...ends('s.a.o', 'optimum min 2', 'optimum max 3'), ...ends('s.b.o', 'optimum min 2', 'optimum max 3')], { bounds: ['P::s.a.o', 'P::s.b.o'] }],
+  ]);
+});
+
+describe('what a narrower type or a body says of a reference or an end is said of the part it is', () => {
+  const NOT = (type: string, measure: string, most: number): string[] => [`consistency: inconsistent ${type}`, `at values: inconsistent ${type}`, ...ends(measure, 'unbounded min', `optimum max ${most}`, 'vacuous min', 'vacuous max')];
+  const sys = (kinds: string, link: string): string => `part def C { attribute y : Real; } part def Small :> C { assert constraint { y <= 1.0 } } part def Q; ${kinds} part def Sys { part s1 : C; part e : Q; ${link} } part sys : Sys;
+    requirement r { subject p : Sys; require constraint { p.s1.y >= 2.0 } } satisfy r by sys;`;
+  const inSys = { bounds: ['P::sys.s1.y'] };
+  const LAMP = 'part def Lamp { attribute load : Real; } part lamp : Lamp; part def SmallLamp :> Lamp { assert constraint { load <= 5.0 } }';
+  const BRIGHT = 'requirement r { subject l : Lamp; require constraint { l.load >= 10.0 } }';
+  const load = { bounds: ['P::lamp.load'] };
+  each([
+    ['the end of an interface', `port def C { attribute y : Real; } port def Small :> C { assert constraint { y <= 1.0 } } port def Q; interface def I { end port a : Small; end port b : Q; } part def S { port c : C; } part s1 : S; part e { port q : Q; }
+      interface i : I connect s1.c to e.q; requirement r { subject p : C; require constraint { p.y >= 2.0 } } satisfy r by s1.c;`, NOT('C', 's1.c.y', 1), { bounds: ['P::s1.c.y'] }],
+    ['an end that is narrower in the usage', sys('connection def I { end part a : C; end part b : Q; }', 'connection i : I { end part a : Small ::> s1; end part b ::> e; }'), NOT('Sys', 'sys.s1.y', 1), inSys],
+    ['an end with a body', sys('connection def I { end part a : C { assert constraint { y <= 1.0 } } end part b : Q; }', 'connection i : I connect s1 to e;'), NOT('Sys', 'sys.s1.y', 1), inSys],
+    ['the end of an allocation', sys('allocation def I { end part a : Small; end part b : Q; }', 'allocation i : I allocate s1 to e;'), NOT('Sys', 'sys.s1.y', 1), inSys],
+    ['a reference in another part', `${LAMP} part def Desk { ref part light : SmallLamp = lamp; } part desk : Desk; ${BRIGHT} satisfy r by lamp;`, NOT('Lamp', 'lamp.load', 5), load],
+    ['a reference with a body', `${LAMP} ref part light : Lamp = lamp { assert constraint { load <= 5.0 } } ${BRIGHT} satisfy r by lamp;`, NOT('Lamp', 'lamp.load', 5), load],
+    ['a reference that is written with ::>', `${LAMP} ref part light : Lamp ::> lamp { assert constraint { load <= 5.0 } } ${BRIGHT} satisfy r by lamp;`, NOT('Lamp', 'lamp.load', 5), load],
+    ['and what that is enough for is proved', `${LAMP} part def Desk { ref part light : SmallLamp = lamp; } part desk : Desk; ${BRIGHT.replace('>= 10.0', '<= 6.0')} satisfy r by lamp;`,
+      ['smt: proved r in lamp', 'consistency: consistent Lamp', 'at values: consistent Lamp', ...ends('lamp.load', 'unbounded min', 'optimum max 5')], load],
+    // A default of the narrower type is no number of every one: what it is of this one is not told.
+    ['but for a default', `part def Lamp { attribute load : Real; } part lamp : Lamp; part def SmallLamp :> Lamp { attribute :>> load default = 5.0; } part def Desk { ref part light : SmallLamp = lamp; } part desk : Desk; ${BRIGHT} satisfy r by lamp;`,
+      ['consistency: consistent Lamp'], load],
+    ['where no part is said to satisfy the requirement', `${LAMP} part def Desk { ref part light : SmallLamp = lamp; } part desk : Desk; ${BRIGHT}`, NOT('Lamp', 'lamp.load', 5), { ...load, solve: true }],
+  ]);
+});
+
+describe('no design is found, and none ruled out, by what is not true of each part', () => {
+  const C = `part def C { attribute y : Real; attribute z : Real; } part def S { attribute t : Real = c.y; part c : C; } part s1 : S;
+    requirement top { subject s : S; require constraint { s.t <= 3.0 } } requirement sub { subject v : C; require constraint { v.z <= 1.0 } } satisfy top by s1; satisfy sub by s1.c;`;
+  const HOLDS = ['smt: proved top in s1', 'consistency: consistent S', 'consistency: consistent C', 'at values: consistent S', 'at values: consistent C'];
+  const L = 'part def L { attribute v : Real; } part lampA : L { assert constraint { v >= 10.0 } }';
+  each([
+    // The c of s1 has 1 at most by what a reference of the package says of it: no counterexample has 4.
+    ['by a reference of the package that has a body', `${C} ref part held : C = s1.c { assert constraint { y <= 1.0 } }`, HOLDS, { refine: true }],
+    ['by a part of the package that is bound to it', `${C} part held : C { assert constraint { y <= 1.0 } } bind held = s1.c;`, HOLDS, { refine: true }],
+    // The lamp of s2 has 3, that of any other S has 10 at least unless it is told otherwise.
+    ['by a default on the way', `${L} part lampB : L { attribute :>> v = 3.0; } part def S { ref part r : L default = lampA; attribute t : Real = r.v; } part s2 : S { ref part :>> r = lampB; }
+      requirement q { subject s : S; require constraint { s.t <= 5.0 } }`, ['check: satisfied q in s2', 'smt: proved q in s2', 'literal: holds-at-values q in s2']],
+    ['by a default on the way of a reference to it', `${L} part lampB : L { attribute :>> v = 3.0; } part def S { ref part r : L default = lampA; ref part r2 : L = r; } part s2 : S { ref part :>> r = lampB; }
+      requirement q { subject s : S; require constraint { s.r2.v <= 5.0 } }`, ['check: satisfied q in s2', 'literal: holds-at-values q in s2']],
+    ['but by one that nobody has otherwise', `${L} part def S { ref part r : L default = lampA; attribute t : Real = r.v; } part s2 : S;
+      requirement q { subject s : S; require constraint { s.t <= 5.0 } }`, ['consistency: inconsistent S', 'at values: inconsistent S']],
+    // `attribute b : Real :> a = 7.0;` is one of the values of a, which is 5.
+    ['by a number that is one of another', `part def S { attribute a : Real = 5.0; attribute b : Real :> a = 7.0; attribute y : Real; assert constraint { y <= 4.0 } } part s : S;
+      requirement r { subject d : S; require constraint { d.y >= 1.0 } } satisfy r by s;`, ['check: violated S::b::«Subsetting»', 'consistency: consistent S', ...NONE('s.y')], { bounds: ['P::s.y'] }],
+    ['by Solve, where the type can and the part cannot', `${L.replace('>= 10.0', '<= 5.0')} requirement q { subject l : L; require constraint { l.v >= 10.0 } } satisfy q by lampA;`, ['consistency: inconsistent L', 'at values: inconsistent L'], { solve: true }],
+    ['by Solve, of a constraint of the type', `part def L { attribute v : Real; constraint need { v >= 10.0 } } part lampA : L { assert constraint { v <= 5.0 } }`, [], { solve: true }],
+    ['by Solve, where each part can', `${L} part lampB : L { assert constraint { v <= 5.0 } } requirement q { subject l : L; require constraint { l.v <= 12.0 } } satisfy q by lampA; satisfy q by lampB;`,
+      ['smt: proved q in lampB', 'consistency: consistent L', 'at values: consistent L', 'solve: feasible'], { solve: true }],
+  ]);
+});
+
+describe('a number that a reference says is a number of the design', () => {
+  const LAMP = 'part def Lamp { attribute load : Real; } part lamp : Lamp;';
+  const BRIGHT = 'requirement r { subject l : Lamp; require constraint { l.load >= 10.0 } } satisfy r by lamp;';
+  const load = { bounds: ['P::lamp.load'] };
+  // It is released like any other where a set is asked without the values.
+  const FIVE = ['consistency: consistent Lamp', 'at values: inconsistent Lamp', ...ends('lamp.load', 'optimum min 5', 'optimum max 5', 'vacuous min', 'vacuous max')];
+  each([
+    ['in its body', `${LAMP} ref part light : Lamp = lamp { attribute :>> load = 5.0; } ${BRIGHT}`, FIVE, load],
+    ['in its body in a part', `${LAMP} part desk { ref part light : Lamp = lamp { attribute :>> load = 5.0; } } ${BRIGHT}`, FIVE, load],
+    ['by its type', `${LAMP} part def Five :> Lamp { attribute :>> load = 5.0; } ref part light : Five = lamp; ${BRIGHT}`, FIVE, load],
+    ['and is not what the part itself says', `${LAMP.replace('lamp : Lamp;', 'lamp : Lamp { attribute :>> load = 6.0; }')} ref part light : Lamp = lamp { attribute :>> load = 5.0; } ${BRIGHT}`,
+      ['check: violated r in lamp', 'check: violated light::«AttributeUsage»', 'consistency: consistent Lamp', ...NONE('lamp.load')], load],
+    ['of what is given to a reference in it', `part def Lamp { attribute load : Real; } part lamp : Lamp { assert constraint { load >= 6.0 } } part def Desk { ref part h : Lamp; ref part light : Lamp = h { attribute :>> load = 5.0; } }
+      part def Room { part desk : Desk { ref part :>> h = lamp; } } part room : Room;`, NONE('lamp.load'), load],
+  ]);
+});
