@@ -87,6 +87,8 @@ function ownAt(m: Model, from: ElementId, path: readonly string[]): ElementId | 
     if (f === undefined) return undefined;
     if (f.ownerId === at) { at = f.id; continue; }
     const id = `${at}::said::${f.id}`;
+    // Of two types that each have one of the name, the one found can be of the second with the copy there already.
+    if (m.has(id)) { at = id; continue; }
     m.create(f.eClass, { id, ownerId: at, declaredName: name, attrs: { implicit: true, ...(f.attrs.isRef === true ? { isRef: true } : {}) } });
     m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [f.id] });
     land(m, id, f.id, at);
