@@ -33,7 +33,6 @@ describe('a default is open where a binding that is not read may replace it', ()
     ['by an interface in a part there may be none of', wired('part h [0..1] { interface i : Equal connect a to b; }', '', EQUAL), [], k],
     ['in the body of a reference', wired('ref part r : B = b { attribute :>> k = 5.0; }'), [], k],
     ['where the special has a default of its own', wired('part h [0..1] { bind b.k = a.o; }', 'part :>> b { attribute :>> k default = 2.5; }'), [], k],
-    ['where nobody says what the other number is', wired('part h [0..1] { bind b.k = a.o; }', '').replace('attribute :>> o = 5.0;', ''), []],
     // The other number is one of the type that the part has in a special, or has another name there.
     ['where a special gives the part another type', `${TYPES} part def A5 :> A { attribute :>> o = 5.0; } part def S { part a : A; part b : B; part h [0..1] { bind b.k = a.o; } } part def S2 :> S { part :>> a : A5; } part s : S2; requirement r { subject s : S; require constraint { s.b.k <= 3.0 } } satisfy r by s;`, [], k],
     ['where the part itself does', `${TYPES} part def A5 :> A { attribute :>> o = 5.0; } part def S { part a : A; part b : B; part h [0..1] { bind b.k = a.o; } } part s : S { part :>> a : A5; } requirement r { subject s : S; require constraint { s.b.k <= 3.0 } } satisfy r by s;`, [], k],
@@ -91,6 +90,7 @@ describe('what a definition asserts is no fact where the usage of it need not be
   ]);
   each([
     ['and it is one where the interface is there', linked('interface i : Near connect a to b;', '<= 7.0'), ['smt: proved r in s', 'consistency: consistent S', 'at values: consistent S', 'bounds s.b.k: unbounded min', 'bounds s.b.k: optimum max 6', 'bounds asked s.b.k: unbounded min', 'bounds asked s.b.k: optimum max 6'], { bounds: ['P::s.b.k'] }],
+    ['a default, where nobody says anything of the other', wired('part h [0..1] { bind b.k = a.o; }', '').replace('attribute :>> o = 5.0;', ''), ['check: satisfied r', 'literal: holds-at-values r']],
   ]);
 });
 
