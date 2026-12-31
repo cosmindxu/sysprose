@@ -7976,9 +7976,9 @@
   "open_raw": 228,
   "open": 228,
   "open_by": {
-   "FALSE": 73,
-   "WEAKER": 42,
-   "POLISH": 111,
+   "FALSE": 79,
+   "WEAKER": 40,
+   "POLISH": 107,
    "HELD": 2
   },
   "new": 110,
@@ -7998,5 +7998,261 @@
   },
   "cum_new": 554,
   "cum_closed": 326
+ },
+ {
+  "idx": 250,
+  "sha": "832930f5",
+  "when": "2026-12-30T08:37:54+01:00",
+  "day": "2026-12-30",
+  "subject": "Merge wt5-docs: guide, a page on what changed, and the open list",
+  "open_raw": 182,
+  "open": 182,
+  "open_by": {
+   "FALSE": 28,
+   "WEAKER": 40,
+   "POLISH": 112,
+   "HELD": 2
+  },
+  "new": 42,
+  "closed": 88,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 9,
+   "WEAKER": 1,
+   "POLISH": 32,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 59,
+   "WEAKER": 1,
+   "POLISH": 28,
+   "HELD": 0
+  },
+  "cum_new": 596,
+  "cum_closed": 414
+ },
+ {
+  "idx": 251,
+  "sha": "82b020ee",
+  "when": "2026-12-31T10:38:39+01:00",
+  "day": "2026-12-31",
+  "subject": "Documents after the last repair: closed entries, known wrong answers, and debug output removed",
+  "open_raw": 177,
+  "open": 177,
+  "open_by": {
+   "FALSE": 24,
+   "WEAKER": 40,
+   "POLISH": 111,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 5,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 4,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 596,
+  "cum_closed": 419
+ },
+ {
+  "idx": 252,
+  "sha": "a1ad07bd",
+  "when": "2026-12-31T11:15:35+01:00",
+  "day": "2026-12-31",
+  "subject": "TODO: what the last reviews left, wrong answers first",
+  "open_raw": 191,
+  "open": 191,
+  "open_by": {
+   "FALSE": 27,
+   "WEAKER": 40,
+   "POLISH": 122,
+   "HELD": 2
+  },
+  "new": 14,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 3,
+   "WEAKER": 0,
+   "POLISH": 11,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 610,
+  "cum_closed": 419
+ },
+ {
+  "idx": 253,
+  "sha": "45f57105",
+  "when": "2026-12-31T11:18:45+01:00",
+  "day": "2026-12-31",
+  "subject": "A browser test for Play, and counts of test files",
+  "open_raw": 190,
+  "open": 190,
+  "open_by": {
+   "FALSE": 27,
+   "WEAKER": 40,
+   "POLISH": 121,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 610,
+  "cum_closed": 420
+ },
+ {
+  "idx": 254,
+  "sha": "ba6c43e9",
+  "when": "2026-12-31T12:18:28+01:00",
+  "day": "2026-12-31",
+  "subject": "Release notes: what the last measurement gave; more time for solver tests",
+  "open_raw": 191,
+  "open": 191,
+  "open_by": {
+   "FALSE": 28,
+   "WEAKER": 40,
+   "POLISH": 121,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 611,
+  "cum_closed": 420
+ },
+ {
+  "idx": 255,
+  "sha": "2e5526cb",
+  "when": "2026-12-31T13:50:04+01:00",
+  "day": "2026-12-31",
+  "subject": "TODO: an example that misses a requirement",
+  "open_raw": 192,
+  "open": 192,
+  "open_by": {
+   "FALSE": 28,
+   "WEAKER": 40,
+   "POLISH": 122,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 612,
+  "cum_closed": 420
+ },
+ {
+  "idx": 256,
+  "sha": "1ac06b0f",
+  "when": "2026-12-31T16:55:17+01:00",
+  "day": "2026-12-31",
+  "subject": "Measured figures of the final source, and two old faults it showed",
+  "open_raw": 194,
+  "open": 194,
+  "open_by": {
+   "FALSE": 30,
+   "WEAKER": 40,
+   "POLISH": 122,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 2,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 614,
+  "cum_closed": 420
+ },
+ {
+  "idx": 257,
+  "sha": "6fc885f3",
+  "when": "2026-12-31T18:34:20+01:00",
+  "day": "2026-12-31",
+  "subject": "The fifth release: metrics, test summary and the notes",
+  "open_raw": 195,
+  "open": 195,
+  "open_by": {
+   "FALSE": 24,
+   "WEAKER": 42,
+   "POLISH": 127,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 615,
+  "cum_closed": 420
  }
 ]

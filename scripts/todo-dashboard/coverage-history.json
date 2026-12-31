@@ -3424,6 +3424,126 @@
   },
   {
    "idx": 250,
+   "day": "2026-12-30",
+   "sha": "832930f5",
+   "subject": "Merge wt5-docs: guide, a page on what changed, and the open list",
+   "source": "timeline",
+   "snapshot": "832930f5",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 251,
+   "day": "2026-12-31",
+   "sha": "82b020ee",
+   "subject": "Documents after the last repair: closed entries, known wrong answers, and debug output removed",
+   "source": "timeline",
+   "snapshot": "82b020ee",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 252,
+   "day": "2026-12-31",
+   "sha": "a1ad07bd",
+   "subject": "TODO: what the last reviews left, wrong answers first",
+   "source": "timeline",
+   "snapshot": "a1ad07bd",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 253,
+   "day": "2026-12-31",
+   "sha": "45f57105",
+   "subject": "A browser test for Play, and counts of test files",
+   "source": "timeline",
+   "snapshot": "45f57105",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 254,
+   "day": "2026-12-31",
+   "sha": "ba6c43e9",
+   "subject": "Release notes: what the last measurement gave; more time for solver tests",
+   "source": "timeline",
+   "snapshot": "ba6c43e9",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 255,
+   "day": "2026-12-31",
+   "sha": "2e5526cb",
+   "subject": "TODO: an example that misses a requirement",
+   "source": "timeline",
+   "snapshot": "2e5526cb",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 256,
+   "day": "2026-12-31",
+   "sha": "1ac06b0f",
+   "subject": "Measured figures of the final source, and two old faults it showed",
+   "source": "timeline",
+   "snapshot": "1ac06b0f",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 257,
+   "day": "2026-12-31",
+   "sha": "6fc885f3",
+   "subject": "The fifth release: metrics, test summary and the notes",
+   "source": "timeline",
+   "snapshot": "6fc885f3",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 258,
    "day": "2026-11-17",
    "sha": "5b07886d",
    "subject": "todo-dashboard: the SysML v2 coverage universe and what is measurably covered",
@@ -3438,7 +3558,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 251,
+   "idx": 259,
    "day": "2026-11-18",
    "sha": "2890ef24",
    "subject": "a5-cu CU1: API groups decided and GRAPH kinds rendered where a test asserts them (17 rows; API:other stays unmeasured, not shipped)",
@@ -3453,7 +3573,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 252,
+   "idx": 260,
    "day": "2026-11-19",
    "sha": "0d088567",
    "subject": "a5-cu CU2: measure the read column for the 14 textual rows from pinned probes (6 read, 8 partial)",
@@ -3468,7 +3588,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 253,
+   "idx": 261,
    "day": "2026-11-19",
    "sha": "a073ae2d",
    "subject": "a5-cu CU3: normative clause list",
@@ -3483,7 +3603,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 254,
+   "idx": 262,
    "day": "2026-11-19",
    "sha": "b7cc6700",
    "subject": "a5-cu-3: review fixes",
@@ -3498,7 +3618,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 255,
+   "idx": 263,
    "day": "2026-11-19",
    "sha": "7ede80bc",
    "subject": "a5-cu CU3: cases get their own unmeasured row; the gaps are listed; the source is validated harder",
@@ -3513,7 +3633,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 256,
+   "idx": 264,
    "day": "2026-11-19",
    "sha": "37471ac2",
    "subject": "a5-cu CU6: per-area false counts",
@@ -3528,7 +3648,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 257,
+   "idx": 265,
    "day": "2026-11-19",
    "sha": "ccb21bbe",
    "subject": "a5-cu CU8: weighting policy",
@@ -3543,7 +3663,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 258,
+   "idx": 266,
    "day": "2026-11-19",
    "sha": "92c52895",
    "subject": "a5-cu CU9: trends and evidence links",
@@ -3558,7 +3678,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 259,
+   "idx": 267,
    "day": "2026-11-19",
    "sha": "3a740db0",
    "subject": "a5-cu-689: review fixes (trend note, README rows, a truncated history is an error, per-area count wording)",
@@ -3573,7 +3693,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 260,
+   "idx": 268,
    "day": "2026-11-19",
    "sha": "4a9d6a3d",
    "subject": "a5-cu-689: Fable review fixes (register wrong-statement defects counted, equal-size variants, n/a for an empty denominator, class names only as code or in the tag, ignored files rejected)",
@@ -3588,7 +3708,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 261,
+   "idx": 269,
    "day": "2026-11-19",
    "sha": "7d2dc6a7",
    "subject": "coverage: regenerate the trend and page after the merge",
@@ -3603,7 +3723,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 262,
+   "idx": 270,
    "day": "2026-11-19",
    "sha": "7908a334",
    "subject": "todo-dashboard: refresh the datasets and the standalone page against main 7d2dc6a (78 open items)",
@@ -3618,7 +3738,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 263,
+   "idx": 271,
    "day": "2026-11-19",
    "sha": "2840e972",
    "subject": "todo-dashboard: refresh the datasets and the standalone page against main 8344ad0",
@@ -3633,7 +3753,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 264,
+   "idx": 272,
    "day": "2026-11-19",
    "sha": "abf30a6f",
    "subject": "todo-dashboard: refresh the datasets and the standalone page against main fe9aa18",
@@ -3648,7 +3768,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 265,
+   "idx": 273,
    "day": "2026-11-19",
    "sha": "240592ca",
    "subject": "todo-dashboard: refresh the datasets and the standalone page",
@@ -3663,7 +3783,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 266,
+   "idx": 274,
    "day": "2026-11-19",
    "sha": "88a05077",
    "subject": "todo-dashboard: refresh the datasets against main 240592c",
@@ -3678,7 +3798,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 267,
+   "idx": 275,
    "day": "2026-11-19",
    "sha": "13264258",
    "subject": "todo-dashboard: CU-7 is not a FALSE-tier item (override) and the datasets are refreshed",
@@ -3693,7 +3813,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 268,
+   "idx": 276,
    "day": "2026-11-19",
    "sha": "586b2de2",
    "subject": "todo-dashboard: refresh the coverage datasets against main 1d21098",
@@ -3708,7 +3828,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 269,
+   "idx": 277,
    "day": "2026-11-20",
    "sha": "ad64f421",
    "subject": "todo-dashboard: refresh the datasets against main 99ab8b1 (open 76: WEAKER 42, POLISH 32, HELD 2, FALSE 0)",
@@ -3723,7 +3843,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 270,
+   "idx": 278,
    "day": "2026-11-20",
    "sha": "36d7c3bd",
    "subject": "todo-dashboard: refresh against main 63ecb9d",
@@ -3738,7 +3858,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 271,
+   "idx": 279,
    "day": "2026-11-20",
    "sha": "8d6e810d",
    "subject": "todo-dashboard: refresh against main",
@@ -3753,7 +3873,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 272,
+   "idx": 280,
    "day": "2026-11-20",
    "sha": "49337443",
    "subject": "todo-dashboard: refresh against main",
@@ -3768,7 +3888,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 273,
+   "idx": 281,
    "day": "2026-11-21",
    "sha": "3fe3586f",
    "subject": "todo-dashboard: refresh against main",
@@ -3783,7 +3903,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 274,
+   "idx": 282,
    "day": "2026-11-21",
    "sha": "de393468",
    "subject": "todo-dashboard: refresh against main",
@@ -3798,7 +3918,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 275,
+   "idx": 283,
    "day": "2026-11-21",
    "sha": "a8208536",
    "subject": "todo-dashboard: refresh against main",
@@ -3813,7 +3933,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 276,
+   "idx": 284,
    "day": "2026-11-21",
    "sha": "7f3bd9e3",
    "subject": "todo-dashboard: refresh against main",
@@ -3828,7 +3948,7 @@
    "decision_coverage": 28.0
   },
   {
-   "idx": 277,
+   "idx": 285,
    "day": "2026-11-22",
    "sha": "e121020f",
    "subject": "todo-dashboard: refresh against main",
@@ -3843,7 +3963,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 278,
+   "idx": 286,
    "day": "2026-11-22",
    "sha": "441cd300",
    "subject": "Dashboard: refreshed after the var-follow merge",
@@ -3858,7 +3978,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 279,
+   "idx": 287,
    "day": "2026-11-22",
    "sha": "b3f8c25b",
    "subject": "Dashboard refreshed at the if-compat merge: 75 open, 0 wrong answers",
@@ -3873,7 +3993,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 280,
+   "idx": 288,
    "day": "2026-11-22",
    "sha": "9ffa5bc8",
    "subject": "Dashboard refreshed at the if-param merge",
@@ -3888,7 +4008,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 281,
+   "idx": 289,
    "day": "2026-11-23",
    "sha": "ef2c9973",
    "subject": "Dashboard refreshed at the xalloc and combine-cov merges: 79 open, 0 wrong answers",
@@ -3903,7 +4023,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 282,
+   "idx": 290,
    "day": "2026-11-24",
    "sha": "141c21e9",
    "subject": "Dashboard refreshed at the combine-w2 merge: 79 open, 0 wrong answers",
@@ -3918,7 +4038,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 283,
+   "idx": 291,
    "day": "2026-11-24",
    "sha": "b441fb02",
    "subject": "Dashboard refreshed at the combine-w3 merge: 79 open, 0 wrong answers",
@@ -3933,7 +4053,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 284,
+   "idx": 292,
    "day": "2026-11-25",
    "sha": "c459eb4d",
    "subject": "Dashboard refresh after combine-w4",
@@ -3948,7 +4068,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 285,
+   "idx": 293,
    "day": "2026-11-25",
    "sha": "c9666e2c",
    "subject": "Dashboard refresh after combine-w5",
@@ -3963,7 +4083,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 286,
+   "idx": 294,
    "day": "2026-11-25",
    "sha": "8b96b35d",
    "subject": "Dashboard refresh after combine-w6",
@@ -3978,7 +4098,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 287,
+   "idx": 295,
    "day": "2026-11-25",
    "sha": "0c6b1a83",
    "subject": "Dashboard refresh after pre-mult",
@@ -3993,7 +4113,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 288,
+   "idx": 296,
    "day": "2026-11-26",
    "sha": "493f0b5c",
    "subject": "dashboard: refresh after connector-endpoints fix",
@@ -4008,7 +4128,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 289,
+   "idx": 297,
    "day": "2026-11-26",
    "sha": "41402651",
    "subject": "dashboard: refresh after wave 7",
@@ -4023,7 +4143,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 290,
+   "idx": 298,
    "day": "2026-11-26",
    "sha": "c535ce06",
    "subject": "dashboard: refresh after wave 8",
@@ -4038,7 +4158,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 291,
+   "idx": 299,
    "day": "2026-11-26",
    "sha": "be912cf1",
    "subject": "dashboard: refresh after wave 9",
@@ -4053,7 +4173,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 292,
+   "idx": 300,
    "day": "2026-11-26",
    "sha": "d1f030ab",
    "subject": "dashboard: refresh after wave 10",
@@ -4068,7 +4188,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 293,
+   "idx": 301,
    "day": "2026-11-27",
    "sha": "9b442b63",
    "subject": "dashboard: refresh after wave 11",
@@ -4083,7 +4203,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 294,
+   "idx": 302,
    "day": "2026-11-27",
    "sha": "25460a00",
    "subject": "dashboard: refresh after wave 12",
@@ -4098,7 +4218,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 295,
+   "idx": 303,
    "day": "2026-11-27",
    "sha": "7524398b",
    "subject": "dashboard: refresh after wave 13",
@@ -4113,7 +4233,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 296,
+   "idx": 304,
    "day": "2026-11-28",
    "sha": "448a1bd6",
    "subject": "dashboard: refresh after wave 14",
@@ -4128,7 +4248,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 297,
+   "idx": 305,
    "day": "2026-11-28",
    "sha": "f7eabcbe",
    "subject": "dashboard: refresh after wave 15",
@@ -4143,7 +4263,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 298,
+   "idx": 306,
    "day": "2026-11-29",
    "sha": "9c116145",
    "subject": "dashboard: refresh after wave 16",
@@ -4158,7 +4278,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 299,
+   "idx": 307,
    "day": "2026-11-29",
    "sha": "97e991cd",
    "subject": "dashboard: refresh after links --budget",
@@ -4173,7 +4293,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 300,
+   "idx": 308,
    "day": "2026-11-29",
    "sha": "5433025e",
    "subject": "dashboard: refresh after keyword-less directed features",
@@ -4188,7 +4308,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 301,
+   "idx": 309,
    "day": "2026-11-30",
    "sha": "dc26e52b",
    "subject": "dashboard: refresh after ICD edge labels",
@@ -4203,7 +4323,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 302,
+   "idx": 310,
    "day": "2026-12-01",
    "sha": "830bef48",
    "subject": "dashboard: refresh after interface contracts",
@@ -4218,7 +4338,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 303,
+   "idx": 311,
    "day": "2026-12-02",
    "sha": "666e1f32",
    "subject": "dashboard: refresh after symbolic capacity",
@@ -4233,7 +4353,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 304,
+   "idx": 312,
    "day": "2026-12-03",
    "sha": "f76040a7",
    "subject": "dashboard: refresh after wave 23",
@@ -4248,7 +4368,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 305,
+   "idx": 313,
    "day": "2026-12-03",
    "sha": "2a32cdd6",
    "subject": "dashboard: refresh after wave 24",
@@ -4263,7 +4383,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 306,
+   "idx": 314,
    "day": "2026-12-03",
    "sha": "eaae2fe8",
    "subject": "dashboard: refresh after wave 25",
@@ -4278,7 +4398,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 307,
+   "idx": 315,
    "day": "2026-12-03",
    "sha": "398e1142",
    "subject": "dashboard: refresh after wave 26",
@@ -4293,7 +4413,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 308,
+   "idx": 316,
    "day": "2026-12-03",
    "sha": "d5ef4b93",
    "subject": "dashboard: refresh after wave 27",
@@ -4308,7 +4428,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 309,
+   "idx": 317,
    "day": "2026-12-04",
    "sha": "936c2b05",
    "subject": "dashboard: refresh after wave 28",
@@ -4323,7 +4443,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 310,
+   "idx": 318,
    "day": "2026-12-04",
    "sha": "851c018b",
    "subject": "dashboard: refresh after wave 29",
@@ -4338,7 +4458,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 311,
+   "idx": 319,
    "day": "2026-12-04",
    "sha": "6bd03fe4",
    "subject": "Coverage matrix: 68 construct rows for Variability, Interfaces, Block diagrams and State machines, with probe models and the silent-pass list",
@@ -4353,7 +4473,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 312,
+   "idx": 320,
    "day": "2026-12-04",
    "sha": "bfe2a9fc",
    "subject": "dashboard: refresh after wave 30",
@@ -4368,7 +4488,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 313,
+   "idx": 321,
    "day": "2026-12-05",
    "sha": "994f151d",
    "subject": "dashboard: refresh after wave 31",
@@ -4383,7 +4503,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 314,
+   "idx": 322,
    "day": "2026-12-05",
    "sha": "98b2220f",
    "subject": "dashboard: refresh after wave 31",
@@ -4398,7 +4518,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 315,
+   "idx": 323,
    "day": "2026-12-05",
    "sha": "11dc5898",
    "subject": "dashboard: refresh after the remaining usage-typing kinds",
@@ -4413,7 +4533,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 316,
+   "idx": 324,
    "day": "2026-12-06",
    "sha": "408eb582",
    "subject": "dashboard: refresh after the inherited nonunique case",
@@ -4428,7 +4548,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 317,
+   "idx": 325,
    "day": "2026-12-07",
    "sha": "814a8266",
    "subject": "dashboard: refresh after the unique-expr merge (open 76, FALSE 0, 207 merges)",
@@ -4443,7 +4563,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 318,
+   "idx": 326,
    "day": "2026-12-07",
    "sha": "9574aabd",
    "subject": "dashboard: refresh after the unique-expr follow-up wave (open 76, FALSE 0, 208 merges)",
@@ -4458,7 +4578,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 319,
+   "idx": 327,
    "day": "2026-12-10",
    "sha": "f9ee4dbe",
    "subject": "dashboard: refresh after the sm-live merge (open 75, FALSE 0, 212 merges; the liveness item closed)",
@@ -4473,7 +4593,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 320,
+   "idx": 328,
    "day": "2026-12-11",
    "sha": "ac2e7a5f",
    "subject": "dashboard: refresh after the sm-rows merge (open 79, FALSE 0, 213 merges; State machines 12 decided / 2 refused, 0 partial) \u2014 the body-send residual is classified WEAKER, a disclosed limit, not a wrong answer",
@@ -4488,7 +4608,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 321,
+   "idx": 329,
    "day": "2026-12-12",
    "sha": "23a96462",
    "subject": "dashboard: refresh after the var-rows merge (open 79, FALSE 0, 217 merges; Variability 13 decided / 2 refused / 0 partial \u2014 two of the four areas are now decided-or-refused with nothing partial or unmeasured)",
@@ -4503,7 +4623,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 322,
+   "idx": 330,
    "day": "2026-12-20",
    "sha": "f806a7ea",
    "subject": "interfaces and block diagram verification coverage",
@@ -4518,7 +4638,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 323,
+   "idx": 331,
    "day": "2026-12-20",
    "sha": "f0c90c4a",
    "subject": "todo-dashboard: refresh after interfaces and block diagram coverage",
@@ -4533,7 +4653,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 324,
+   "idx": 332,
    "day": "2026-12-20",
    "sha": "53a7c8b2",
    "subject": "fv-coverage: the four focus areas decided or fenced by the tool, no silent passes",
@@ -4548,7 +4668,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 325,
+   "idx": 333,
    "day": "2026-12-20",
    "sha": "c1d7ad73",
    "subject": "todo-dashboard: refresh coverage after fv-coverage (four focus areas decided or refused, every refusal printed by the tool)",
@@ -4563,7 +4683,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 326,
+   "idx": 334,
    "day": "2026-12-21",
    "sha": "ee74c852",
    "subject": "fv-coverage audit: close the silent passes and false findings four adversarial auditors found",
@@ -4578,7 +4698,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 327,
+   "idx": 335,
    "day": "2026-12-21",
    "sha": "8f99e79f",
    "subject": "fv-coverage inventory: action start/done bound, constant assignment decided, unread modifiers said",
@@ -4593,7 +4713,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 328,
+   "idx": 336,
    "day": "2026-12-21",
    "sha": "b8f6cc1f",
    "subject": "todo-dashboard: refresh coverage after the fv-coverage inventory (two new block-diagram rows)",
@@ -4608,7 +4728,7 @@
    "decision_coverage": 26.9
   },
   {
-   "idx": 329,
+   "idx": 337,
    "day": "2026-12-27",
    "sha": "0410864e",
    "subject": "Dashboards as of the third release",
@@ -4619,6 +4739,21 @@
    "unmeasured": 30,
    "decided_classes": 7,
    "false": 13,
+   "construct_coverage": 73.7,
+   "decision_coverage": 26.9
+  },
+  {
+   "idx": 338,
+   "day": "2026-12-29",
+   "sha": "129105f9",
+   "subject": "Dashboards as of the fourth release",
+   "source": "coverage-snapshot",
+   "snapshot": "129105f9",
+   "rows": 157,
+   "measured": 127,
+   "unmeasured": 30,
+   "decided_classes": 7,
+   "false": 73,
    "construct_coverage": 73.7,
    "decision_coverage": 26.9
   }

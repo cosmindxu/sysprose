@@ -1080,6 +1080,70 @@
    }
   },
   {
+   "id": null,
+   "tier": "",
+   "title": "What is left of machines and runs",
+   "section": "Wrong answers an independent reading found (2026-12-26)",
+   "subs": [
+    {
+     "key": "2",
+     "text": "`check` warns that `action :>> s1 { assign o := 5; }` owns a feature `o`; it is an assignment.",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "3",
+     "text": "`simulate` shows the attributes of a `@PropertyPattern` as values, and says \"nothing to simulate\" of a machine whose steps all come from definitions.",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "4",
+     "text": "The note \"gives `g` anew\" also stands where a binding gives the same number. DONE 2026-12-30:",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "1",
+     "text": "one event goes to one region, and an event between two steps is undecided;",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "2#2",
+     "text": "and",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "3#2",
+     "text": "are gone;",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "4#2",
+     "text": "the note \"gives `g` anew\" can still stand where a binding gives the same number.",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    }
+   ],
+   "counts": {
+    "open": 7,
+    "closed": 0,
+    "narrowed": 0,
+    "ruled": 0,
+    "held": 0
+   }
+  },
+  {
    "id": 320,
    "tier": "weaker",
    "title": "Abstentions left in quoted names in expressions (rollup; sound, only weaker).",
@@ -1322,6 +1386,56 @@
    }
   },
   {
+   "id": null,
+   "tier": "",
+   "title": "`consistency` finds a design where there is none, in three forms",
+   "section": "Wrong answers an independent reading found (2026-12-26)",
+   "subs": [
+    {
+     "key": "2",
+     "text": "A value typed by an enumeration of numbers: `enum def Size :> Real { enum small = 1.0; enum big = 2.0; }`, `attribute s : Size`, required `k.s >= 5.0`: \"consistent\" at 5. The literals are not read as the values there are",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "3",
+     "text": "With `--with-values`, a binding that a special replaces by a value, one part down: `part def G { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def E :> G { attribute :>> x = 3.0; }`, `part def S { part e : ",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "1",
+     "text": "and",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "3#2",
+     "text": "inconsistent,",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    },
+    {
+     "key": "2#2",
+     "text": "too (`test/integration/one-owner`).",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    }
+   ],
+   "counts": {
+    "open": 5,
+    "closed": 0,
+    "narrowed": 0,
+    "ruled": 0,
+    "held": 0
+   }
+  },
+  {
    "id": 311,
    "tier": "weaker",
    "title": "Abstentions left (parallel machines and Simulate) (rollup; sound, only weaker).",
@@ -1407,7 +1521,7 @@
     },
     {
      "key": "e",
-     "text": "on all four surfaces is the remaining step (optional). [O6, per-instance-rest S2]",
+     "text": "on all four surfaces is the remaining step (optional). [O6, per-instance-rest S2] 2026-12-30: a bare number beside a quantity that a binding carries (`m = 2.0 [t]`, `bind x = m`, `x <= 5.0`) was `proved`; it is undecided",
      "status": "open",
      "closed_day": "",
      "closed_by": ""
@@ -1802,71 +1916,6 @@
    }
   },
   {
-   "id": 553,
-   "tier": "false",
-   "title": "What is left of machines and runs",
-   "section": "Wrong answers an independent reading found (2026-12-26)",
-   "subs": [
-    {
-     "key": "2",
-     "text": "`check` warns that `action :>> s1 { assign o := 5; }` owns a feature `o`; it is an assignment.",
-     "status": "open",
-     "closed_day": "",
-     "closed_by": ""
-    },
-    {
-     "key": "3",
-     "text": "`simulate` shows the attributes of a `@PropertyPattern` as values, and says \"nothing to simulate\" of a machine whose steps all come from definitions.",
-     "status": "open",
-     "closed_day": "",
-     "closed_by": ""
-    },
-    {
-     "key": "4",
-     "text": "The note \"gives `g` anew\" also stands where a binding gives the same number.",
-     "status": "open",
-     "closed_day": "",
-     "closed_by": ""
-    }
-   ],
-   "counts": {
-    "open": 3,
-    "closed": 0,
-    "narrowed": 0,
-    "ruled": 0,
-    "held": 0
-   }
-  },
-  {
-   "id": 515,
-   "tier": "false",
-   "title": "`consistency` finds a design where there is none, in three forms",
-   "section": "Wrong answers an independent reading found (2026-12-26)",
-   "subs": [
-    {
-     "key": "2",
-     "text": "A value typed by an enumeration of numbers: `enum def Size :> Real { enum small = 1.0; enum big = 2.0; }`, `attribute s : Size`, required `k.s >= 5.0`: \"consistent\" at 5. The literals are not read as the values there are",
-     "status": "open",
-     "closed_day": "",
-     "closed_by": ""
-    },
-    {
-     "key": "3",
-     "text": "With `--with-values`, a binding that a special replaces by a value, one part down: `part def G { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def E :> G { attribute :>> x = 3.0; }`, `part def S { part e : ",
-     "status": "open",
-     "closed_day": "",
-     "closed_by": ""
-    }
-   ],
-   "counts": {
-    "open": 2,
-    "closed": 0,
-    "narrowed": 0,
-    "ruled": 0,
-    "held": 0
-   }
-  },
-  {
    "id": 321,
    "tier": "weaker",
    "title": "Abstentions left (wording and refusals) (rollup; sound, only weaker).",
@@ -2120,28 +2169,6 @@
    }
   },
   {
-   "id": 518,
-   "tier": "false",
-   "title": "`bounds` misses a value that is stated twice, in two forms",
-   "section": "Wrong answers an independent reading found (2026-12-26)",
-   "subs": [
-    {
-     "key": "2",
-     "text": "Two texts: `attribute s : String = \"a\";` in a general and `:>> s = \"b\"` in a special, both with `=`: there is no such special, and `bounds` gives its other values the ends they would have. Of two numbers or two Booleans ",
-     "status": "open",
-     "closed_day": "",
-     "closed_by": ""
-    }
-   ],
-   "counts": {
-    "open": 1,
-    "closed": 0,
-    "narrowed": 0,
-    "ruled": 0,
-    "held": 0
-   }
-  },
-  {
    "id": null,
    "tier": "",
    "title": "A referenced entry action's effect, and a reference start succession.",
@@ -2297,11 +2324,11 @@
   }
  ],
  "totals": {
-  "open": 216,
+  "open": 222,
   "closed": 15,
   "narrowed": 4,
   "ruled": 1,
   "held": 4,
-  "subs": 240
+  "subs": 246
  }
 }
