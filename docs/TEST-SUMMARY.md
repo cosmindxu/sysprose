@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 378
-- **Tests:** 13224 total — 13224 passed, 0 failed, 0 skipped
+- **Tests:** 13227 total — 13227 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -23,7 +23,7 @@
 | test/integration/a-default-that-may-go.integration.test.ts | 34 | 0 | 0 |
 | test/integration/a-question-not-answered.integration.test.ts | 6 | 0 | 0 |
 | test/integration/a-requirement-in-a-requirement.integration.test.ts | 9 | 0 | 0 |
-| test/integration/an-if-asks-outside-its-branch.integration.test.ts | 10 | 0 | 0 |
+| test/integration/an-if-asks-outside-its-branch.integration.test.ts | 13 | 0 | 0 |
 | test/integration/analysis.integration.test.ts | 5 | 0 | 0 |
 | test/integration/api-library-counts.test.ts | 7 | 0 | 0 |
 | test/integration/asked-back.integration.test.ts | 13 | 0 | 0 |

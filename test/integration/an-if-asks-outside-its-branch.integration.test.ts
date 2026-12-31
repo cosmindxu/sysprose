@@ -41,11 +41,15 @@ it.each(OPEN)('%s', async (_, step, x) => {
 });
 
 it.each([
-  ['a name the `if` has from what it is of is asked there', 'action i : T if k == 1 { assign x := 3; } else { assign x := 4; }', 3],
-  ['and stays the same in the branch', 'action i : T if k == 1 { assign x := k + 10; } else { assign x := k + 20; }', 11],
-])('%s', async (_, step, x) => {
+  'if k == 1 { assign x := 3; } else { assign x := 4; }',
+  'if k == 0 { attribute k : Integer := 9; assign x := 3; } else { assign x := 4; }',
+  'if k == 1 { assign x := z; } else { attribute z : Integer := 7; assign x := z; }',
+  'if k == 1 action b { assign x := 3; } else action c { assign x := 4; }',
+  'if k == 1 and z == 50 { attribute z : Integer := 7; assign x := 3; } else { assign x := 4; }',
+])('is not decided where the condition has a name from what the `if` is of: %s', async (step) => {
   const { model } = await loadModelText(`package P { private import ScalarValues::*; action def T { attribute k : Integer := 1; }
-    part h { attribute x : Integer := 0; attribute k : Integer := 0; action ac { first start; then ${step} then done; } } }`);
+    part h { attribute x : Integer := 0; attribute k : Integer := 0; attribute z : Integer := 50; action ac { first start; then action i : T ${step} then done; } } }`);
   const r = runActionFlow(model!, model!.all().find((e) => e.declaredName === 'ac')!.id);
-  expect(r.valueStore.get('x')).toBe(x);
+  expect(r.complete).toBe(false);
+  expect(r.valueStore.get('x')).toBeUndefined();
 });

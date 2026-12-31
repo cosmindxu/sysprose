@@ -2939,8 +2939,8 @@ Every open item of this section is a wrong answer: the dashboard and `npm run me
 No item here is a known wrong answer.
 
 - [ ] **An `if` whose `else` block declares a name of the condition, or whose block holds another `if` that asks such a name**, is not run:
-      `if g == 1 { … } else { attribute g : Integer := 1; … }`. The run says that the condition was not decided. The same for an `if` that also
-      has a name of the condition from what it is of (`action i : T if …`), where its block declares another one.
+      `if g == 1 { … } else { attribute g : Integer := 1; … }`. The run says that the condition was not decided. Nor is one
+      whose condition has a name from what the `if` is of (`action i : T if k == 1 { … }`).
 - [ ] **The FMU of a block lists no value for a part given by a path this tool does not follow** (`attribute :>> engine.simpleMass = 100;`
       where the engine is two things at once). The nested form is read. `scripts/one-reading.ts` counts them.
 - [ ] **What the type or the body of a reference, or of a connection's end, says of the thing it names** (`ref part light : SmallLamp =
