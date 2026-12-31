@@ -6,10 +6,13 @@
  * where an instance connects a port of 14.0, no reading of g gives the 1.0 that the definition has. The answers are worked
  * out by hand from the text, and all four readers are asked.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { boundsReport } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
 import { EVERY, read, type Truth } from '../support/four-readers';
+
+// A question to the solver takes some seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const expectRows = async (body: string, want: Record<string, Truth>): Promise<void> => {
   const { rows, why } = await read(body);

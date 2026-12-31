@@ -2921,6 +2921,10 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **"Proved" by a binding of two parts of a package that is written in a `part def` nothing is of** (2026-12-31, the version of
       29 December too).
 
+- [ ] **`check` calls a limit "satisfied" for a type at its default, though a binding of that type gives the feature a number that is not known
+      there** (2026-12-31, the version of 29 December too): `attribute k default 2.0`, `bind b.k = a.o`, a.o without a value. A part that has
+      the number is judged by it, so the row of the type alone is wrong.
+
 Every open item of this section is a wrong answer: the dashboard and `npm run metrics` count them as such
 (`scripts/todo-dashboard/severity.py`). An item may name several.
 

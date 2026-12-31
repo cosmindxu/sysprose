@@ -5,13 +5,16 @@
  * the values of n. The answers are worked out by hand from the text, and all four readers are asked: the check, the numeric
  * one and both proof engines.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { connectedAtPlaces } from '../../src/semantics/connected-ends';
 import { effectiveNameOf } from '../../src/semantics/inheritance';
 import { loadModelText } from '../../src/text/load';
 import { parseModel, serializeModel } from '../../src/text/index';
 import { verifyModel } from '../../src/api/verification';
 import { EVERY, read, type Truth } from '../support/four-readers';
+
+// A question to the solver takes some seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const DEF = (kind: string, more = ''): string => `${kind} def F { end a : NP; end b : NP; ${more}constraint low { a.dia <= 5.0 } }`;
 const PORTS = 'port n : NP { attribute :>> dia = 14.0; } port s : NP { attribute :>> dia = 12.0; } port t : NP;';

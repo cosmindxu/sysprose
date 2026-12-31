@@ -135,26 +135,28 @@ The old fields are still there.
 
 ## Right answers that were lost
 
-We accept that up to about 2 % of the right answers become "undecided" when a fault is mended, and we count them. The counts are from models
-drawn at random and from the example files. None of these answers became wrong.
+An answer that rested on something the tool does not read is "undecided" now. Some of those answers were right. We counted them on 7,441 small
+models drawn at random, against the version of 29 December: 63,176 definite answers were compared with readers written from the standard alone.
 
-| What | Right answers that are undecided now |
+- **Wrong answers:** six were reported, and none of them is wrong on a closer look. The version of 29 December gives 5,198 on the same models.
+- **Right answers that are undecided now:** 1,578 of 57,915 (2.7 %). Our own limit is 2 %, and this release is above it.
+- **Answers that are right now, and were not given before:** 5,457.
+
+| Command | Right answers that are undecided now |
 |---|---|
-| Numbers without a unit, in 493 model files | at most 3 of 933 (0.3 %). Few of these files compare kilometres or minutes with a bare number. If yours do, you will lose more |
-| Values given by a binding | 0.6 % |
-| One thing with several names (references, bindings, parts of parts) | 322 of 30,402 (1.1 %). With the solver alone 91 of 4,048 (2.2 %) |
-| Which parts a requirement is asked of, and flows: `verify` | 25 of 649 (3.9 %), 11 of them by flows |
-| the same: `check` | 4 of 1,070 (0.4 %) |
-| the same: `consistency` | 11 of 356 (3.1 %) |
-| the same: `consistency --with-values` | 16 of 345 (4.6 %) |
-| the same, together | 56 of 2,420 (2.3 %). In 8 of them the old answer was wrong, so 48 (2.0 %) are lost |
-| `bounds` | 0.2 % |
-| Machines with waits (1,800 machines) | 28 (1.6 %) |
-| Machines with several regions | 0.14 % |
-| Other state machines | 0.07 % |
-| `verify --engine literal` | 4 of about 1,200 (0.3 %) |
-| Product families, refinement, fault trees | none seen |
-| All of it together, against the version of 29 December | **to be filled in: last measurement** |
+| `verify` | 3.9 % |
+| `check` | 3.7 % |
+| `consistency` | 4.0 %, and 3.6 % with `--with-values` |
+| `refine`, `fault-tree`, `contracts --compose` | 3.1 % each |
+| the values of features, in the table and the panel | 7.6 % |
+| `bounds` | 1.0 % |
+| `check-behaviour` | 1.6 % |
+| `reach` | 0.4 % |
+| `simulate` | 0.2 % |
+| Solve, of 459 model files taken one by one | 3.1 % (1.5 % with the files they import) |
+
+Most of them read a value that a flow brings. Such a value is one number before the flow and may be another after it. Others read what a
+binding of two whole parts, or the narrower type of a reference, says. These models hold more of such forms than most real ones do.
 
 ## Still open
 
