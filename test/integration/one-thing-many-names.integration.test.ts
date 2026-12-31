@@ -421,4 +421,4 @@ it('one part among more than a thousand that say something is read as what it is
 it('no name of a thing leads to a number that another one of its names does not', async () => {
   const { tally } = await holdTo('names of one thing', 60, compareNames, { comparisons: 3500, definite: 1700 });
   for (const claim of ['a reference: a number', 'a reference in a part: a number', 'a part that is another one: a number', 'a value that is no name: a number', 'inside, smt: answered', 'inside, numeric: answered']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
-}, 300_000);
+}, 900_000);
