@@ -21,7 +21,7 @@ The two pages are files: open them in a browser from a copy of the repository.
 | `c1f66425` | 2026-12-26 | 7.2 (40 of 5,571; seeds 20000 to 20199) | 1 of 67, where 7 could be | 252 of 252 | 4 | 1,428 ms; 407 ms (load average 8 to 9 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
 | `9bcc351a` | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
 | `129105f9` | 2026-12-29 | 0.05 (2 of 40,133, both one lost answer; seeds 20000 to 20199), and 0 of 12,914 over new models (seeds 400001 to 400060) | 4 of 84, where 7 could be | 252 of 252 | 73 | 839 ms; 73 ms (load average 3 to 5 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
-| the fifth, the commit that adds this row | 2026-12-31 | 0.3 (19 of 62,000, in 2 of 7,413 new models; seeds from 10000000). The release before on the same models: 5,220 | 2 of 85, where 7 could be | 252 of 252 | 24 | 1,218 ms; 174 ms (load average 1 on 16 processors; the release before, measured beside it: 835 ms; 78 ms) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-29 |
+| the fifth, the commit that adds this row | 2026-12-31 | 0.3 (19 of 62,000, in 2 of 7,413 new models; seeds from 10000000). The release before on the same models: 5,220 | 2 of 85, where 7 could be | 252 of 252 | 23 | 1,218 ms; 174 ms (load average 1 on 16 processors; the release before, measured beside it: 835 ms; 78 ms) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-29 |
 
 Notes on the fifth release (2026-12-31):
 
@@ -37,7 +37,7 @@ Notes on the fifth release (2026-12-31):
 - *A crash.* The count before the last one ended early in one model: `verify` stopped with an error where a part has two types that each
   have a port of one name. It was put right, and the whole count was made again.
 - *Metric 2.* 2 where the last row had 4: two answers rested on something that is not read.
-- *Metric 4.* 24 items, where the last row had 73. Many are lost or unclear answers and not wrong ones; the count does not tell them apart.
+- *Metric 4.* 23 items after the correction of the next day (24 at the release), where the last row had 73. Many are lost or unclear answers and not wrong ones; the count does not tell them apart.
 - *Metric 5.* Slower: to load takes half as long again, and the pause after an edit is twice as long. It is on the open list.
 - *Metric 7.* The elements were not measured again.
 

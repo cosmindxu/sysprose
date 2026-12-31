@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-31T19:17:01+01:00",
+  "generated": "2027-01-01T00:55:20+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -150,7 +150,7 @@
    "defect_count": 0,
    "defect_ids": [],
    "defect_unattributed": [],
-   "tier_count": 24,
+   "tier_count": 23,
    "tier_ids": [
     465,
     511,
@@ -174,7 +174,6 @@
     630,
     631,
     643,
-    645,
     646
    ],
    "tier_unattributed": [
@@ -200,7 +199,6 @@
     630,
     631,
     643,
-    645,
     646
    ],
    "tier_touched": {},
@@ -4968,13 +4966,13 @@
   "decision_rows": 26,
   "decision_decided": 7,
   "decision_coverage": 26.9,
-  "false": 24,
+  "false": 23,
   "false_defects": 0,
   "false_defect_ids": [],
   "false_by_area_defects": {},
-  "false_tier": 24,
+  "false_tier": 23,
   "false_register_entries": 0,
-  "false_unattributed": 24,
+  "false_unattributed": 23,
   "false_by_area": {
    "API & services": 0,
    "Block diagrams (structure)": 0,

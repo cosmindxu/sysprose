@@ -8232,9 +8232,9 @@
   "open_raw": 195,
   "open": 195,
   "open_by": {
-   "FALSE": 24,
-   "WEAKER": 42,
-   "POLISH": 127,
+   "FALSE": 30,
+   "WEAKER": 40,
+   "POLISH": 123,
    "HELD": 2
   },
   "new": 1,
@@ -8254,5 +8254,133 @@
   },
   "cum_new": 615,
   "cum_closed": 420
+ },
+ {
+  "idx": 258,
+  "sha": "3634ea9d",
+  "when": "2026-12-31T20:16:05+01:00",
+  "day": "2026-12-31",
+  "subject": "TODO: a review of how the questions to z3 are split",
+  "open_raw": 196,
+  "open": 196,
+  "open_by": {
+   "FALSE": 30,
+   "WEAKER": 40,
+   "POLISH": 124,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 616,
+  "cum_closed": 420
+ },
+ {
+  "idx": 259,
+  "sha": "a2a67d3f",
+  "when": "2026-12-31T20:41:29+01:00",
+  "day": "2026-12-31",
+  "subject": "Ask the condition of an if around its block; list no part's value for the block in an FMU",
+  "open_raw": 197,
+  "open": 197,
+  "open_by": {
+   "FALSE": 29,
+   "WEAKER": 40,
+   "POLISH": 126,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 618,
+  "cum_closed": 421
+ },
+ {
+  "idx": 260,
+  "sha": "039c5b55",
+  "when": "2026-12-31T20:51:03+01:00",
+  "day": "2026-12-31",
+  "subject": "Ask the condition of an if with what the if has from its type; keep each variable of the block itself in its FMU",
+  "open_raw": 197,
+  "open": 197,
+  "open_by": {
+   "FALSE": 29,
+   "WEAKER": 40,
+   "POLISH": 126,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 618,
+  "cum_closed": 421
+ },
+ {
+  "idx": 261,
+  "sha": "263c684f",
+  "when": "2026-12-31T20:54:02+01:00",
+  "day": "2026-12-31",
+  "subject": "Do not decide an if whose condition has a name from what the if is of",
+  "open_raw": 197,
+  "open": 197,
+  "open_by": {
+   "FALSE": 23,
+   "WEAKER": 42,
+   "POLISH": 130,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 618,
+  "cum_closed": 421
  }
 ]
