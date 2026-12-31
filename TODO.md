@@ -2946,6 +2946,10 @@ No item here is a known wrong answer.
       come under 2 % again. Solve does not read `new T(...)`, a part given as one with a body, and a redefinition below a variant.
 - [ ] **Loading and editing are slower than on 29 December** (docs/METRICS.md, metric 5): 1,218 ms and 174 ms, where it was 835 ms and 78 ms.
 - [ ] **`consistency` takes longer on models with many parts**: 180 parts 22 s (3 s before), another model 37 s (9 s before).
+- [ ] **How the questions to z3 are split: a review by several reviewers against each other** (2026-12-31), with speed and the response of
+      the app first: what goes into one question in `verify`, `consistency`, `bounds` and `refine`, whether `consistency` can be asked in
+      groups that share no variable, what can be kept from one question to the next, and what an edit has to ask again. It starts from
+      a collection of papers and guides on constraint solving with z3 and on how to write constraints well. Measure before and after.
 - [ ] **A design that is right with every variant** is undecided in `verify`, where each variant binds the number.
 - [ ] **`part v :> vehicles`** with `vehicles [0..*]` in a package is undecided; the version of 29 December decided it.
 - [ ] **A row "proved" of the one part a `satisfy` names** does not name that part.
