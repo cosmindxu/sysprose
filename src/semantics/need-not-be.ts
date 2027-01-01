@@ -72,7 +72,8 @@ function levelOf(model: Model, steps: readonly ElementRecord[], id: ElementId): 
   const owners = new Set([...line].map((x) => model.get(x)?.ownerId));
   const k = steps.findIndex((s) => line.has(s.id) || generalizationsOf(model, s.id).some((g) => isUser(g) && owners.has(g.id)));
   if (k >= 0) return k;
-  const isOfType = model.ancestors(id).some((a) => isDefinition(a.eClass));
+  // A package counts as a definition by its class, and is no type.
+  const isOfType = model.ancestors(id).some((a) => isDefinition(a.eClass) && !isPackage(a));
   return isOfType && steps.length > 0 && isDefinition(steps.at(-1)!.eClass) ? steps.length - 1 : steps.length;
 }
 
@@ -194,9 +195,11 @@ export function withoutSaidOnlyThere(model: Model): Model {
   const edges = model.all().flatMap((b) => {
     if (!isUser(b) || !isBindingEdge(b) || b.ownerId === null || b.source?.length !== 1 || b.target?.length !== 1 || !model.has(b.source[0]!) || !model.has(b.target[0]!)) return [];
     const steps = stepsUp(model, b);
-    const levels = [b.source[0]!, b.target[0]!].flatMap((id) => { const k = levelOf(model, steps, id); return k >= steps.length ? [k] : [k, ...levelsOfValue(model, steps, model.require(id), k)]; });
+    // By a path, `bind a.x = b.x;`, an end is of what its first name is: the x is one of the type of a, and a is a part of the package.
+    const ways = [b.attrs.sourceChain, b.attrs.targetChain].map((text) => (steps.length === 0 || typeof text !== 'string' || !text.includes('.') ? undefined : named(model, b, text.trim())));
+    const levels = [b.source[0]!, b.target[0]!].flatMap((id, i) => { const k = levelOf(model, steps, ways[i]?.[0]?.id ?? id); return k >= steps.length ? [k] : [k, ...levelsOfValue(model, steps, model.require(id), k)]; });
     const open = steps.length === 0 ? [] : there.open(steps, levels);
-    return open.length === 0 ? [] : [{ b, open, ends: [b.source[0]!, b.target[0]!] as const }];
+    return open.length === 0 ? [] : [{ b, open, ends: [b.source[0]!, b.target[0]!] as const, ways }];
   });
   const given = model.all().flatMap((q) => {
     const { value } = q.attrs;
@@ -208,10 +211,11 @@ export function withoutSaidOnlyThere(model: Model): Model {
   });
   if (edges.length + given.length === 0) return model;
   return readingFrom(model, (m) => {
-    for (const { b, open, ends } of edges) {
+    for (const { b, open, ends, ways } of edges) {
       const [step] = open;
+      const placeOf = (i: 0 | 1): string[] => { const way = ways[i]; return way === undefined ? [ends[i]] : [way[0]!.id, ...way.slice(1).map((s) => effectiveNameOf(model, s) ?? '')]; };
       m.remove(b.id);
-      m.create('Comment', { id: b.id, ownerId: b.ownerId, attrs: { implicit: true, onlyNamed: true, saidBy: b.id, one: [ends[0]], other: [ends[1]], why: sentence(model, step!) } });
+      m.create('Comment', { id: b.id, ownerId: b.ownerId, attrs: { implicit: true, onlyNamed: true, saidBy: b.id, one: placeOf(0), other: placeOf(1), why: sentence(model, step!) } });
       // One that says that there is one has it.
       if (open.length > 1 || isDefinition(step!.eClass) || step!.ownerId === null) continue;
       const below = (id: ElementId, top: ElementId): string[] | undefined => {
@@ -232,5 +236,39 @@ export function withoutSaidOnlyThere(model: Model): Model {
       const pairs = pairsOf(model, { from: q.id, path: [], is: q }, { from: way[0]!.id, path: way.slice(1).map((s) => effectiveNameOf(model, s) ?? ''), is: way.at(-1)! });
       for (const [k, [one, other]] of pairs.entries()) m.create('Comment', { id: `${q.id}::there${k}${AGAIN}${q.id}`, ownerId: q.ownerId, attrs: { implicit: true, onlyNamed: true, saidBy: q.id, one: [...one], other: [...other], why: sentence(model, open) } });
     }
+  });
+}
+
+/**
+ * The constraints that only something says that need not be there: each in a part that may be none or in a variant, or in a type that has
+ * parts and all of them such. Not where a special says that there is one, `part :>> h [1];`, and below `scope` no more than what stands in it:
+ * who asks about such a part asks of one that is there.
+ */
+export function saidInWhatNeedNotBe(model: Model, scope?: ElementId): ElementRecord[] {
+  const parts = new Map<ElementId, ElementRecord[]>();
+  let hasParts = false;
+  const partsOfType = (type: ElementRecord): readonly ElementRecord[] => {
+    if (!hasParts) for (const u of model.all()) if (isUser(u) && isUsage(u.eClass) && !isAskedOnly(u)) for (const g of generalizationsOf(model, u.id)) if (isUser(g) && isDefinition(g.eClass)) parts.set(g.id, [...(parts.get(g.id) ?? []), u]);
+    hasParts = true;
+    return parts.get(type.id) ?? [];
+  };
+  const isOpen = (s: ElementRecord): boolean => mayNotBe(model, s) && redefining(model, s.id).every((v) => mayNotBe(model, v));
+  const types = new Map<ElementId, boolean>();
+  const isOpenType = (type: ElementRecord): boolean => {
+    const known = types.get(type.id);
+    if (known !== undefined) return known;
+    // One that has itself in it is there by another alone.
+    types.set(type.id, true);
+    const its = partsOfType(type);
+    const is = its.length > 0 && its.every((u) => isOpenAt([u, ...stepsUp(model, u)]));
+    types.set(type.id, is);
+    return is;
+  };
+  const isOpenAt = (steps: readonly ElementRecord[]): boolean => steps.some((s) => (isDefinition(s.eClass) ? isOpenType(s) : isOpen(s)));
+  return model.ofKind('ConstraintUsage').filter((c) => {
+    if (!isUser(c)) return false;
+    const steps = stepsUp(model, c);
+    const k = scope === undefined ? -1 : steps.findIndex((s) => s.id === scope);
+    return isOpenAt(k < 0 ? steps : steps.slice(0, k));
   });
 }

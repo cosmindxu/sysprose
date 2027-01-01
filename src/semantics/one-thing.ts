@@ -860,13 +860,15 @@ class Names {
     return out;
   }
 
+  /** By a thing, the references that may be it and say something more of it ({@link mayBeOne}). */
+  private readonly maybeOf = new Map<Thing, { link: Link; one: Thing }[]>();
+
   /** Each two that may be one: a reference and what it may be, or what that may be in turn, and two references that may be one and the same. */
   private mayBeOne(): { link: Link; name: string; one: Thing; other: Thing }[] {
     const to = new Map<Thing, { link: Link; other: Thing }[]>();
     const isGiven = ({ link, at }: { link: Link; at: Place }): boolean => this.chosenAt(at, link.by)?.some((way) => way.length === link.right.length && way.every((f, i) => f === link.right[i])) ?? true;
     for (const { link, one, other } of this.maybe.filter(isGiven)) to.set(this.find(one), [...(to.get(this.find(one)) ?? []), { link, other: this.find(other) }]);
-    const nameOf = (t: Thing): string => this.namesTo([...t.places.values()][0]!).map(quote).join('.');
-    const those = new Map<Thing, { link: Link; one: Thing }[]>();
+    const those = this.maybeOf;
     const out: { link: Link; name: string; one: Thing; other: Thing }[] = [];
     for (const [one, first] of to) {
       const reached = new Set([one]);
@@ -875,16 +877,20 @@ class Names {
           if (reached.has(other)) continue;
           reached.add(other);
           const mine = first.find((x) => x.other === other)?.link ?? first[0]!.link;
-          out.push({ link: mine, one, other, name: mine === link ? link.right.map((f) => quote(effectiveNameOf(this.model, f) ?? '')).join('.') : nameOf(other) });
+          out.push({ link: mine, one, other, name: mine === link ? link.right.map((f) => quote(effectiveNameOf(this.model, f) ?? '')).join('.') : this.nameOf(other) });
           // One of which nothing is said beside what it may be is read as neither.
           if (![...one.places.values()].some((p) => this.model.children((p.way.at(-1) ?? p.root).id).some((c) => isUsage(c.eClass)))) continue;
           const beside = those.get(other) ?? [];
-          for (const x of beside) out.push({ link: mine, one, other: x.one, name: nameOf(x.one) });
+          for (const x of beside) out.push({ link: mine, one, other: x.one, name: this.nameOf(x.one) });
           those.set(other, [...beside, { link: mine, one }]);
         }
       }
     }
     return out;
+  }
+
+  private nameOf(t: Thing): string {
+    return this.namesTo([...t.places.values()][0]!).map(quote).join('.');
   }
 
   /** Hold back what is stated of one of two things that may be one, where the other has another value, and so all that they have. */
@@ -906,7 +912,12 @@ class Names {
     }
     for (const [k, t] of one.features) {
       const u = other.features.get(k);
-      if (u !== undefined) this.compareTwo(link, called, t, u, [...on, one]);
+      if (u === undefined) continue;
+      this.compareTwo(link, called, t, u, [...on, one]);
+      // What may be the one is what the other is then: `r1 = if c ? lamp else two` and `r0 = lamp.in1 as Socket` may have one port.
+      for (const [mine, its] of [[t, u], [u, t]] as const) {
+        for (const x of this.maybeOf.get(this.find(its)) ?? []) if (x.link !== link) this.compareTwo(x.link, this.nameOf(mine), x.one, mine, [...on, one]);
+      }
     }
   }
 

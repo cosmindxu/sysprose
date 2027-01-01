@@ -64,9 +64,10 @@ import { isMoreSaid } from './there-is';
 import { holdsAtPlaces } from './feasible-places';
 import { withheldRowsSteps } from './withheld';
 import { heldBack, statedBy } from './connected-ends';
+import { saidInWhatNeedNotBe } from './need-not-be';
 import { AGAIN } from './one-thing';
 import { askedAmong, askedReading } from './asked-of';
-import { asWritten, elementsBack, inItsNames, pathValuesNested, writtenContext } from './path-values';
+import { asWritten, elementsBack, inItsNames, pathValuesNested, readingFrom, writtenContext } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
@@ -6510,7 +6511,20 @@ function normalizeBounds(
 export function solveFeasible(model: Model, opts: FeasibilityOptions = {}): FeasibilityResult {
   if (hasOtherNames(model)) return inItsNames(model, solveFeasible, opts);
   model = pathValuesNested(model);
-  return leftOpen(model, opts, inItsTypes(model, opts, feasibleFrom(model, opts, solveCore(model, opts))));
+  return unlessNotThere(model, opts, leftOpen(model, opts, inItsTypes(model, opts, feasibleFrom(model, opts, solveCore(model, opts)))));
+}
+
+/**
+ * `found`, with no answer where there is no design only by what is said in something that need not be there: a part `h [0..1]` that
+ * contradicts itself rules out a design with an h, and not one without.
+ */
+function unlessNotThere(model: Model, opts: FeasibilityOptions, found: FeasibilityResult): FeasibilityResult {
+  if (found.feasible || !found.decided) return found;
+  const said = saidInWhatNeedNotBe(model, opts.scopeId);
+  if (said.length === 0) return found;
+  const without = readingFrom(model, (m) => { for (const c of said) if (m.has(c.id)) m.remove(c.id); });
+  const again = feasibleFrom(without, opts, solveCore(without, opts));
+  return !again.feasible && again.decided ? found : { ...found, violations: [], decided: false };
 }
 
 /**
