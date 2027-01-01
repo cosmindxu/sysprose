@@ -1,6 +1,68 @@
 # What changed
 
-This is for people who used the version of 29 December 2026 and now use the next one. It lists what you will notice.
+This is for people who use Sysprose and take the next version. It lists what you will notice. First what is new since 31 December 2026, then
+what was new in the version of 31 December.
+
+# Since the version of 31 December 2026
+
+**In short.** Loading and editing are fast again. Five known wrong answers are "undecided" now. No right answer was lost where we counted.
+
+## Speed
+
+Measured on one PC, in turn with the versions before, as the median of five rounds (load average 1 to 2 on 16 processors; the first two rows of 31 December are
+from five rounds earlier the same day):
+
+| | 29 December | 31 December | now |
+|---|---|---|---|
+| a model of about 3,900 elements loads in | 830 ms | 1,375 ms | 699 ms |
+| the longest pause after an edit | 72 ms | 180 ms | 56 ms |
+| `consistency` on a model with 180 places (6 wholes, each with 30 requirements) | 0.1 s | 9.1 s | 6.7 s |
+| `consistency` on the drone swarm | 0.7 s | 5.2 s | 4.4 s |
+
+The notes of 31 December named 22 s "with 180 parts" and 37 s "with another". Both were the same model, the third row, measured on a PC that
+was busy with other work. The version of 29 December is faster there because it asks far less: 2 questions in place of 196.
+
+## Answers that were wrong and are "undecided" now
+
+- Solve said "feasible" where a strict limit on a curved quantity holds by the rounding alone: `x * x > 25.0` and `x * x <= 25.0`.
+- Solve said "not feasible" where only a part that need not be there (`[0..1]`) contradicts itself.
+- `verify` said "proved" by a `bind` between two parts of a package that is written in a `part def` nothing is of.
+- `check` called a limit "satisfied" for a type at its default, where a binding of that type gives the feature a number that is not known. A
+  part that has the number has its own row, as before.
+- Two references that may be one thing, each with another number, kept both numbers, where one is chosen by a condition
+  (`ref part r1 : Lamp = if amp > 0.0 ? lamp else two { … }`) and the other is given with a cast and a body.
+
+## What we counted
+
+7,436 small models drawn at random, each asked with this version and with that of 31 December: 65,318 definite answers, none of them another
+word than before, and no crash. Readers written from the standard alone reported 44 of them, in 13 models, in both versions alike.
+
+| Command | Definite answers | Right answers that are undecided now |
+|---|---|---|
+| `verify` | 5,958 | 0 |
+| `check` | 11,787 | 0 |
+| `consistency` | 955, and 969 with `--with-values` | 0 |
+| `bounds` | 11,731 | 0 |
+| `refine` | 1,013 | 0 |
+| `variability` | 793 | 0 |
+| `reach` | 17,715 | 0 |
+| `check-behaviour` | 1,495 | 0 |
+| `simulate` | 3,668 | 0 |
+| the values of features | 9,234 | 0 |
+| `fault-tree`, `contracts --compose` | 1,168 and 213 | 0 |
+| Solve, of 549 model files taken one by one | 467 | 0 |
+
+## Known wrong answers
+
+They are rare, and the version of 31 December has them too:
+
+- `verify` can say "refuted" of a constraint over several parts (`ws->forAll {in w : W; w.m <= 2.0}`) at a default that other assertions of
+  the same type rule out.
+- `bounds --with-requirements` can give an end where a requirement on another part cannot be met at all.
+
+# The version of 31 December 2026
+
+This part is for people who used the version of 29 December 2026.
 The [user guide](USER-GUIDE.md) says how each thing works.
 
 **In short.** Many answers that were wrong are right now. More questions get the answer "undecided", with a reason. A few models that
@@ -167,7 +229,7 @@ binding of two whole parts, or the narrower type of a reference, says. These mod
 
 The full list is in [TODO.md](../TODO.md).
 
-**Known wrong answers.** They are rare, and the version of 29 December has them too:
+**Known wrong answers** of that version. All five are undecided in the next one. The version of 29 December has them too:
 
 - Solve can say "feasible" where two limits on a square contradict each other, for instance `x * x > 25.0` and `x * x <= 25.0`.
   Where one of the two is a requirement, `consistency` finds the contradiction.

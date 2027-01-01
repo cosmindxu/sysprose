@@ -22,6 +22,7 @@ The two pages are files: open them in a browser from a copy of the repository.
 | `9bcc351a` | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
 | `129105f9` | 2026-12-29 | 0.05 (2 of 40,133, both one lost answer; seeds 20000 to 20199), and 0 of 12,914 over new models (seeds 400001 to 400060) | 4 of 84, where 7 could be | 252 of 252 | 73 | 839 ms; 73 ms (load average 3 to 5 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
 | the fifth, the commit that adds this row | 2026-12-31 | 0.3 (19 of 62,000, in 2 of 7,413 new models; seeds from 10000000). The release before on the same models: 5,220 | 2 of 85, where 7 could be | 252 of 252 | 23 | 1,218 ms; 174 ms (load average 1 on 16 processors; the release before, measured beside it: 835 ms; 78 ms) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-29 |
+| `aee7bbeb` | 2027-01-01 | 0.05 (3 of 65,318, in 2 of 7,436 new models; seeds from 12000000). The release before on the same models: the same 3; right answers lost: 0 | 2 of 85, where 7 could be | 252 of 252 | 20 | 699 ms; 56 ms (load average 1 to 2 on 16 processors; `129105f9`, measured in turn with it: 830 ms; 72 ms) | not measured | 75 / 20 / 17 / 30 of 157, on 2027-01-01 |
 
 Notes on the fifth release (2026-12-31):
 

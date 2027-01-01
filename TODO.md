@@ -2937,6 +2937,12 @@ every reader, which is why comparing the readers never showed them.
       DONE 2027-01-01: undecided. It took a reference chosen by a condition beside it, `ref part r1 : Lamp = if amp > 0.0 ? lamp else two`,
       and not `= lamp` as written above, which was undecided already (`test/integration/known-wrong-answers-of-the-fifth`).
 
+- [ ] **`verify` refutes a constraint over several parts at a default that the type's own assertions rule out** (2027-01-01, the version of
+      31 December too): `part ws : W[2]` with `m default = 5.5`, `t = sum(ws.m)`, `assert constraint { t <= 2.5 }`, each m at least 1. The
+      claim that each m is at most 2 follows, and `verify` says "refuted".
+- [ ] **`bounds --with-requirements` gives an end where a requirement on another part cannot be met** (2027-01-01, the version of 31 December
+      too): w.u is at most 0 by `bind u = E::x`, and so is w2.u, of which a requirement asks `max(w2.u, 1.0) >= 4.0`. There is no design.
+
 Every open item of this section is a wrong answer: the dashboard and `npm run metrics` count them as such
 (`scripts/todo-dashboard/severity.py`). An item may name several.
 
@@ -2956,8 +2962,10 @@ No item here is a known wrong answer.
       could be. This is most of what `consistency` lost.
 - [ ] **More than 2 % of the right answers of `verify`, `check`, `consistency` and Solve were lost** in this release (docs/METRICS.md). To
       come under 2 % again. Solve does not read `new T(...)`, a part given as one with a body, and a redefinition below a variant.
-- [ ] **Loading and editing are slower than on 29 December** (docs/METRICS.md, metric 5): 1,218 ms and 174 ms, where it was 835 ms and 78 ms.
+- [x] **Loading and editing are slower than on 29 December** (docs/METRICS.md, metric 5): 1,218 ms and 174 ms, where it was 835 ms and 78 ms.
+      DONE 2027-01-01: faster than on 29 December (docs/CHANGES.md).
 - [ ] **`consistency` takes longer on models with many parts**: 180 parts 22 s (3 s before), another model 37 s (9 s before).
+      2027-01-01: both figures are one model of 180 places on a busy PC. On a quiet one 9.1 s then and 6.7 s now; 0.1 s on 29 December, which asked less.
 - [ ] **How the questions to z3 are split: a review by several reviewers against each other** (2026-12-31), with speed and the response of
       the app first: what goes into one question in `verify`, `consistency`, `bounds` and `refine`, whether `consistency` can be asked in
       groups that share no variable, what can be kept from one question to the next, and what an edit has to ask again. It starts from
