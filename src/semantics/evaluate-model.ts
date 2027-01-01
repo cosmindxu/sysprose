@@ -2991,8 +2991,8 @@ function bindingText(model: Model, bindingId: ElementId): string {
  */
 function contradictions(model: Model, pass: ScalarPass): ConstraintCheck[] {
   const out: ConstraintCheck[] = [];
-  for (const f of model.all()) {
-    if (f.attrs.isLibrary === true || f.attrs.value === undefined || f.attrs.value === null) continue;
+  for (const f of model.userAll()) {
+    if (f.attrs.value === undefined || f.attrs.value === null) continue;
     const conflict = pass.definitions.contradiction(f);
     const name = pass.definitions.nameOf(f);
     if (!conflict || name === undefined) continue;
@@ -3083,8 +3083,8 @@ function boundAcrossPackages(model: Model, b: ElementRecord): ConstraintCheck | 
  */
 function bindingConflicts(model: Model, pass: ScalarPass): ConstraintCheck[] {
   const out: ConstraintCheck[] = [];
-  for (const b of model.all()) {
-    if (b.attrs.isLibrary === true || b.ownerId == null || !isBindingConnector(b)) continue;
+  for (const b of model.userAll()) {
+    if (b.ownerId == null || !isBindingConnector(b)) continue;
     // One end a feature of an instance ENCLOSING the usage the binding is
     // written in (R's `L` in `part q : Q { bind p.load = L; }`): the binding is
     // read in the element around it that holds both ends — R, at `q.p.load ==

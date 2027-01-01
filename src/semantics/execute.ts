@@ -1632,7 +1632,7 @@ function providersOf(model: Model, node: ElementRecord, into = new Map<ElementId
 function stepsOf(model: Model, action: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): { elements: ElementRecord[]; why?: string; left: ElementRecord[] } {
   const own = model.descendants(action.id);
   const sources = seen.has(action.id) ? [] : stepSources(model, action);
-  if (sources.length === 0) return { elements: own, left: [] };
+  if (sources.length === 0) return { elements: [...own], left: [] };
   const out = new Map<ElementId, ElementRecord>();
   const left = new Set<ElementRecord>();
   let why: string | undefined;

@@ -232,14 +232,14 @@ export const multiplicityConformance: ValidationRule = {
     const mk = (message: string, elementId: ElementId): void => {
       out.push({ id: `multiplicity-conformance#${n++}`, ruleId: 'multiplicity-conformance', severity: 'warning', message, elementId });
     };
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
       const own = statedRange(el);
       if (own && own.lo > own.hi) {
         mk(`${featureLabel(model, el)} declares multiplicity ${show(own)}, whose lower bound is above its upper bound: no number of values satisfies it (§7.6.3).`, el.id);
       }
     }
-    for (const rel of model.all()) {
+    for (const rel of model.userAll()) {
       if (rel.attrs.isLibrary === true) continue;
       // `part y [3] ::> a` is a subsetting too (§7.6.5); an end's is judged as the connection's (`connector-end-multiplicity`).
       const refSub = rel.eClass === 'ReferenceSubsetting' && model.get(rel.source?.[0] ?? '')?.attrs.isEnd !== true;
@@ -301,7 +301,7 @@ export const bindingConformance: ValidationRule = {
     let n = 0;
     const memo: EffectiveRangeMemo = new Map();
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.eClass !== 'BindingConnectorAsUsage' || el.attrs.staleEnd === true) continue;
       const aId = el.source?.[0];
       const bId = el.target?.[0];
@@ -376,7 +376,7 @@ export const subsetTypeConformance: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const rel of model.all()) {
+    for (const rel of model.userAll()) {
       if (rel.eClass !== 'Subsetting' || rel.attrs.isLibrary === true) continue;
       const subId = rel.source?.[0];
       const superId = rel.target?.[0];
@@ -474,7 +474,7 @@ export const disjointSumExceeds: ValidationRule = {
     let n = 0;
     const out: Diagnostic[] = [];
     const disjoint = new Map<ElementId, Set<ElementId>>();
-    for (const rel of model.all()) {
+    for (const rel of model.userAll()) {
       if (rel.eClass !== 'Disjoining' || rel.attrs.isLibrary === true) continue;
       const a = rel.source?.[0];
       const b = rel.target?.[0];
@@ -487,7 +487,7 @@ export const disjointSumExceeds: ValidationRule = {
     }
     if (disjoint.size === 0) return out;
     // `part def D :> S, T;` or `part d : S, T;` with `disjoint S from T;`: the two types share no instance (KerML §7.3.2.5).
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || isRelationship(el.eClass) || el.attrs.implicit === true) continue;
       const general = [...new Set([...generalizationsOf(model, el.id).map((g) => g.id), ...allDeclaredTypes(model, el.id)])].filter((g) => disjoint.has(g) && isKindOf(model.get(g)?.eClass ?? '', 'Definition'));
       const pair = general.flatMap((a) => general.filter((b) => a < b && disjoint.get(a)!.has(b)).map((b) => [a, b] as const))[0];
@@ -498,7 +498,7 @@ export const disjointSumExceeds: ValidationRule = {
     }
     const rangeMemo: EffectiveRangeMemo = new Map();
     const subsetters = new Map<ElementId, ElementId[]>();
-    for (const rel of model.all()) {
+    for (const rel of model.userAll()) {
       if (rel.eClass !== 'Subsetting' || rel.attrs.isLibrary === true) continue;
       const sub = rel.source?.[0];
       const sup = rel.target?.[0];
@@ -769,7 +769,7 @@ export const enumValueNotMember: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
       // `uncl : Level = 0;` in `enum def Level :> Natural` is a literal of it, and says which value it stands for (§7.8.2).
       if (el.ownerId !== null && model.get(el.ownerId)?.eClass === 'EnumerationDefinition') continue;
@@ -1058,7 +1058,7 @@ export const valueMultiplicityMismatch: ValidationRule = {
     const out: Diagnostic[] = [];
     // One memo for the whole run: a redefinition lattice is walked once, not once per valued feature and chain segment.
     const memo: EffectiveRangeMemo = new Map();
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
       const held = heldRange(model, el, memo);
       // `(1.0, 2.0, 3.0) [m]` is one vector quantity: `[` takes the numbers and the unit and gives one value.
@@ -1124,7 +1124,7 @@ export const specializationKindIncompatible: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const rel of model.all()) {
+    for (const rel of model.userAll()) {
       const usageLevel = rel.eClass === 'Subsetting' || rel.eClass === 'Redefinition' || rel.eClass === 'ReferenceSubsetting';
       if ((rel.eClass !== 'Subclassification' && !usageLevel) || rel.attrs.isLibrary === true || rel.attrs.implicit === true) continue;
       const subId = rel.source?.[0];
@@ -1208,7 +1208,7 @@ export const unresolvedValueChain: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || !isKindOf(el.eClass, 'Usage')) continue;
       const v = el.attrs.value;
       if (typeof v !== 'string') continue;
@@ -1304,7 +1304,7 @@ export const crossSubsettingCrossedFeature: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.staleEnd === true) continue;
       if (!['ConnectionDefinition', 'InterfaceDefinition', 'ConnectionUsage', 'InterfaceUsage', 'Connector'].includes(el.eClass)) continue;
       const kids = model.children(el.id).filter((c) => !isRelationship(c.eClass) && c.attrs.implicit !== true);
@@ -1341,7 +1341,7 @@ export const connectorEndMultiplicity: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.staleEnd === true) continue;
       const isDef = ['ConnectionDefinition', 'InterfaceDefinition'].includes(el.eClass);
       if (!isDef && !['ConnectionUsage', 'InterfaceUsage', 'Connector'].includes(el.eClass)) continue;
@@ -1542,7 +1542,7 @@ export const individualConformance: ValidationRule = {
       .filter((r) => r.eClass === 'FeatureTyping')
       .map((r) => r.target?.[0] ? model.get(r.target[0]) : undefined)
       .filter((x): x is ElementRecord => x !== undefined);
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true) continue;
       const individual = el.attrs.isIndividual === true;
       const typed = directTypes(el);
@@ -1601,7 +1601,7 @@ export const timesliceSnapshotPlacement: ValidationRule = {
   severity: 'warning',
   run(model) {
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true) continue;
       const ts = el.attrs.isTimeslice === true;
       const snap = el.attrs.isSnapshot === true;
@@ -1652,7 +1652,7 @@ export const referentialFeatures: ValidationRule = {
   severity: 'warning',
   run(model) {
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true || !COMPOSITE_BY_DEFAULT.has(el.eClass)) continue;
       if (el.attrs.isRef === true || el.attrs.isEnd === true || typeof el.attrs.direction === 'string') continue;
       // An event occurrence is a reference by rule (validateEventOccurrenceUsageIsReference, §8.3.9).
@@ -1701,7 +1701,7 @@ export const definitionUsagePrefix: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || !isKindOf(el.eClass, 'Definition')) continue;
       const words = USAGE_ONLY_FLAGS.filter(([k]) => el.attrs[k] === true).map(([, w]) => `\`${w}\``);
       if (typeof el.attrs.direction === 'string') words.unshift(`the direction \`${el.attrs.direction}\``);
@@ -1780,7 +1780,7 @@ export const specializationTargetKind: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const r of model.all()) {
+    for (const r of model.userAll()) {
       if (r.attrs.isLibrary === true || (r.eClass !== 'Subclassification' && r.eClass !== 'Subsetting')) continue;
       const src = r.source?.[0] ? model.get(r.source[0]) : undefined;
       const tgt = r.target?.[0] ? model.get(r.target[0]) : undefined;
@@ -1822,7 +1822,7 @@ export const inheritedNameConflict: ValidationRule = {
       isUserElement(f) && !isRelationship(f.eClass) && isKindOf(f.eClass, 'Usage') && nameHeld(f) !== undefined && !assigns(f);
     // `assign o := 5;` is held under the name of what it changes, and declares no `o` (§7.17.9).
     const assigns = (f: ElementRecord): boolean => f.eClass === 'AssignmentActionUsage' && f.attrs.statementNamed !== true;
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || isRelationship(el.eClass) || el.attrs.isVariation === true) continue;
       if (!isKindOf(el.eClass, 'Definition') && !isKindOf(el.eClass, 'Usage')) continue;
       // A metadata body (`@PropertyPattern { attribute pattern = "absence"; }`) gives the metadata definition's features
@@ -1927,7 +1927,7 @@ export const assignmentToConstant: ValidationRule = {
         elementId: where.id,
       });
     };
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el)) continue;
       const assigned = el.eClass === 'AssignmentActionUsage' ? statementSubject(el) : undefined;
       if (assigned !== undefined) {
@@ -1987,7 +1987,7 @@ export const constraintValueNotRead: ValidationRule = {
   severity: 'info',
   run(model) {
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || !(el.eClass === 'ConstraintUsage' || el.eClass === 'ConstraintDefinition')) continue;
       // An actor and a stakeholder are read as constraints of that role: theirs is a value.
       if (el.attrs.requirementRole === 'actor' || el.attrs.requirementRole === 'stakeholder') continue;
@@ -2019,7 +2019,7 @@ export const modifierNotRead: ValidationRule = {
     let n = 0;
     const out: Diagnostic[] = [];
     const directedPorts: ElementRecord[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || isRelationship(el.eClass)) continue;
       const isDef = isKindOf(el.eClass, 'Definition');
       for (const [k, w, what] of UNREAD_MODIFIERS) {
@@ -2092,8 +2092,8 @@ export const settingNotRead: ValidationRule = {
       });
     };
     const thenTargets = new Set<string>();
-    for (const el of model.all()) if (el.attrs.thenPrefix === true) for (const t of el.target ?? []) thenTargets.add(t);
-    for (const el of model.all()) {
+    for (const el of model.userAll()) if (el.attrs.thenPrefix === true) for (const t of el.target ?? []) thenTargets.add(t);
+    for (const el of model.userAll()) {
       if (!isUserElement(el)) continue;
       if (typeof el.attrs.actionTarget === 'string') say(el, `the \`to ${el.attrs.actionTarget}\` target`);
       if (el.attrs.initialValue === true && el.attrs.value !== undefined && !el.eClass.endsWith('ActionUsage')) {
@@ -2125,7 +2125,7 @@ export const libraryNameNotImported: ValidationRule = {
     const out: Diagnostic[] = [];
     const byRoot = new Map<ElementId, Map<string, string>>();
     const first = new Map<ElementId, ElementId>();
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el)) continue;
       const names = Array.isArray(el.attrs.unimportedNames) ? el.attrs.unimportedNames.filter((x): x is string => typeof x === 'string') : [];
       if (typeof el.attrs.type === 'string' && isUnimportedLibraryName(model, el.attrs.type, el.ownerId, el.id)) names.push(el.attrs.type.trim());
@@ -2171,7 +2171,7 @@ export const importVisibility: ValidationRule = {
   severity: 'info',
   run(model) {
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || (el.eClass !== 'NamespaceImport' && el.eClass !== 'MembershipImport')) continue;
       if (typeof el.attrs.visibility === 'string' || typeof el.attrs.importedName !== 'string') continue;
       out.push({
@@ -2201,7 +2201,7 @@ export const nonuniqueOverUnique: ValidationRule = {
       f.attrs.isNonunique === true || (Array.isArray(f.attrs.modifiers) && f.attrs.modifiers.includes('nonunique'));
     // A feature that states nothing inherits what it redefines states.
     const isNonunique = (f: ElementRecord): boolean => nonunique(f) || redefinedClosure(model, f).some(nonunique);
-    for (const rel of model.all()) {
+    for (const rel of model.userAll()) {
       if (!isUserElement(rel) || (rel.eClass !== 'Subsetting' && rel.eClass !== 'Redefinition' && rel.eClass !== 'ReferenceSubsetting')) continue;
       const sub = model.get(rel.source?.[0] ?? '');
       const sup = model.get(rel.target?.[0] ?? '');
@@ -2231,7 +2231,7 @@ export const valueTypeNotFound: ValidationRule = {
   run(model) {
     const out: Diagnostic[] = [];
     if (!model.hasLibrary) return out;
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || (el.eClass !== 'AttributeUsage' && el.eClass !== 'AttributeDefinition') || typeof el.attrs.type !== 'string') continue;
       const type = el.attrs.type.trim();
       if (type === '' || model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping')) continue;
@@ -2262,7 +2262,7 @@ export const triggerNotDeclared: ValidationRule = {
   run(model) {
     const out: Diagnostic[] = [];
     if (!model.hasLibrary) return out;
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el)) continue;
       let name: unknown;
       if (el.eClass === 'TransitionUsage') name = typeof el.attrs.payloadName === 'string' || el.attrs.changeTrigger === true ? undefined : el.attrs.trigger;
@@ -2366,7 +2366,7 @@ export const valueNameUnresolved: ValidationRule = {
       }
       return false;
     };
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || !isKindOf(el.eClass, 'Usage') || typeof el.attrs.value !== 'string') continue;
       for (const head of new Set(headNamesOf(el.attrs.value))) {
         const plain = head.replace(/'/g, '');
@@ -2428,7 +2428,7 @@ export const featureNotAccessible: ValidationRule = {
         elementId: el.id,
       });
     };
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || el.attrs.implicit === true) continue;
       if (['ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage', 'Flow', 'SuccessionFlow', 'Succession'].includes(el.eClass)) {
         const said = new Set<ElementId>();
@@ -2468,7 +2468,7 @@ export const sendPayloadIsType: ValidationRule = {
   severity: 'info',
   run(model) {
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el) || el.eClass !== 'SendActionUsage' || el.attrs.actionKind !== 'send' || el.attrs.payloadNew !== undefined) continue;
       const name = statementSubject(el);
       const t = name === undefined ? undefined : resolveFullName(model, name, el.ownerId, { exclude: el.id });

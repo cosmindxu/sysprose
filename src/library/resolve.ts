@@ -214,11 +214,21 @@ export function resolveDeclaredTypeName(
  * or imports has it. KerML gives such a name no meaning there (§8.2.3.5.4); this tool takes the library's element, and
  * the `library-name-not-imported` rule says so.
  */
+const UNIMPORTED = new WeakMap<Model, { rev: number; byKey: Map<string, boolean> }>();
 export function isUnimportedLibraryName(model: Model, name: string, scopeId: ElementId | null, excludeId: ElementId): boolean {
   const query = name.trim();
   if (query === '' || query.includes('::') || query.includes('.')) return false;
-  if (resolveUserType(model, query, scopeId, excludeId) ?? resolveImportedLibraryType(model, query, scopeId, excludeId)) return false;
-  return findLibraryType(model, query) !== undefined;
+  let cache = UNIMPORTED.get(model);
+  if (cache === undefined || cache.rev !== model.rev) UNIMPORTED.set(model, (cache = { rev: model.rev, byKey: new Map() }));
+  const key = `${scopeId ?? ''}\u0000${excludeId}\u0000${query}`;
+  const hit = cache.byKey.get(key);
+  if (hit !== undefined) return hit;
+  // A name the library does not hold at all is no library name, whatever the model's own scopes say.
+  const found =
+    findLibraryType(model, query) !== undefined &&
+    !(resolveUserType(model, query, scopeId, excludeId) ?? resolveImportedLibraryType(model, query, scopeId, excludeId));
+  cache.byKey.set(key, found);
+  return found;
 }
 
 /**
@@ -321,8 +331,8 @@ export function resolveTypeReferences(model: Model): number {
     // Phase 1 — decide, without mutating.
     const pending: PendingBinding[] = [];
     const redundant: ElementId[] = [];
-    for (const el of model.all()) {
-      if (el.attrs.isLibrary === true) continue; // never touch library content
+    for (const el of model.userAll()) {
+      // never touch library content
 
       // (1) A `:>` the parse could not resolve, kept as a name in
       //     attrs.specializes — `attribute def ConfidenceLevel :> ScalarValues::Real;`,

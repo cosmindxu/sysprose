@@ -607,7 +607,7 @@ export class SysmlApiServer {
 
   private listElements(projectId: string, params: Record<string, string>): ElementsPage {
     const api = this.headApi(projectId);
-    const all = filterElementRecords(api.model.all(), params);
+    const all = filterElementRecords([...api.model.all()], params);
     const { window, total, meta } = paginate(all, params);
     return {
       commitId: modelCommitId(api.model),
@@ -631,7 +631,7 @@ export class SysmlApiServer {
     const pool = constraint
       ? (evaluateQuery(model, { constraint }).elements as ElementRecord[])
       : model.all();
-    const { window, total, meta } = paginate(filterElementRecords(pool, params), params);
+    const { window, total, meta } = paginate(filterElementRecords([...pool], params), params);
     return {
       commitId,
       total,

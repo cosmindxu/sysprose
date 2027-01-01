@@ -20,13 +20,13 @@ import { isPackage, isPlainName, isType, Named, namesIn, pathOf, spelled, stepsO
 import { assertedBy, isThing, onTypes, partsOfThing, whereNamed } from './asked-thing';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
-import { contractsOf, contractsSteps, statedClauses, type Contract } from './contracts';
+import { contractsOf, contractsSteps, keepContracts, statedClauses, type Contract } from './contracts';
 import { MAX_INSTANCE_GOALS, sharedDefinitions } from './defining-equation';
 import type { ConstraintCheck, SpecialisationInstance } from './evaluate-model';
 import { exprRef } from './expr';
 import { bodyOf, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import type { Obligation } from './obligations';
-import { readingBeside, readingFrom, satisfiedReading } from './path-values';
+import { readingBeside, readingFrom, satisfiedReading, satisfiedReadingSteps } from './path-values';
 import { isOfKind, pathNames, promisesIn, type Promises, type WrittenPromise } from './promises';
 import { aboutOneNamed, satisfyNaming } from './requirement-readings';
 import { clausesSaidBy } from './requirement-clauses';
@@ -814,10 +814,12 @@ export function requiredIn(model: Model): { requirement: ElementId; by: ElementR
 
 /** {@link askedReading} in steps, for a page that goes on meanwhile: what its relations read is told one requirement after another. */
 export function* askedReadingSteps(model: Model): Steps<Model> {
-  const from = satisfiedReading(model);
+  yield;
+  const from = yield* satisfiedReadingSteps(model);
   if (asked.get(from)?.rev !== from.rev) {
     yield;
-    yield* contractsSteps(from);
+    const rev = from.rev;
+    keepContracts(from, rev, yield* contractsSteps(from));
     yield;
   }
   return askedReading(model);

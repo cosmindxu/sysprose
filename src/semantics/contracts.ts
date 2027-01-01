@@ -872,8 +872,12 @@ const READINGS = new WeakMap<DerivationMemo, ReadingCache>();
  */
 export function cacheReadings(memo: DerivationMemo): void {
   if (READINGS.has(memo)) return;
+  READINGS.set(memo, newReadingCache());
+}
+
+function newReadingCache(): ReadingCache {
   const byId = new Map<ElementId, Map<ElementId | null | undefined, ReadingKey[]>>();
-  READINGS.set(memo, {
+  return {
     find: (el, raw, assignTo, valueOf) => {
       let owners = byId.get(el.id);
       if (owners === undefined) byId.set(el.id, (owners = new Map()));
@@ -911,7 +915,7 @@ export function cacheReadings(memo: DerivationMemo): void {
       keys.push(key);
       return key;
     },
-  });
+  };
 }
 
 /**
@@ -2107,15 +2111,24 @@ function rollUp(clauses: readonly ContractClause[]): Fragment {
  * A case yields a contract only when its `objective` actually carries a clause
  * or a body of its own, because an objective with nothing in it states nothing.
  */
-export function contractsOf(model: Model): Contract[] {
-  return drain(contractsSteps(model));
+const CONTRACTS = new WeakMap<Model, { rev: number; contracts: Contract[] }>();
+/** Keep a worklist of contracts stepped through elsewhere for this revision of `model`. */
+export function keepContracts(model: Model, rev: number, contracts: Contract[]): void {
+  if (model.rev === rev) CONTRACTS.set(model, { rev, contracts });
+}
+export function contractsOf(model: Model): readonly Contract[] {
+  const hit = CONTRACTS.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.contracts;
+  const contracts = drain(contractsSteps(model));
+  CONTRACTS.set(model, { rev: model.rev, contracts });
+  return contracts;
 }
 
 /** The same in steps, for a page that goes on meanwhile. */
 export function* contractsSteps(model: Model): Steps<Contract[]> {
   const memo: DerivationMemo = new Map();
   const out: Contract[] = [];
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (!isUserModelElement(model, el)) continue;
     const isRequirement = REQUIREMENT_SET.has(el.eClass);
     const isCase = CASE_KINDS.has(el.eClass);
@@ -2281,7 +2294,7 @@ export interface RequirementForms {
 /** {@link RequirementForms} over the requirements coverage counts: the user's own, `#prose` and `#prompt` left out. */
 export function requirementForms(model: Model): RequirementForms {
   const forms: RequirementForms = { withClause: 0, textOnly: 0, empty: 0 };
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (!REQUIREMENT_SET.has(el.eClass) || !isUserModelElement(model, el) || isNonNormativeStatement(model, el.id)) continue;
     if (statedClauses(model, el.id).length > 0) forms.withClause++;
     else if (requirementStatement(model, el.id).trim() !== '') forms.textOnly++;

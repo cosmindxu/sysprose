@@ -1231,7 +1231,7 @@ describe('bindModelToDoc — CRDT convergence', () => {
     it('a sweep over random rooms: every peer, and one that joins, holds each owner\'s children alike', () => {
       let seed = 20261021;
       const rnd = (): number => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-      const pick = <T,>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)];
+      const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)];
       const KINDS = ['Package', 'PartUsage', 'PartDefinition', 'StateUsage', 'AttributeUsage'];
       let n = 0;
       const snapshots: ReturnType<Model['toJSON']>[] = [];

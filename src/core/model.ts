@@ -107,8 +107,24 @@ export class Model {
   private _sawLibrary = false;
   /** Whether this is a reading that shares its records with the model it is of ({@link readingWith}). */
   private _isReading = false;
-  /** The elements of a reading by their kind, each with its place among all; `null` until asked for ({@link ofKind}). */
-  private _byKind: Map<string, { el: ElementRecord; place: number }[]> | null = null;
+  /** The elements by their kind, each with its place among all; built once per revision ({@link ofKind}). */
+  private _byKind: Map<string, { els: ElementRecord[]; places: number[] }> | null = null;
+  /** The revision {@link _byKind} was built at. */
+  private _byKindRev = -1;
+  /** Every element in insertion order, kept once per revision ({@link all}). */
+  private _all: ElementRecord[] | null = null;
+  private _allRev = -1;
+  private _userAll: ElementRecord[] | null = null;
+  private _userAllRev = -1;
+  /** Children and descendants by element, kept for one revision each. */
+  private _children: Map<ElementId, ElementRecord[]> | null = null;
+  private _childrenRev = -1;
+  private _descendants: Map<ElementId, ElementRecord[]> | null = null;
+  private _descendantsRev = -1;
+  private _roots: ElementRecord[] | null = null;
+  private _rootsRev = -1;
+  private _ancestors: Map<ElementId, ElementRecord[]> | null = null;
+  private _ancestorsRev = -1;
   /**
    * Whether the model may have left its text order ({@link adoptSerialOrder})
    * since it was last listed in it or reset: an element of the user's added
@@ -220,6 +236,7 @@ export class Model {
 
   private emit(event: ChangeEvent): void {
     this._rev++;
+    if (this.listeners.size === 0) return;
     this.pending.push(event);
     if (this.txnDepth === 0) this.flush();
   }
@@ -265,6 +282,64 @@ export class Model {
     return el;
   }
 
+  /** Insert many elements as {@link create} does, in one batch: one revision and one notification batch. */
+  createBatch(specs: readonly ElementRecord[]): ElementRecord[] {
+    this.assertWritable();
+    const made: ElementRecord[] = [];
+    const notify = this.listeners.size > 0;
+    const events: ChangeEvent[] = [];
+    for (const spec of specs) {
+      const id = spec.id;
+      if (this.elements.has(id)) throw new Error(`Element id already exists: ${id}`);
+      const ownerId = spec.ownerId ?? null;
+      if (ownerId !== null && !this.elements.has(ownerId)) throw new Error(`Owner does not exist: ${ownerId}`);
+      const el: ElementRecord = {
+        id,
+        eClass: spec.eClass,
+        declaredName: spec.declaredName,
+        declaredShortName: spec.declaredShortName,
+        ownerId,
+        attrs: spec.attrs ? { ...spec.attrs } : {},
+      };
+      if (spec.source) el.source = [...spec.source];
+      if (spec.target) el.target = [...spec.target];
+      if (el.attrs.isLibrary === true) this._sawLibrary = true;
+      else if (!listedLater(el)) {
+        this._orderStale = true;
+        this.noteSeat(ownerId);
+      }
+      this.elements.set(id, el);
+      this._place?.set(id, this._nextPlace++);
+      this.noteReferrers(el);
+      this.indexChild(ownerId, id);
+      made.push(el);
+      if (notify) events.push({ type: 'add', id, element: el });
+    }
+    if (made.length === 0) return made;
+    if (this._edgePlace !== null) {
+      for (const el of made) {
+        const place = this._nextEdgePlace++;
+        this._edgePlace.set(el.id, place);
+        for (const end of new Set(el.source)) {
+          const list = this._sourceIndex.get(end);
+          if (list === undefined) this._sourceIndex.set(end, [el]);
+          else list.push(el);
+        }
+        for (const end of new Set(el.target)) {
+          const list = this._targetIndex.get(end);
+          if (list === undefined) this._targetIndex.set(end, [el]);
+          else list.push(el);
+        }
+      }
+    }
+    this._rev++;
+    if (events.length > 0) {
+      for (const event of events) this.pending.push(event);
+      if (this.txnDepth === 0) this.flush();
+    }
+    return made;
+  }
+
   /** Insert a pre-built record (used by deserialisation). */
   private insertRaw(el: ElementRecord): void {
     if (el.attrs.isLibrary === true) this._sawLibrary = true;
@@ -293,24 +368,55 @@ export class Model {
     return this.elements.size;
   }
 
-  all(): ElementRecord[] {
-    return [...this.elements.values()];
+  all(): readonly ElementRecord[] {
+    if (this._allRev !== this._rev || this._all === null) {
+      this._all = [...this.elements.values()];
+      this._allRev = this._rev;
+    }
+    return this._all;
   }
 
-  roots(): ElementRecord[] {
-    const top = (this.childrenIndex.get(null) ?? []).map((id) => this.elements.get(id)!).filter(Boolean);
-    // A reading may have the file as an element (semantics/file-read): what is in it stands at the root as well.
-    return top.some(isFile) ? top.flatMap((el) => (isFile(el) ? [el, ...this.children(el.id)] : [el])) : top;
+  /** Every element the user brought, in insertion order, kept once per revision. */
+  userAll(): readonly ElementRecord[] {
+    if (this._userAllRev !== this._rev || this._userAll === null) {
+      const out: ElementRecord[] = [];
+      for (const el of this.elements.values()) if (el.attrs.isLibrary !== true) out.push(el);
+      this._userAll = out;
+      this._userAllRev = this._rev;
+    }
+    return this._userAll;
+  }
+
+  roots(): readonly ElementRecord[] {
+    if (this._rootsRev !== this._rev || this._roots === null) {
+      const top = (this.childrenIndex.get(null) ?? []).map((id) => this.elements.get(id)!).filter(Boolean);
+      // A reading may have the file as an element (semantics/file-read): what is in it stands at the root as well.
+      this._roots = top.some(isFile) ? top.flatMap((el) => (isFile(el) ? [el, ...this.children(el.id)] : [el])) : top;
+      this._rootsRev = this._rev;
+    }
+    return this._roots;
   }
 
   rootIds(): ElementId[] {
     return [...(this.childrenIndex.get(null) ?? [])];
   }
 
-  children(ownerId: ElementId): ElementRecord[] {
-    return (this.childrenIndex.get(ownerId) ?? [])
-      .map((id) => this.elements.get(id)!)
-      .filter(Boolean);
+  children(ownerId: ElementId): readonly ElementRecord[] {
+    if (this._childrenRev !== this._rev || this._children === null) {
+      this._children = new Map();
+      this._childrenRev = this._rev;
+    }
+    let out = this._children.get(ownerId);
+    if (out === undefined) {
+      const ids = this.childrenIndex.get(ownerId);
+      out = [];
+      if (ids !== undefined) for (const id of ids) {
+        const el = this.elements.get(id);
+        if (el !== undefined) out.push(el);
+      }
+      this._children.set(ownerId, out);
+    }
+    return out;
   }
 
   childIds(ownerId: ElementId | null): ElementId[] {
@@ -324,7 +430,13 @@ export class Model {
   }
 
   /** Depth-first descendants of an element (excluding itself). Cycle-safe. */
-  descendants(id: ElementId): ElementRecord[] {
+  descendants(id: ElementId): readonly ElementRecord[] {
+    if (this._descendantsRev !== this._rev || this._descendants === null) {
+      this._descendants = new Map();
+      this._descendantsRev = this._rev;
+    }
+    const hit = this._descendants.get(id);
+    if (hit !== undefined) return hit;
     const out: ElementRecord[] = [];
     const visited = new Set<ElementId>([id]);
     // Explicit stack with pop()/push() — O(1) per node. (The prior
@@ -341,11 +453,18 @@ export class Model {
       const kids = this.childIds(cid);
       for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
     }
+    this._descendants.set(id, out);
     return out;
   }
 
   /** Ancestor chain from immediate owner up to a root. Cycle-safe. */
   ancestors(id: ElementId): ElementRecord[] {
+    if (this._ancestorsRev !== this._rev || this._ancestors === null) {
+      this._ancestors = new Map();
+      this._ancestorsRev = this._rev;
+    }
+    const hit = this._ancestors.get(id);
+    if (hit !== undefined) return hit.slice();
     const out: ElementRecord[] = [];
     const visited = new Set<ElementId>([id]);
     let cur = this.elements.get(id);
@@ -356,29 +475,41 @@ export class Model {
       out.push(owner);
       cur = owner;
     }
-    return out;
+    this._ancestors.set(id, out);
+    return out.slice();
   }
 
   filter(predicate: (el: ElementRecord) => boolean): ElementRecord[] {
     return this.all().filter(predicate);
   }
 
-  ofKind(...eClasses: string[]): ElementRecord[] {
+  ofKind(...eClasses: string[]): readonly ElementRecord[] {
     const set = new Set(eClasses);
-    if (!this._isReading) return this.filter((el) => set.has(el.eClass));
-    // A reading does not change, and is asked for many kinds: its elements are sorted by kind once.
-    if (this._byKind === null) {
+    // Many callers ask for the elements of a kind, and an edit changes one revision only: the
+    // table is built once per revision, for a reading and a mutable model alike.
+    if (this._byKindRev !== this._rev || this._byKind === null) {
       this._byKind = new Map();
       let place = 0;
       for (const el of this.elements.values()) {
-        const list = this._byKind.get(el.eClass);
-        if (list === undefined) this._byKind.set(el.eClass, [{ el, place }]);
-        else list.push({ el, place });
+        let list = this._byKind.get(el.eClass);
+        if (list === undefined) this._byKind.set(el.eClass, (list = { els: [], places: [] }));
+        list.els.push(el);
+        list.places.push(place);
         place++;
       }
+      this._byKindRev = this._rev;
     }
-    const lists = [...set].flatMap((k) => this._byKind!.get(k) ?? []);
-    if (set.size > 1) lists.sort((a, b) => a.place - b.place);
+    if (set.size === 1) {
+      const [kind] = set;
+      return this._byKind.get(kind!)?.els ?? [];
+    }
+    const lists: { el: ElementRecord; place: number }[] = [];
+    for (const k of set) {
+      const list = this._byKind.get(k);
+      if (list === undefined) continue;
+      for (let i = 0; i < list.els.length; i++) lists.push({ el: list.els[i]!, place: list.places[i]! });
+    }
+    lists.sort((a, b) => a.place - b.place);
     return lists.map(({ el }) => el);
   }
 
@@ -438,8 +569,25 @@ export class Model {
     this._sourceIndex = new Map();
     this._targetIndex = new Map();
     this._edgePlace = new Map();
-    this._nextEdgePlace = 0;
-    for (const el of this.elements.values()) this.indexEdge(el);
+    let place = 0;
+    for (const el of this.elements.values()) {
+      this._edgePlace.set(el.id, place++);
+      if (el.source !== undefined) {
+        for (const end of new Set(el.source)) {
+          const list = this._sourceIndex.get(end);
+          if (list === undefined) this._sourceIndex.set(end, [el]);
+          else list.push(el);
+        }
+      }
+      if (el.target !== undefined) {
+        for (const end of new Set(el.target)) {
+          const list = this._targetIndex.get(end);
+          if (list === undefined) this._targetIndex.set(end, [el]);
+          else list.push(el);
+        }
+      }
+    }
+    this._nextEdgePlace = place;
   }
 
   /** List `el` under its endpoints, at its place in the order of the element map (a new element's is the last). */

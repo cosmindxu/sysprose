@@ -193,12 +193,18 @@ export function isFullLibraryBundleAvailable(): boolean {
  *
  * @returns the ids of every library element now present in the model.
  */
+let libraryById: Map<ElementId, ElementRecord> | null = null;
+let libraryIds: ElementId[] | null = null;
 export function loadFullStandardLibrary(model: Model): ElementId[] {
   ensureLoadedSync();
   if (!Array.isArray(dataCache?.elements) || dataCache!.elements!.length === 0) return [];
 
   const libElements = dataCache!.elements as ElementRecord[];
-  const byId = new Map<ElementId, ElementRecord>(libElements.map((e) => [e.id, e]));
+  if (libraryById === null || libraryById.size !== libElements.length) {
+    libraryById = new Map<ElementId, ElementRecord>(libElements.map((e) => [e.id, e]));
+    libraryIds = libElements.map((e) => e.id);
+  }
+  const byId = libraryById;
 
   // Already loaded? Add only the bundle elements the model is missing (a model
   // an older api-json Import built lacks the library's 268 alias memberships),
@@ -211,36 +217,28 @@ export function loadFullStandardLibrary(model: Model): ElementId[] {
     }
   }
   const done = new Set<ElementId>();
+  const ordered: ElementRecord[] = [];
+  const present = (id: ElementId): boolean => done.has(id) || model.has(id);
 
   const insert = (el: ElementRecord): void => {
-    if (done.has(el.id) || model.has(el.id)) {
+    if (present(el.id)) {
       done.add(el.id);
       return;
     }
     // Ensure the owner exists first (the bundle mostly lists owners before
     // children, but a few forward references need this recursion).
     const ownerId = el.ownerId ?? null;
-    if (ownerId !== null && !model.has(ownerId)) {
+    if (ownerId !== null && !present(ownerId)) {
       const owner = byId.get(ownerId);
       if (owner) insert(owner);
     }
-    model.create(el.eClass, {
-      id: el.id,
-      declaredName: el.declaredName,
-      declaredShortName: el.declaredShortName,
-      // If the owner still isn't present (dangling containment ref) fall back to
-      // a root rather than throwing.
-      ownerId: ownerId !== null && model.has(ownerId) ? ownerId : null,
-      attrs: el.attrs,
-      source: el.source,
-      target: el.target,
-    });
+    // If the owner still isn't present (dangling containment ref) fall back to a root rather than throwing.
+    ordered.push(ownerId !== null && !present(ownerId) ? { ...el, ownerId: null } : el);
     done.add(el.id);
   };
 
-  model.transaction(() => {
-    for (const el of libElements) insert(el);
-  });
+  for (const el of libElements) insert(el);
+  model.createBatch(ordered);
 
-  return libElements.map((e) => e.id);
+  return [...libraryIds!];
 }

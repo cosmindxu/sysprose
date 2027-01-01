@@ -136,7 +136,7 @@ export function buildIndex(model: Model): Index {
     if (l) l.push(v);
     else m.set(k, [v]);
   };
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (el.attrs.isLibrary === true) continue;
     if (ALLOCATION_KINDS.has(el.eClass)) {
       const s = el.source?.[0];
@@ -208,7 +208,7 @@ export const exchangeAllocation: ValidationRule = {
     // Delegation (SysML v2 §7.12.2; Arcadia §20.5): a link that ends on a port of an enclosing component whose only other
     // connection, owned by that component, runs one-to-one to a port of a component inside it reaches THAT inner component.
     const portLinks = new Map<ElementId, ElementId[]>();
-    for (const c of model.all()) {
+    for (const c of model.userAll()) {
       if (c.attrs.isLibrary === true || !LINK_KINDS.has(c.eClass)) continue;
       for (const e of [c.source?.[0], c.target?.[0]]) if (e) portLinks.set(e, [...(portLinks.get(e) ?? []), c.id]);
     }
@@ -278,7 +278,7 @@ export const exchangeAllocation: ValidationRule = {
     };
 
     // A flow allocated to several DIFFERENT connections is judged as a set below (a path, §20.5).
-    for (const al of model.all()) {
+    for (const al of model.userAll()) {
       if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
       const f = al.source?.[0] ? model.get(al.source[0]) : undefined;
       const t = al.target?.[0] ? model.get(al.target[0]) : undefined;
@@ -300,7 +300,7 @@ export const exchangeAllocation: ValidationRule = {
     };
     const multi = (id: ElementId) => new Set(flowTargets.get(id)).size > 1 && !direct(id);
 
-    for (const al of model.all()) {
+    for (const al of model.userAll()) {
       if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
       const from = al.source?.[0] ? model.get(al.source[0]) : undefined;
       const to = al.target?.[0] ? model.get(al.target[0]) : undefined;
@@ -450,7 +450,7 @@ export const exchangeUnallocated: ValidationRule = {
     const out: Diagnostic[] = [];
     const scopes = new Set<ElementId | undefined>();
     const allocated = new Set<ElementId>();
-    for (const al of model.all()) {
+    for (const al of model.userAll()) {
       if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
       const from = al.source?.[0] ? model.get(al.source[0]) : undefined;
       const to = al.target?.[0] ? model.get(al.target[0]) : undefined;
@@ -462,7 +462,7 @@ export const exchangeUnallocated: ValidationRule = {
     if (scopes.size === 0) return out;
     const idx = buildIndex(model);
     let n = 0;
-    for (const f of model.all()) {
+    for (const f of model.userAll()) {
       if (f.attrs.isLibrary === true || !FLOW_KINDS.has(f.eClass) || allocated.has(f.id)) continue;
       if (!scopes.has(scopeOf(model, f))) continue;
       const a = f.source?.[0];
@@ -509,7 +509,7 @@ export const functionPortAllocation: ValidationRule = {
     const usagesOf = (def: ElementRecord): ElementRecord[] | undefined => {
       if (!typed) {
         typed = new Map();
-        for (const e of model.all()) {
+        for (const e of model.userAll()) {
           if (e.attrs.isLibrary === true || !e.eClass.endsWith('Usage')) continue;
           for (const d of declaredDefinitions(model, e.id)) typed.set(d.id, [...(typed.get(d.id) ?? []), e]);
         }
@@ -519,7 +519,7 @@ export const functionPortAllocation: ValidationRule = {
     let n = 0;
     const mk = (message: string, elementId: ElementId, severity: 'warning' | 'info' = 'warning') =>
       out.push({ id: `function-port-allocation#${n++}`, ruleId: 'function-port-allocation', severity, message, elementId });
-    for (const al of model.all()) {
+    for (const al of model.userAll()) {
       if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
       const p = al.source?.[0] ? model.get(al.source[0]) : undefined;
       const q = al.target?.[0] ? model.get(al.target[0]) : undefined;

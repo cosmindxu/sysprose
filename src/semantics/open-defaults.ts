@@ -111,7 +111,7 @@ function byEqualities(model: Model, thingOf: (q: ElementRecord) => ElementRecord
 /** Each binding that names a number by another name of the part that has it: `bind y.k = x.o;` in the type of a part whose y is b. */
 function byOtherNames(model: Model, thingOf: (q: ElementRecord) => ElementRecord[] | undefined): Said[] {
   const within = new Map<ElementId, ElementRecord[]>();
-  for (const b of model.all()) if (isUser(b) && isBindingEdge(b) && b.source?.length === 1 && b.target?.length === 1) for (const a of model.ancestors(b.id)) within.set(a.id, [...(within.get(a.id) ?? []), b]);
+  for (const b of model.userAll()) if (isBindingEdge(b) && b.source?.length === 1 && b.target?.length === 1) for (const a of model.ancestors(b.id)) within.set(a.id, [...(within.get(a.id) ?? []), b]);
   if (within.size === 0) return [];
   const holders = new Set(model.all().filter((q) => isUser(q) && q.ownerId !== null && isWhole(q) && thingOf(q) !== undefined).map((q) => q.ownerId!));
   return [...holders].flatMap((id): Said[] => [model.require(id), ...generalizationsOf(model, id).filter(isUser)].flatMap((kind) => (within.get(kind.id) ?? []).flatMap((b): Said[] => {
@@ -147,8 +147,8 @@ export function defaultsLeftOpen(model: Model, told: Model = model): Model {
   // By a name, what says something of a feature with it: what gives it a number, what does where the statement is there at all, and all that limits it. No question does.
   const [gives, equals, limits] = [new Map<string, Set<ElementId>>(), new Map<string, Set<ElementId>>(), new Map<string, Set<ElementId>>()];
   const says = (how: readonly Map<string, Set<ElementId>>[], name: string | undefined, id: ElementId): void => { if (name !== undefined) for (const by of how) by.set(name, (by.get(name) ?? new Set()).add(id)); };
-  for (const e of model.all()) {
-    if (!isUser(e) || (e.eClass === 'ConstraintUsage' && !isAsserted(e)) || /^(?:FeatureTyping|Redefinition|Comment)$/.test(e.eClass)) continue;
+  for (const e of model.userAll()) {
+    if ((e.eClass === 'ConstraintUsage' && !isAsserted(e)) || /^(?:FeatureTyping|Redefinition|Comment)$/.test(e.eClass)) continue;
     for (const a of ['expression', 'value', 'sourceChain', 'targetChain']) if (typeof e.attrs[a] === 'string') for (const t of tokensOf(e.attrs[a])) if (t.is === 'name') for (const n of partsOf(t.text)) says(isEquality(e) ? [equals, limits] : [limits], unquoteName(n) ?? n, e.id);
     for (const id of [e.source?.[0], e.target?.[0]]) if (id !== undefined && model.has(id)) says([gives, equals, limits], effectiveNameOf(model, model.require(id)), e.id);
   }

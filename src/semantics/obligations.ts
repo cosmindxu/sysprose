@@ -754,7 +754,7 @@ const SATISFY_LINKS = new Set(['Satisfy', 'SatisfyRequirementUsage']);
 export function taggedStatements(model: Model, scopeId?: ElementId): TaggedStatement[] {
   const inScope = scopeFilter(model, scopeId);
   const clausesUnder = new Map<ElementId, ContractRef[]>();
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (!RELATION_KINDS.has(el.eClass) || !isUserModelElement(model, el)) continue;
     const { expression, requirementRole } = el.attrs;
     const written = typeof expression === 'string' && expression.trim() !== '';
@@ -768,7 +768,7 @@ export function taggedStatements(model: Model, scopeId?: ElementId): TaggedState
     }
   }
   const out: TaggedStatement[] = [];
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     // The WRITTEN tag: a `doc` reads as prose with no tag on it, and leaves nothing out.
     const kind = writtenStatementKind(model, el.id);
@@ -853,7 +853,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   // A step is of so many: each alone is far below what a page notices.
   let done = 0;
   const isDue = (): boolean => (done = (done + 1) % 16) === 0;
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (!RELATION_KINDS.has(el.eClass)) continue;
     // A `#prose` / `#prompt` relation binds nothing — the author said so. The
@@ -1000,7 +1000,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
     }
   }
 
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (isDue()) yield;
     const row = featureValueAxiom(model, el, memo);
@@ -1009,7 +1009,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   }
   // A redefinition that states nothing — an implicit connector-end copy
   // included — reads the value it redefines in its own context.
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (el.attrs.isLibrary === true || !inScope(el)) continue;
     if (isDue()) yield;
     const row = redefinedValueAxiom(model, el, memo);
@@ -1019,7 +1019,7 @@ export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, un
   out.push(...clashRows(model, memo, inScope));
   yield;
 
-  for (const el of model.all()) {
+  for (const el of model.userAll()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (!isBindingEdge(el)) continue;
     if (isDue()) yield;
@@ -2344,7 +2344,7 @@ function wholeRequirementRows(
   const symbols = (vars: readonly ContractVariable[]): string => vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
   const seen = new Set<string>();
   const unread = new Set<string>();
-  for (const context of model.all()) {
+  for (const context of model.userAll()) {
     if ((context.eClass !== 'Satisfy' && context.eClass !== 'RequirementUsage') || !isUserModelElement(model, context) || !inScope(context)) continue;
     const subject = definitions.subjectInstance(context.id);
     if (subject === undefined) continue;
@@ -2507,7 +2507,7 @@ function placesOfTheAccount(model: Model, rows: readonly Obligation[], budget: {
   // Told once: the places past the budget stay without a row, and would be found again.
   if (budget.left < 0) return { asked, notAsked };
   const past = new Map<ElementId, { row: Obligation; context: ElementRecord; places: string[] }>();
-  for (const { goal, unasked } of accountOf(model, rows).asked) {
+  for (const { goal, unasked } of accountOf(model, rows, false, true).asked) {
     const context = unasked === undefined ? undefined : model.get(unasked.context);
     if (unasked === undefined || context === undefined) continue;
     // A `satisfy` that is asked at the places it names has its rows there ({@link ./asked-of}, `satisfiesPutInPlaces`).

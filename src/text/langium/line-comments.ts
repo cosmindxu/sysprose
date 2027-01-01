@@ -33,8 +33,9 @@ export interface Placed {
 /** The member lists of a node with the span each fills: its body, its `else` body, or the members written on it. */
 function memberLists(node: AstNode): { members: AstNode[]; from: number; to: number }[] {
   const out: { members: AstNode[]; from: number; to: number }[] = [];
-  for (const [key, value] of Object.entries(node)) {
+  for (const key in node) {
     if (key.startsWith('$')) continue;
+    const value = (node as unknown as Record<string, unknown>)[key];
     if (key === 'members' && Array.isArray(value) && node.$cstNode !== undefined) {
       const open = node.$cstNode.text.indexOf('{');
       const first = (value[0] as AstNode | undefined)?.$cstNode;

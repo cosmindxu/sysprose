@@ -27,8 +27,16 @@ import { asSegment, type ElementId, type ElementRecord, type Model, isDefinition
  *
  * The starting type itself is NOT included.
  */
+const GENERAL_CACHE = new WeakMap<Model, { rev: number; byType: Map<ElementId, ElementRecord[]> }>();
 export function generalizationsOf(model: Model, typeId: ElementId): ElementRecord[] {
-  return generalsBfs(model, typeId);
+  let hit = GENERAL_CACHE.get(model);
+  if (hit === undefined || hit.rev !== model.rev) GENERAL_CACHE.set(model, (hit = { rev: model.rev, byType: new Map() }));
+  let found = hit.byType.get(typeId);
+  if (found === undefined) {
+    found = generalsBfs(model, typeId);
+    hit.byType.set(typeId, found);
+  }
+  return found.slice();
 }
 
 /**
@@ -134,7 +142,12 @@ const redefinedByMemos = new WeakMap<Model, { rev: number; byFeature: Map<Elemen
  * Every feature `f` redefines, through any number of redefinitions, nearest
  * first (a breadth-first walk). Cycle-safe; `f` itself is not included.
  */
-export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[] {
+const REDEFINED_CLOSURE = new WeakMap<Model, { rev: number; byFeature: Map<ElementId, ElementRecord[]> }>();
+export function redefinedClosure(model: Model, f: ElementRecord): readonly ElementRecord[] {
+  let memo = REDEFINED_CLOSURE.get(model);
+  if (memo === undefined || memo.rev !== model.rev) REDEFINED_CLOSURE.set(model, (memo = { rev: model.rev, byFeature: new Map() }));
+  const hit = memo.byFeature.get(f.id);
+  if (hit !== undefined) return hit;
   const out: ElementRecord[] = [];
   const seen = new Set<ElementId>([f.id]);
   const queue = redefinedBy(model, f);
@@ -145,7 +158,8 @@ export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[
     out.push(g);
     queue.push(...redefinedBy(model, g));
   }
-  return out;
+  memo.byFeature.set(f.id, out);
+  return out.slice();
 }
 
 const WRITTEN_OVER = new WeakMap<Model, { rev: number; of: Map<ElementId, ElementRecord[]> }>();
@@ -374,10 +388,19 @@ export function anyHiddenByName(model: Model): boolean {
  * claimed no name: the usage's `load` read the DEFINITION's (`p.load` was 1,
  * not 50), and the verification lane filed no axiom for the 50 at all.
  */
+const EFFECTIVE_NAME = new WeakMap<Model, { rev: number; byId: Map<ElementId, string | null> }>();
 export function effectiveNameOf(model: Model, f: ElementRecord): string | undefined {
   if (f.declaredName !== undefined) return f.declaredName;
-  for (const g of redefinedClosure(model, f)) if (g.declaredName !== undefined) return g.declaredName;
-  return undefined;
+  let cache = EFFECTIVE_NAME.get(model);
+  if (cache === undefined || cache.rev !== model.rev) EFFECTIVE_NAME.set(model, (cache = { rev: model.rev, byId: new Map() }));
+  const hit = cache.byId.get(f.id);
+  if (hit !== undefined) return hit ?? undefined;
+  let found: string | undefined;
+  for (const g of redefinedClosure(model, f)) {
+    if (g.declaredName !== undefined) { found = g.declaredName; break; }
+  }
+  cache.byId.set(f.id, found ?? null);
+  return found;
 }
 
 /**
@@ -391,7 +414,12 @@ export function effectiveNameOf(model: Model, f: ElementRecord): string | undefi
  * `satisfy` that says something in its body is told from the others beside it
  * ({@link satisfyNameOf}).
  */
+const EFFECTIVE_QNAME = new WeakMap<Model, { rev: number; byId: Map<ElementId, string> }>();
 export function effectiveQualifiedName(model: Model, id: ElementId): string {
+  let cache = EFFECTIVE_QNAME.get(model);
+  if (cache === undefined || cache.rev !== model.rev) EFFECTIVE_QNAME.set(model, (cache = { rev: model.rev, byId: new Map() }));
+  const hit = cache.byId.get(id);
+  if (hit !== undefined) return hit;
   const parts: string[] = [];
   const visited = new Set<ElementId>();
   let cur = model.get(id);
@@ -400,7 +428,9 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
     parts.unshift(asSegment(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? satisfyNameOf(model, cur) ?? `«${cur.eClass}»`));
     cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
-  return parts.join('::');
+  const name = parts.join('::');
+  cache.byId.set(id, name);
+  return name;
 }
 
 /**
@@ -452,7 +482,22 @@ export function satisfyNameOf(model: Model, el: ElementRecord): string | undefin
  * A copy that would hide one of its name ({@link hidingCopies}) is no feature of the type, whichever general is listed first:
  * Z's `connect x.n to s` gives Z's x an n of its own, and that hid the n of A2 from `part :>> x : A2` in a Z.
  */
-export function effectiveFeatures(model: Model, typeId: ElementId, said: readonly ElementRecord[] = []): ElementRecord[] {
+const EFFECTIVE = new WeakMap<Model, { rev: number; byType: Map<ElementId, ElementRecord[]> }>();
+export function effectiveFeatures(model: Model, typeId: ElementId, said: readonly ElementRecord[] = []): readonly ElementRecord[] {
+  // The inherited set of a type is asked for many times with no extra features; a model revision is its boundary.
+  if (said.length === 0) {
+    let cache = EFFECTIVE.get(model);
+    if (cache === undefined || cache.rev !== model.rev) EFFECTIVE.set(model, (cache = { rev: model.rev, byType: new Map() }));
+    const hit = cache.byType.get(typeId);
+    if (hit !== undefined) return hit;
+    const built = effectiveFeaturesUncached(model, typeId, said);
+    cache.byType.set(typeId, built);
+    return built.slice();
+  }
+  return effectiveFeaturesUncached(model, typeId, said);
+}
+
+function effectiveFeaturesUncached(model: Model, typeId: ElementId, said: readonly ElementRecord[]): ElementRecord[] {
   const result: ElementRecord[] = [];
   const claimedNames = new Set<string>();
   const seenIds = new Set<ElementId>();

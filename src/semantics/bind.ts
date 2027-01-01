@@ -282,7 +282,26 @@ export function isMeantElsewhere(model: Model, context: ElementId, name: string,
  * `ref` is the source spelling: `::` and `.` both separate segments and a
  * quoted segment stays whole (`'a.b'::c`), per {@link refSegments}.
  */
+const RESOLVED = new WeakMap<Model, { rev: number; byKey: Map<string, ElementRecord | undefined> }>();
 export function resolveFullName(
+  model: Model,
+  ref: string,
+  scopeId: ElementId | null,
+  opts: ResolveFullNameOptions = {},
+): ElementRecord | undefined {
+  if (opts.accept !== undefined || opts.onStart !== undefined || opts.start !== undefined) {
+    return resolveFullNameUncached(model, ref, scopeId, opts);
+  }
+  let hit = RESOLVED.get(model);
+  if (hit === undefined || hit.rev !== model.rev) RESOLVED.set(model, (hit = { rev: model.rev, byKey: new Map() }));
+  const key = `${scopeId ?? ''}\u0000${opts.exclude ?? ''}\u0000${opts.current === true ? 'c' : ''}${opts.allowNonPublicImports === true ? 'a' : ''}\u0000${ref}`;
+  if (hit.byKey.has(key)) return hit.byKey.get(key);
+  const found = resolveFullNameUncached(model, ref, scopeId, opts);
+  hit.byKey.set(key, found);
+  return found;
+}
+
+function resolveFullNameUncached(
   model: Model,
   ref: string,
   scopeId: ElementId | null,
@@ -480,8 +499,9 @@ export function unreadScopes(model: Model): Map<ElementId, UnreadScope> {
     const o = id === null ? undefined : model.get(id);
     return o !== undefined && (isDefinition(o.eClass) || isUsage(o.eClass)) && o.attrs.isLibrary !== true;
   };
-  for (const e of model.all()) {
-    if (!typed(e.ownerId) || e.attrs.isLibrary === true || e.attrs.implicit === true || isRelationship(e.eClass)) continue;
+  for (const e of model.userAll()) {
+    if (e.attrs.implicit === true || isRelationship(e.eClass)) continue;
+    if (!typed(e.ownerId)) continue;
     // `assign got := 1;` is held under the name it sets, and declares no second `got`.
     if (e.eClass === 'AssignmentActionUsage') continue;
     // `assert lim;` beside `constraint lim { … }` refers to it by its name (SysML v2 §7.20.2), and declares no second `lim`.
@@ -500,6 +520,7 @@ export function unreadScopes(model: Model): Map<ElementId, UnreadScope> {
     }
   }
   for (const r of model.ofKind('Redefinition')) {
+    if (r.attrs.isLibrary === true) continue;
     const f = model.get((r.source ?? [])[0] ?? '');
     const t = model.get((r.target ?? [])[0] ?? '');
     // An owner of twins keeps that scope. One a redefinition marked already is marked again, and the feature of this one too:
@@ -530,7 +551,7 @@ function orderDependentOwners(model: Model, out: Map<ElementId, UnreadScope>): v
   const user = (f: ElementRecord): boolean => f.attrs.isLibrary !== true && f.attrs.implicit !== true && f.eClass !== 'AssignmentActionUsage';
   // Only an owner with two general types that own features can be asked twice (most models hold none).
   const holders = new Set<ElementId>();
-  for (const f of model.all()) if (f.ownerId !== null && isUsage(f.eClass) && user(f)) holders.add(f.ownerId);
+  for (const f of model.userAll()) if (user(f) && f.ownerId !== null && isUsage(f.eClass)) holders.add(f.ownerId);
   const lines = new Map<ElementId, ElementRecord[]>();
   const generalsOf = (id: ElementId): ElementRecord[] => {
     let hit = lines.get(id);
@@ -541,7 +562,7 @@ function orderDependentOwners(model: Model, out: Map<ElementId, UnreadScope>): v
   const closures = new Map<ElementId, ElementRecord[]>();
   const closureOf = (f: ElementRecord): ElementRecord[] => {
     let hit = closures.get(f.id);
-    if (hit === undefined) closures.set(f.id, (hit = redefinedClosure(model, f)));
+    if (hit === undefined) closures.set(f.id, (hit = [...redefinedClosure(model, f)]));
     return hit;
   };
   const lines2 = new Map<ElementId, Set<ElementId>>();
@@ -601,8 +622,8 @@ function orderDependentOwners(model: Model, out: Map<ElementId, UnreadScope>): v
     return true;
   };
   const pairs = new Map<ElementId, Map<ElementId, boolean>>();
-  for (const o of model.all()) {
-    if (out.has(o.id) || !user(o) || !(isDefinition(o.eClass) || isUsage(o.eClass))) continue;
+  for (const o of model.userAll()) {
+    if (!user(o) || out.has(o.id) || !(isDefinition(o.eClass) || isUsage(o.eClass))) continue;
     const generals = generalsOf(o.id).filter((g) => g.attrs.isLibrary !== true);
     if (generals.filter((g) => holders.has(g.id)).length < 2) continue;
     // Only an owner with a diamond above it can be asked in two orders: one chain of single generals is read in the one order.

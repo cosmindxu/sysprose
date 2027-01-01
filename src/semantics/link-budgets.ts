@@ -1149,7 +1149,7 @@ function variantRedefinitions(model: Model): { el: ElementRecord; closure: Eleme
     if (el.attrs.isLibrary === true || !isUsage(el.eClass)) continue;
     const closure = redefinedClosure(model, el);
     if (closure.length === 0) continue;
-    list.push({ el, closure, guards: variantGuard(model, el) });
+    list.push({ el, closure: [...closure], guards: variantGuard(model, el) });
   }
   variantRedefinitionMemo.set(model, { rev: model.rev, list });
   return list;

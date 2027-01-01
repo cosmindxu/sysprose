@@ -160,14 +160,15 @@ export function whereNamed(model: Model, written: string, scope: ElementId | nul
   const to = line.slice(0, line.indexOf(top)).reverse().map((el) => effectiveNameOf(model, el));
   if (to.includes(undefined)) return undefined;
   const path = [...(to as string[]), ...rest];
-  const values = definitions.denote(top.id);
+  // Only a step below `top` asks what its scope denotes; a promise placed at the top itself does not walk it.
+  const values = path.length === 0 ? undefined : definitions.denote(top.id);
   for (let i = 0; i <= path.length; i++) {
-    const here = i === 0 ? top : values.get(pathOf(path.slice(0, i)))?.feature;
+    const here = i === 0 ? top : values!.get(pathOf(path.slice(0, i)))?.feature;
     if (here === undefined || here.attrs.initialValue === true) return undefined;
     const equated = here.ownerId === null ? undefined : definitions.equatedPart(here, here.ownerId);
     const given = equated?.path ?? here.attrs.value;
     if (given === undefined) {
-      if (i > 0 && isGivenElsewhere(model, values, pathOf(path.slice(0, i)))) return undefined;
+      if (i > 0 && isGivenElsewhere(model, values!, pathOf(path.slice(0, i)))) return undefined;
       continue;
     }
     return typeof given !== 'string' ? undefined : whereNamed(model, [given, ...path.slice(i).map(spelled)].join('.'), equated?.from ?? here.ownerId, within - 1);

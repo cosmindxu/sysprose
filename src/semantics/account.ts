@@ -64,11 +64,14 @@ const isThing = (e: ElementRecord): boolean => !isRelationship(e.eClass) || /^(?
 const isLink = (e: ElementRecord): boolean => (e.source ?? []).length === 1 && (e.target ?? []).length === 1 && e.eClass !== 'Satisfy' && isThing(e);
 const SAYS = /^(?:Constraint|Calculation)(?:Usage|Definition)$/;
 
+const STATEMENTS = new WeakMap<Model, { rev: number; statements: Statement[] }>();
 /** Every statement of `model`, each filed under its kind: what is in no list is `unknown`. */
-export function statementsOf(model: Model): Statement[] {
+export function statementsOf(model: Model): readonly Statement[] {
+  const hit = STATEMENTS.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.statements;
   const out: Statement[] = [];
-  for (const e of model.all()) {
-    if (!isOfUser(e) || e.attrs.implicit === true || NOTHING_SAID.has(e.eClass)) continue;
+  for (const e of model.userAll()) {
+    if (e.attrs.implicit === true || NOTHING_SAID.has(e.eClass)) continue;
     const add = (kind: StatementKind, form: string): void => void out.push({ kind, form, element: e });
     const owner = e.ownerId === null ? undefined : model.get(e.ownerId);
     if (TYPINGS.has(e.eClass)) {
@@ -99,6 +102,7 @@ export function statementsOf(model: Model): Statement[] {
     if (isUsage(e.eClass) || isDefinition(e.eClass)) { if (!isValue(e)) add('declaration', e.eClass); continue; }
     if (!isRelationship(e.eClass)) add('unknown', e.eClass);
   }
+  STATEMENTS.set(model, { rev: model.rev, statements: out });
   return out;
 }
 
@@ -177,7 +181,7 @@ class Things {
   readonly unfollowed = new Set<string>();
 
   constructor(readonly model: Model) {
-    const users = model.all().filter(isOfUser);
+    const users = model.userAll();
     for (const e of users) {
       if (e.eClass === 'Redefinition') {
         const f = model.get(e.source?.[0] ?? '');
@@ -619,9 +623,9 @@ class Things {
   private factsAnywhere(): ReadonlyMap<string, readonly Fact[]> {
     if (this.everywhere === undefined) {
       const all: Fact[] = [];
-      for (const e of this.model.all()) {
+      for (const e of this.model.userAll()) {
         const owner = e.ownerId === null ? undefined : this.model.get(e.ownerId);
-        if (!isOfUser(e) || !(owner === undefined || owner.eClass.endsWith('Package'))) continue;
+        if (!(owner === undefined || owner.eClass.endsWith('Package'))) continue;
         if (e.eClass.endsWith('Package')) continue;
         if (isBindingEdge(e)) { all.push({ id: e.id, ends: [0, 1].flatMap((side) => this.endOf(e, side, undefined) ?? []), same: true }); continue; }
         if (!isThing(e) || e.eClass === 'Satisfy') continue;
@@ -738,7 +742,23 @@ export interface Bearing {
 const isAsking = (e: ElementRecord): boolean => /^(?:Satisfy|(?:Requirement|Concern|Viewpoint)(?:Usage|Definition))$/.test(e.eClass);
 
 /** What bears on the relation `asked` in `place`, or, where `asked` is a list of things in it, on each of these. */
+const BEARINGS = new WeakMap<Things, Map<string, Bearing>>();
 function bearing(things: Things, asked: ElementRecord | readonly Thing[], place: Thing, set: boolean): Bearing {
+  const relation = 'eClass' in asked ? asked : undefined;
+  const cacheKey = relation === undefined ? undefined : `${relation.id}\u0000${place.key}\u0000${set ? '1' : '0'}`;
+  if (cacheKey !== undefined) {
+    let cache = BEARINGS.get(things);
+    if (cache === undefined) BEARINGS.set(things, (cache = new Map()));
+    const hit = cache.get(cacheKey);
+    if (hit !== undefined) return hit;
+    const built = bearingUncached(things, asked, place, set);
+    cache.set(cacheKey, built);
+    return built;
+  }
+  return bearingUncached(things, asked, place, set);
+}
+
+function bearingUncached(things: Things, asked: ElementRecord | readonly Thing[], place: Thing, set: boolean): Bearing {
   const relation = 'eClass' in asked ? asked : undefined;
   const facts = new Set<ElementId>();
   const via = new Set<ElementId>();
@@ -1102,21 +1122,21 @@ function statedIn(reading: Model): Model {
 }
 
 /** The account of `rows`, the worklist of a reading of a model. `asserted`: what is asserted is asked as well. */
-export function accountOf(reading: Model, rows: readonly Obligation[], asserted = false): Account {
-  return drain(accountSteps(reading, rows, asserted));
+export function accountOf(reading: Model, rows: readonly Obligation[], asserted = false, placesOnly = false): Account {
+  return drain(accountSteps(reading, rows, asserted, placesOnly));
 }
-function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: boolean): Steps<Account> {
+function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: boolean, placesOnly = false): Steps<Account> {
   const model = statedIn(reading);
   const things = thingsOf(model);
-  const statements = statementsOf(model);
+  const statements = placesOnly ? [] : statementsOf(model);
   const written = (id: ElementId): ElementId => writtenAs(model, reading, id);
   const filed = new Set<ElementId>();
-  for (const r of rows) for (const id of [baseOf(r), r.instance?.featureId, r.instance?.contextId, ...(r.instance?.through ?? [])]) if (id !== undefined) filed.add(written(id));
+  if (!placesOnly) for (const r of rows) for (const id of [baseOf(r), r.instance?.featureId, r.instance?.contextId, ...(r.instance?.through ?? [])]) if (id !== undefined) filed.add(written(id));
   const name = (id: ElementId): string => model.qualifiedName(id) || id;
 
-  const reached = new Reached(rows);
+  const reached = new Reached(placesOnly ? [] : rows);
   const premises = new Map<ElementId, Obligation[]>();
-  for (const r of rows) if (r.role === 'premise' && r.requirement !== null) push(premises, r.requirement.id, r);
+  if (!placesOnly) for (const r of rows) if (r.role === 'premise' && r.requirement !== null) push(premises, r.requirement.id, r);
   const byGoal = new Map<ElementId, Obligation[]>();
   const isAsked = (r: Obligation): boolean => (r.role === 'obligation' && r.source !== 'none') || (asserted && r.role === 'axiom' && r.source === 'assert');
   for (const r of rows) if (isAsked(r) && r.expression !== '') push(byGoal, written(baseOf(r)), r);
@@ -1132,6 +1152,8 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
     if (el === undefined) continue;
     // What stands at the root of a file is of the file, as of a package.
     const isOfPackage = owner === undefined || owner.eClass.endsWith('Package');
+    // A relation written in a package has none of the places rule A2 finds: its one place is the package itself.
+    if (placesOnly && isOfPackage) continue;
     const home = isOfPackage ? things.thingOf(el) : things.thingOf(owner);
     if (home === undefined) continue;
     const say = (rule: Flag['rule'], place: string, statement: ElementId, how: Flag['how'], why: string, row?: Obligation, asks?: Flag['asks']): void => {
@@ -1180,6 +1202,7 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
       }
     }
 
+    if (placesOnly) continue;
     // A1 and A3: what the rows read, against what bears on them.
     for (const a of has.values()) for (const r of a.rows) {
       if (!isRead(r)) continue;
@@ -1279,7 +1302,7 @@ function thingAt(things: Things, path: string): Thing | undefined {
   let at: Thing | undefined;
   for (const seg of refSegments(path)) {
     if (at !== undefined) { const line = things.lineNamed(at.is, seg); at = line === undefined ? undefined : things.step(at, line); if (at === undefined) return undefined; continue; }
-    const kids: ElementRecord[] = scope === undefined ? model.roots() : model.children(scope.id);
+    const kids: readonly ElementRecord[] = scope === undefined ? model.roots() : model.children(scope.id);
     const next: ElementRecord | undefined = kids.find((c) => c.declaredName === seg && isOfUser(c));
     if (next === undefined) return undefined;
     if (next.eClass.endsWith('Package')) scope = next;

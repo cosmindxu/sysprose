@@ -190,7 +190,7 @@ export class ModelApi {
     const includeLibrary = typeof first === 'object' ? first.includeLibrary : false;
     const eClasses = typeof first === 'object' ? rest : [first, ...rest];
     const found = this.model.ofKind(...eClasses);
-    return includeLibrary ? found : found.filter((el) => el.attrs.isLibrary !== true);
+    return includeLibrary ? [...found] : found.filter((el) => el.attrs.isLibrary !== true);
   }
 
   /** How many bundled standard-library elements are loaded alongside the model. */
@@ -204,7 +204,7 @@ export class ModelApi {
   }
 
   children(id: ElementId): ElementRecord[] {
-    return this.model.children(id);
+    return [...this.model.children(id)];
   }
 
   owner(id: ElementId): ElementRecord | undefined {
@@ -218,7 +218,7 @@ export class ModelApi {
 
   /** Depth-first descendants (excluding the element itself). */
   descendants(id: ElementId): ElementRecord[] {
-    return this.model.descendants(id);
+    return [...this.model.descendants(id)];
   }
 
   /**
@@ -230,7 +230,7 @@ export class ModelApi {
    */
   roots(opts: { includeLibrary?: boolean } = {}): ElementRecord[] {
     const all = this.model.roots();
-    return opts.includeLibrary === true ? all : all.filter((r) => r.attrs.isLibrary !== true);
+    return opts.includeLibrary === true ? [...all] : all.filter((r) => r.attrs.isLibrary !== true);
   }
 
   /**

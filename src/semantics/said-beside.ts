@@ -123,8 +123,8 @@ function saysWith(model: Model): Map<string, Set<ElementId>> {
   if (known !== undefined && known.rev === model.rev) return known.by;
   const by = new Map<string, Set<ElementId>>();
   const add = (name: string | undefined, id: ElementId): void => { if (name !== undefined) by.set(name, (by.get(name) ?? new Set()).add(id)); };
-  for (const e of model.all()) {
-    if (!isUser(e) || (e.eClass === 'ConstraintUsage' && e.attrs.requirementRole === undefined)) continue;
+  for (const e of model.userAll()) {
+    if ((e.eClass === 'ConstraintUsage' && e.attrs.requirementRole === undefined)) continue;
     if (e.attrs.value !== undefined) add(effectiveNameOf(model, e), e.id);
     for (const a of ['expression', 'value', 'sourceChain', 'targetChain']) if (typeof e.attrs[a] === 'string') for (const x of tokensOf(e.attrs[a])) if (x.is === 'name') for (const n of partsOf(x.text)) add(unquoteName(n) ?? n, e.id);
     if (e.eClass !== 'FeatureTyping') for (const id of [e.source?.[0], e.target?.[0]]) if (id !== undefined && model.has(id)) add(effectiveNameOf(model, model.require(id)), e.id);
@@ -175,8 +175,8 @@ function isElsewhere(model: Model, q: ElementRecord, isName: ReadonlySet<Element
 /** What is connected at each end, by the end and by each it redefines. */
 function connectedAt(model: Model): Map<ElementId, ElementRecord[]> {
   const out = new Map<ElementId, ElementRecord[]>();
-  for (const u of model.all()) {
-    if (!isUser(u) || isDefinition(u.eClass) || isBindingEdge(u) || (u.source ?? []).length !== 1 || (u.target ?? []).length !== 1 || !/^(?:Connect|Interface|Allocat)/.test(u.eClass)) continue;
+  for (const u of model.userAll()) {
+    if (isDefinition(u.eClass) || isBindingEdge(u) || (u.source ?? []).length !== 1 || (u.target ?? []).length !== 1 || !/^(?:Connect|Interface|Allocat)/.test(u.eClass)) continue;
     const types = isUsage(u.eClass) || typeof u.attrs.definedBy !== 'string' ? [] : [resolveFullName(model, u.attrs.definedBy, u.ownerId)].flatMap((t) => (t === undefined ? [] : [t, ...generalizationsOf(model, t.id)]));
     const all = isUsage(u.eClass) ? featuresOf(model, u.id) : [u, ...types].flatMap((t) => model.children(t.id));
     const ends = all.filter((f) => isUsage(f.eClass) && [f, ...redefinedClosure(model, f)].some((g) => g.attrs.isEnd === true));
@@ -292,7 +292,7 @@ export function ownAt(m: Model, from: ElementId, path: readonly string[]): Eleme
 /** `model` with a note of what is said by each other name of a thing; `model` itself where there is nothing. */
 export function saidBeside(model: Model): Model {
   const notes: { id: ElementId; ownerId: ElementId | null; attrs: Record<string, string | boolean | string[]> }[] = [];
-  const names = model.all().filter((q) => isUser(q) && isWhole(q) && q.ownerId !== null && (q.attrs.isEnd === true || typeof statedBy(model, q)?.attrs.value === 'string'));
+  const names = model.userAll().filter((q) => isWhole(q) && q.ownerId !== null && (q.attrs.isEnd === true || typeof statedBy(model, q)?.attrs.value === 'string'));
   const isName = new Set(names.map((q) => q.id));
   const links = names.some((q) => q.attrs.isEnd === true) ? connectedAt(model) : new Map<ElementId, ElementRecord[]>();
   for (const q of names) {
@@ -323,15 +323,15 @@ export function saidBeside(model: Model): Model {
     } });
   }
   // What a name of its own says anew in a part of the type: `ref part :>> y = a;`.
-  const givenAnew = new Set(model.all().filter((q) => isUser(q) && isWhole(q) && (isGivenByName(model, q) || isValued(q))).flatMap((q) => redefinedClosure(model, q).map((g) => g.id)));
+  const givenAnew = new Set(model.userAll().filter((q) => isWhole(q) && (isGivenByName(model, q) || isValued(q))).flatMap((q) => redefinedClosure(model, q).map((g) => g.id)));
   /** A note of each two numbers that are one if `x` and `y` are. */
   const pair = (id: ElementId, by: ElementRecord, x: Stands, y: Stands, why: string): void => {
     for (const [k, [one, other]] of pairsOf(model, x, y).entries()) notes.push({ id: `${id}::${k}${AGAIN}${by.id}`, ownerId: by.ownerId, attrs: { onlyNamed: true, saidBy: by.id, one: [...one], other: [...other], why } });
   };
   /** A binding for each equality of two parts, for what a value in the one may be by the other. */
   const equal: { id: ElementId; ownerId: ElementId; source: ElementId[]; target: ElementId[]; attrs: Record<string, string | boolean> }[] = [];
-  for (const b of model.all()) {
-    if (!isUser(b) || b.ownerId === null) continue;
+  for (const b of model.userAll()) {
+    if (b.ownerId === null) continue;
     if (isBindingEdge(b)) {
       const [x, y] = [model.get(b.source?.[0] ?? ''), model.get(b.target?.[0] ?? '')];
       if (x === undefined || y === undefined || !isWhole(x) || !isWhole(y) || !isOne(model, x) || !isOne(model, y) || isReadAsOther(model, b.id)) continue;

@@ -64,7 +64,7 @@ export const nameLooksAlike: ValidationRule = {
     };
     /** For each look, the names that have it, each with the first element of that name. */
     const looks = new Map<string, Map<string, ElementRecord>>();
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (!isUserElement(el)) continue;
       for (const name of new Set([el.declaredName, el.declaredShortName])) {
         if (typeof name !== 'string' || name === '') continue;

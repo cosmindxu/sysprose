@@ -30,7 +30,7 @@
  * variant leaves as it is keeps its value, a variant its own, and what a configuration selects ({@link familyReading}) too.
  */
 import { unescaped } from '@core/strings';
-import type { AttrValue, ElementId, ElementRecord } from '@core/index';
+import type { AttrValue, ElementId, ElementRecord, Steps } from '@core/index';
 import { isDefinition, isTypingSpecialization, isUsage, Model } from '@core/index';
 import { callsNotedAs, callsPutIn, noted, putInTexts, unreadText, type Need } from './calculation-calls';
 import { bodiesPutIn } from './constraint-bodies';
@@ -168,6 +168,14 @@ export function satisfiedReading(model: Model): Model {
   satisfieds.set(from, { rev: from.rev, reading });
   if (reading !== from) satisfieds.set(reading, { rev: reading.rev, reading });
   return reading;
+}
+
+/** {@link satisfiedReading} in steps: the path values and the satisfy-by-name reading are two steps of their own. */
+export function* satisfiedReadingSteps(model: Model): Steps<Model> {
+  yield;
+  pathValuesNested(model);
+  yield;
+  return satisfiedReading(model);
 }
 const satisfieds = new WeakMap<Model, { rev: number; reading: Model }>();
 

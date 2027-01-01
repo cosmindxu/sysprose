@@ -100,7 +100,7 @@ function referred(model: Model, e: ElementRecord, seen = new Set<ElementId>()): 
 function featuresOf(model: Model, e: ElementRecord): ElementRecord[] {
   const own = effectiveFeatures(model, e.id);
   const of = referred(model, e);
-  return of.length === 0 ? own : [...new Map([...own, ...of.flatMap((t) => effectiveFeatures(model, t.id))].map((f) => [f.id, f])).values()];
+  return of.length === 0 ? [...own] : [...new Map([...own, ...of.flatMap((t) => effectiveFeatures(model, t.id))].map((f) => [f.id, f])).values()];
 }
 
 /** What a flow is written to redefine (`flow :>> h`), by the last name of each. */

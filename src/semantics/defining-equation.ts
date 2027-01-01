@@ -622,7 +622,7 @@ export class DefiningEquations {
     if (!hit) {
       // A `satisfy R by x` is a context with R's features ({@link satisfaction}), and with what it says of them in its own body.
       const satisfied = this.satisfaction(contextId);
-      hit = satisfied ? effectiveFeatures(this.model, satisfied.requirement.id, featuresSaid(this.model, contextId)) : effectiveFeatures(this.model, contextId);
+      hit = satisfied ? [...effectiveFeatures(this.model, satisfied.requirement.id, featuresSaid(this.model, contextId))] : [...effectiveFeatures(this.model, contextId)];
       this.effective.set(contextId, hit);
     }
     return hit;
@@ -8838,7 +8838,7 @@ function subsettingRereadsUncached(model: Model): SubsettingRereads {
   // instance reads the feature it subsets otherwise (w's `:>> load = 50.0`), or one usage of a component across a
   // usage with two supers that says something of its own: every w's p2 is one of w's p1s, so the model may state two
   // values for one feature, on symbols the axioms never join.
-  for (const r of model.ofKind('Subsetting', 'ReferenceSubsetting').sort((a, b) => (defs.qualifiedNameOf(a.source?.[0] ?? '') < defs.qualifiedNameOf(b.source?.[0] ?? '') ? -1 : 1))) {
+  for (const r of [...model.ofKind('Subsetting', 'ReferenceSubsetting')].sort((a, b) => (defs.qualifiedNameOf(a.source?.[0] ?? '') < defs.qualifiedNameOf(b.source?.[0] ?? '') ? -1 : 1))) {
     const f = r.attrs.isLibrary !== true && r.source?.[0] !== undefined ? model.get(r.source[0]) : undefined;
     const g = r.target?.[0] !== undefined ? model.get(r.target[0]) : undefined;
     if (!f || !g || (!subsetting.taint.has(f.id) && !subsetting.taint.has(g.id))) continue;
@@ -9767,8 +9767,8 @@ function buildExactReadings(model: Model): ExactReadings {
   // reads (`equationsByName`), so a name whose feature writes a `default` is none of them.
   const byOwner = new Map<ElementId, Map<string, DefiningEquation[]>>();
   let count = 0;
-  for (const c of model.all()) {
-    if (c.attrs.isLibrary === true || c.ownerId == null || byOwner.has(c.ownerId) || !isAsserted(c)) continue;
+  for (const c of model.userAll()) {
+    if (c.ownerId == null || byOwner.has(c.ownerId) || !isAsserted(c)) continue;
     const index = equationsByName(model, c.ownerId);
     byOwner.set(c.ownerId, index);
     for (const list of index.values()) count += list.length;
@@ -10152,8 +10152,8 @@ function contradictedDefinitionsUncached(model: Model): ContradictedDefinitions 
   // The sets found, by the equations each holds: met again in an element that specialises the one it was met in,
   // a set is that element's; met in two unrelated elements, it is each one's.
   const found = new Map<string, Array<{ set: ContradictedDefinition; general: ReadonlySet<ElementId> }>>();
-  for (const x of model.all()) {
-    if (x.attrs.isLibrary === true || !anchors.has(x.id)) continue;
+  for (const x of model.userAll()) {
+    if (!anchors.has(x.id)) continue;
     if (!holds(x) && !joins.has(x.id) && !isUsage(x.eClass) && !isDefinition(x.eClass)) continue;
     const general = generalizationsOf(model, x.id);
     const owners = [x, ...general].filter(holds);
@@ -18227,7 +18227,7 @@ export function bindingsBeside(model: Model, f: ElementRecord, from = f): Bindin
 function overriddenBy(model: Model, f: ElementRecord): ElementRecord[] {
   const masked = maskedByName(model, f);
   const closure = redefinedClosure(model, f);
-  return masked.length === 0 ? closure : [...closure, ...masked.filter((g) => !closure.includes(g))];
+  return masked.length === 0 ? [...closure] : [...closure, ...masked.filter((g) => !closure.includes(g))];
 }
 
 /**

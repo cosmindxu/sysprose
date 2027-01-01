@@ -169,7 +169,7 @@ export function clausesSaidBy(model: Model, req: ElementRecord): Said[] {
 
 /** What is written in `req`: its own clauses, and all that the requirements written in it say. With what its generals write, all of it. */
 export function clausesWrittenIn(model: Model, req: ElementRecord): Said[] {
-  return saidBy(model, req, new Set([req.id]), model.children(req.id)).map(settled);
+  return saidBy(model, req, new Set([req.id]), [...model.children(req.id)]).map(settled);
 }
 
 /** Where no requirement around names the subject, a clause is read in the one that says it, if nothing around adds to it. */

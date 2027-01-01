@@ -274,7 +274,7 @@ const duplicateName: ValidationRule = {
     const out: Diagnostic[] = [];
     // group: ownerId → (name → element ids)
     const groups = new Map<string, Map<string, ElementRecord[]>>();
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue; // trusted, well-formed library content
       // `assign w := 1;` carries the name of the feature it assigns (its referent, §7.17.5), not a declaration of its own.
       // `accept Go;` and `send Sig;` likewise carry their payload's type (§7.17.8).
@@ -321,7 +321,7 @@ const blankName: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (el.declaredName !== undefined && el.declaredName.trim() === '') {
         out.push(mk(`Element «${el.eClass}» has a blank name.`, el.id));
@@ -339,7 +339,7 @@ const danglingEndpoint: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       const source = el.source ?? [];
       const target = el.target ?? [];
@@ -490,7 +490,7 @@ const unresolvedTypeRef: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       // `attrs.typeRef` (an unresolved `:` FeatureTyping) plus the node-level
       // keys the parser fills when an inline `:>`/`:>>`/`::>` target cannot be
@@ -600,7 +600,7 @@ const splitDeclaration: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (isRelationship(el.eClass)) continue;
       if (el.attrs.implicit === true) continue;
@@ -676,7 +676,7 @@ const malformedMultiplicity: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       const m = asString(el.attrs.multiplicity);
       if (m === undefined) continue;
@@ -708,7 +708,7 @@ const connectorEndpoints: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (!CONNECTOR_KINDS.has(el.eClass) && el.eClass !== 'MessageUsage') continue;
       // A `variation connection` is the point, not a link: its variants carry the ends, and a configuration
@@ -775,7 +775,7 @@ const oneSubject: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const own = new Map<ElementId, ElementRecord[]>();
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.requirementRole === 'subject' && el.ownerId !== null && !isLibraryElement(el)) own.set(el.ownerId, [...(own.get(el.ownerId) ?? []), el]);
     }
     return [...own].flatMap(([id, subjects]) =>
@@ -960,7 +960,7 @@ const redefinitionTarget: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (!REDEF_SUBSET_KINDS.has(el.eClass)) continue;
       const targets = el.target ?? [];
@@ -986,7 +986,7 @@ const containmentCycle: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       const visited = new Set<string>([el.id]);
       let cur: ElementRecord | undefined = el;
@@ -1051,7 +1051,7 @@ const specializationCycle: ValidationRule = {
     let components = 0;
     const open: ElementId[] = [];
     const onOpen = new Set<ElementId>();
-    for (const root of model.all()) {
+    for (const root of model.userAll()) {
       if (isLibraryElement(root) || index.has(root.id)) continue;
       const work: Array<{ id: ElementId; idx: number }> = [{ id: root.id, idx: 0 }];
       index.set(root.id, index.size);
@@ -1089,7 +1089,7 @@ const specializationCycle: ValidationRule = {
         }
       }
     }
-    for (const start of model.all()) {
+    for (const start of model.userAll()) {
       if (isLibraryElement(start)) continue;
       const mine = component.get(start.id);
       const next = edges(start.id);
@@ -1136,16 +1136,16 @@ const transitionInParallelState: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const p of model.all()) {
-      if (isLibraryElement(p)) continue;
+    const transitions = model.ofKind('TransitionUsage', 'TransitionFeature');
+    for (const p of model.userAll()) {
+      if (p.attrs.isLibrary === true || (p.eClass !== 'StateUsage' && p.eClass !== 'StateDefinition')) continue;
       if (!runsParallel(model, p.id)) continue;
       // Every transition in the model, not only the ones written INSIDE the
       // parallel state: `transition M::a accept x then M::b;` at the enclosing
       // machine's level joins two concurrent substates just the same (§7.18.2
       // does not qualify where the step is written), and `regionChildOf`
       // filters out every transition that does not cross this state's regions.
-      for (const tr of model.all()) {
-        if (tr.eClass !== 'TransitionUsage' && tr.eClass !== 'TransitionFeature') continue;
+      for (const tr of transitions) {
         const fromId = tr.source?.[0];
         const toId = tr.target?.[0];
         if (fromId === undefined || toId === undefined) continue;
@@ -1202,7 +1202,7 @@ const orphanRelationship: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (el.ownerId === null && OF_ITS_SPECIFIC.has(el.eClass)) {
         out.push(mk(`Orphan «${el.eClass}» relationship is not owned.`, el.id));
@@ -1304,7 +1304,7 @@ const usageTypingKind: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       const rule = USAGE_TYPING_ALLOWED[el.eClass];
       if (!rule || isLibraryElement(el) || el.attrs.implicit === true) continue;
       // `actor a : Person;`, `stakeholder s : Engineer;` are part usages (§7.21.3, §7.25): held as clauses here, typed as parts.
@@ -1475,7 +1475,7 @@ const uniqueValueRepeated: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el) || el.attrs.implicit === true || !isKindOf(el.eClass, 'Usage')) continue;
       const v = el.attrs.value;
       if (typeof v !== 'string') continue;
@@ -1540,7 +1540,7 @@ const connectorEndNotFeature: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (!CONNECTOR_KINDS.has(el.eClass)) continue;
       const ends = [...(el.source ?? []), ...(el.target ?? [])];
@@ -2083,7 +2083,7 @@ const unknownUnit: ValidationRule = {
     const model = ownUnitsPutIn(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       const reported = new Set<string>();
       const facets = dimensionalFacets(model, el.id);
@@ -2156,7 +2156,7 @@ const derivedDimensionMismatch: ValidationRule = {
     // One derivation cache for the whole sweep: a chain of shared derivations
     // is re-evaluated per reference path otherwise, exponentially.
     const memo: DerivationMemo = new Map();
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (typeof el.attrs.value !== 'string') continue;
       const d = dimensionClaimDetail(model, el.id, memo);
@@ -2187,7 +2187,7 @@ const dimensionalConsistency: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       const facets = dimensionalFacets(model, el.id);
       // `attribute :>> mass = 5 [m]` declares no kind of its own: a redefinition has the redefined feature's typing
@@ -2236,7 +2236,7 @@ const unresolvedImport: ValidationRule = {
   run(model) {
     const diag = diagBuilder('unresolved-import', 'warning');
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       if (el.eClass !== 'NamespaceImport' && el.eClass !== 'MembershipImport') continue;
       const raw = el.attrs.importedName;
@@ -2283,7 +2283,7 @@ const unwritableNoteBody: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (isLibraryElement(el)) continue;
       // Exactly the attributes the serializer writes between note delimiters:
       // a `body` on the three annotation metaclasses, and a REQUIREMENT's
@@ -2512,7 +2512,7 @@ function variationBuilder(
     run(model) {
       const mk = diagBuilder(this.id, this.severity);
       const out: Diagnostic[] = [];
-      for (const el of model.all()) {
+      for (const el of model.userAll()) {
         if (isLibraryElement(el)) continue;
         check(model, el, mk, out);
       }

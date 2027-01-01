@@ -301,19 +301,25 @@ export function metaclassChain(metaclass: string): string[] {
  * True iff `metaclass` is the same as, or a reflexive-transitive subtype of,
  * `superMetaclass` in the OMG metaclass generalization lattice. Cycle-safe.
  */
+const IS_KIND = new Map<string, boolean>();
 export function isKindOf(metaclass: string, superMetaclass: string): boolean {
   if (metaclass === superMetaclass) return true;
+  const key = `${metaclass}\u0000${superMetaclass}`;
+  const hit = IS_KIND.get(key);
+  if (hit !== undefined) return hit;
   const seen = new Set<string>([metaclass]);
   const stack = [...(DIRECT_SUPERTYPES[metaclass] ?? [])];
+  let found = false;
   while (stack.length) {
     const cur = stack.pop()!;
-    if (cur === superMetaclass) return true;
+    if (cur === superMetaclass) { found = true; break; }
     if (seen.has(cur)) continue;
     seen.add(cur);
     const supers = DIRECT_SUPERTYPES[cur];
     if (supers) for (const s of supers) if (!seen.has(s)) stack.push(s);
   }
-  return false;
+  IS_KIND.set(key, found);
+  return found;
 }
 
 /** True when `metaclass` is (a kind of) a KerML `Feature` — carries features. */

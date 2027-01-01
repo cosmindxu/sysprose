@@ -391,7 +391,7 @@ export function evaluateQuery(model: Model, query: Query = {}): QueryResult {
     if (scope === undefined) throw new QueryRefused(`the scope ${JSON.stringify(query.scopeOwnerId)} is no element of this model`);
     pool = [scope, ...model.descendants(query.scopeOwnerId)];
   } else {
-    pool = model.all();
+    pool = [...model.all()];
   }
 
   work = 0;

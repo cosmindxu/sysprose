@@ -193,7 +193,7 @@ export function findLibraryType(model: Model, name: string): ElementRecord | und
 function resolveLibraryPath(model: Model, query: string): ElementRecord | undefined {
   const segs = qualifiedSegments(query);
   if (segs.length === 0) return undefined;
-  let candidates = model.roots().filter((r) => r.attrs.isLibrary === true);
+  let candidates: readonly ElementRecord[] = model.roots().filter((r) => r.attrs.isLibrary === true);
   let found: ElementRecord | undefined;
   for (const seg of segs) {
     found = candidates.find((el) => named(el, seg));

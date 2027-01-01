@@ -173,7 +173,7 @@ export const connectionCompatibility: ValidationRule = {
       elementId,
     });
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true) continue;
       if (!CONNECTOR_KINDS.has(el.eClass)) continue;
       const allEnds = connectorEndsOf(model, el.id);
@@ -334,7 +334,7 @@ export const interfaceEndConformance: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || !CONNECTOR_KINDS.has(el.eClass)) continue;
       for (const m of endMismatches(model, el.id)) {
         const rel = model.get(m.related);
@@ -385,7 +385,7 @@ export const flowEndCompatibility: ValidationRule = {
       message,
       elementId,
     });
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true) continue;
       if (el.eClass !== 'Flow' && el.eClass !== 'FlowUsage' && el.eClass !== 'SuccessionFlowUsage') continue;
       const src = el.source?.[0];
@@ -477,7 +477,7 @@ export const portTyping: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true || el.eClass !== 'PortUsage') continue;
       const defs = declaredDefinitions(model, el.id).filter((d) => d.attrs.isLibrary !== true);
       const wrong = defs.filter((d) => d.eClass !== 'PortDefinition');
@@ -514,7 +514,7 @@ export const connectorTypingKind: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
       let allowed: Set<string>;
       let kind: string;
@@ -578,7 +578,7 @@ export const interfaceEndNotPort: ValidationRule = {
         message: `${text} (SysML v2 §7.14.2: all the end features of an interface definition or usage must be port usages).`,
         elementId: el.id,
       });
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
       if (el.eClass === 'InterfaceDefinition') {
         for (const end of model.children(el.id)) {
@@ -615,7 +615,7 @@ export const successionNonOccurrence: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true || el.eClass !== 'Succession') continue;
       for (const id of [...(el.source ?? []), ...(el.target ?? [])]) {
         const end = model.get(id);
@@ -647,7 +647,7 @@ export const messageNonOccurrence: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true || el.attrs.isMessage !== true) continue;
       for (const [role, id] of [['from', el.source?.[0]], ['to', el.target?.[0]]] as const) {
         const end = id !== undefined ? model.get(id) : undefined;
@@ -765,7 +765,7 @@ export const flowDefinitionConformance: ValidationRule = {
       message,
       elementId,
     });
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
       if (el.eClass === 'FlowDefinition') {
         const ends = definitionEndsFor(model, el.id);
@@ -833,7 +833,7 @@ export const flowDefinitionUnread: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true || !FLOW_USAGE_KINDS.has(el.eClass)) continue;
       for (const def of flowDefinitionsOf(model, el)) {
         if (definitionEndsFor(model, def.id).length !== 2) continue;
@@ -867,7 +867,7 @@ export const connectionDefinitionEnds: ValidationRule = {
   severity: 'warning',
   run(model) {
     const out: Diagnostic[] = [];
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
       if (el.eClass !== 'ConnectionDefinition' && el.eClass !== 'InterfaceDefinition') continue;
       if (el.attrs.isAbstract === true) continue;
@@ -884,7 +884,7 @@ export const connectionDefinitionEnds: ValidationRule = {
     // A usage written with more ends than its binary definition (`connection c : L connect (x, y, z)`, L with two ends):
     // a binary definition specialises BinaryConnection, and a connector with more than two ends may not (KerML
     // validateConnectorBinarySpecialization, cited by SysML v2 §8.4.9).
-    for (const el of model.all()) {
+    for (const el of model.userAll()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
       if (el.eClass !== 'ConnectionUsage' && el.eClass !== 'InterfaceUsage') continue;
       const own = model.children(el.id).filter((c) => c.attrs.isEnd === true).length;

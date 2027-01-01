@@ -384,7 +384,7 @@ const QUANTITY_KINDS = new WeakMap<Model, { rev: number; kinds: Map<ElementId, {
 export function quantityKindOf(
   model: Model,
   featureId: ElementId,
-): { dimension?: Dimension; name?: string } {
+): Readonly<{ dimension?: Dimension; name?: string }> {
   let memo = QUANTITY_KINDS.get(model);
   if (!memo || memo.rev !== model.rev) {
     memo = { rev: model.rev, kinds: new Map() };
@@ -395,7 +395,7 @@ export function quantityKindOf(
     hit = quantityKindUncached(model, featureId);
     memo.kinds.set(featureId, hit);
   }
-  return { ...hit };
+  return hit;
 }
 
 function quantityKindUncached(model: Model, featureId: ElementId): { dimension?: Dimension; name?: string } {
