@@ -94,7 +94,8 @@ text:
 
 ## Layout and workflow
 
-- Every change follows the maintainer's workflow `sysprose-feature-dev`: a test that fails before the change, a review by somebody who
+- Every change follows the maintainer's workflow `sysprose-feature-dev` (a skill and a push hook on the maintainer's machine, not in this
+  repository): a test that fails before the change, a review by somebody who
   did not write it, the full run on GitHub, and wrong and lost answers measured against the published version. Nothing goes to `main`
   without a green CI run, a green "verify examples" run, a recorded review with no open must-fix, lost answers within the limit, and the
   row in `docs/METRICS.md`; a check before the push refuses it.

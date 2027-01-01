@@ -40,7 +40,7 @@ The figures of each release, wrong answers and share answered among them, are in
 | **Unit/integration runner** | Vitest + jsdom + Testing Library |
 | **E2E runner** | Playwright, headless Chromium (four spec files at once on 12 cores or more, one in CI; fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
-| **Date** | 2026-12-31 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
+| **Date** | 2027-01-01 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
 | **Vitest checks** | **13292 passed / 0 failed / 0 skipped** across **380 files** |
 | &nbsp;&nbsp;— unit | 8219 passed across 251 files |
 | &nbsp;&nbsp;— integration | 4331 passed across 111 files |

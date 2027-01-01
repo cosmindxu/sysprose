@@ -5,21 +5,24 @@ what was new in the version of 31 December.
 
 # Since the version of 31 December 2026
 
-**In short.** Loading and editing are fast again. Five known wrong answers are "undecided" now. No right answer was lost where we counted.
+**In short.** A model loads fast again, and the longest pause after an edit is short again. Five known wrong
+answers are "undecided" now. No right answer was lost where we counted.
 
 ## Speed
 
-Measured on one PC, in turn with the versions before, as the median of five rounds (load average 1 to 2 on 16 processors; the first two rows of 31 December are
-from five rounds earlier the same day):
+Measured on one PC, in turn with the versions before, as the median of five rounds (load average 0.7 to 2.0 on 16 processors; `consistency`:
+three rounds). The first three figures of 31 December are from three rounds
+earlier the same day, at a load average of 1.8 to 2.7.
 
 | | 29 December | 31 December | now |
 |---|---|---|---|
-| a model of about 3,900 elements loads in | 830 ms | 1,375 ms | 699 ms |
-| the longest pause after an edit | 72 ms | 180 ms | 56 ms |
-| `consistency` on a model with 180 places (6 wholes, each with 30 requirements) | 0.1 s | 9.1 s | 6.7 s |
+| a model of about 3,900 elements loads in | 823 ms | 1,362 ms | 699 ms |
+| the longest pause after an edit | 73 ms | 176 ms | 56 ms |
+| the edit itself | 16 ms | 52 ms | 43 ms |
+| `consistency` on a model with 180 places (30 wholes of 6 parts each, and 6 requirements) | 0.1 s | 9.1 s | 6.7 s |
 | `consistency` on the drone swarm | 0.7 s | 5.2 s | 4.4 s |
 
-The notes of 31 December named 22 s "with 180 parts" and 37 s "with another". Both were the same model, the third row, measured on a PC that
+The notes of 31 December named 22 s "with 180 parts" and 37 s "with another". Both were the same model, the one with 180 places, measured on a PC that
 was busy with other work. The version of 29 December is faster there because it asks far less: 2 questions in place of 196.
 
 ## Answers that were wrong and are "undecided" now
@@ -34,22 +37,28 @@ was busy with other work. The version of 29 December is faster there because it 
 
 ## What we counted
 
-7,436 small models drawn at random, each asked with this version and with that of 31 December: 65,318 definite answers, none of them another
-word than before, and no crash. Readers written from the standard alone reported 44 of them, in 13 models, in both versions alike.
+7,441 small models drawn at random, each asked with this version and with that of 31 December: 63,528 definite answers, none of them another
+word than before, and no crash. Readers written from the standard alone reported one of them as wrong, in both versions alike; a
+reviewer who did not write the change read that model and found the answer right, and the reader mistaken. Another 7,436
+models, drawn before the last correction to Solve, gave 65,318 definite answers and no loss either; 44 were reported there, in 13 models, and a
+reviewer who did not write the change found the answer wrong in two of these, the first two below.
+
+The 63,528 are the rows from `verify` to the values of features; the last two rows stand beside them. Another 2,063 definite answers were
+given that no reader could judge.
 
 | Command | Definite answers | Right answers that are undecided now |
 |---|---|---|
-| `verify` | 5,958 | 0 |
-| `check` | 11,787 | 0 |
-| `consistency` | 955, and 969 with `--with-values` | 0 |
-| `bounds` | 11,731 | 0 |
-| `refine` | 1,013 | 0 |
-| `variability` | 793 | 0 |
-| `reach` | 17,715 | 0 |
-| `check-behaviour` | 1,495 | 0 |
+| `verify` | 5,830 | 0 |
+| `check` | 11,509 | 0 |
+| `consistency` | 970, and 997 with `--with-values` | 0 |
+| `bounds` | 11,475 | 0 |
+| `refine` | 1,051 | 0 |
+| `variability` | 823 | 0 |
+| `reach` | 16,449 | 0 |
+| `check-behaviour` | 1,478 | 0 |
 | `simulate` | 3,668 | 0 |
-| the values of features | 9,234 | 0 |
-| `fault-tree`, `contracts --compose` | 1,168 and 213 | 0 |
+| the values of features | 9,278 | 0 |
+| `fault-tree`, `contracts --compose` | 1,216 and 207 | 0 |
 | Solve, of 549 model files taken one by one | 467 | 0 |
 
 ## Known wrong answers
@@ -57,11 +66,12 @@ word than before, and no crash. Readers written from the standard alone reported
 They are rare, and the version of 31 December has them too:
 
 - `verify` can say "refuted" of a constraint over several parts (`ws->forAll {in w : W; w.m <= 2.0}`) at a default that other assertions of
-  the same type rule out.
+  the same type rule out. We saw it only where `--free` names that feature; without it the answer is "undecided".
 - `bounds --with-requirements` can give an end where a requirement on another part cannot be met at all.
 - `verify` can say "proved", and `check` "satisfied", by a default where a binding gives the feature a number that is not known: in a
-  requirement on a part, in a constraint inside the nested part, and by a derived value. A constraint of the type itself is undecided now.
-- Solve can say "feasible" for `x * x <= 0.0` with `x > 0.0`, where a limit that is not strict holds by the rounding alone.
+  requirement on a part, in a constraint inside the nested part, in a part of a package, and by a derived value. A constraint of the type itself is undecided now.
+- Solve can say "feasible" where a limit on a curved quantity that is not strict holds by the rounding alone: `x * x <= 0.0` with `x > 0.0`. So
+  too with very small numbers, and where large numbers cancel before a division.
 - Solve can say "not feasible" where a part `[0..1]` contradicts itself by a binding, by a requirement, or against its type.
 
 # The version of 31 December 2026

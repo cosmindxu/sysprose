@@ -2939,12 +2939,14 @@ every reader, which is why comparing the readers never showed them.
 
 - [ ] **`verify` refutes a constraint over several parts at a default that the type's own assertions rule out** (2027-01-01, the version of
       31 December too): `part ws : W[2]` with `m default = 5.5`, `t = sum(ws.m)`, `assert constraint { t <= 2.5 }`, each m at least 1. The
-      claim that each m is at most 2 follows, and `verify` says "refuted".
+      claim that each m is at most 2 follows, and `verify --free` on `W::m` says "refuted"; without `--free` it is undecided.
 - [ ] **`bounds --with-requirements` gives an end where a requirement on another part cannot be met** (2027-01-01, the version of 31 December
       too): w.u is at most 0 by `bind u = E::x`, and so is w2.u, of which a requirement asks `max(w2.u, 1.0) >= 4.0`. There is no design.
 
 - [ ] **Solve says "feasible" where a curved limit that is not strict excludes the rest** (2027-01-01, the version of 31 December too):
       `x * x <= 0.0` with `x > 0.0`. The first holds by the tolerance alone.
+      So with small numbers: `x * y <= 0.0000001`, `x > 0.001`, `y > 0.0001`. And where large numbers cancel before a division or a root:
+      `((x + 100.0) * (x + 100.0) - 10000.0 - 200.0 * x) / x > x` with `0 < x < 0.001`.
 - [ ] **Solve says "not feasible" where an optional part contradicts itself in another way than by a constraint of its own** (2027-01-01, the
       version of 31 December too): by a binding in it, by a value against what its type asserts where another part is of that type, or by a
       requirement in it.
@@ -2959,6 +2961,9 @@ Every open item of this section is a wrong answer: the dashboard and `npm run me
 
 No item here is a known wrong answer.
 
+- [ ] **A change of the model that fails halfway leaves what was worked out before** (2027-01-01, by reading and by a script, no caller does it):
+      `createBatch` with an unknown owner in the middle, and `update` with a `source` of null. To check all of it before the first change.
+- [ ] **A listener added in the middle of a transaction hears only what comes after it.** No caller does that.
 - [ ] **An `if` whose `else` block declares a name of the condition, or whose block holds another `if` that asks such a name**, is not run:
       `if g == 1 { … } else { attribute g : Integer := 1; … }`. The run says that the condition was not decided. Nor is one
       whose condition has a name from what the `if` is of (`action i : T if k == 1 { … }`).
@@ -2972,7 +2977,8 @@ No item here is a known wrong answer.
 - [ ] **More than 2 % of the right answers of `verify`, `check`, `consistency` and Solve were lost** in this release (docs/METRICS.md). To
       come under 2 % again. Solve does not read `new T(...)`, a part given as one with a body, and a redefinition below a variant.
 - [x] **Loading and editing are slower than on 29 December** (docs/METRICS.md, metric 5): 1,218 ms and 174 ms, where it was 835 ms and 78 ms.
-      DONE 2027-01-01: faster than on 29 December (docs/CHANGES.md).
+      DONE 2027-01-01: loading and the longest pause after an edit are shorter than on 29 December (docs/CHANGES.md). Left: the edit itself
+      takes 43 ms, 16 ms then.
 - [ ] **`consistency` takes longer on models with many parts**: 180 parts 22 s (3 s before), another model 37 s (9 s before).
       2027-01-01: both figures are one model of 180 places on a busy PC. On a quiet one 9.1 s then and 6.7 s now; 0.1 s on 29 December, which asked less.
 - [ ] **How the questions to z3 are split: a review by several reviewers against each other** (2026-12-31), with speed and the response of
