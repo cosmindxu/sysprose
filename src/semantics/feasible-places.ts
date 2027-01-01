@@ -5,7 +5,9 @@
  * Lamp. A part that says more of itself, `part lamp : Lamp { assert constraint { load <= 5.0 } }`, has another number, and is asked for the same.
  * So every row of the worklist is asked here at its place, a requirement at each part that satisfies it, or, where none is said to, at each
  * of its type. It holds at the numbers of the point; or else those that share a number with it are asked together whether any numbers meet
- * them all. That is worked out for sums alone, by taking out one number after another; where it cannot be, nothing is told.
+ * them all. That is worked out for sums alone, by taking out one number after another; where it cannot be, and a strict row holds at the
+ * point by the tolerance alone, nothing is told and the point stands for none: the search moved a number toward that row's bound (`x * x >
+ * 25.0`), and beside a limit that is no sum (`x * x <= 25.0`) whether any numbers meet both is not known.
  */
 import { isDefinition, type ElementId, type Model } from '@core/index';
 import { isRead } from './account';
@@ -214,11 +216,18 @@ export function holdsAtPlaces(model: Model, values: ReadonlyMap<ElementId, numbe
     if (all.some((x) => !isKnown(x))) { if (all.some((x) => x.instance !== undefined && !isKnown(x))) return false; continue; }
     const wholes = all.flatMap((x) => x.vars).filter((v) => sortOf(reading, v.featureId) === 'Int' || leastOfItsType(reading, v.featureId) > -Infinity);
     const isOfType = (v: Obligation['vars'][number]): boolean => { const n = start(v); return n !== undefined && isOfItsType(reading, v.featureId, n); };
-    if (wholes.every(isOfType) && all.every((x) => holds(nodes.get(x)!, atOf(x)) === true)) continue;
+    const atPoint = all.map((x) => holds(nodes.get(x)!, atOf(x)));
+    if (wholes.every(isOfType) && atPoint.every((h) => h === true)) continue;
     const limits = all.map((x) => limitsOf(nodes.get(x)!, (path) => { const v = varOf(x, path); return v === undefined ? undefined : { k: scaleOf(x, v).offset, by: new Map([[symbolOf(v), scaleOf(x, v).factor]]) }; }, atOf(x)));
     const least = wholes.flatMap((v): Limit[] => { const n = leastOfItsType(reading, v.featureId); return n > -Infinity ? [{ is: '<=', k: n, by: new Map([[symbolOf(v), -1]]) }] : []; });
     const can = limits.some((l) => l === undefined) ? undefined : canAllHoldWhole([...limits.flatMap((l) => l!), ...least], new Set(wholes.filter((v) => sortOf(reading, v.featureId) === 'Int').map(symbolOf)));
-    if (can === false || (can === undefined && all.some((x) => x.instance !== undefined))) return false;
+    // Not told whether the limits can all hold — too many, or one that is no sum of the numbers (`x * x <= 25.0` beside `x > 5.0`, where no
+    // point meets both) — while a STRICT row holds at the point by less than the band: the point stands for none. The search moved a number
+    // toward that row's bound and stopped within the tolerance of it, as `x > 5.0` at 4.9999999998 and `x * x > 25.0` at −5.00000000017
+    // beside `x * x <= 25.0` are, and whether the numbers just inside it exist is not known: decided feasible there, before, by a row that
+    // could not be read. A limit that is not strict is met within the band, as the solve reads it, where every strict one holds by more
+    // than the band, so such a point is not held back here.
+    if (can === false || (can === undefined && (all.some((x) => x.instance !== undefined) || atPoint.some((h, k) => h !== true && isStrict(all[k]!))))) return false;
   }
   return true;
 }

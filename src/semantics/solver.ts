@@ -6649,61 +6649,21 @@ function feasibleFrom(
   // tolerance. Stall detection uses a RELATIVE reduction so a genuinely
   // infeasible plateau stops while a still-improving descent continues.
   const target = feasTol * feasTol;
-  let iterations = 0;
-  let prevP = penaltyOf(eqs, ineqs, values);
-  const line = freeVars.length > 0 ? linePenalty(eqs, ineqs, values) : undefined;
-  for (let s = 0; s < sweeps && line !== undefined; s++) {
-    iterations++;
-    line.refresh();
-    for (const id of freeVars) {
-      const c = values.get(id) ?? 0;
-      const x = convexLineMin((t) => line.along(id, t), c, tol);
-      values.set(id, x);
-      line.settle(id);
-    }
-    const P = penaltyOf(eqs, ineqs, values);
-    const improved = prevP - P;
-    prevP = P;
-    if (P <= target) break; // feasible to tolerance
-    if (improved <= 1e-4 * P) break; // stalled (plateau / genuine infeasibility)
-  }
+  let iterations = descend(eqs, ineqs, values, freeVars, tol, target, sweeps);
 
   // The equalities are a penalty in the search, so the point it stops at
   // bends them: driven back onto them over the freedoms before anything is
   // judged, and a point that still misses one is no witness.
   const moved = new Set(freeVars);
   const touched = eqs.filter((eq) => eq.vars.some((v) => moved.has(v)));
-  if (touched.length > 0) {
-    const held = new Set<ElementId>([...values.keys()].filter((v) => !moved.has(v)));
+  const definedBy = definedFeatures(eqs, unreadable);
+  const resettle = (at: Map<ElementId, number>): void => {
+    if (touched.length === 0) return;
+    const held = new Set<ElementId>([...at.keys()].filter((v) => !moved.has(v)));
     const reads = freeVars.filter((v) => touched.some((eq) => eq.vars.includes(v)));
-    newtonSolve(touched, reads, values, held, tol, 200, definedFeatures(eqs, unreadable), unreadable);
-  }
-  const bent =
-    touched.some((eq) => {
-      const r = eq.vars.every((v) => values.has(v)) ? residualOf(eq, values) : undefined;
-      return r === undefined || Math.abs(r) > witnessGate(eq, values, feasTol) || !nearRoot(eq, values, r) || dividesByNearZero(eq, values, feasTol, moved);
-    }) ||
-    // Nor where the equations that read them have no root near it together ({@link jointMissed}): `z == x / y`, `z == 0.0`, `x == 1.0` at y = −4e38.
-    jointMissed(eqs, values, moved).length > 0;
-  // The model's own equations — an asserted one, a binding, a feature's value
-  // — and every plain one the solve took as a design equation hold at a
-  // witness, whatever the search moved: two asserted values of one feature
-  // (`a == 3.0`, `a == 5.0`), or `x * x == -4.0`, which no Newton step meets,
-  // left the plain solve off them, and the point it stopped at was reported a
-  // verified feasible one. A plain check the solve did not impose is judged,
-  // not imposed: one the definitions contradict leaves feasibility to the
-  // inequalities.
-  const missed = eqs.some((eq) => {
-    const rel = relationOf.get(eq);
-    if (rel !== undefined && !isAsserted(rel) && !base.imposed.has(rel.id)) return false;
-    if (!eq.vars.every((v) => values.has(v))) return false;
-    const r = residualOf(eq, values);
-    return r !== undefined && !(Math.abs(r) <= witnessGate(eq, values, feasTol) && nearRoot(eq, values, r) && !dividesByNearZero(eq, values, feasTol, moved));
-  });
-  // Nor is there one where an equation, plain or not, divides by 0 beside a feature the point has no value for (`x / y == 3.0` beside
-  // `y == 0.0`), or reads one the equalities fix and the solve found no root for (`2.0 ^ x == 0.0`): held, with nothing to hold it at.
-  const divides =
-    eqs.some((eq) => dividesByNearZero(eq, values, 0)) || eqs.some((eq) => quotientOrPower(eq) && eq.vars.some((v) => pinned.has(v) && !values.has(v)));
+    newtonSolve(touched, reads, at, held, tol, 200, definedBy, unreadable);
+  };
+  resettle(values);
   // Infeasibility is DECIDED only by a violation over values the equations
   // determine; one over a freedom the search did not resolve is a search that
   // stopped, not a design that cannot exist — listed apart, never as a violation.
@@ -6723,6 +6683,42 @@ function feasibleFrom(
   const searchedOrFixed = (v: ElementId): boolean => moved.has(v) || fixedIds.has(v);
   const { judged: ownIneqs, held: heldByClause } = conjunctReadings(model, ineqs, searchedOrFixed, fixedIds, overFreedom, values, own, sweep);
   const statedIneqs = statedVerdicts(model, ownIneqs.filter((iq) => !CONJUNCT_INEQUALITY.has(iq)), searchedOrFixed, values, own, sweep);
+  // A STRICT limit the search moved toward holds at the point by less than the band, and the point stands for the
+  // points just inside it only where those exist ({@link clearOfBand}): found, the search's point is that one; not found,
+  // and the limit is not linear in what moved — the linear ones {@link holdsAtPlaces} decides apart, as it always did —
+  // the answer is open. `x * x > 25.0` beside `x * x <= 25.0` was decided feasible at x = −5.0000000002, where the
+  // first holds by 2e-9 and the second fails by as much.
+  const strict = strictLimits(ownIneqs, statedIneqs, overFreedom);
+  const band = strict.filter((iq) => withinBand(iq, values));
+  let bandOpen = false;
+  if (band.length > 0) {
+    const again = clearOfBand(eqs, ineqs, strict, ownIneqs, statedIneqs, values, freeVars, moved, overFreedom, tol, target, sweeps, feasTol, resettle);
+    if (again === undefined) bandOpen = band.some((iq) => curvedIn(iq, moved));
+    else {
+      for (const id of freeVars) values.set(id, again.at.get(id)!);
+      iterations += again.sweeps;
+    }
+  }
+  const bent = bentAt(eqs, touched, values, moved, feasTol);
+  // The model's own equations — an asserted one, a binding, a feature's value
+  // — and every plain one the solve took as a design equation hold at a
+  // witness, whatever the search moved: two asserted values of one feature
+  // (`a == 3.0`, `a == 5.0`), or `x * x == -4.0`, which no Newton step meets,
+  // left the plain solve off them, and the point it stopped at was reported a
+  // verified feasible one. A plain check the solve did not impose is judged,
+  // not imposed: one the definitions contradict leaves feasibility to the
+  // inequalities.
+  const missed = eqs.some((eq) => {
+    const rel = relationOf.get(eq);
+    if (rel !== undefined && !isAsserted(rel) && !base.imposed.has(rel.id)) return false;
+    if (!eq.vars.every((v) => values.has(v))) return false;
+    const r = residualOf(eq, values);
+    return r !== undefined && !(Math.abs(r) <= witnessGate(eq, values, feasTol) && nearRoot(eq, values, r) && !dividesByNearZero(eq, values, feasTol, moved));
+  });
+  // Nor is there one where an equation, plain or not, divides by 0 beside a feature the point has no value for (`x / y == 3.0` beside
+  // `y == 0.0`), or reads one the equalities fix and the solve found no root for (`2.0 ^ x == 0.0`): held, with nothing to hold it at.
+  const divides =
+    eqs.some((eq) => dividesByNearZero(eq, values, 0)) || eqs.some((eq) => quotientOrPower(eq) && eq.vars.some((v) => pinned.has(v) && !values.has(v)));
   // The point as a solve of its own, for the numeric surface to read there.
   // Its values are the search's doubles; the exact readings a divisor's guard
   // may use are the point reader's (`at.exact`, a name the model states or the
@@ -6776,9 +6772,13 @@ function feasibleFrom(
   // judged here, at the point, as the numeric surface judges it: violated over
   // a stated `x = 7.0`, it was reported feasible beside that surface's and the
   // validation surface's `violated`. Either left unjudged leaves the answer
-  // open.
+  // open. So does a strict limit the search moved toward that holds at the
+  // point by less than the band, curved in what moved, with no point beside
+  // found at which it holds by more ({@link clearOfBand}).
   let unjudged =
-    collected.unjudged || ownIneqs.some((iq) => !verdicts.has(iq.id) && inequalityResidual(iq, values) === undefined);
+    bandOpen ||
+    collected.unjudged ||
+    ownIneqs.some((iq) => !verdicts.has(iq.id) && inequalityResidual(iq, values) === undefined);
   const others = unreadRelations(model, opts.scopeId, ineqs, relationOf);
   const covered = coveredConjunctions(model, others, [...ownIneqs, ...heldByClause], relationOf);
   if (others.size > 0) {
@@ -6846,6 +6846,118 @@ function feasibleFrom(
     }
   }
   return { values, feasible, violations, unresolved, iterations, decided, free: freeVars };
+}
+
+/**
+ * Is the point `values` off an equation the search bends — one that reads a freedom in `moved`? The equations are a penalty in the
+ * search, so the point it stops at bends them: driven back onto them before anything is judged, and a point that still misses one is no
+ * witness. Nor is one where the equations that read the freedoms have no root near it together ({@link jointMissed}): `z == x / y`,
+ * `z == 0.0`, `x == 1.0` at y = −4e38.
+ */
+function bentAt(
+  eqs: readonly Equation[],
+  touched: readonly Equation[],
+  values: Map<ElementId, number>,
+  moved: ReadonlySet<ElementId>,
+  feasTol: number,
+): boolean {
+  return (
+    touched.some((eq) => {
+      const r = eq.vars.every((v) => values.has(v)) ? residualOf(eq, values) : undefined;
+      return r === undefined || Math.abs(r) > witnessGate(eq, values, feasTol) || !nearRoot(eq, values, r) || dividesByNearZero(eq, values, feasTol, moved);
+    }) || jointMissed(eqs, values, moved).length > 0
+  );
+}
+
+/**
+ * The STRICT inequalities judged by their residual at the search's point — neither the validation surface's verdict over stated
+ * values ({@link statedVerdicts}) nor a reading over values the caller fixed — that read a freedom the search moved. Of these a point
+ * the search found stands in the band of whichever stops it: it moves a freedom toward a bound and stops within the solve's tolerance
+ * of it, and whether the points just inside exist is another question ({@link withinBand}, {@link clearOfBand}).
+ */
+function strictLimits(
+  judged: readonly Inequality[],
+  stated: ReadonlyMap<ElementId, ConstraintCheck['result']>,
+  overFreedom: (vars: readonly ElementId[]) => boolean,
+): Inequality[] {
+  return judged.filter((iq) => !stated.has(iq.id) && (iq.op === '<' || iq.op === '>') && overFreedom(iq.vars));
+}
+
+/**
+ * Does the strict inequality `iq` hold at `values` by less than the band — or fail there? A solved value is known to the solve's
+ * tolerance and no closer, so a strict ordering whose residual is inside the band may hold at the point or fail there: `x > 5.0` at
+ * a searched 4.99999999997 is false, and `x * x > 25.0` at −5.00000000017 true by 2e-9, where `x * x <= 25.0` beside it fails by
+ * as much. Linear limits in that case are decided by whether they can hold at all ({@link holdsAtPlaces}); a curved one, by
+ * whether a point is found at which it holds by more than the band.
+ */
+function withinBand(iq: Inequality, values: Map<ElementId, number>): boolean {
+  const g = inequalityResidual(iq, values);
+  return g !== undefined && g > -nearOf(iq, values);
+}
+
+/** The band of a comparison at `values`: {@link STRICT_BAND} of its own magnitude, the least a residual is told from a tie by. */
+function nearOf(iq: Inequality, values: Map<ElementId, number>): number {
+  return STRICT_BAND * magnitudeScale([iq.expr], namesScope(iq.nameToId, values, iq.scale));
+}
+
+/**
+ * The fraction of a comparison's magnitude below which its residual is not told from a tie — the same reading as
+ * {@link holdsAtPlaces}, which holds a strict row at a point only by more than it: the two must agree on where the band is,
+ * or a point the search clears of it here is read inside it there.
+ */
+const STRICT_BAND = 1e-6;
+
+/**
+ * Is the inequality's residual not a sum of the features in `moved` — a product or quotient of them, a power of one, an `if` over
+ * one (`x * x`, `x * y`, `x ** 3.0`) — so that no elimination over the limits can say whether they can all hold, as it does for
+ * linear ones ({@link canAllHold} of ./feasible-places)?
+ */
+function curvedIn(iq: Inequality, moved: ReadonlySet<ElementId>): boolean {
+  const shape = shapeOver(iq.expr, iq.nameToId, (id) => id !== undefined && moved.has(id), true);
+  return shape !== 'const' && shape !== 'affine';
+}
+
+/**
+ * A point beside `values` at which every strict limit holds by more than the band, with the sweeps it took, or `undefined` where
+ * none was found. The descent is made again from `values` with each strict residual `g` read as `g + 2·band + gate`: what it drives
+ * under the tolerance then is `g <= −2·band − gate`, clear of the band by as much as the band again, and a point is taken only
+ * where it verifies — every strict limit over a freedom holds by more than the band, every other one within the solve's tolerance,
+ * and no equation the search bends is missed. Where none is found, the limits may exclude each other (`x * x > 25.0` beside `x * x
+ * <= 25.0`) or enclose a region narrower than the band: either way the first point, which holds by the tolerance alone, is no
+ * witness. The point is a witness all the same wherever it is found: every gate of {@link feasibleFrom} runs on it again.
+ */
+function clearOfBand(
+  eqs: readonly Equation[],
+  ineqs: readonly Inequality[],
+  strict: readonly Inequality[],
+  judged: readonly Inequality[],
+  stated: ReadonlyMap<ElementId, ConstraintCheck['result']>,
+  values: Map<ElementId, number>,
+  freeVars: readonly ElementId[],
+  moved: ReadonlySet<ElementId>,
+  overFreedom: (vars: readonly ElementId[]) => boolean,
+  tol: number,
+  target: number,
+  sweeps: number,
+  feasTol: number,
+  resettle: (at: Map<ElementId, number>) => void,
+): { at: Map<ElementId, number>; sweeps: number } | undefined {
+  const at = new Map(values);
+  const margin = new Map(strict.map((iq) => [iq, 2 * nearOf(iq, values) + inequalityGate(iq, values, feasTol)] as const));
+  const tightened = ineqs.map((iq): Inequality => {
+    const m = margin.get(iq);
+    return m === undefined ? iq : { ...iq, expr: { kind: 'binary', op: '+', left: iq.expr, right: { kind: 'num', value: m } } };
+  });
+  const done = descend(eqs, tightened, at, freeVars, tol, target, sweeps);
+  resettle(at);
+  const clear = judged.every((iq) => {
+    if (stated.has(iq.id) || !overFreedom(iq.vars)) return true;
+    const g = inequalityResidual(iq, at);
+    if (g === undefined) return false;
+    return iq.op === '<' || iq.op === '>' ? g <= -nearOf(iq, at) : g <= inequalityGate(iq, at, feasTol);
+  });
+  const touched = eqs.filter((eq) => eq.vars.some((v) => moved.has(v)));
+  return clear && !bentAt(eqs, touched, at, moved, feasTol) ? { at, sweeps: done } : undefined;
 }
 
 /**
@@ -7022,10 +7134,47 @@ function pinnedVariables(
   return pinned;
 }
 
+/**
+ * The penalty-descent of {@link solveFeasible} over `freeVars`, in place: each sweep moves every freedom along its own
+ * coordinate to where the penalty is least there ({@link convexLineMin} over {@link linePenalty}), and the descent stops
+ * once the penalty is under `target` — every violation under the tolerance whose square it is — or once a sweep improved
+ * it by no more than a RELATIVE tenth of a percent: a plateau, which a genuinely infeasible system is and a descent
+ * still improving is not. Returns the sweeps performed.
+ */
+function descend(
+  eqs: readonly Equation[],
+  ineqs: readonly Inequality[],
+  values: Map<ElementId, number>,
+  freeVars: readonly ElementId[],
+  tol: number,
+  target: number,
+  sweeps: number,
+): number {
+  let prevP = penaltyOf(eqs, ineqs, values);
+  const line = freeVars.length > 0 ? linePenalty(eqs, ineqs, values) : undefined;
+  let done = 0;
+  for (let s = 0; s < sweeps && line !== undefined; s++) {
+    done++;
+    line.refresh();
+    for (const id of freeVars) {
+      const c = values.get(id) ?? 0;
+      const x = convexLineMin((t) => line.along(id, t), c, tol);
+      values.set(id, x);
+      line.settle(id);
+    }
+    const P = penaltyOf(eqs, ineqs, values);
+    const improved = prevP - P;
+    prevP = P;
+    if (P <= target) break; // feasible to tolerance
+    if (improved <= 1e-4 * P) break; // stalled (plateau / genuine infeasibility)
+  }
+  return done;
+}
+
 /** The penalty `Σ(equality residual)² + Σ max(0, gᵢ)²` at `values`. */
 function penaltyOf(
-  eqs: Equation[],
-  ineqs: Inequality[],
+  eqs: readonly Equation[],
+  ineqs: readonly Inequality[],
   values: Map<ElementId, number>,
 ): number {
   let p = 0;
