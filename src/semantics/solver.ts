@@ -100,6 +100,7 @@ import {
   checkedRead,
   twoValuesIn,
   leftOpenIn,
+  boundToNone,
 } from './evaluate-model';
 import {
   carriedEnd,
@@ -7432,6 +7433,10 @@ function* numericChecksSteps(model: Model, opts: SolveOptions): Steps<NumericCon
   const out: NumericConstraintResult[] = [];
   for (const r of rows) {
     yield;
+    // The row of a type is open where a binding of it gives the number of what states none, as in `check`.
+    const el = r.result === 'unknown' || r.context !== undefined || opts.fixed !== undefined ? undefined : model.get(r.id);
+    const open = typeof el?.attrs.expression === 'string' ? boundToNone(model, el, el.attrs.expression) : undefined;
+    if (open !== undefined) { out.push(withoutWord(r, open)); continue; }
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
     const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
     out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));

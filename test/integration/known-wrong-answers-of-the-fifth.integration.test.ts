@@ -3,7 +3,7 @@
  * Solve's answer on two limits of a square is held by test/unit/semantics.solver-strict-band.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { solveFeasible } from '@semantics/index';
+import { checkConstraintsNumeric, solveFeasible } from '@semantics/index';
 import { loadModelText } from '@text/load';
 import { certain } from '../support/certain';
 
@@ -61,5 +61,19 @@ describe('two references that may be one thing through a part of it', () => {
   }, 60_000);
   it('have each its own where they are two', async () => {
     expect(await certain(box('two else lamp'))).toContain('smt: proved r in b');
+  }, 60_000);
+});
+
+describe('check, of a type with a default that a binding of the type gives another number', () => {
+  const sys = (o: string, asked = 'b.k <= 3.0'): string => `part def O { attribute o : Real${o}; } part def B { attribute k : Real default 2.0; }
+    part def Sys { part a : O; part b : B; bind b.k = a.o; assert constraint { ${asked} } }`;
+  it.each<[string, string, string]>([
+    ['that is not known', sys(''), 'unknown'],
+    ['that is not known, where the default breaks the limit', sys('', 'b.k <= 1.0'), 'unknown'],
+    ['that one part states', `${sys('')} part s : Sys { part :>> a { attribute :>> o = 5.0; } }`, 'unknown'],
+    ['that is stated in the type', sys(' = 2.5'), 'satisfied'],
+    ['and without the binding', sys('').replace('bind b.k = a.o;', ''), 'satisfied'],
+  ])('%s', async (_, body, result) => {
+    expect(checkConstraintsNumeric(await load(body))[0]!.result).toBe(result);
   }, 60_000);
 });

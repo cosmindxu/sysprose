@@ -1775,6 +1775,23 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
 }
 
 /**
+ * Why the row of a type is open though a `default` stands in it: a binding of the type, `bind b.k = a.o;`, makes the number that of a
+ * feature that states none there. Each thing of the type may have another one, and has a row of its own where it does.
+ */
+export function boundToNone(model: Model, el: ElementRecord, expr: string): string | undefined {
+  const owner = el.ownerId === null ? undefined : model.get(el.ownerId);
+  if (owner === undefined || !isDefinition(owner.eClass) || owner.eClass.endsWith('Package')) return undefined;
+  for (const name of relationNamesOf(expr)) {
+    const d = sharedDefinitions(model).denote(owner.id).get(name);
+    if (d === undefined) continue;
+    const symbol = `${d.instance}::${name.slice(name.lastIndexOf('.') + 1)}`;
+    const source = boundSourceIn(model, symbol);
+    if (source !== undefined && 'abstain' in source && (source.abstain === 'free' || source.abstain === 'defaults-differ') && defaultStandsIn(model, symbol) !== undefined) return source.sentence;
+  }
+  return undefined;
+}
+
+/**
  * {@link checkConstraints} in steps: yields after the instance groups are read,
  * between the readings of each relation and between those at the end, so that the page's
  * recompute can draw in between. Every step leaves the tables kept per revision
@@ -1815,7 +1832,7 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     yield;
     pass.definitions.withheldCauses();
     yield;
-    const judged: Judgement =
+    const asRead: Judgement =
       owned !== undefined
         ? owned.expanded
           ? judgeConstraint(model, el, expr, pass)
@@ -1823,6 +1840,8 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
         : shared
           ? { result: 'unknown', message: `Could not evaluate: ${shared}`, gap: false }
           : judgeConstraint(model, el, expr, pass);
+    const open = asRead.result === 'unknown' ? undefined : boundToNone(model, el, expr);
+    const judged: Judgement = open === undefined ? asRead : { result: 'unknown', message: `Could not evaluate: ${open}`, gap: false };
     // A violated `assert` over a `default` says why the default stood, and how to write the value it meant to give.
     const standing = judged.result === 'violated' ? standingFor(model, el) : undefined;
     const check: ConstraintCheck = {
