@@ -72,10 +72,13 @@ function levelOf(model: Model, steps: readonly ElementRecord[], id: ElementId): 
   const owners = new Set([...line].map((x) => model.get(x)?.ownerId));
   const k = steps.findIndex((s) => line.has(s.id) || generalizationsOf(model, s.id).some((g) => isUser(g) && owners.has(g.id)));
   if (k >= 0) return k;
-  // A package counts as a definition by its class, and is no type.
-  const isOfType = model.ancestors(id).some((a) => isDefinition(a.eClass) && !isPackage(a));
+  const isOfType = model.ancestors(id).some((a) => isDefinition(a.eClass));
   return isOfType && steps.length > 0 && isDefinition(steps.at(-1)!.eClass) ? steps.length - 1 : steps.length;
 }
+
+/** Is `id` a thing of a package, and neither of a type nor of one of `steps`? */
+const isOfPackage = (model: Model, steps: readonly ElementRecord[], id: ElementId): boolean =>
+  !model.ancestors(id).some((a) => (isDefinition(a.eClass) && !isPackage(a)) || steps.some((s) => s.id === a.id)) && !steps.some((s) => s.id === id);
 
 const sentence = (model: Model, step: ElementRecord): string => {
   const name = `\`${effectiveNameOf(model, step) ?? 'a part without a name'}\``;
@@ -195,9 +198,12 @@ export function withoutSaidOnlyThere(model: Model): Model {
   const edges = model.all().flatMap((b) => {
     if (!isUser(b) || !isBindingEdge(b) || b.ownerId === null || b.source?.length !== 1 || b.target?.length !== 1 || !model.has(b.source[0]!) || !model.has(b.target[0]!)) return [];
     const steps = stepsUp(model, b);
-    // By a path, `bind a.x = b.x;`, an end is of what its first name is: the x is one of the type of a, and a is a part of the package.
+    // A binding of two things of the package, `bind a.x = b.x;`, speaks of nothing that the type has: the x is one of the type of a, and a is a
+    // part of the package. Where one end is the type's own, it says what each of the type is, and who asks about the type asks of one.
     const ways = [b.attrs.sourceChain, b.attrs.targetChain].map((text) => (steps.length === 0 || typeof text !== 'string' || !text.includes('.') ? undefined : named(model, b, text.trim())));
-    const levels = [b.source[0]!, b.target[0]!].flatMap((id, i) => { const k = levelOf(model, steps, ways[i]?.[0]?.id ?? id); return k >= steps.length ? [k] : [k, ...levelsOfValue(model, steps, model.require(id), k)]; });
+    const ids = [b.source[0]!, b.target[0]!];
+    const isAround = steps.length > 0 && ids.every((id, i) => isOfPackage(model, steps, ways[i]?.[0]?.id ?? id));
+    const levels = isAround ? [steps.length] : ids.flatMap((id) => { const k = levelOf(model, steps, id); return k >= steps.length ? [k] : [k, ...levelsOfValue(model, steps, model.require(id), k)]; });
     const open = steps.length === 0 ? [] : there.open(steps, levels);
     return open.length === 0 ? [] : [{ b, open, ends: [b.source[0]!, b.target[0]!] as const, ways }];
   });
