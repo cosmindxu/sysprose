@@ -65,9 +65,10 @@ describe('solveFeasible — a strict limit that holds by the tolerance alone', (
 
   // A region narrower than the band is not told from none: the model has a design, and the answer stays open. Written down so the
   // cost of the rule is seen, not found later as a fault.
-  it('leaves open a design that exists only within the band', async () => {
-    const { r } = await read(['x * x > 25.0', 'x * x <= 25.0000001']);
-    expect([r.feasible, r.decided]).toEqual([true, false]);
+  it('finds a design that exists only within the band, where the point meets each limit as it is written', async () => {
+    const { r, x } = await read(['x * x > 25.0', 'x * x <= 25.0000001']);
+    expect([r.feasible, r.decided]).toEqual([true, true]);
+    expect(x * x > 25 && x * x <= 25.0000001).toBe(true);
   }, 60_000);
 });
 
@@ -96,5 +97,36 @@ describe('solveFeasible — a design that exists is found', () => {
     const { r, x, y } = await read(constraints);
     expect([r.feasible, r.decided, r.violations, r.unresolved], JSON.stringify({ x, y })).toEqual([true, true, [], []]);
     expect(holds({ x, y }), `x = ${x}, y = ${y}`).toBe(true);
+  }, 60_000);
+});
+
+describe('solveFeasible — a design that is there is found, however small its numbers or far the first point', () => {
+  const answer = async (body: string) => {
+    const r = solveFeasible(await load(body));
+    return [r.feasible, r.decided];
+  };
+  it.each([
+    ['a square below a millionth', ['x * x < 0.000001', 'x > 0.0001']],
+    ['one below a tenth of that', ['x * x < 0.0000001', 'x > 0.0']],
+    ['a product of a small factor', ['x * y * y > 0.0000002', 'y <= 5.0', 'x > 0.0', 'x <= 0.0000001']],
+    ['a product with a lower limit and a positive factor', ['x * y >= 20.0', 'y > 0.0']],
+    ['with limits on both', ['x * y > 100.0', 'x <= 12.0', 'y <= 10.0', 'y > 0.0']],
+    ['the same, met at its limit', ['x * y >= 100.0', 'x <= 12.0', 'y <= 10.0', 'y > 0.0']],
+  ])('%s', async (_, constraints) => {
+    expect(await answer(model(...constraints))).toEqual([true, true]);
+  }, 60_000);
+
+  it('in a unit', async () => {
+    const body = 'private import ISQ::*; private import SI::*; part p { attribute d : LengthValue; assert constraint { d * d < 0.000001 [m^2] } assert constraint { d > 0.0001 [m] } }';
+    expect(await answer(body)).toEqual([true, true]);
+  }, 60_000);
+
+  it.each([
+    ['small squares that exclude each other', ['x * x > 0.000001', 'x * x <= 0.000001']],
+    ['small factors whose product is too small', ['x * y > 0.0001', 'x > 0.0', 'x < 0.001', 'y > 0.0', 'y < 0.001']],
+    ['a product too large for its factors', ['x * y > 121.0', 'x <= 12.0', 'y <= 10.0', 'y > 0.0', 'x > 0.0']],
+  ])('and none is made up: %s', async (_, constraints) => {
+    const r = await answer(model(...constraints));
+    expect(r[0] && r[1]).toBe(false);
   }, 60_000);
 });

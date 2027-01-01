@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 380
-- **Tests:** 13282 total — 13282 passed, 0 failed, 0 skipped
+- **Tests:** 13292 total — 13292 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -312,7 +312,7 @@
 | test/unit/semantics.shared-readings.test.ts | 1 | 0 | 0 |
 | test/unit/semantics.smt-encode.test.ts | 127 | 0 | 0 |
 | test/unit/semantics.solver-ineq.test.ts | 25 | 0 | 0 |
-| test/unit/semantics.solver-strict-band.test.ts | 35 | 0 | 0 |
+| test/unit/semantics.solver-strict-band.test.ts | 45 | 0 | 0 |
 | test/unit/semantics.solver-units.test.ts | 134 | 0 | 0 |
 | test/unit/semantics.solver.test.ts | 114 | 0 | 0 |
 | test/unit/semantics.state-effects.test.ts | 29 | 0 | 0 |

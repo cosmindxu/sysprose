@@ -6566,7 +6566,7 @@ function leftOpen(model: Model, opts: FeasibilityOptions, found: FeasibilityResu
   const open = new Set(rows.flatMap((r) => (r.result === 'unknown' ? [r.id] : [])));
   // A point is one of a design that is there: what is said of its things and read by no relation may rule it out.
   // And each part has to have such a point, with what it says of itself and what is asked of it there.
-  if (open.size === 0) return found.feasible && (isMoreSaid(model, inScope) || !holdsAtPlaces(model, found.values, (id) => { const el = model.get(id); return el === undefined || inScope(el); })) ? { ...found, decided: false } : found;
+  if (open.size === 0) return found.feasible && (isMoreSaid(model, inScope) || !holdsAtPlaces(model, found.values, (id) => { const el = model.get(id); return el === undefined || inScope(el); }, EXACT_POINTS.has(found.values))) ? { ...found, decided: false } : found;
   const violations = found.violations.filter((v) => !open.has(v.id));
   return { ...found, violations, decided: violations.length > 0 };
 }
@@ -6704,16 +6704,19 @@ function feasibleFrom(
   // the answer is open. `x * x > 25.0` beside `x * x <= 25.0` was decided feasible at x = −5.0000000002, where the
   // first holds by 2e-9 and the second fails by as much.
   const strict = strictLimits(ownIneqs, statedIneqs, overFreedom);
+  // Where no equation moves with the search, a point at which every limit holds as it is written is one, however close.
+  const isExact = (at: Map<ElementId, number>): boolean => touched.length === 0 && ownIneqs.every((iq) => statedIneqs.has(iq.id) || !overFreedom(iq.vars) || holdsAsWritten(iq, at));
   const band = strict.filter((iq) => withinBand(iq, values));
   let bandOpen = false;
   if (band.length > 0) {
-    const again = clearOfBand(eqs, ineqs, strict, ownIneqs, statedIneqs, values, freeVars, moved, overFreedom, tol, target, sweeps, feasTol, resettle);
-    if (again === undefined) bandOpen = band.some((iq) => curvedIn(iq, moved));
+    const again = clearOfBand(eqs, ineqs, strict, ownIneqs, statedIneqs, values, freeVars, moved, overFreedom, tol, target, sweeps, feasTol, resettle, isExact);
+    if (again === undefined) bandOpen = !isExact(values) && band.some((iq) => curvedIn(iq, moved));
     else {
       for (const id of freeVars) values.set(id, again.at.get(id)!);
       iterations += again.sweeps;
     }
   }
+  if (isExact(values)) EXACT_POINTS.add(values);
   const bent = bentAt(eqs, touched, values, moved, feasTol);
   // The model's own equations — an asserted one, a binding, a feature's value
   // — and every plain one the solve took as a design equation hold at a
@@ -6922,6 +6925,21 @@ function nearOf(iq: Inequality, values: Map<ElementId, number>): number {
  */
 const STRICT_BAND = 1e-6;
 
+/** What a sum or a product of doubles may be off by, of its own magnitude. */
+const ROUNDING = 1e-13;
+
+/** Does `iq` hold at `at` by more than the rounding of its own numbers, however small these are? */
+function holdsAsWritten(iq: Inequality, at: Map<ElementId, number>): boolean {
+  const g = inequalityResidual(iq, at);
+  return g !== undefined && g < -ROUNDING * magnitudeScale([iq.expr], namesScope(iq.nameToId, at, iq.scale), 0);
+}
+
+/** The points of a search at which every limit holds as it is written, with no equation that moved. */
+const EXACT_POINTS = new WeakSet<ReadonlyMap<ElementId, number>>();
+
+/** Where the second search starts when it finds nothing beside the first point: that may be far out, where no step leads back. */
+const FRESH_STARTS = [1, 10, -1, 0.001];
+
 /**
  * Is the inequality's residual not a sum of the features in `moved` — a product or quotient of them, a power of one, an `if` over
  * one (`x * x`, `x * y`, `x ** 3.0`) — so that no elimination over the limits can say whether they can all hold, as it does for
@@ -6956,23 +6974,36 @@ function clearOfBand(
   sweeps: number,
   feasTol: number,
   resettle: (at: Map<ElementId, number>) => void,
+  isExact: (at: Map<ElementId, number>) => boolean,
 ): { at: Map<ElementId, number>; sweeps: number } | undefined {
-  const at = new Map(values);
-  const margin = new Map(strict.map((iq) => [iq, 2 * nearOf(iq, values) + inequalityGate(iq, values, feasTol)] as const));
-  const tightened = ineqs.map((iq): Inequality => {
-    const m = margin.get(iq);
-    return m === undefined ? iq : { ...iq, expr: { kind: 'binary', op: '+', left: iq.expr, right: { kind: 'num', value: m } } };
-  });
-  const done = descend(eqs, tightened, at, freeVars, tol, target, sweeps);
-  resettle(at);
-  const clear = judged.every((iq) => {
-    if (stated.has(iq.id) || !overFreedom(iq.vars)) return true;
-    const g = inequalityResidual(iq, at);
-    if (g === undefined) return false;
-    return iq.op === '<' || iq.op === '>' ? g <= -nearOf(iq, at) : g <= inequalityGate(iq, at, feasTol);
-  });
   const touched = eqs.filter((eq) => eq.vars.some((v) => moved.has(v)));
-  return clear && !bentAt(eqs, touched, at, moved, feasTol) ? { at, sweeps: done } : undefined;
+  let spent = 0;
+  const from = (start: number | undefined, floor: number): Map<ElementId, number> | undefined => {
+    const at = new Map(values);
+    if (start !== undefined) for (const v of freeVars) at.set(v, start);
+    const isStrict = new Set(strict);
+    const tightened = ineqs.map((iq): Inequality => {
+      // With a floor the margin is that of the band; without one, a small part of the comparison's own numbers, for every limit.
+      const m = floor > 0 ? (isStrict.has(iq) ? 2 * nearOf(iq, at) + inequalityGate(iq, at, feasTol) : 0) : 2 * STRICT_BAND * magnitudeScale([iq.expr], namesScope(iq.nameToId, at, iq.scale), 0);
+      return m === 0 ? iq : { ...iq, expr: { kind: 'binary', op: '+', left: iq.expr, right: { kind: 'num', value: m } } };
+    });
+    spent += descend(eqs, tightened, at, freeVars, tol, target, sweeps);
+    resettle(at);
+    const clear = isExact(at) || judged.every((iq) => {
+      if (stated.has(iq.id) || !overFreedom(iq.vars)) return true;
+      const g = inequalityResidual(iq, at);
+      if (g === undefined) return false;
+      return iq.op === '<' || iq.op === '>' ? g <= -nearOf(iq, at) : g <= inequalityGate(iq, at, feasTol);
+    });
+    return clear && !bentAt(eqs, touched, at, moved, feasTol) ? at : undefined;
+  };
+  const beside = from(undefined, 1);
+  if (beside !== undefined) return { at: beside, sweeps: spent };
+  for (const start of touched.length > 0 ? [] : FRESH_STARTS) for (const floor of [1, 0]) {
+    const at = from(start, floor);
+    if (at !== undefined && isExact(at)) return { at, sweeps: spent };
+  }
+  return undefined;
 }
 
 /**

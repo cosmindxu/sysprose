@@ -106,6 +106,15 @@ function holds(node: ExprNode, at: At): boolean | undefined {
     default: return undefined;
   }
 }
+/** Do all the limits of `node` hold at `at` by more than the rounding of their own numbers, however small these are? */
+function holdsAsWritten(node: ExprNode, at: At): boolean {
+  if (saysOfWords(node, at) === true) return true;
+  if (node.kind !== 'binary') return false;
+  if (node.op === 'and') return holdsAsWritten(node.left, at) && holdsAsWritten(node.right, at);
+  if (!['<', '<=', '>', '>='].includes(node.op)) return false;
+  const [a, b] = [numberOf(node.left, at), numberOf(node.right, at)];
+  return a !== undefined && b !== undefined && (node.op.startsWith('<') ? b - a : a - b) > 1e-13 * Math.max(Math.abs(a), Math.abs(b));
+}
 function numberOf(node: ExprNode, at: At): number | undefined {
   if (node.kind === 'num') return node.value;
   if (node.kind === 'ref') return node.qualifier === undefined ? at.number(node.path.join('.')) : undefined;
@@ -165,7 +174,7 @@ function canAllHoldWhole(limits: readonly Limit[], whole: ReadonlySet<string>): 
 const parsed = (text: string): ExprNode | undefined => { try { return parseExpr(text); } catch { return undefined; } };
 
 /** Does all that is stated and asked of each part of `model` hold for some numbers, those of the point `values` where they do? */
-export function holdsAtPlaces(model: Model, values: ReadonlyMap<ElementId, number>, isOf: (id: ElementId) => boolean): boolean {
+export function holdsAtPlaces(model: Model, values: ReadonlyMap<ElementId, number>, isOf: (id: ElementId) => boolean, isExact = false): boolean {
   const reading = askedOfEach(satisfiedReading(model));
   const rows = obligationsOf(reading).filter((r) => (r.role === 'axiom' || r.role === 'obligation') && r.expression !== '' && r.source !== 'none' && isOf(r.instance?.baseId ?? r.element.id.replace(/[#@].*$/, '')));
   // What a type says has one row, of any one, where its parts read the same: it is asked of each part of it, too. A value is, where that part has it.
@@ -217,7 +226,7 @@ export function holdsAtPlaces(model: Model, values: ReadonlyMap<ElementId, numbe
     const wholes = all.flatMap((x) => x.vars).filter((v) => sortOf(reading, v.featureId) === 'Int' || leastOfItsType(reading, v.featureId) > -Infinity);
     const isOfType = (v: Obligation['vars'][number]): boolean => { const n = start(v); return n !== undefined && isOfItsType(reading, v.featureId, n); };
     const atPoint = all.map((x) => holds(nodes.get(x)!, atOf(x)));
-    if (wholes.every(isOfType) && atPoint.every((h) => h === true)) continue;
+    if (wholes.every(isOfType) && (atPoint.every((h) => h === true) || (isExact && all.every((x) => holdsAsWritten(nodes.get(x)!, atOf(x)))))) continue;
     const limits = all.map((x) => limitsOf(nodes.get(x)!, (path) => { const v = varOf(x, path); return v === undefined ? undefined : { k: scaleOf(x, v).offset, by: new Map([[symbolOf(v), scaleOf(x, v).factor]]) }; }, atOf(x)));
     const least = wholes.flatMap((v): Limit[] => { const n = leastOfItsType(reading, v.featureId); return n > -Infinity ? [{ is: '<=', k: n, by: new Map([[symbolOf(v), -1]]) }] : []; });
     const can = limits.some((l) => l === undefined) ? undefined : canAllHoldWhole([...limits.flatMap((l) => l!), ...least], new Set(wholes.filter((v) => sortOf(reading, v.featureId) === 'Int').map(symbolOf)));

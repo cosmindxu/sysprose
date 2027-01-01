@@ -59,6 +59,10 @@ They are rare, and the version of 31 December has them too:
 - `verify` can say "refuted" of a constraint over several parts (`ws->forAll {in w : W; w.m <= 2.0}`) at a default that other assertions of
   the same type rule out.
 - `bounds --with-requirements` can give an end where a requirement on another part cannot be met at all.
+- `verify` can say "proved", and `check` "satisfied", by a default where a binding gives the feature a number that is not known: in a
+  requirement on a part, in a constraint inside the nested part, and by a derived value. A constraint of the type itself is undecided now.
+- Solve can say "feasible" for `x * x <= 0.0` with `x > 0.0`, where a limit that is not strict holds by the rounding alone.
+- Solve can say "not feasible" where a part `[0..1]` contradicts itself by a binding, by a requirement, or against its type.
 
 # The version of 31 December 2026
 

@@ -2943,6 +2943,15 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **`bounds --with-requirements` gives an end where a requirement on another part cannot be met** (2027-01-01, the version of 31 December
       too): w.u is at most 0 by `bind u = E::x`, and so is w2.u, of which a requirement asks `max(w2.u, 1.0) >= 4.0`. There is no design.
 
+- [ ] **Solve says "feasible" where a curved limit that is not strict excludes the rest** (2027-01-01, the version of 31 December too):
+      `x * x <= 0.0` with `x > 0.0`. The first holds by the tolerance alone.
+- [ ] **Solve says "not feasible" where an optional part contradicts itself in another way than by a constraint of its own** (2027-01-01, the
+      version of 31 December too): by a binding in it, by a value against what its type asserts where another part is of that type, or by a
+      requirement in it.
+- [ ] **A default is taken where a binding gives the feature a number that is not known, in forms beside the one put right** (2027-01-01, the
+      version of 31 December too): in a part of a package, in a constraint inside the nested part, by a derived value, and in a requirement
+      (`require constraint { s.b.k <= 3.0 }`, where `verify` says "proved" too).
+
 Every open item of this section is a wrong answer: the dashboard and `npm run metrics` count them as such
 (`scripts/todo-dashboard/severity.py`). An item may name several.
 
