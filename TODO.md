@@ -2963,6 +2963,8 @@ No item here is a known wrong answer.
 
 - [ ] **A change of the model that fails halfway leaves what was worked out before** (2027-01-01, by reading and by a script, no caller does it):
       `createBatch` with an unknown owner in the middle, and `update` with a `source` of null. To check all of it before the first change.
+- [ ] **The edit itself is slower than on 29 December** (2027-01-01): 43 ms on the model of 3,900 elements, 16 ms then and 52 ms on
+      31 December. The longest pause after it is shorter.
 - [ ] **A listener added in the middle of a transaction hears only what comes after it.** No caller does that.
 - [ ] **An `if` whose `else` block declares a name of the condition, or whose block holds another `if` that asks such a name**, is not run:
       `if g == 1 { … } else { attribute g : Integer := 1; … }`. The run says that the condition was not decided. Nor is one
@@ -2977,8 +2979,7 @@ No item here is a known wrong answer.
 - [ ] **More than 2 % of the right answers of `verify`, `check`, `consistency` and Solve were lost** in this release (docs/METRICS.md). To
       come under 2 % again. Solve does not read `new T(...)`, a part given as one with a body, and a redefinition below a variant.
 - [x] **Loading and editing are slower than on 29 December** (docs/METRICS.md, metric 5): 1,218 ms and 174 ms, where it was 835 ms and 78 ms.
-      DONE 2027-01-01: loading and the longest pause after an edit are shorter than on 29 December (docs/CHANGES.md). Left: the edit itself
-      takes 43 ms, 16 ms then.
+      DONE 2027-01-01: loading and the longest pause after an edit are shorter than on 29 December (docs/CHANGES.md).
 - [ ] **`consistency` takes longer on models with many parts**: 180 parts 22 s (3 s before), another model 37 s (9 s before).
       2027-01-01: both figures are one model of 180 places on a busy PC. On a quiet one 9.1 s then and 6.7 s now; 0.1 s on 29 December, which asked less.
 - [ ] **How the questions to z3 are split: a review by several reviewers against each other** (2026-12-31), with speed and the response of
