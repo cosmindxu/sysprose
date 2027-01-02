@@ -8360,9 +8360,9 @@
   "open_raw": 197,
   "open": 197,
   "open_by": {
-   "FALSE": 23,
-   "WEAKER": 42,
-   "POLISH": 130,
+   "FALSE": 29,
+   "WEAKER": 40,
+   "POLISH": 126,
    "HELD": 2
   },
   "new": 0,
@@ -8382,5 +8382,165 @@
   },
   "cum_new": 618,
   "cum_closed": 421
+ },
+ {
+  "idx": 262,
+  "sha": "429b0e74",
+  "when": "2027-01-01T11:39:48+01:00",
+  "day": "2027-01-01",
+  "subject": "Documents: the workflow every change follows, and the five known wrong answers closed",
+  "open_raw": 192,
+  "open": 192,
+  "open_by": {
+   "FALSE": 24,
+   "WEAKER": 40,
+   "POLISH": 126,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 5,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 5,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 618,
+  "cum_closed": 426
+ },
+ {
+  "idx": 263,
+  "sha": "88581fc0",
+  "when": "2027-01-01T14:32:55+01:00",
+  "day": "2027-01-01",
+  "subject": "Documents: release notes, metrics row and open list of the sixth release",
+  "open_raw": 193,
+  "open": 193,
+  "open_by": {
+   "FALSE": 26,
+   "WEAKER": 40,
+   "POLISH": 125,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 2,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 620,
+  "cum_closed": 427
+ },
+ {
+  "idx": 264,
+  "sha": "7670e75b",
+  "when": "2027-01-01T14:48:45+01:00",
+  "day": "2027-01-01",
+  "subject": "Solve: a design is found where its numbers are small, or where the first point lies far out",
+  "open_raw": 196,
+  "open": 196,
+  "open_by": {
+   "FALSE": 29,
+   "WEAKER": 40,
+   "POLISH": 125,
+   "HELD": 2
+  },
+  "new": 3,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 3,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 623,
+  "cum_closed": 427
+ },
+ {
+  "idx": 265,
+  "sha": "1e482032",
+  "when": "2027-01-01T21:28:08+01:00",
+  "day": "2027-01-01",
+  "subject": "Documents: the final figures of the sixth release, and the corrections of the third review",
+  "open_raw": 198,
+  "open": 198,
+  "open_by": {
+   "FALSE": 29,
+   "WEAKER": 40,
+   "POLISH": 127,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 625,
+  "cum_closed": 427
+ },
+ {
+  "idx": 266,
+  "sha": "3d6f515b",
+  "when": "2027-01-01T21:29:07+01:00",
+  "day": "2027-01-01",
+  "subject": "Documents: the date of the browser tests, and the slower edit as an open item",
+  "open_raw": 199,
+  "open": 199,
+  "open_by": {
+   "FALSE": 23,
+   "WEAKER": 42,
+   "POLISH": 132,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 626,
+  "cum_closed": 427
  }
 ]
